@@ -9,7 +9,23 @@ use crate::{session::DriverSession, store::StoreFailure};
 use alloc::vec::Vec;
 use core::num::NonZeroU64;
 use ito_domain::{Binding, SelectionKey};
-pub use store::{PlaybackGrant, PlaybackStore};
+pub use store::{PlaybackGrant, PlaybackSource, PlaybackStore};
+
+/// An immutable proof source for a single manifest. A writerless playback
+/// owner charges the retained proof table for the lifetime of this verifier.
+pub trait PieceVerifier: Send + 'static {
+    /// Validate the identity, layout and any piece layers before the first read.
+    fn from_metainfo(
+        metainfo: &crate::sources::MetainfoBytes,
+        manifest: &ito_domain::FileManifest,
+    ) -> Result<Self, StoreFailure>
+    where
+        Self: Sized;
+
+    /// Check one whole logical piece including virtual padding. Only a failed
+    /// content check may return PieceRecheckRequired for this piece.
+    fn verify(&self, piece: u32, bytes: &[u8]) -> Result<(), StoreFailure>;
+}
 
 /// Monotonic number of one native piece read, independent of reader IDs
 /// and the generations of windows sharing that read. A raw number cannot

@@ -85,7 +85,7 @@ unsafe extern "C" {
 }
 
 pub(crate) struct Torrent(NonZeroU64);
-pub(crate) use metainfo::inspect_metainfo;
+pub(crate) use metainfo::{MetainfoFile, inspect_metainfo, verify_piece};
 pub(crate) use wait::DiskWait;
 
 impl Torrent {
@@ -178,7 +178,7 @@ impl Torrent {
     }
 }
 
-// Only offline submission and read polling report suspect data. Other
+// Only submission, read polling and direct verification report suspect data. Other
 // operations must reject this code as a protocol error.
 fn piece_status(code: u32) -> Result<(), NativeError> {
     match code {

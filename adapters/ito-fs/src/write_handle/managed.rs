@@ -38,10 +38,7 @@ impl ManagedWrite for WriteHandle {
     }
 
     fn is_lease_pending(&self) -> bool {
-        matches!(
-            self.container.check_lease(),
-            Err(StoreFailure::Unauthorized | StoreFailure::Unavailable | StoreFailure::Busy)
-        )
+        self.container.is_lease_pending()
     }
 
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<()> {

@@ -14,6 +14,7 @@ fn stalled_reader(
     wake: &Arc<PlaybackWake>,
 ) -> (PlaybackReader, Arc<Requests>) {
     let group = Group {
+        direct: false,
         task: TaskId::new(1).expect("task"),
         scope: app.scope,
         selection: SelectionKey {
@@ -147,4 +148,26 @@ fn a_full_queue_discards_expired_opens_before_refusing_the_next_call() {
         opens[0].reply.try_send(Ok(Requests::new(&Arc::default()))),
         Err(TrySendError::Disconnected(_))
     ));
+}
+
+#[test]
+fn a_handoff_retries_queued_and_in_flight_opens_under_their_original_deadlines() {
+    let wake = PlaybackWake::default();
+    let file = FileId::new(1).expect("file");
+    let open = || {
+        wake.open(file, std::time::Instant::now() + WAIT, None)
+            .expect("queued")
+    };
+    let first = open();
+    let batch = wake.take(false, WAIT).expect("admitted");
+    let second = open();
+    wake.finish(StoreFailure::Busy);
+    wake.close();
+    for pending in [second, first] {
+        assert_eq!(
+            pending.result.recv_timeout(PROMPT).expect("handoff").err(),
+            Some(ProfileError::Storage(StoreFailure::Busy))
+        );
+    }
+    drop(batch);
 }

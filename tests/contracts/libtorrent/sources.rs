@@ -5,6 +5,8 @@
 mod magnet;
 #[path = "sources/metainfo.rs"]
 mod metainfo;
+#[path = "sources/verification.rs"]
+mod verification;
 
 use super::*;
 use ito_contracts::sources::Vault;

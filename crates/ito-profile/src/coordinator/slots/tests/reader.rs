@@ -8,6 +8,50 @@ use crate::{
 };
 
 #[test]
+fn a_blocked_reader_cannot_take_the_only_yield_request_from_a_completed_writer() {
+    let _sessions = fixture::sessions();
+    let (_temp, app, _) = fixture::unscheduled();
+    let shared = &app.shared;
+    let first = fixture::add(&app, 2).task;
+    let second = fixture::add(&app, 1).task;
+    let mut slots = Slots::default();
+    let signal = Arc::new(Signal::new());
+    // Step the first writer on this thread. Keep its place in the ordered scan.
+    slots.active.insert(
+        first.get(),
+        Slot {
+            task_id: first,
+            signal: signal.clone(),
+            worker: thread::spawn(|| Ok(SessionExit::Finished)),
+        },
+    );
+    slots.spawn(shared, second).expect("second writer");
+    let next = &slots.active[&second.get()].signal;
+    fixture::eventually(|| next.eligible().is_some());
+    assert_eq!(
+        app.task(second).expect("complete").completion(),
+        Some(crate::Completion::WantedOnly)
+    );
+    let edit = shared.exclusive(second).expect("hold yield until observed");
+    let mut requests = Vec::new();
+    SessionWorker::with_blocked_reader(&app, first, &signal, || {
+        for _ in 0..2 {
+            slots.request_capacity(1, |_, _| true);
+            requests.push([signal.requested(), next.requested()]);
+        }
+    });
+    drop(edit);
+    shared.stop();
+    slots.join(shared).expect("join");
+    shared.announcers.join().expect("announcers");
+    finish::certify(shared, &mut slots).expect("clean");
+    assert_eq!(
+        requests,
+        [[false, true], [false, true], [true, false], [true, false]]
+    );
+}
+
+#[test]
 fn missing_metainfo_requires_the_host_before_a_parked_reader_can_retry() {
     let (error, requested) = open_parked(|_, _| Report::Waiting(Parked::NoMetainfo));
     assert_eq!(error, Some(ProfileError::Storage(StoreFailure::StalePlan)));
@@ -66,7 +110,7 @@ fn a_refused_metainfo_check_stays_blocked_after_the_writer_yields() {
 }
 
 #[test]
-fn a_scheduled_recheck_keeps_the_reader_waiting_for_automatic_retry() {
+fn a_sealed_selection_does_not_request_a_writer_for_a_delayed_retry() {
     let (error, requested) = open_parked(|_, since| {
         Report::Waiting(Parked::Recheck {
             since,
@@ -74,14 +118,14 @@ fn a_scheduled_recheck_keeps_the_reader_waiting_for_automatic_retry() {
         })
     });
     assert_eq!(error, Some(ProfileError::Storage(StoreFailure::Busy)));
-    assert!(requested);
+    assert!(!requested);
 }
 
 #[test]
-fn a_late_heartbeat_alone_does_not_refuse_a_queued_reader() {
+fn a_late_heartbeat_alone_cannot_request_a_writer_for_a_sealed_selection() {
     let (error, requested) = open_parked(|_, _| Report::Waiting(Parked::Unavailable));
     assert_eq!(error, Some(ProfileError::Storage(StoreFailure::Busy)));
-    assert!(requested);
+    assert!(!requested);
 }
 
 #[test]
@@ -270,6 +314,7 @@ fn open_parked(report: impl FnOnce(&Task, Instant) -> Report) -> (Option<Profile
     assert_eq!(shared.parking.get(&parked), report);
     assert!(!slots.active(id));
     shared.stop();
+    shared.playback.join_direct().expect("join any opens");
     shared.announcers.join().expect("announcers");
     finish::certify(shared, &mut slots).expect("no live session");
     (error, requested)

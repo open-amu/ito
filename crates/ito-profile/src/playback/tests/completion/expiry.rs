@@ -14,9 +14,24 @@ fn wake(app: &ProfileClient, task: TaskId) -> Arc<PlaybackWake> {
 
 #[test]
 fn shutdown_after_receiving_bytes_blocks_copy_even_while_the_worker_still_holds_the_grant() {
-    let (_sessions, _temp, host, app) = profile();
-    let host = Arc::new(host);
+    shutdown_before_copy(false);
+}
+
+#[test]
+fn a_direct_reply_in_transit_cannot_outlive_shutdown() {
+    shutdown_before_copy(true);
+}
+
+fn shutdown_before_copy(direct: bool) {
+    let (_sessions, temp, host, app) = profile();
     let task = complete(&app);
+    let (host, app) = if direct {
+        assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+        reopen(&temp)
+    } else {
+        (host, app)
+    };
+    let host = Arc::new(host);
     let reader = app
         .open_reader(task, FileId::new(1).expect("file"), TIMEOUT)
         .expect("reader");
@@ -37,6 +52,8 @@ fn shutdown_after_receiving_bytes_blocks_copy_even_while_the_worker_still_holds_
     proceed.send(()).expect("continue");
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
     assert_eq!((result, output), (Err(ProfileError::Closed), [9]));
+    assert_eq!(app.shared.scheduler.playback_bytes(), Ok(0));
+    assert!(app.shared.playback.0.lock().expect("joined").is_empty());
 }
 
 #[test]
@@ -225,6 +242,24 @@ fn only_the_last_cancelled_reacquisition_withdraws_a_parked_tasks_demand() {
     let parked = app.task(task).expect("retired");
     assert_eq!(parked.creation(), Creation::Ready);
     assert!(parked.inherited_selection());
+    // On a sealed file idle renewal now needs no slot. Model a committed
+    // damage report so the two renewals must both wait for repair.
+    use ito_ports::playback::PlaybackStore;
+    let store = &app.shared.store;
+    let grant = store
+        .playback_grant(
+            app.scope,
+            task,
+            parked.direct_playback().expect("eligible"),
+            file,
+        )
+        .expect("grant");
+    let plan = ito_ports::store::CommitPlan::invalidate_completion(&parked, 0).expect("damage");
+    store
+        .invalidate_completion(app.scope, grant, plan)
+        .expect("withdraw");
+    let parked = app.task(task).expect("repair waiting");
+    assert!(parked.completion().is_none());
     let pending = || {
         app.shared
             .demand

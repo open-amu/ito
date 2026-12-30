@@ -14,6 +14,22 @@
 #include <vector>
 
 namespace ito::native::disk {
+// Each leaf covers only the file bytes present in that block. The live
+// picker and a session-free comparison aggregate those leaves differently.
+template <class Consume>
+bool read_leaves(char const* data, int size, PlaybackStats* stats, Consume consume)
+{
+    if (!data || size <= 0 || size > ITO_LT_MAX_PIECE) return false;
+    for (int offset = 0; offset < size; offset += ITO_LT_BLOCK) {
+        int const length = std::min<int>(ITO_LT_BLOCK, size - offset);
+        if (stats) stats->leaf();
+        lt::sha256_hash leaf;
+        if (!v2_leaf(data + offset, length, leaf)) return false;
+        consume(leaf);
+    }
+    return true;
+}
+
 class ReadProof {
     // At most 32 MiB of v2 metadata, allocated in 8 KiB pages as touched.
     // Reset is serialized with the disk fence and discards the old layout.
@@ -43,15 +59,10 @@ public:
 
     bool matches(lt::piece_index_t piece, char const* data, int size, PlaybackStats* stats = nullptr) const
     {
-        if (!data || size <= 0 || size > ITO_LT_MAX_PIECE) return false;
         lt::hasher256 hash;
-        for (int offset = 0; offset < size; offset += ITO_LT_BLOCK) {
-            int const length = std::min<int>(ITO_LT_BLOCK, size - offset);
-            if (stats) stats->leaf();
-            lt::sha256_hash leaf;
-            if (!v2_leaf(data + offset, length, leaf)) return false;
+        if (!read_leaves(data, size, stats, [&](lt::sha256_hash const& leaf) {
             hash.update(lt::span<char const>{leaf.data(), leaf.size()});
-        }
+        })) return false;
         if (stats) stats->proof();
         auto const proof = hash.final();
         auto const index = static_cast<unsigned>(static_cast<int>(piece));

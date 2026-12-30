@@ -1,16 +1,28 @@
 //! Only pieces intersecting a selected, nonempty file can be transferred.
 //! Their unselected neighbors share one sparse file at absolute offsets.
 
-use std::ops::Range;
+mod transfer;
+pub use transfer::{Slice, Transfer};
+
+use alloc::vec::Vec;
+use core::ops::Range;
 
 use ito_domain::{FileId, FileManifest, LayoutEntry, Selection};
 
-use super::{BLOCK, Result, StoreFailure};
+use super::StoreFailure;
 
+type Result<T> = core::result::Result<T, StoreFailure>;
+/// Transfer block of the managed disk.
+pub const BLOCK: u64 = 16 * 1024;
+
+/// The only legal source or sink for one contiguous file span.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Destination {
+pub enum Destination {
+    /// Offset within a selected file.
     Payload(FileId),
+    /// Absolute offset within the boundary file.
     Boundary,
+    /// Virtual zeros with no associated file.
     Padding,
 }
 
@@ -19,7 +31,18 @@ struct Extent {
     destination: Destination,
 }
 
-pub(super) struct Routes {
+/// The immutable physical layout of one installed choice.
+///
+/// ```
+/// use ito_ports::files::routing::Routes;
+/// fn selected(routes: &Routes) -> bool { routes.selects(0) }
+/// ```
+///
+/// ```compile_fail
+/// use ito_ports::files::routing::Routes;
+/// fn resize(routes: &mut Routes) { routes.total = 1; }
+/// ```
+pub struct Routes {
     extents: Vec<Extent>,
     selected: Vec<Range<u64>>,
     total: u64,
@@ -27,7 +50,8 @@ pub(super) struct Routes {
 }
 
 impl Routes {
-    pub(super) fn new(manifest: &FileManifest, selection: &Selection) -> Result<Self> {
+    /// Reject a selection belonging to another manifest.
+    pub fn new(manifest: &FileManifest, selection: &Selection) -> Result<Self> {
         let slots = selection
             .priorities(manifest)
             .map_err(|_| StoreFailure::InvalidPlan)?;
@@ -72,7 +96,7 @@ impl Routes {
 
     /// Any nonempty range inside one piece. The native bridge merges
     /// adjacent block reads, so a request is not limited to one block.
-    pub(super) fn request(&self, offset: u64, count: usize) -> Result<Transfer<'_>> {
+    pub fn request(&self, offset: u64, count: usize) -> Result<Transfer<'_>> {
         let length = u64::try_from(count).map_err(|_| StoreFailure::OutOfRange)?;
         let end = offset.checked_add(length).ok_or(StoreFailure::OutOfRange)?;
         if !(1..=self.piece_length).contains(&length)
@@ -84,7 +108,8 @@ impl Routes {
         self.transfer(offset, end)
     }
 
-    pub(super) fn selects(&self, piece: u64) -> bool {
+    /// True if this piece contributes to a selected file.
+    pub fn selects(&self, piece: u64) -> bool {
         let index = self.selected.partition_point(|span| span.end <= piece);
         self.selected
             .get(index)
@@ -92,7 +117,7 @@ impl Routes {
     }
 
     /// A whole piece includes its padding even when a payload ends earlier.
-    pub(super) fn piece(&self, piece: u32) -> Result<Transfer<'_>> {
+    pub fn piece(&self, piece: u32) -> Result<Transfer<'_>> {
         let offset = u64::from(piece)
             .checked_mul(self.piece_length)
             .filter(|&start| start < self.total)
@@ -122,7 +147,7 @@ impl Routes {
 
     /// Validate the entire transfer before modifying even the first file.
     /// A v2 block may omit trailing padding, but no physical bytes.
-    pub(super) fn block(&self, offset: u64, bytes: &[u8]) -> Result<Transfer<'_>> {
+    pub fn block(&self, offset: u64, bytes: &[u8]) -> Result<Transfer<'_>> {
         let remaining = self
             .total
             .checked_sub(offset)
@@ -150,44 +175,5 @@ impl Routes {
             }
         }
         Ok(transfer)
-    }
-}
-
-pub(super) struct Transfer<'a> {
-    extents: &'a [Extent],
-    offset: u64,
-    end: u64,
-}
-
-pub(super) struct Slice {
-    pub(super) destination: Destination,
-    pub(super) offset: u64,
-    pub(super) absolute: Range<u64>,
-    pub(super) buffer: Range<usize>,
-}
-
-impl Transfer<'_> {
-    pub(super) fn len(&self) -> usize {
-        (self.end - self.offset) as usize
-    }
-
-    pub(super) fn slices(&self) -> impl Iterator<Item = Slice> {
-        self.extents.iter().map(|extent| {
-            let start = self.offset.max(extent.bytes.start);
-            let end = self.end.min(extent.bytes.end);
-            let offset = match extent.destination {
-                Destination::Payload(_) => start - extent.bytes.start,
-                Destination::Boundary | Destination::Padding => start,
-            };
-            // Every request fits in a piece even for a file beyond the
-            // host's addressable memory.
-            let buffer = (start - self.offset) as usize..(end - self.offset) as usize;
-            Slice {
-                destination: extent.destination,
-                offset,
-                absolute: start..end,
-                buffer,
-            }
-        })
     }
 }

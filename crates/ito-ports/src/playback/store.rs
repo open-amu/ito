@@ -1,17 +1,32 @@
-//! Playback authority belongs to one caller and one confirmed writer.
-//! Retaining a file span or a piece does not retain that authority.
+//! A cached coordinate never proves authority. Each delivery must still
+//! belong to the same caller, intent, selection and physical source.
 
-use crate::{acceptance::Scope, files::FileStore, store::StoreFailure};
-use ito_domain::{Binding, ControlVersion, FileId, FileSpan, SelectionKey, TaskId};
+use crate::{
+    acceptance::Scope,
+    files::{FileStore, Manifest, Payload},
+    store::{CommitPlan, StoreFailure},
+};
+use alloc::vec::Vec;
+use ito_domain::{
+    Binding, ControlVersion, Execution, FileId, FileSpan, Selection, SelectionKey, TaskId,
+};
 
-/// Snapshot of the file coordinates and the writer permitted to serve them.
-/// This value owns no lease and cannot authorize reads on its own. Keep the
-/// original authenticated scope with it for the entire playback session.
+/// An installed picker and an unsent claim require different physical guards.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlaybackSource {
+    /// Only this writer can establish possession through the driver.
+    Writer(Binding),
+    /// An inherited, complete selection whose files must be locked and hashed.
+    Direct(Execution),
+}
+
+/// One file under the original authenticated scope. This value owns no
+/// physical lease and cannot authorize reads on its own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PlaybackGrant {
-    /// Full writer lifetime, including execution and session.
-    pub binding: Binding,
-    /// The currently confirmed choice, never a fallback under a pending edit.
+    /// A source change requires a new grant even under the same user intent.
+    pub source: PlaybackSource,
+    /// Current writer confirmation or inherited default in this execution.
     pub selection: SelectionKey,
     /// Coordinates of one selected payload, excluding adjacent files and padding.
     pub file: FileSpan,
@@ -19,13 +34,30 @@ pub struct PlaybackGrant {
     pub control_version: ControlVersion,
 }
 
-/// Read-only host authorization. The caller separately holds a physical
-/// lease and verifies piece visibility before exposing any bytes.
+impl PlaybackGrant {
+    /// Full lifetime of the current output claim.
+    pub fn execution(self) -> Execution {
+        match self.source {
+            PlaybackSource::Writer(binding) => binding.attempt.execution,
+            PlaybackSource::Direct(owner) => owner,
+        }
+    }
+
+    /// Reject direct authority at every driver boundary.
+    pub fn binding(self) -> Result<Binding, StoreFailure> {
+        match self.source {
+            PlaybackSource::Writer(binding) => Ok(binding),
+            PlaybackSource::Direct(_) => Err(StoreFailure::StalePlan),
+        }
+    }
+}
+
+/// The caller separately holds a physical lease and verifies whole pieces.
 pub trait PlaybackStore: FileStore {
-    /// Check ownership, active writer, claims, confirmed membership and absence
-    /// of unresolved controls in one snapshot. Unauthorized callers and files
-    /// must not be retried under the same grant. On stale state reload the
-    /// task. A frozen task or recovery barrier requires reconciliation first.
+    /// Check ownership, source, claims, and membership in one snapshot.
+    /// Unauthorized callers and files must not be retried under the same grant.
+    /// On stale state reload the task. A frozen task or recovery barrier
+    /// requires reconciliation first.
     fn playback_grant(
         &self,
         scope: Scope,
@@ -34,13 +66,32 @@ pub trait PlaybackStore: FileStore {
         file: FileId,
     ) -> Result<PlaybackGrant, StoreFailure>;
 
-    /// Check the original caller and all coordinates again before delivery.
+    /// Resolve the entire direct group against live claims. Recheck the
+    /// grant after acquiring physical exclusion. A writer grant is stale.
+    fn direct_files(
+        &self,
+        scope: Scope,
+        grant: PlaybackGrant,
+    ) -> Result<(Selection, Manifest, Vec<Payload>), StoreFailure>;
+
+    /// Commit the proposed withdrawal only for this task and a piece of
+    /// this file. Recheck scope, grant, expected snapshot and claim.
+    /// A failed path audit is not evidence. On conflict or lost acknowledgement
+    /// reread the same execution. Never apply a report to a later writer.
+    fn invalidate_completion(
+        &self,
+        scope: Scope,
+        grant: PlaybackGrant,
+        plan: CommitPlan,
+    ) -> Result<(), StoreFailure>;
+
+    /// Recheck the original caller and all coordinates before delivery.
     /// Discard the pending result on any failure. Never substitute a renewed
-    /// scope or silently change the writer or file for an existing window.
+    /// scope or silently change the source or file for an existing window.
     fn recheck_playback(&self, scope: Scope, grant: PlaybackGrant) -> Result<(), StoreFailure> {
         let current = self.playback_grant(
             scope,
-            grant.binding.attempt.execution.task,
+            grant.execution().task,
             grant.selection,
             grant.file.file_id(),
         )?;

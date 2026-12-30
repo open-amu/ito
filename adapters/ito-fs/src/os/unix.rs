@@ -183,8 +183,8 @@ pub(crate) fn lock_lease(lease: &File, mode: LeaseMode) -> Result<()> {
 
 // Unix grants writer exclusion on the pinned directory. The group lease
 // independently holds off drain for both readers and writers.
-pub(crate) fn lock_writer(directory: &File, _lease: &File) -> Result<()> {
-    directory.try_lock().map_err(lock_error)
+pub(crate) fn lock_writer(directory: &File, _lease: &File, mode: LeaseMode) -> Result<()> {
+    lock_lease(directory, mode)
 }
 
 pub(crate) fn lock_member(file: &File) -> Result<()> {

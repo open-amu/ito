@@ -112,6 +112,27 @@ fn verify_read(db: &Database, app: &ProfileClient, barrier: &Barrier, expected: 
             Ok(ReadStatus::TimedOut)
         );
         assert_eq!(bytes, [0; 3]);
+        // The first bad read withdraws the inherited seal. The next good
+        // range needs the replacement picker's own recheck, including
+        // the normal repair delay. The original handle must follow it.
+        assert_eq!(
+            reader.read_at(0, &mut bytes, Duration::from_secs(5)),
+            Ok(ReadStatus::Ready)
+        );
+        assert_eq!(bytes, *b"aaa");
+        let reports: u64 = db
+            .reader()
+            .query_row(
+                "SELECT count(*) FROM completion_invalidations WHERE piece_index=1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("one damaged piece");
+        assert_eq!(reports, 1);
+        assert_eq!(
+            app.task_view(task).expect("replacement").record.creation,
+            CreationStage::Bound
+        );
     } else {
         assert_eq!(
             reader.read_at(16381, &mut bytes, Duration::from_secs(5)),
@@ -247,13 +268,45 @@ fn a_kill_after_an_empty_seal_preserves_later_writes_in_both_boundary_pieces() {
     let bytes = vec![b'a'; 16_384];
     assert_eq!(fs::read(&file).expect("post-seal payload"), bytes);
 
+    let mut installed = None;
     for _ in 0..2 {
         let profile = reopen(&db.path(), root.path());
         let app = client(&profile);
         verify_receipt(&app, &barrier);
         verify_read(&db, &app, &barrier, Completion::AllVerified);
         let writer = active_execution(&db.path(), barrier.task);
-        assert_eq!(seal(writer), (vec![3], 16_391, 16_391));
+        let view = app.task_view(barrier.task).expect("current source");
+        let checked = if let Some(previous) = installed {
+            // Clean close seals and retires the replacement. Reopening
+            // reads that exact seal without creating another writer.
+            assert_ne!(writer, previous);
+            assert_eq!(view.record.creation, CreationStage::Ready);
+            assert_eq!(view.status.activity, Activity::Idle);
+            db.reader()
+                .query_row(
+                    "SELECT c.verified,t.verified_bytes,t.wanted_bytes
+                 FROM tasks t JOIN executions x USING(task_id)
+                 JOIN retirements r USING(execution_id)
+                 JOIN checkpoints c ON c.execution_id=r.meter_execution AND c.serial=r.meter_serial
+                 WHERE t.task_id=?1 AND x.active=1 AND x.execution_id=?2 AND c.execution_id=?3
+                   AND t.checkpoint_serial IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.execution_id=x.execution_id)",
+                    [barrier.task.get(), writer, previous],
+                    |row| {
+                        Ok((
+                            row.get::<_, Vec<u8>>(0)?,
+                            row.get::<_, u64>(1)?,
+                            row.get::<_, u64>(2)?,
+                        ))
+                    },
+                )
+                .expect("retained seal and no new dispatch")
+        } else {
+            assert_eq!(view.record.creation, CreationStage::Bound);
+            installed = Some(writer);
+            seal(writer)
+        };
+        assert_eq!(checked, (vec![3], 16_391, 16_391));
         assert_eq!(
             profile.shutdown(Duration::from_secs(20)),
             Ok(ShutdownState::Clean)

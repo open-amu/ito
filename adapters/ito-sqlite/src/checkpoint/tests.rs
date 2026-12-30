@@ -179,14 +179,20 @@ impl Fixture {
     }
 
     fn request_replacement(&self) -> Result<()> {
+        self.request_choice(false)
+    }
+
+    fn request_choice(&self, keep_first: bool) -> Result<()> {
         let task = self.task()?;
         let owner = task.execution().id.get();
+        let members = 1 + usize::from(keep_first);
         self.db.execute_batch(&format!(
             "INSERT INTO operations VALUES(3,1,1,'select');
-             INSERT INTO selections VALUES({owner},8,2,3,1);
+             INSERT INTO selections VALUES({owner},8,2,3,{members});
              INSERT INTO payloads VALUES({owner},x'000000000000000c',x'00000000000000000000000000000005');
              INSERT INTO payload_claims VALUES({owner},x'00000000000000000000000000000005');
              INSERT INTO selection_members VALUES({owner},2,x'000000000000000c');
+             INSERT INTO selection_members SELECT {owner},2,x'000000000000000b' WHERE {members}=2;
              UPDATE selection_heads SET selection_version=2,pending_version=2 WHERE execution_id={owner};
              UPDATE tasks SET control_version=control_version+1,revision=revision+1,updated_seq=updated_seq+1;
              UPDATE event_cursor SET high_water=high_water+1;"

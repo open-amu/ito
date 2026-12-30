@@ -11,7 +11,7 @@ use ito_ports::{
 };
 
 use crate::{
-    Drain, PayloadGuard, PayloadHandle, Reader, Result, WriteHandle,
+    Drain, PayloadGuard, PayloadHandle, ReadGroup, Reader, Result, WriteHandle,
     container::Container,
     manifest,
     object::Object,
@@ -181,6 +181,11 @@ impl FileRoot for Root {
 impl PayloadRoot for Root {
     type PayloadGuard = PayloadGuard;
     type PayloadHandle = PayloadHandle;
+    type ReadGroup = ReadGroup;
+
+    fn read_group(&self, base: &Manifest, payloads: &[Payload]) -> Result<ReadGroup> {
+        ReadGroup::open(Arc::clone(&self.anchor), base, payloads)
+    }
 
     fn guard_payloads(&self, base: &Manifest) -> Result<PayloadGuard> {
         PayloadGuard::open(Arc::clone(&self.anchor), base)

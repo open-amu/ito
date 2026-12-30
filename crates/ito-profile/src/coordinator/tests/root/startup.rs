@@ -22,16 +22,6 @@ fn a_reopened_task_can_finish_after_losing_the_root_before_its_first_flush() {
     startup(true);
 }
 
-// A completed successor has no reason to touch the root until a reader
-// requests its selected file. Keep the startup interruption on that path.
-fn request_session(app: &ProfileClient, task: crate::TaskId) {
-    let file = FileId::new(1).expect("empty file");
-    assert!(matches!(
-        app.open_reader(task, file, Duration::ZERO),
-        Err(ProfileError::Storage(StoreFailure::Busy))
-    ));
-}
-
 fn startup(reopen: bool) {
     let (_sessions, temp, mut host, mut app) = profile();
     let root = temp.path().join("output");
@@ -65,7 +55,7 @@ fn startup(reopen: bool) {
                 paused.control_version,
             )
             .expect("resume inherited choice");
-        request_session(&app, row.task);
+        crate::fixture::request_writer(&app, row.task);
         resumed
     } else {
         interrupt(&app, temp.path());
@@ -129,7 +119,7 @@ fn startup(reopen: bool) {
             .completion()
             .is_some_and(|sample| sample.wanted_complete())
     {
-        request_session(&app, task);
+        crate::fixture::request_writer(&app, task);
     }
     eventually(|| {
         let verified = app.task(task).expect("rechecked");

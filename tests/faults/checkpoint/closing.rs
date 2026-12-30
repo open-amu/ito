@@ -20,7 +20,7 @@ use ito_ports::{
     acceptance::{Authorization, PrincipalId, Scope, WindowId},
     checkpoint::CheckpointStore,
     control::ControlStore,
-    files::{FileKind, FileRoot, FileStore, PayloadRoot},
+    files::{FileRoot, FileStore, PayloadRoot},
     shutdown::{ShutdownDriver, StoppedWriter},
     store::StoreFailure,
 };
@@ -69,12 +69,7 @@ fn exercise(drained: bool) {
     let workspace = ito_contracts::ManagedDir::new().expect("private root");
     let path = workspace.path().canonicalize().expect("root");
     let root = Root::register(&path, profile).expect("register");
-    let mut group = targets();
-    // Ordinary grants read base payloads. A selection instead requires
-    // an auxiliary-only base, so the two interruption points are distinct.
-    if !drained {
-        group[1].kind = FileKind::Payload;
-    }
+    let group = targets();
     let expired = replay::view(&host, client.scope).cursor();
     let task = host
         .files(&root)
@@ -118,7 +113,7 @@ fn exercise(drained: bool) {
         .expect("shutdown marker");
     assert!(!clean);
     if let Some(position) = ack {
-        assert_eq!((before.operations, before.receipts), (3, 3));
+        assert_eq!((before.operations, before.receipts), (4, 4));
         replay::resume(&db, &path, client, expired, view, position);
     } else {
         let directory = path.join(manifest.name());
@@ -141,7 +136,7 @@ pub(super) fn capture(launch: &Launch<'_>) {
     assert_eq!(pending, None);
     let choice = middle(&trial, launch.format);
     if !launch.drained {
-        lease::interrupt(&trial);
+        lease::interrupt(&trial, choice);
     }
     let task = trial.select(choice);
     let binding = trial.binding;

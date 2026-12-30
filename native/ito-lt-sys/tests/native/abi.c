@@ -25,6 +25,12 @@ _Static_assert(offsetof(ito_lt_batch, more) == 12, "more offset");
 _Static_assert(sizeof(ito_lt_snapshot) == 56, "snapshot size");
 _Static_assert(offsetof(ito_lt_snapshot, transferring) == 44, "network gate offset");
 _Static_assert(offsetof(ito_lt_snapshot, needs_recheck) == 48, "read health offset");
+_Static_assert(sizeof(ito_lt_metainfo_file) == 48 && offsetof(ito_lt_metainfo_file, root) == 16,
+               "session-free file layout");
+_Static_assert(sizeof(ito_lt_piece_hashes) == 64 && offsetof(ito_lt_piece_hashes, v2) == 20
+               && offsetof(ito_lt_piece_hashes, has_v1) == 52
+               && offsetof(ito_lt_piece_hashes, payload) == 56
+               && offsetof(ito_lt_piece_hashes, width) == 60, "piece hash layout");
 
 int main(void)
 {

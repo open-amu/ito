@@ -24,6 +24,7 @@ use ito_ports::{
 };
 use rusqlite::Connection;
 
+pub(crate) use inherited::{inherited_base, inherited_group};
 pub(crate) use layout::{decode as decode_layout, encode as encode_layout, slot_count};
 pub(crate) use persist::persist;
 pub(crate) use preselection::{bind, validate_default};

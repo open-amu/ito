@@ -35,7 +35,7 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 
 - [第 1 版记录](../../adapters/ito-sqlite/src/process_lock/file/record/windows.rs)共 100 字节，整数用大端序。前 56 字节依次是覆盖下界、与数据库配对的随机标记和文件身份摘要。接下来是 4 字节进程编号和 8 字节创建时间（`FILETIME`），这 12 字节全零表示已释放。最后 32 字节是格式标识 `ito-process-lock-windows-v1` 与前 68 字节依次拼接后的 SHA-256 校验值。
 - 父目录、数据库和锁文件须在同一卷上。[文件身份摘要](../../adapters/ito-sqlite/src/process_lock/file/windows.rs)包含配置编号、存储世代、64 位卷序列号和两个 128 位文件编号。Windows 会阻止其他句柄读取锁定区域，Ito 用持锁的句柄读写记录。完整记录原位覆盖后，先刷新文件，再刷新父目录。
-- 数据库仍为第 16 版。更换程序版本前，先正常关闭配置并退出宿主，保留原库和锁文件。回退到同样支持第 16 版的旧 Windows 程序后，不能用这份记录证明退出。换回新版也无法补回已经中断的证明。
+- 更换程序版本前，先正常关闭配置并退出宿主，保留原库和锁文件。回退到不识别此记录的旧 Windows 程序后，不能用这份记录证明退出。换回新版也无法补回已经中断的证明。
 
 ## 每次打开都检查什么
 
@@ -81,7 +81,8 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 - 打开旧版本的库时自动升级。升级前先在旁边留一份备份，名字以 `.before-v<旧版本>.bak` 结尾，已有同名文件就加序号。
 - 所有步骤在一个事务里完成，失败就回到原样。
 - 升级后旧版程序打不开新库。需要退回时，用升级前的那份备份走还原流程。不能靠修改版本号降级。
-- 当前格式版本是 16，共有 39 个迁移脚本。已经发布的脚本不再修改，摘要见 [migrations.sha256](../../adapters/ito-sqlite/migrations.sha256)。
+- 当前格式是第 17 版，共有 40 个迁移脚本。已经发布的脚本不再修改，摘要见 [migrations.sha256](../../adapters/ito-sqlite/migrations.sha256)。
+- 从第 16 版升级时，[040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql) 增加空表 `completion_invalidations`，记录[直接播放](playback.md)时发现的损坏。升级本身不会改变旧任务的进度。
 - 从第 15 版升级时，[039](../../adapters/ito-sqlite/migrations/039_process_lock.sql) 增加只有一行的 `process_lock` 表。`mark` 保存与 `.ito-life` 配对的 16 字节非全零随机标记，初值为空。旧锁记录不再沿用。升级前的执行保留文件占用，不能从新锁记录取得退出证明。
 - 从第 14 版升级时，[038](../../adapters/ito-sqlite/migrations/038_completion.sql) 给任务和事件加上选集进度。旧任务在下次封存检查点前进度未知。
 - 试用期间创建的第 15 版数据库如果只有完成度、缺少两项字节数，必须重新建库。
@@ -95,6 +96,8 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 每次封存检查点时，Ito 把[选集进度](file-selection.md#怎样算下完)随任务记录和事件一起提交。完成度（`completion`）、已核验字节（`verified_bytes`）和目标字节（`wanted_bytes`）同时有值或同时为空。两项字节数均非负，前者不能超过后者。只有前者较小时才是未完成。
 
 数据库会核对任务和事件中的进度，读取检查点时还会根据分片记录重新计算。记录不符时返回 `Corrupt`。速度、连接数和候选地址不写入数据库。
+
+没有写者时，直接播放若核实分片损坏，Ito 会再次核对授权、执行、选集和文件占用。在同一笔事务里记下分片编号，清空继承的三项进度，增加修订号并写入事件。任务仍遵循用户原有的运行或暂停要求。同一次退役只记一次。即使清理了事件，重开后也不会再显示原来的完成记录。新写者仍要复检全部选中分片。
 
 ## 备份和还原
 
@@ -143,8 +146,4 @@ Ito 在同一笔事务里核对[退役依据](crash-recovery.md#单独退役一�
 
 任务已暂停且新执行尚未派发时，用户可以[多次改选](file-selection.md#排队时选择)。每次改选的回执都保留，写者只接收最后一次选择。新执行中第一次生效的选集无论是第几个版本，都要复检全部选中分片。
 
-## 想继续了解
-
-- 打开、升级和还原：[open.rs](../../adapters/ito-sqlite/src/open.rs) 和它的[测试](../../adapters/ito-sqlite/src/open/tests)
-- 提交失败的各种情形：[commit/tests](../../adapters/ito-sqlite/src/commit/tests)
-- 写线程和排队：[writer/queue.rs](../../adapters/ito-sqlite/src/writer/queue.rs)
+更多细节见[打开和升级](../../adapters/ito-sqlite/src/open.rs)、[升级和还原测试](../../adapters/ito-sqlite/src/open/tests)、[提交失败测试](../../adapters/ito-sqlite/src/commit/tests)和[写线程队列](../../adapters/ito-sqlite/src/writer/queue.rs)。

@@ -3,7 +3,7 @@
 
 use ito_fs::Root;
 use ito_ports::files::{Artifact, FileIdentity, FileKind, Manifest, Target};
-use ito_runtime::{Files, SystemClock};
+use ito_runtime::Files;
 use ito_sqlite::SqliteStore;
 
 use crate::Host;
@@ -71,7 +71,6 @@ impl Host {
             root,
             self.session,
             &self.scheduler,
-            &SystemClock,
         )
     }
 }

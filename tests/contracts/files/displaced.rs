@@ -74,7 +74,7 @@ fn a_lost_container_still_needs_both_the_stop_receipt_and_final_handle_close() {
         .dispatch_files(first.task, &root)
         .expect("write");
     let files = host.files(&root);
-    let reader = files.reader(client.scope, first.task, 0).expect("reader");
+    let reader = root.reader(&group, 0).expect("reader");
     remove(&host, client, first);
     driver.stop();
     let tree = dir.path().join(group.name());

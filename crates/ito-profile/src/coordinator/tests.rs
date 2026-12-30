@@ -1,4 +1,4 @@
-//! Session pressure and failed releases must never displace an active reader
+//! Session pressure and failed releases must never strand an active reader
 //! or strand a different task. No data can arrive without a network grant.
 
 use crate::fixture::{TORRENT, add, eventually, profile};
@@ -159,19 +159,11 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
         .expect("active reader");
     assert!(!app.shared.playback.idle(first));
     let ninth = add(&app, 2).task;
-    eventually(|| {
-        app.task_view(ninth).map(|view| view.status.activity)
-            == Ok(crate::Activity::Waiting(crate::WaitReason::Capacity))
-    });
-    assert_eq!(
-        app.task(first).expect("pinned").execution(),
-        old.execution()
-    );
+    // The old reader stays open throughout the capacity handoff.
     assert_eq!(
         reader.read_at(0, &mut [0], Duration::ZERO),
         Ok(ReadStatus::TimedOut)
     );
-    reader.cancel();
     eventually(|| {
         app.task(ninth)
             .expect("granted")
@@ -191,23 +183,20 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
             .expect("sample")
             .wanted_complete()
     );
-    // Reopening must preserve the original selection while the successor
-    // obtains independent readback, verification and resume confirmation.
-    assert!(matches!(
-        app.open_reader(first, payload, Duration::ZERO),
-        Err(ProfileError::Storage(StoreFailure::Busy))
-    ));
-    eventually(|| {
-        app.task_view(first).map(|view| view.status.activity)
-            == Ok(crate::Activity::Waiting(crate::WaitReason::Capacity))
-    });
-    assert!(
-        app.task_view(first)
-            .map(|view| view.record.completion())
-            .expect("progress")
-            .expect("sample")
-            .wanted_complete()
+    assert_eq!(
+        reader.read_at(0, &mut [0], Duration::ZERO),
+        Ok(ReadStatus::TimedOut)
     );
+    let fresh = app
+        .open_reader(first, payload, Duration::from_secs(10))
+        .expect("no free slot");
+    assert_eq!(app.task(first), Ok(retained.clone()));
+    assert_eq!(
+        app.task_view(first).expect("parked").status.activity,
+        crate::Activity::Idle
+    );
+    reader.cancel();
+    fresh.cancel();
     let second = active[1];
     let control_version = app.task(second).expect("second task").control_version();
     let store = &*app.shared.store;
@@ -223,15 +212,8 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
     eventually(|| {
         app.task_view(second).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });
-    eventually(|| {
-        let task = app.task(first).expect("reopened");
-        task.checkpoint_serial().is_some()
-            && !task.rechecking()
-            && task
-                .writers()
-                .bindings()
-                .any(|binding| task.writers().binding_paused(binding) == Some(false))
-    });
+    // Releasing another slot cannot itself restart the parked picker.
+    assert_eq!(app.task(first), Ok(retained.clone()));
     let latest = app.task(first).expect("verified");
     assert_eq!(latest.control_version(), retained.control_version());
     assert_eq!(latest.execution(), retained.execution());

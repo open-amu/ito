@@ -4,7 +4,7 @@
 mod coverage;
 mod read;
 mod reselection;
-mod routing;
+use ito_ports::files::routing;
 mod write;
 
 use ito_domain::{FileManifest, Selection};
@@ -15,10 +15,9 @@ use ito_ports::{
 
 use coverage::Coverage;
 use reselection::Mapping;
-use routing::{Destination, Routes};
+use routing::{BLOCK, Destination, Routes};
 
 type Result<T> = std::result::Result<T, StoreFailure>;
-const BLOCK: u64 = 16 * 1024;
 const MAX_PIECE_LENGTH: u64 = 4 * 1024 * 1024;
 const MAX_PIECES: u64 = 1_048_576;
 
@@ -76,7 +75,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         let Mapping::Installed(routes) = &self.mapping else {
             return Err(StoreFailure::Unauthorized);
         };
-        Ok(routes.piece(index)?.len())
+        Ok(routes.piece(index)?.byte_count())
     }
 
     /// Even a failed write may have changed physical bytes. After the first

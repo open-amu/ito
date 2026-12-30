@@ -225,6 +225,7 @@ try {
         return 0;
     }
     metainfo_requires_bounded_disjoint_storage();
+    offline_comparison_rejects_bad_counts_before_hashing();
     validate_inputs();
     a_lost_startup_batch_cannot_certify_an_empty_worker();
     controlled_peers_cannot_expand_the_network();

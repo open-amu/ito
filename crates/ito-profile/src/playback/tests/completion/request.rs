@@ -29,6 +29,7 @@ fn granting_a_lease_consumes_demand_before_the_client_handles_the_reply() {
     let task = complete(&app);
     let current = app.task(task).expect("live");
     let group = Group {
+        direct: false,
         task,
         scope: app.scope,
         control_version: current.control_version(),
@@ -79,7 +80,7 @@ fn long_recheck(pressure: bool, open: bool) {
         ready.send(()).expect("selection");
         blocked.recv_timeout(TIMEOUT).expect("resume");
     }));
-    request_reader(&app, task, file);
+    crate::fixture::request_writer(&app, task);
     scheduled.recv_timeout(TIMEOUT).expect("admitted");
     // Confirm the inherited choice before blocking the scan. Otherwise
     // an unconfirmed selection alone could explain a refused open.
@@ -148,10 +149,20 @@ fn long_recheck(pressure: bool, open: bool) {
             Ok(ReadStatus::Ready)
         );
         assert_eq!(bytes, [b'A'; PIECE]);
-        assert_eq!(
-            app.task(task).expect("same picker").execution(),
-            checked.execution()
-        );
+        if pressure {
+            eventually(|| app.task(task).expect("yielded").direct_playback().is_some());
+            bytes.fill(0);
+            assert_eq!(
+                reader.read_at(0, &mut bytes, TIMEOUT),
+                Ok(ReadStatus::Ready)
+            );
+            assert_eq!(bytes, [b'A'; PIECE]);
+        } else {
+            assert_eq!(
+                app.task(task).expect("same picker").execution(),
+                checked.execution()
+            );
+        }
         reader.cancel();
     } else {
         let expired = end + Duration::from_secs(30);
@@ -182,10 +193,11 @@ fn one_open_waits_for_the_parked_task_to_confirm_recheck_and_resume() {
         hold.recv_timeout(TIMEOUT).expect("continue");
     }));
     thread::scope(|scope| {
-        let opening = scope.spawn(|| app.open_reader(task, file, TIMEOUT));
+        crate::fixture::request_writer(&app, task);
         scheduled
             .recv_timeout(TIMEOUT)
             .expect("reader requested recheck");
+        let opening = scope.spawn(|| app.open_reader(task, file, TIMEOUT));
         let checking = app.task(task).expect("checking");
         assert!(checking.rechecking());
         assert!(!opening.is_finished());

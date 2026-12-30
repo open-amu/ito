@@ -20,9 +20,7 @@ use ito_ports::{
     store::StoreFailure,
     watch::WatchStore,
 };
-use ito_runtime::{
-    ElapsedClock, Files, NetworkSnapshot, Service, SystemClock, scheduler::Scheduler,
-};
+use ito_runtime::{ElapsedClock, Files, NetworkSnapshot, Service, scheduler::Scheduler};
 use ito_sqlite::{ProcessLock, SqliteStore};
 use std::sync::{
     Arc, Mutex,
@@ -130,13 +128,7 @@ impl Shared {
     }
 
     pub(crate) fn files<'a>(&'a self, root: &'a Root) -> Files<'a, SqliteStore, Root> {
-        Files::per_task(
-            &*self.store,
-            self.store.history(),
-            root,
-            &self.scheduler,
-            &SystemClock,
-        )
+        Files::per_task(&*self.store, self.store.history(), root, &self.scheduler)
     }
 
     pub(crate) fn task(&self, task_id: TaskId) -> Result<Task, ProfileError> {

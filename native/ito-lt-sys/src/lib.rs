@@ -38,5 +38,5 @@ pub use torrent::{
     DiskRequest, DiskStats, DiskWaiter, Ingest, ListenerPolicy, MAX_READ_BYTES, MAX_READ_REQUESTS,
     PeerAdmission, PeerOrigin, Priorities, SwarmStatus, TorrentFile, TorrentHashes, TorrentLayout,
     TorrentMetainfo, TorrentSession, TorrentSlot, TrackerIdentity, TrackerPolicy, TrackerRoute,
-    TransferCounts, Transport, inspect_metainfo, tracker_peer_allowed,
+    TransferCounts, Transport, V2Piece, inspect_metainfo, tracker_peer_allowed, verify_piece,
 };

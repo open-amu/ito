@@ -93,20 +93,23 @@ pub(super) fn load(
 // Until dispatch the only copy of this default is on the previous
 // execution. Decode its exact membership even if the event was pruned.
 pub(crate) fn validate_default(db: &Connection, owner: ExecutionId) -> Result<()> {
-    load_default(db, owner).map(drop)
+    let (source, selected) = default_source(db, owner)?;
+    load(db, source, selected).map(drop)
 }
 
-pub(super) fn load_default(db: &Connection, owner: ExecutionId) -> Result<Selection> {
+pub(super) fn default_source(
+    db: &Connection,
+    owner: ExecutionId,
+) -> Result<(ExecutionId, SelectionVersion)> {
     let (source, selected) = db
         .prepare_cached(
             "SELECT selection_execution,selection_version FROM retirements WHERE execution_id=?1",
         )?
         .query_row([owner.get()], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    load(
-        db,
+    Ok((
         ExecutionId::new(source).ok_or(StoreError::Corrupt)?,
         SelectionVersion::new(selected).ok_or(StoreError::Corrupt)?,
-    )
+    ))
 }
 
 pub(super) fn validate(db: &Connection, task: &Task) -> Result<()> {

@@ -3,7 +3,8 @@
 ## Entry
 
 - Port: [files.rs](../../crates/ito-ports/src/files.rs) (`FileRoot`, `ManagedDriver`, `FileStore`), [files/lease.rs](../../crates/ito-ports/src/files/lease.rs), [files/managed.rs](../../crates/ito-ports/src/files/managed.rs) (`ManagedWrite`)
-- Runtime: [files.rs](../../crates/ito-runtime/src/files.rs) (`release`), [files/creation.rs](../../crates/ito-runtime/src/files/creation.rs) (`create`, `create_with_metainfo`), [files/reader.rs](../../crates/ito-runtime/src/files/reader.rs) (`reader`)
+- [PayloadRoot::read_group](../../crates/ito-ports/src/files/payload.rs) returns a [ManagedRead](../../crates/ito-ports/src/files/read.rs) for exact reads under a shared lock.
+- [Files](../../crates/ito-runtime/src/files.rs) owns release and [creation](../../crates/ito-runtime/src/files/creation.rs). [Files::playback](../../crates/ito-runtime/src/files/reader.rs) groups verified reads by caller, task and selection.
 - [files/metainfo.rs](../../crates/ito-runtime/src/files/metainfo.rs) loads a live envelope or attaches one trusted extraction to a legacy claim.
 - Adapter: [root.rs](../../adapters/ito-fs/src/root.rs) (`Root::register`), [guard.rs](../../adapters/ito-fs/src/guard.rs) (`Drain`, `PayloadGuard`), [write_handle.rs](../../adapters/ito-fs/src/write_handle.rs), [pin.rs](../../adapters/ito-fs/src/pin.rs), [stamp.rs](../../adapters/ito-fs/src/stamp.rs)
 - [`create_private_directory`](../../adapters/ito-fs/src/root.rs) creates the last component for application state or a future root. It uses the same pinned ancestors as registration and leaves the child unsealed. The [fixture](../../tests/src/directory.rs) delegates to this entry on both platforms.
@@ -43,6 +44,29 @@ owner. The [writeback open](../evidence/windows-writeback-open.md) omits data re
 access. Only this handle may cross the worker channel. The [pin](../../adapters/ito-fs/src/pin.rs)
 checks the original identity on both audit and writeback reopens.
 
+## Physical custody for playback
+
+The [reader](../../crates/ito-runtime/src/playback/reader.rs) obtains a store grant before
+opening files and rechecks it after acquiring custody. Each reader of a live writer
+holds a drain guard while the driver owns the data pins. The physical
+[FileRoot::reader](../../adapters/ito-fs/src/reader.rs) can pin one base payload for
+inspection. It has no playback authority and cannot read selected files or auxiliaries.
+
+Without a writer, [direct playback](../../crates/ito-runtime/src/playback/direct.rs)
+shares one [ReadGroup](../../adapters/ito-fs/src/read_group.rs) across readers.
+Pin the entire auxiliary base and the exact selected payloads read-only. Hold shared
+locks against both drain and new writers. The writer lock covers the pinned directory
+on [Unix](../../adapters/ito-fs/src/os/unix.rs) and a separate byte of the original
+lease on [Windows](../../adapters/ito-fs/src/os/windows/locks.rs). Keep both locks
+until all member pins have gone. Closing audits the group and releases it even on
+failure. Dropping a physical group releases it without certifying the audit.
+
+Each exact read discards the pin's cached audit. Read selected payloads by file ID and
+boundaries by base ordinal using the [shared layout](selection.md#piece-layout).
+Clear the entire physical destination on error. A pending root or lease audit cannot
+establish member damage. Preserve `Busy` on descriptor pressure. Only whole-piece
+verification and a fresh [playback](playback.md) decision can authorize delivery.
+
 ## Must not break
 
 - Every path component is resolved from a pinned directory. Links and non-regular files are refused.
@@ -53,10 +77,10 @@ checks the original identity on both audit and writeback reopens.
   Release requires exclusive custody and proof that every writer has stopped, even if the folder is gone.
   During acquisition a failed registered root check means the lease is unavailable.
   Check the manifest token first and the original lock record and identity separately.
-- Read leases last 30 seconds from opening. Expiry stops reads but does not close the descriptor.
+- The monotonic [lease](../../crates/ito-runtime/src/playback/lease.rs) lasts 30 seconds from open or the last successful owned copy. Expiry never proves a physical close.
 - `request_writeback` only starts writing. It makes no durability promise.
 - On Windows a [full batch](../../adapters/ito-fs/src/write_handle/writeback/worker.rs) blocks I/O until the owner drains it. Join before retiring any selection. A lost reply or join leaves the writer uncertain.
-- Limits: 256 targets, 32 path components, 1,024 path bytes, 128 ancestor directories. On Windows allow 259 UTF-16 units for the whole visible path, including the generated container.
+- Up to 256 base targets and 256 selected payloads, 32 path components, 1,024 path bytes and 128 ancestor directories. On Windows allow 259 UTF-16 units for the whole visible path, including the generated container.
 - [New names](../../adapters/ito-fs/src/manifest.rs) use a stricter collision check on both platforms. Stored keys and replay inputs retain their original semantics.
 
 Supported today: APFS and journaled HFS+ on macOS, ext4, XFS and Btrfs on Linux,
@@ -88,6 +112,8 @@ independent of gateway cleanup. Its consuming close reports the failure if the r
 
 ## Tests
 
+- [Shared readers and writer exclusion](../../tests/platform/roots/payloads/read.rs), [audit outages](../../adapters/ito-fs/tests/pending_audits.rs) and [late delivery](../../tests/contracts/libtorrent/playback/direct/custody.rs)
+- [Reader close and revocation](../../tests/contracts/selection/windows/leases.rs), [physical release](../../tests/contracts/files/leases.rs) and [forced exit with an open lease](../../tests/faults/checkpoint/closing/lease.rs)
 - [Folder loss, replacement and lease checks](../../tests/contracts/files/folder.rs)
 - [files.rs](../../tests/contracts/files.rs), [platform/roots.rs](../../tests/platform/roots.rs), [platform/survivor.rs](../../tests/platform/survivor.rs)
 - Crash: [managed.rs](../../tests/faults/managed.rs), [restart/groups.rs](../../tests/faults/restart/groups.rs)

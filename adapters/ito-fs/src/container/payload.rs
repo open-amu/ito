@@ -12,6 +12,19 @@ use ito_ports::files::{FileId, Manifest, Payload};
 use std::sync::Arc;
 
 impl Container {
+    pub(crate) fn check_payloads(
+        _anchor: &Anchor,
+        base: &Manifest,
+        payloads: &[Payload],
+    ) -> Result<()> {
+        Payload::check_group(base, payloads)?;
+        #[cfg(windows)]
+        for payload in payloads {
+            _anchor.check_target(&payload.artifact.target)?;
+        }
+        Ok(())
+    }
+
     /// Extensions share the original drain lock. They never take the exclusive
     /// writer lock away from the writer that already owns the base.
     pub(crate) fn extension(
@@ -19,12 +32,8 @@ impl Container {
         base: &Manifest,
         payloads: &[Payload],
     ) -> Result<Self> {
-        Payload::check_group(base, payloads)?;
-        #[cfg(windows)]
-        for payload in payloads {
-            anchor.check_target(&payload.artifact.target)?;
-        }
-        let container = Self::open(anchor, base, Access::Read)?;
+        Self::check_payloads(&anchor, base, payloads)?;
+        let container = Self::open(anchor, base, None)?;
         for (index, artifact) in base.artifacts.iter().enumerate() {
             container.lookup(Member::Base(index), artifact, Access::Read)?;
         }

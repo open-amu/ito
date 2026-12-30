@@ -62,7 +62,12 @@ pub(super) fn assign(
             if (complete && task.desired() == Desired::Paused)
                 || (reader_only && !shared.demand.reader_pending(task, shared.demand.now()))
             {
-                shared.parking.set(task, Report::Idle);
+                if !report.files() {
+                    shared.parking.set(task, Report::Idle);
+                }
+                return Ok(None);
+            }
+            if shared.playback.reading_direct(task_id) {
                 return Ok(None);
             }
             if matches!(

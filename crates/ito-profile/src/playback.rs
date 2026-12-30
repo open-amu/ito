@@ -1,7 +1,8 @@
-//! A session lends its original driver to at most one playback worker.
+//! One task owns at most one playback worker across writer handoffs.
 //! Never hold the registration lock while waiting for a read or a thread.
 
 mod demand;
+mod direct;
 pub(crate) use demand::Demand;
 mod open;
 mod reader;
@@ -16,8 +17,8 @@ use ito_ports::{acceptance::Scope, store::StoreFailure};
 pub use reader::{PlaybackReader, ReadStatus};
 use std::{
     collections::{BTreeMap, btree_map::Entry},
-    sync::{Arc, Mutex, PoisonError, atomic::Ordering},
-    thread::{self, JoinHandle},
+    sync::{Arc, Mutex, PoisonError},
+    thread::JoinHandle,
 };
 use wake::PlaybackWake;
 
@@ -27,6 +28,7 @@ struct Group {
     scope: Scope,
     selection: SelectionKey,
     control_version: ControlVersion,
+    direct: bool,
 }
 
 struct PlaybackWorker {
@@ -36,7 +38,7 @@ struct PlaybackWorker {
 }
 
 struct PlaybackRegistration {
-    driver: Arc<Driver>,
+    driver: Option<Arc<Driver>>,
     worker: WorkerSlot,
 }
 
@@ -74,15 +76,17 @@ impl WorkerSlot {
     }
 }
 
-/// One registration per live session. The session joins its optional worker
-/// before reclaiming the driver. Profile shutdown wakes every worker first.
+/// One registration per live session or direct group. The session joins its worker
+/// before reclaiming the driver. Up to eight additional direct groups
+/// can serve without a session. Profile shutdown wakes all workers and the
+/// coordinator joins direct owners, including cancelled opens and failures.
 #[derive(Default)]
 pub(crate) struct Readers(Mutex<BTreeMap<u64, PlaybackRegistration>>);
 
 impl Readers {
     pub(crate) fn has_sessions(&self) -> bool {
         let sessions = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        !sessions.is_empty()
+        sessions.values().any(|entry| entry.driver.is_some())
     }
 
     pub(crate) fn idle(&self, task: TaskId) -> bool {
@@ -100,7 +104,7 @@ impl Readers {
             return Err(StoreFailure::Busy.into());
         };
         entry.insert(PlaybackRegistration {
-            driver,
+            driver: Some(driver),
             worker: WorkerSlot::Idle,
         });
         Ok(())
@@ -129,6 +133,11 @@ impl Readers {
         let Some(session) = sessions.get_mut(&task.get()) else {
             return Ok(());
         };
+        // A successor can already be reading when its predecessor finishes
+        // closing the driver for the second time.
+        if session.driver.is_none() {
+            return Ok(());
+        }
         if matches!(session.worker, WorkerSlot::Stopping) {
             return Err(StoreFailure::Busy.into());
         }
@@ -150,50 +159,5 @@ impl Readers {
             Err(error) if Shared::terminal(&error) => Err(error),
             Ok(()) | Err(_) => Ok(()),
         }
-    }
-
-    fn enqueue(
-        &self,
-        shared: &Arc<Shared>,
-        group: Group,
-        file: FileId,
-        deadline: std::time::Instant,
-        reader: Option<&PlaybackReader>,
-    ) -> Result<wake::OpenReply, ProfileError> {
-        let mut sessions = self.0.lock().map_err(|_| ProfileError::Thread)?;
-        if shared.closing.load(Ordering::Acquire) {
-            return Err(ProfileError::Closed);
-        }
-        let session = sessions
-            .get_mut(&group.task.get())
-            .ok_or(StoreFailure::Busy)?;
-        session.worker.reap()?;
-        let result = match &session.worker {
-            WorkerSlot::Failed => return Err(ProfileError::Thread),
-            WorkerSlot::Stopping => return Err(StoreFailure::Busy.into()),
-            WorkerSlot::Active(worker) => {
-                if worker.group != group {
-                    worker
-                        .wake
-                        .supersede(worker.group.control_version, group.control_version);
-                    return Err(StoreFailure::Busy.into());
-                }
-                worker.wake.open(file, deadline, reader)?
-            }
-            WorkerSlot::Idle => {
-                let wake = Arc::new(PlaybackWake::default());
-                let waiter = wake.open(file, deadline, reader)?;
-                let owner = Arc::clone(shared);
-                let driver = Arc::clone(&session.driver);
-                let signal = Arc::clone(&wake);
-                let join = thread::Builder::new()
-                    .name("ito-playback".into())
-                    .spawn(move || worker::run(owner, driver, group, signal))
-                    .map_err(|_| ProfileError::Thread)?;
-                session.worker = WorkerSlot::Active(PlaybackWorker { group, wake, join });
-                waiter
-            }
-        };
-        Ok(result)
     }
 }

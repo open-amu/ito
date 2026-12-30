@@ -78,6 +78,8 @@ pub enum Write {
     Restart(CreateAttempt, ito_domain::CheckpointSerial),
     /// Replace the execution after proven closure, retaining all claims.
     Retire(ito_domain::Execution),
+    /// A direct read contradicted the inherited coverage of this piece.
+    InvalidateCompletion(u32),
     /// Freeze an inherited execution during backup activation only.
     RestoreHold,
     /// A complete profile survey accounted for inherited and lost writers.
@@ -105,6 +107,7 @@ impl Write {
             | Self::Sharing(..)
             | Self::Restart(..)
             | Self::Retire(_)
+            | Self::InvalidateCompletion(_)
             | Self::RestoreHold
             | Self::RestoreVerified
             | Self::Select(..)
@@ -143,6 +146,7 @@ impl Write {
             | Self::Sharing(..)
             | Self::Restart(..)
             | Self::Retire(_)
+            | Self::InvalidateCompletion(_)
             | Self::RestoreHold
             | Self::RestoreVerified
             | Self::Select(..)

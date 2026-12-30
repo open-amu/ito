@@ -26,7 +26,9 @@ An inherited default can await priority readback through several interrupted han
 There is no change of files, so keep the result as long as the original seal and each
 intervening default agree. Reusing version one alone cannot prove this. An explicit choice
 in a successor, a refused default, an unsealed closure or contrary evidence during recheck
-breaks inheritance. Priority readback still belongs to each new writer.
+breaks inheritance. [Direct playback](no-direct-reads.md) also withdraws the inherited result
+when a whole-piece check fails under shared custody. Its invalidation record accounts for the
+revision after event pruning. Priority readback still belongs to each new writer.
 
 Revisit this decision if the handoff history alone can establish the same facts and bounded
 snapshot reads can recover them without decoding the piece maps.

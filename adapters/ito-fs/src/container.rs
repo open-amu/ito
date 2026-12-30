@@ -15,7 +15,10 @@ use crate::{
     guard::Guard,
     manifest::{Parents, resolve},
     object::Object,
-    os::{OpenMode, check_identity, check_private, directory, entry_exists, identity, open_file},
+    os::{
+        LeaseMode, OpenMode, check_identity, check_private, directory, entry_exists, identity,
+        open_file,
+    },
     root::Anchor,
     stamp::Stamp,
 };
@@ -64,7 +67,13 @@ impl From<FileId> for Member {
 }
 
 impl Container {
-    pub(super) fn open(anchor: Arc<Anchor>, manifest: &Manifest, access: Access) -> Result<Self> {
+    // An ordinary payload descriptor or pending selection needs only the
+    // drain guard. A read group must also share the writer's exclusion lock.
+    pub(super) fn open(
+        anchor: Arc<Anchor>,
+        manifest: &Manifest,
+        writer_lock: Option<LeaseMode>,
+    ) -> Result<Self> {
         let guard = Guard::share(anchor, manifest)?;
         #[cfg(windows)]
         guard.check_paths(manifest)?;
@@ -74,9 +83,8 @@ impl Container {
         check_private(&directory, identity(root)?.device())?;
         let stamp = Stamp::container(manifest.root, &name);
         stamp.verify(&directory)?;
-        match access {
-            Access::Write => guard.lock_writer(&directory)?,
-            Access::Read => {}
+        if let Some(mode) = writer_lock {
+            guard.lock_writer(&directory, mode)?;
         }
         Ok(Self {
             object: identity(&directory)?,
@@ -104,6 +112,13 @@ impl Container {
     // the group. It must still belong to the registered root and lease.
     pub(super) fn check_lease(&self) -> Result<()> {
         self.guard.check().map(drop)
+    }
+
+    pub(super) fn is_lease_pending(&self) -> bool {
+        matches!(
+            self.check_lease(),
+            Err(StoreFailure::Unauthorized | StoreFailure::Unavailable | StoreFailure::Busy)
+        )
     }
 
     // Only a missing child of the original root can bypass its path audit.

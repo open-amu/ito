@@ -144,7 +144,7 @@ impl Staged {
 
     fn load(&self, piece: u32, writer: &mut impl ManagedWrite, boundary: usize) -> Result<Vec<u8>> {
         let transfer = self.previous.piece(piece)?;
-        let mut bytes = vec![0; transfer.len()];
+        let mut bytes = vec![0; transfer.byte_count()];
         // A cached path check could expire on a native disk ticket
         // after submission. Detect drift while the read can still wait.
         for slice in transfer.slices() {

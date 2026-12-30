@@ -5,6 +5,8 @@
 mod identity;
 #[path = "payloads/positioned.rs"]
 mod positioned;
+#[path = "payloads/read.rs"]
+mod read;
 
 use std::{fs, path::PathBuf};
 
@@ -266,6 +268,12 @@ fn invalid_sets_are_rejected_before_allocating_and_the_payload_limit_is_separate
         .write_payload(ids[MAX_TARGETS - 1], b"last")
         .expect("last selected");
     writer.close().expect("close full selection");
+    let reader = root.read_group(&group, &files).expect("full read group");
+    assert_eq!(
+        ito_ports::files::ManagedRead::payload_length(&reader, ids[MAX_TARGETS - 1]),
+        Ok(4)
+    );
+    ito_ports::files::ReadHandle::close(reader).expect("release full group");
     // A later selection may add a file even though past selections have
     // already reserved MAX_TARGETS. Only the concurrently pinned set is bounded.
     files.extend(
@@ -273,6 +281,7 @@ fn invalid_sets_are_rejected_before_allocating_and_the_payload_limit_is_separate
             .expect("additional file"),
     );
     assert_eq!(root.pin_payloads(&group, &files).err(), Some(OutOfRange));
+    assert_eq!(root.read_group(&group, &files).err(), Some(OutOfRange));
     root.pin_payloads(&group, &files[1..])
         .expect("new selection")
         .close()

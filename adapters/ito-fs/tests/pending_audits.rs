@@ -12,8 +12,8 @@ use std::{
 use ito_fs::{Root, create_private_directory};
 use ito_ports::{
     files::{
-        ClosedGroup, FileId, FileKind, FileRoot, GroupClosure, ManagedPayload, ManagedWrite,
-        PayloadExchange, PayloadInstallation, PayloadRoot, Target,
+        ClosedGroup, FileId, FileKind, FileRoot, GroupClosure, ManagedPayload, ManagedRead,
+        ManagedWrite, PayloadExchange, PayloadInstallation, PayloadRoot, ReadHandle, Target,
     },
     store::{ProfileId, StoreFailure},
 };
@@ -181,6 +181,42 @@ fn audit(outage: Outage) {
     assert_eq!(root.drain(&group).err(), Some(StoreFailure::Busy));
     assert!(unused.try_close_uninstalled().expect("cancel").is_none());
     root.drain(&group).expect("release").close();
+
+    let mut reader = root.read_group(&group, &files).expect("reader");
+    reader
+        .read_payload_at(file_id, 0, &mut data)
+        .expect("warm pin");
+    outage.during(&path, &lease, || {
+        assert!(reader.is_lease_pending());
+        assert_eq!(reader.check_pins(), Err(sync_error));
+        assert_eq!(reader.payload_length(file_id), Err(sync_error));
+        assert_eq!(reader.boundary_length(0), Err(sync_error));
+        assert_eq!(
+            reader.read_payload_at(file_id, 0, &mut data),
+            Err(sync_error)
+        );
+        assert_eq!(data, [0; 4]);
+        let mut edge = [0xff];
+        assert_eq!(
+            reader.read_boundary_at(0, 1 << 20, &mut edge),
+            Err(sync_error)
+        );
+        assert_eq!(edge, [0]);
+        assert!(root.read_group(&group, &files).is_err());
+    });
+    assert!(!reader.is_lease_pending());
+    reader
+        .read_payload_at(file_id, 0, &mut data)
+        .expect("original");
+    assert_eq!(&data, b"held");
+    assert_eq!(root.write_handle(&group).err(), Some(StoreFailure::Busy));
+    assert_eq!(
+        outage.during(&path, &lease, || reader.close()),
+        Err(sync_error)
+    );
+    root.drain(&group)
+        .expect("failed audit released all pins")
+        .close();
 
     // A consuming close has no owner that could finish another audit.
     let writer = root.write_handle(&group).expect("writer");

@@ -2,20 +2,50 @@
 //! The test disk validates every transfer and refuses read-before-write.
 #![cfg(feature = "native")]
 
-use ito_lt_sys::{DiskRequest, Ingest, NativeError, Priorities, TorrentLayout, TorrentSession};
+use ito_lt_sys::{
+    DiskRequest, Ingest, NativeError, Priorities, TorrentLayout, TorrentSession, V2Piece,
+    verify_piece,
+};
 use std::time::{Duration, Instant};
 
 const MAX: usize = 4 << 20;
 const BLOCK: usize = 1 << 14;
 const TRANSFER: usize = 1 << 20;
+// SHA-1 of 4 MiB of the byte 'x'.
+const DIGEST: [u8; 20] = [
+    73, 57, 57, 110, 126, 114, 26, 69, 220, 13, 21, 40, 206, 51, 100, 131, 163, 119, 78, 161,
+];
+
+#[test]
+fn offline_verification_checks_all_256_leaves_and_the_exact_input_limit() {
+    let mut bytes = vec![b'x'; MAX];
+    let v2 = V2Piece {
+        // Eight levels above a 16 KiB leaf of 'x'.
+        root: [
+            204, 100, 177, 189, 97, 47, 244, 76, 217, 67, 32, 163, 38, 161, 214, 106, 248, 148, 31,
+            38, 166, 230, 88, 115, 123, 237, 6, 41, 35, 216, 235, 206,
+        ],
+        width: MAX as u32,
+        payload: MAX as u32,
+    };
+    assert_eq!(verify_piece(&bytes, Some(DIGEST), Some(v2)), Ok(()));
+    let invalid = Err(NativeError::Invalid);
+    assert_eq!(verify_piece(&bytes, None, None), invalid);
+    let absent = V2Piece { payload: 0, ..v2 };
+    assert_eq!(verify_piece(&bytes, Some(DIGEST), Some(absent)), invalid);
+    bytes[MAX - 1] = b'y';
+    assert_eq!(
+        verify_piece(&bytes, None, Some(v2)),
+        Err(NativeError::PieceRecheckRequired)
+    );
+    bytes.push(b'x');
+    assert_eq!(verify_piece(&bytes, Some(DIGEST), Some(v2)), invalid);
+}
 
 fn metadata() -> Vec<u8> {
     let mut bytes =
         b"d4:infod6:lengthi4194304e4:name1:x12:piece lengthi4194304e6:pieces20:".to_vec();
-    // SHA-1 of 4 MiB of the byte 'x'.
-    bytes.extend([
-        73, 57, 57, 110, 126, 114, 26, 69, 220, 13, 21, 40, 206, 51, 100, 131, 163, 119, 78, 161,
-    ]);
+    bytes.extend(DIGEST);
     // An opaque extension of info counts against the same byte budget.
     bytes.extend(b"1:z");
     let filler = MAX - bytes.len() - 10;

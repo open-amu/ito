@@ -39,6 +39,33 @@ impl State {
 }
 
 impl Task {
+    /// Only an unsent, inherited default may be read without a writer. Its
+    /// completion permits an audit, never delivery without a whole-piece hash.
+    pub fn direct_playback(&self) -> Option<SelectionKey> {
+        if self.creation() != Creation::Ready
+            || self.last_attempt().is_some()
+            || !self.inherited_selection()
+            || self.desired() == Desired::Removed
+            || self.is_frozen()
+            || !self
+                .completion()
+                .is_some_and(crate::Completion::wanted_complete)
+        {
+            return None;
+        }
+        self.latest_selection()
+    }
+
+    /// Discard a contradicted observation once, retaining the default choice,
+    /// its whole-selection recheck barrier and the user's original intent.
+    pub fn invalidate_completion(&self) -> Result<Self, DomainError> {
+        self.direct_playback().ok_or(DomainError::NotReady)?;
+        Ok(Self {
+            checkpoint: State::Retired(None),
+            ..self.next_revision()?
+        })
+    }
+
     /// Last committed checkpoint in this execution. It is never a read grant.
     pub fn checkpoint_serial(&self) -> Option<CheckpointSerial> {
         match self.checkpoint {

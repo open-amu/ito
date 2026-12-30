@@ -79,6 +79,16 @@ impl Demand {
             return false;
         }
         let now = self.now();
+        // Keep an explicit request for a paused completion only until
+        // this writer retires. It cannot serve live reads while paused.
+        if task.desired() == Desired::Paused
+            && task
+                .completion()
+                .is_some_and(ito_domain::Completion::wanted_complete)
+            && wait.pending(task.control_version(), now)
+        {
+            return false;
+        }
         // A scan that cannot proceed, or files that would otherwise
         // yield even without a completion, cannot serve this request.
         if !wait.pending(task.control_version(), now)

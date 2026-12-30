@@ -35,7 +35,23 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 16. [Migration 039](../../adapters/ito-sqlite/migrations/039_process_lock.sql)
+The last entry of `SCHEMA` is version 17. [Migration 040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql)
+starts with no invalidations. For [direct playback](playback.md), resolve the
+[inherited group](../../adapters/ito-sqlite/src/selection/inherited.rs) from the current claims and the predecessor's
+selected files. Its first default can have the same version as an explicit replacement.
+[Both sources](../../adapters/ito-sqlite/src/playback/selection.rs) check membership against
+the stored choice and every selected claim against the current execution. Reuse only the
+[immutable coordinates](../../adapters/ito-sqlite/src/playback/spans.rs) after the decision expires.
+Recheck the [original grant](../../adapters/ito-sqlite/src/playback/direct.rs) before accepting the
+[submitted plan](../../adapters/ito-sqlite/src/commit/invalidation.rs). Match its expected task and
+piece to that grant, then check the claim again when withdrawing completion.
+Keep one immutable row per affected retirement. Its execution, revision and piece identify a lost commit reply.
+[Rebuild](../../adapters/ito-sqlite/src/projection/read/retirement.rs) the extra revision only before dispatch.
+[Validate](../../adapters/ito-sqlite/src/open/schema/catalog/invalidations.rs) even after pruning the event
+or collecting the old bitmap at the first repair seal. An older binary refuses this format.
+Use the pre-upgrade backup for rollback.
+
+Version 16 [migration 039](../../adapters/ito-sqlite/migrations/039_process_lock.sql)
 adds one `process_lock` row. Its mark is either NULL or a nonzero 16-byte value shared with
 the [process lifetime lock](recovery.md#process-lifetime-lock). An upgrade keeps every claim
 and starts unmarked. The old lock record grants no proof. When coverage starts again,
@@ -80,6 +96,12 @@ even if the installed history has since become unreadable. Interrupted activatio
   [shutdown retry](../../adapters/ito-sqlite/src/shutdown/tests.rs) and
   [managed reads during backup](../../crates/ito-profile/src/playback/tests/completion/cancellation/backup.rs)
 - Unit tests next to each module, upgrades in `adapters/ito-sqlite/src/open/tests/upgrades/`
+- [Upgrade from v16](../../adapters/ito-sqlite/src/open/tests/upgrades/v16.rs),
+  [interrupted activation](../../adapters/ito-sqlite/src/open/tests/interruption/v16.rs),
+  [alternating direct reads](../../adapters/ito-sqlite/src/checkpoint/tests/retirement/direct/spans.rs),
+  [invalidation and repair](../../adapters/ito-sqlite/src/checkpoint/tests/retirement/direct.rs),
+  [lost replies](../../adapters/ito-sqlite/src/checkpoint/tests/retirement/direct/commit_result.rs)
+  and [authorization and damage](../../adapters/ito-sqlite/src/checkpoint/tests/retirement/direct/validation.rs)
 - [Upgrade from v15 and damaged marks](../../adapters/ito-sqlite/src/open/tests/upgrades/v15.rs),
   [kill during v16 activation](../../adapters/ito-sqlite/src/open/tests/interruption/v15.rs)
 - [Damaged or newer destination](../../adapters/ito-sqlite/src/open/tests/restore/displaced.rs), [managed restore](../../tests/contracts/libtorrent/profile/restore.rs)

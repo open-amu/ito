@@ -1,6 +1,8 @@
 //! Exercise the whole-piece boundary before the host clips it for a reader.
 //! No deadline, cancellation or poll is a durable control or writer grant.
 
+#[path = "playback/direct.rs"]
+mod direct;
 #[path = "playback/limits.rs"]
 mod limits;
 #[path = "playback/recheck.rs"]

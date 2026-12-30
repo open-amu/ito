@@ -1,6 +1,8 @@
 //! Keep every managed writer at the start of retirement until shutdown
 //! times out. The same workers must finish, each handing off exactly once.
 
+mod reader;
+
 use crate::{
     Desired, ManagedProfile, PrincipalId, ProfileClient, ProfileError, ProfileOptions, Shared,
     ShutdownState, Task, TaskId,

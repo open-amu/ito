@@ -16,8 +16,8 @@ pub enum NativeError {
     Stale,
     /// No request was accepted. Free a session slot or drain outstanding alerts before retrying.
     Busy,
-    /// A failed read was consumed or a suspect piece submission rejected.
-    /// Pause and reset the picker before recovering this piece.
+    /// A piece comparison failed or a suspect piece submission was rejected.
+    /// Discard these bytes. With a live picker, pause and reset it before recovery.
     PieceRecheckRequired,
     /// Native progress is uncertain. Drain available alerts, reconcile and close.
     Failed,

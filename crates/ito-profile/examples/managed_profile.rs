@@ -109,8 +109,9 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     }
     changes.cancel();
 
-    // No peer can supply this byte offline. Opening waits for readback,
-    // then a timeout leaves the caller's destination unchanged.
+    // The same calls read a completed selection offline, even while paused.
+    // Here the selection is new and no peer can supply this missing byte.
+    // A timeout must leave the caller's destination unchanged.
     let reader = client.open_reader(chosen.task, *file_id, Duration::from_secs(10))?;
     let mut byte = [7];
     if reader.read_at(0, &mut byte, Duration::from_millis(20))? != ReadStatus::TimedOut

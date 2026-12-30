@@ -110,6 +110,17 @@ pub trait PayloadRoot: FileRoot {
     /// or dropped but grant no write authority on their own.
     type PayloadHandle;
 
+    /// Read-only pins excluding both a new writer and exclusive drain.
+    type ReadGroup: super::ManagedRead;
+
+    /// Pin the base and a complete selected payload group without write access.
+    /// Recheck the exact selection and writer absence after acquiring custody.
+    fn read_group(
+        &self,
+        base: &Manifest,
+        payloads: &[Payload],
+    ) -> Result<Self::ReadGroup, StoreFailure>;
+
     /// Exclude drain on this exact base without allocating any payloads.
     /// The host must recheck admission after acquisition and retain the
     /// guard until commit returns. If drain won, retry from admission.

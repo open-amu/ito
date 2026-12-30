@@ -2,7 +2,7 @@
 //! latter grants an external create call, after exclusive pin acquisition.
 
 use super::{CommitPlan, Write};
-use crate::checkpoint::{Checkpoint, ExitTarget, SessionExit};
+use crate::checkpoint::{Checkpoint, ExitTarget, MAX_PIECES, SessionExit};
 use ito_domain::{CreateAttempt, DomainError, Execution, RetirementCompletion, Task};
 
 impl CommitPlan {
@@ -18,6 +18,19 @@ impl CommitPlan {
             task,
             task.retire(next, completion)?,
             Write::Retire(next),
+        ))
+    }
+
+    /// The committing store must still check the caller, direct grant and
+    /// intersection of the damaged piece with the granted file.
+    pub fn invalidate_completion(task: &Task, piece_index: u32) -> Result<Self, DomainError> {
+        if usize::try_from(piece_index).map_err(|_| DomainError::InvalidRange)? >= MAX_PIECES {
+            return Err(DomainError::InvalidRange);
+        }
+        Ok(Self::update(
+            task,
+            task.invalidate_completion()?,
+            Write::InvalidateCompletion(piece_index),
         ))
     }
 

@@ -1,0 +1,50 @@
+//! Direct grants never substitute an old binding. Completion permits a
+//! fresh physical audit and can be withdrawn only under the original grant.
+
+use super::{
+    Connection, Manifest, Payload, PlaybackGrant, PlaybackSource, Result, Selection, StoreError,
+    Task,
+};
+use crate::{selection, sources::metainfo};
+use ito_domain::SelectionKey;
+use ito_ports::sources::MetainfoStatus;
+
+type Group = (Selection, Manifest, Vec<Payload>);
+
+pub(super) fn check_source(db: &Connection, task: &Task, key: SelectionKey) -> Result<()> {
+    if task.direct_playback() != Some(key) {
+        return Err(StoreError::StalePlan);
+    }
+    let owner = task.execution();
+    if !matches!(
+        metainfo::status(db, owner.task)?,
+        MetainfoStatus::Admitted(_) | MetainfoStatus::Supplied(_)
+    ) {
+        return Err(StoreError::StalePlan);
+    }
+    Ok(())
+}
+
+pub(super) fn check(db: &Connection, task: &Task, grant: PlaybackGrant) -> Result<Group> {
+    if grant.source != PlaybackSource::Direct(task.execution())
+        || task.control_version() != grant.control_version
+    {
+        return Err(StoreError::StalePlan);
+    }
+    check_source(db, task, grant.selection)?;
+    let group = selection::inherited_group(db, task)?;
+    let choice = &group.0;
+    let file = grant.file.file_id();
+    if !choice.files().contains(&file) {
+        return Err(StoreError::Unauthorized);
+    }
+    if choice
+        .manifest()
+        .file(file)
+        .map_err(|_| StoreError::Corrupt)?
+        != grant.file
+    {
+        return Err(StoreError::StalePlan);
+    }
+    Ok(group)
+}

@@ -6,8 +6,6 @@ use super::{
 };
 use crate::{
     WorkerError,
-    files::group_bytes,
-    routing::resolve,
     scheduler::{Permit, Reservation},
 };
 use ito_domain::FileId;
@@ -39,43 +37,29 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
     /// Open a 30-second lease. Reopen after expiry or any change to intent.
     /// Use the same group for all concurrent readers of this task.
     pub fn open(&mut self, file: FileId) -> Result<ReaderId, WorkerError> {
-        let permit = self.scheduler.ordinary(
-            size_of::<Reader<F::PayloadGuard>>()
-                + usize::try_from(ito_engine::playback::WINDOW_PIECES)
-                    .map_err(|_| StoreFailure::OutOfRange)?,
-        )?;
+        let pieces = usize::try_from(ito_engine::playback::WINDOW_PIECES)
+            .map_err(|_| StoreFailure::OutOfRange)?;
+        let size = size_of::<Reader<Option<F::PayloadGuard>>>()
+            .checked_add(pieces)
+            .ok_or(StoreFailure::OutOfRange)?;
+        let permit = self.scheduler.ordinary(size)?;
         let grant = self
             .store
             .playback_grant(self.scope, self.task, self.selection, file)?;
-        let execution = grant.binding.attempt.execution;
+        let execution = grant.execution();
         if grant.selection != self.selection
             || grant.file.manifest_id() != self.selection.manifest_id
             || grant.file.file_id() != file
             || execution.task != self.task
             || self.readers.values().any(|reader| {
-                reader.grant.binding != grant.binding
+                reader.grant.source != grant.source
                     || reader.grant.control_version != grant.control_version
             })
         {
             return Err(StoreFailure::StalePlan.into());
         }
-        resolve(self.drivers, execution.session)?;
-        let history = self.scope.history();
-        let count = self.store.target_count(history, self.task)?;
-        let scratch = self.scheduler.ordinary(group_bytes(count)?)?;
-        let base = self.store.manifest(history, self.task)?;
-        if base.root != self.root.identity()? || base.artifacts.len() != count {
-            return Err(StoreFailure::Unauthorized.into());
-        }
-        let guard = self.root.guard_payloads(&base)?;
-        drop(base);
-        drop(scratch);
-        self.store.recheck_playback(self.scope, grant)?;
-        permit.check_open()?;
         let reader_id = ReaderId::issue()?;
-        if self.registration.is_none() {
-            self.registration = Some(self.scheduler.register_playback(self.task)?);
-        }
+        let guard = self.pin(grant, &permit)?;
         self.readers.insert(
             reader_id,
             Reader {
@@ -187,7 +171,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             .ok_or(StoreFailure::StalePlan)?;
         self.refresh()?;
         if self.readers.is_empty() {
-            self.registration = None;
+            self.release_group()?;
         }
         Ok(())
     }

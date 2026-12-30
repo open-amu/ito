@@ -63,7 +63,7 @@ impl Signal {
             == YieldSlot::Requested
     }
 
-    pub(super) fn retiring(&self) -> bool {
+    pub(crate) fn retiring(&self) -> bool {
         *self
             .yield_slot
             .lock()

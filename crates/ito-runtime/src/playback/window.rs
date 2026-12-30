@@ -48,6 +48,14 @@ impl Window {
         }
     }
 
+    pub(super) fn started(&self) -> bool {
+        matches!(&self.contents, Contents::Active { received, .. } if received.iter().any(|&present| present))
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        matches!(&self.contents, Contents::Active { received, .. } if received.iter().all(|&present| present))
+    }
+
     pub(super) fn missing(&self) -> impl Iterator<Item = PieceSlice> + '_ {
         let received: &[bool] = match &self.contents {
             Contents::Active { received, .. } => received,

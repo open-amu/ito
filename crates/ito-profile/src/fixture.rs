@@ -149,3 +149,17 @@ pub(crate) fn confirmed(bytes: u64) -> (crate::Task, crate::Task, ito_domain::Bi
     client.shared.announcers.join().expect("join");
     (selected, running, writer)
 }
+
+// Writer recheck and dispatch tests explicitly demand a picker. Reading a
+// sealed file no longer starts one, even when the session pool is empty.
+pub(crate) fn request_writer(app: &ProfileClient, task: crate::TaskId) {
+    use ito_ports::watch::WatchStore;
+    let current = app.task(task).expect("sealed task");
+    assert!(current.direct_playback().is_some());
+    assert!(
+        app.shared
+            .demand
+            .request_reader(&current, app.shared.demand.now())
+    );
+    app.shared.store.wake();
+}

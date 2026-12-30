@@ -171,6 +171,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         Some(ito_domain::Completion::AllVerified)
     );
     assert_eq!(discard.next().completion(), None);
+    let damage = CommitPlan::invalidate_completion(retire.next(), 0).expect("complete default");
     let Write::Checkpoint(sample) = checkpoint.write() else {
         panic!("checkpoint fixture")
     };
@@ -193,6 +194,11 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         ),
         (&grant, WriteAuthority::Sharing, WriteAuthority::Checkpoint),
         (&retire, WriteAuthority::Retirement, WriteAuthority::Restart),
+        (
+            &damage,
+            WriteAuthority::Playback,
+            WriteAuthority::Checkpoint,
+        ),
         (
             &discard,
             WriteAuthority::Retirement,
@@ -225,6 +231,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         &confirmed,
         &retire,
         &discard,
+        &damage,
         &restart,
     ] {
         assert_eq!(
@@ -233,7 +240,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         );
     }
     for wrong in [
-        &dispatch, &confirmed, &retire, &discard, &restart, &configure, &grant,
+        &dispatch, &confirmed, &retire, &discard, &damage, &restart, &configure, &grant,
     ] {
         assert_eq!(
             store.save_checkpoint(history, wrong.clone()),
@@ -242,7 +249,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     }
     for plan in [
         pause, hold, verified, observed, select, confirmed, refused, unpinned, checkpoint, restart,
-        retire, discard, configure, grant,
+        retire, discard, damage, configure, grant,
     ] {
         assert_eq!(
             store.persist(history, plan.clone(), Some(ticket)),
@@ -274,6 +281,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
                 "SELECT 1 FROM event_cursor WHERE high_water=3
                  AND NOT EXISTS (SELECT 1 FROM selections)
                  AND NOT EXISTS (SELECT 1 FROM checkpoints)
+                 AND NOT EXISTS (SELECT 1 FROM completion_invalidations)
                  AND NOT EXISTS (SELECT 1 FROM sharing_settings)
                  AND NOT EXISTS (SELECT 1 FROM restarts)
                  AND NOT EXISTS (SELECT 1 FROM operations WHERE kind='select')",

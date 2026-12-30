@@ -11,11 +11,12 @@ impl SessionWorker<'_> {
         // A completed picker can still owe the host an upload turn.
         let stopped = self.sharing == Some(ito_ports::sharing::SharingReply::Stopped);
         self.hold.idle(task, task.completion().filter(|_| stopped))
+            && (task.completion().is_some_and(Completion::wanted_complete)
+                || self.shared.playback.idle(self.task_id))
     }
 
     pub(super) fn yield_slot(&self, task: &Task) -> bool {
         self.signal.requested()
-            && self.shared.playback.idle(self.task_id)
             && self.signal.current(task)
             && self.idle(task)
             && !self
@@ -54,6 +55,12 @@ impl SessionWorker<'_> {
 
     pub(super) fn retire(mut self, task: &Task) -> Result<(), ProfileError> {
         let shared = self.shared;
+        if task.completion().is_some_and(Completion::wanted_complete)
+            && task.desired() == Desired::Run
+            && self.signal.retiring()
+        {
+            shared.playback.handoff(self.task_id);
+        }
         registration::drain(shared, self.task_id)?;
         self.waiter = None;
         let next = ito_runtime::registration_session(

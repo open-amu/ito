@@ -93,8 +93,8 @@ impl Guard {
         Ok(guard)
     }
 
-    pub(super) fn lock_writer(&self, directory: &File) -> Result<()> {
-        lock_writer(directory, &self.lock)
+    pub(super) fn lock_writer(&self, directory: &File, mode: LeaseMode) -> Result<()> {
+        lock_writer(directory, &self.lock, mode)
     }
 
     // A relocated root can make a target too long to open. Draining

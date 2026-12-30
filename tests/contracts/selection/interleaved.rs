@@ -54,6 +54,15 @@ impl FileRoot for Interleaved<'_> {
 impl PayloadRoot for Interleaved<'_> {
     type PayloadGuard = PayloadGuard;
     type PayloadHandle = PayloadHandle;
+    type ReadGroup = ito_fs::ReadGroup;
+
+    fn read_group(
+        &self,
+        base: &Manifest,
+        payloads: &[Payload],
+    ) -> Result<Self::ReadGroup, StoreFailure> {
+        self.root.read_group(base, payloads)
+    }
 
     fn guard_payloads(&self, base: &Manifest) -> Result<PayloadGuard, StoreFailure> {
         (self.interrupt)(SyncPoint::BeforeGuard)?;

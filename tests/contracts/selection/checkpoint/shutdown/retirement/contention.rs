@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::interleaved::{Interleaved, SyncPoint};
-use ito_runtime::{Files, SystemClock};
+use ito_runtime::Files;
 use std::{sync::mpsc::sync_channel, thread, time::Instant};
 
 #[test]
@@ -61,7 +61,6 @@ fn overlap(after_flush: bool) {
                 &guarded,
                 h.session,
                 &h.scheduler,
-                &SystemClock,
             )
             .release(other.task)
         });
