@@ -41,6 +41,10 @@ class NetworkTests(unittest.TestCase):
                          ["capacity", "--source-quota", "uncapped"],
                          ["playback", "--source-quota", "uncapped"],
                          ["playback", "--hot-v1", "run", "--rounds", "1"],
+                         ["playback", "--cancels", "--rounds", "1"],
+                         ["playback", "--cancels", "--hot-v1", "run"],
+                         ["playback", "--cancels", "--prior-mib", "64"],
+                         ["playback", "--cancels", "host"],
                          ["playback", "--prior-mib", "64"],
                          ["playback", "--hot-v1", "prepare", "--prior-mib", "64"],
                          ["playback", "--hot-v1", "run", "--prior-mib", "-1"],
@@ -84,6 +88,7 @@ class NetworkTests(unittest.TestCase):
                      ["throughput", "--pressure", "pump", "--reuse-slots"],
                      ["throughput", "--seeding", "paired"], ["throughput", "--seeding", "bare"],
                      ["throughput", "--seeding", "managed"], ["throughput", "--seeding", "receivers"],
+                     ["playback", "--cancels"],
                      ["playback", "--hot-v1", "preflight"], ["playback", "--hot-v1", "prepare"],
                      ["playback", "--hot-v1", "run", "--prior-mib", "64"]):
             with (self.subTest(args=args), patch.object(sys, "argv", ["network", *args]),
@@ -193,6 +198,16 @@ class NetworkTests(unittest.TestCase):
                 sys.argv.append("--reuse-slots")
                 network.check()
                 measure.assert_called_once_with("throughput", pressure=mode, reuse_slots=True)
+
+    def test_playback_cancellations_use_one_audited_peer_for_all_sizes(self):
+        for host in ("darwin", "linux"):
+            with (self.subTest(host=host), patch.object(sys, "platform", host),
+                  patch.object(sys, "argv", ["network", "playback", "--cancels"]),
+                  patch.object(network, "build_benchmark") as build,
+                  patch.object(network, "run") as run):
+                network.check()
+                build.assert_called_once_with("playback", Path("probe/playback/probe_cancels"))
+                run.assert_called_once_with(sys.executable, "-B", "-m", "bench.network.playback.cancels")
 
     @patch.object(sys, "platform", "linux")
     def test_only_the_hot_run_builds_the_playback_peer_and_starts_measurement(self):
