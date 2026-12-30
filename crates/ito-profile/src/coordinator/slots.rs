@@ -1,7 +1,9 @@
 //! A missed heartbeat is a diagnostic only. A panicked worker never
 //! releases or silently replaces its original registration.
 
+mod pressure;
 mod signal;
+use super::queue::SessionQueue;
 pub(crate) use signal::Signal;
 #[cfg(test)]
 mod tests;
@@ -27,6 +29,7 @@ struct Slot {
 
 #[derive(Default)]
 pub(super) struct Slots {
+    pub(super) queue: SessionQueue,
     active: BTreeMap<u64, Slot>,
     failed: HashMap<TaskId, Option<ControlVersion>>,
     retry: BTreeMap<u64, (ControlVersion, Instant)>,
@@ -63,6 +66,7 @@ impl Slots {
         if task.is_released() {
             return self.forget(shared, task_id);
         }
+        self.queue.defer(task_id);
         shared.parking.set(task, Report::Waiting(reason));
         self.retry
             .insert(task_id.get(), (task.control_version(), Instant::now()));
@@ -70,6 +74,7 @@ impl Slots {
 
     pub(super) fn forget(&mut self, shared: &Shared, task_id: TaskId) {
         self.retry.remove(&task_id.get());
+        self.queue.forget(task_id);
         shared.parking.forget(task_id);
         shared.demand.forget(task_id);
     }
@@ -90,6 +95,7 @@ impl Slots {
                 result
             })
             .map_err(|_| ProfileError::Thread)?;
+        self.queue.admitted(task_id);
         self.active.insert(
             task_id.get(),
             Slot {
@@ -102,31 +108,8 @@ impl Slots {
         Ok(())
     }
 
-    pub(super) fn request_capacity(
-        &self,
-        mut waiting: usize,
-        idle: impl Fn(TaskId, ControlVersion) -> bool,
-    ) {
-        // Withdraw every unclaimed request before offering a different
-        // writer the same place. A claimed one counts until its join.
-        for entry in self.active.values() {
-            entry.signal.withdraw();
-            waiting = waiting.saturating_sub(usize::from(entry.signal.retiring()));
-        }
-        for entry in self.active.values() {
-            if waiting > 0
-                && entry
-                    .signal
-                    .eligible()
-                    .is_some_and(|intent| idle(entry.task_id, intent))
-                && entry.signal.request()
-            {
-                waiting -= 1;
-            }
-        }
-    }
-
-    pub(super) fn reap(&mut self, shared: &Shared) -> Result<(), ProfileError> {
+    pub(super) fn reap(&mut self, shared: &Shared) -> Result<super::Scan, ProfileError> {
+        let mut scan = super::Scan::default();
         let mut completed = Vec::new();
         for (&key, slot) in &self.active {
             if slot.worker.is_finished() {
@@ -151,7 +134,11 @@ impl Slots {
         }
         for (key, task) in completed {
             let slot = self.active.remove(&key).ok_or(ProfileError::Thread)?;
+            let reserved = slot.signal.reserved();
             self.finish(slot, shared, Some(task))?;
+            if let Some(reader) = reserved.filter(|request| request.needs_reader()) {
+                scan.returned(reader);
+            }
         }
         // A command can commit between the last read and join. These
         // slots skip admission, so refresh their report here once per intent.
@@ -164,7 +151,7 @@ impl Slots {
                 *version = task.control_version();
             }
         }
-        Ok(())
+        Ok(scan)
     }
 
     fn finish(
@@ -178,8 +165,13 @@ impl Slots {
         let closing = shared.closing.load(Ordering::Acquire);
         let error = match joined {
             Ok(Ok(SessionExit::Finished)) => {
-                if latest.is_some_and(|task| task.is_released()) {
-                    self.forget(shared, task_id);
+                if let Some(task) = latest {
+                    if task.is_released() {
+                        self.forget(shared, task_id);
+                    } else if let Some((intent, order, advanced)) = slot.signal.claimed() {
+                        self.queue
+                            .yielded(&task, intent, order, advanced, shared.queue_time());
+                    }
                 }
                 return Ok(());
             }

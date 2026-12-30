@@ -43,7 +43,7 @@ during recheck or without a live sample. Rates require the same intent too.
    [client](../../crates/ito-profile/src/client.rs) submits the original command under a
    current grant. [Selection](../../crates/ito-profile/src/client/selection.rs) compares
    membership on replay even after handoff or release.
-2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) reads bounded pages.
+2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) ranks [session requests](scheduler.md) across all bounded pages.
    [Admission](../../crates/ito-profile/src/coordinator/admission.rs) sees the task and
    restore barrier together. A busy task read leaves the other tasks on that page eligible.
    Skip a queued [completed choice](../decisions/recorded-completion.md) before inspecting
@@ -59,7 +59,7 @@ during recheck or without a live sample. Rates require the same intent too.
    The worker publishes [eligibility to yield](../../crates/ito-profile/src/coordinator/slots/signal.rs)
    for its own execution and intent. Recheck both and [reader demand](playback.md) before retirement.
 3. [Registration](../../crates/ito-profile/src/session/registration.rs) checks the actual
-   content and session. If [removal wins before the first read](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs)
+   content and session, keeping its slot through a refused metainfo read. If [removal wins before the first read](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs)
    and creation never took effect, return the slot before reserving an
    epoch. The next admission scan can drain and release the group.
    If creation is superseded after registration, return the slot on

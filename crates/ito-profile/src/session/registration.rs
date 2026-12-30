@@ -38,10 +38,20 @@ impl SessionWorker<'_> {
             RegistrationPath::Driver => shared.registration(&task)?,
         };
         let history = shared.store.history();
-        let bytes = shared
-            .files(&root)
-            .registration_metainfo(task.execution())?
-            .ok_or(ProfileError::Missing)?;
+        // Loading the largest envelope reserves the entire metainfo budget.
+        // Keep this place through a refusal. An inherited binding cannot
+        // give it to a new download before settling its own registration.
+        let bytes = reread(shared, || {
+            if shared.task(task_id)? != task {
+                return Ok(None);
+            }
+            let bytes = shared
+                .files(&root)
+                .registration_metainfo(task.execution())?
+                .ok_or(ProfileError::Missing)?;
+            Ok(Some(bytes))
+        })?
+        .ok_or(StoreFailure::StalePlan)?;
         let (info, _) = Metainfo::extract(bytes.bytes())?;
         if info.metainfo_bytes().content_id() != bytes.content_id() {
             return Err(StoreFailure::Corrupt.into());
@@ -113,6 +123,7 @@ fn run(
         privacy,
         signal,
         checkpoints,
+        received: 0,
         checked: false,
         inspection: None,
         waiter: None,
@@ -135,7 +146,10 @@ fn run(
                         // The grant committed. Recover on this exact driver.
                         break;
                     }
-                    if current != *task || shared.closing.load(Ordering::Acquire) {
+                    // An admitted legacy binding still owes a verified close.
+                    // A sibling may have taken the proposed execution number.
+                    // Retry this registration only with the same snapshot.
+                    if current != *task || shared.abandoned.load(Ordering::Acquire) {
                         return Err(StoreFailure::StalePlan.into());
                     }
                     std::thread::park_timeout(delay);

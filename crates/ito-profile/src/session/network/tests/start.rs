@@ -205,6 +205,7 @@ fn writer<T>(
         privacy: SourcePrivacy::Public,
         signal: &Signal::new(),
         checkpoints: Checkpoints::new(store, history, &*driver, &shared.scheduler, &shared.clock),
+        received: 0,
         checked: false,
         inspection: None,
         waiter: None,

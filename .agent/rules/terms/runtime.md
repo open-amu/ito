@@ -38,8 +38,11 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 驱动调用时段 | `DriverTurn` | One instance slot for one call, returned between polls | |
 | 冷记录、槽位预留 | cold record, reservation | A task record without a transfer slot, or the act of taking a native slot at registration | Reserved capacity is not a connection |
 | 会话容量 | session capacity | Transfer sessions held at once, with threads, memory and sockets | Cold records do not count |
-| 会话让位、短暂退避 | `YieldSlot`, `WaitReason::Retry` | An idle session can yield under pressure after selection completion or confirmed pause. A request can be withdrawn until retirement starts. Transient failures wait for their own retry deadline | A retry never asks another session to yield |
-| 播放请求 | `request_reader` | A brief request to schedule a completed task again for playback | Does not grant a reader or skip verification |
+| 会话排队 | `SessionQueue`, `QueuePosition` | Settle inherited bindings. Among new work prefer playback, then downloads in arrival order | Never a durable user priority |
+| 让位顺序 | `YieldOrder`, `SlotPressure` | Prefer an idle writer, then a stalled one. Only playback can displace another eligible download | No change of intent |
+| 没有来源、再次排队间隔 | `Stall`, `Cooldown` | No increase in session payload or verified bytes for ten minutes after checking. Delay repeated displacement | Does not bar a free slot |
+| 会话让位、短暂退避 | `YieldSlot`, `WaitReason::Retry` | A withdrawal names one waiting intent until retirement starts. Transient failures have their own retry deadline | A retry never asks another session to yield |
+| 播放请求 | `request_reader`, `playback_member` | Temporary demand for a file in the effective choice, including repair | Does not grant a reader or skip verification |
 | 任务范围、分片快照 | `TaskRange`, `Watch::partition` | Read and resume half-open task ID ranges separately | Each range has its own cursor |
 | 订阅、快照、视图、游标 | `Watch`, `Snapshot`, `View`, `Cursor` | The view a caller may see and where to resume | |
 | 扫描水位、裁剪下界 | `scanned`, `retained_after` | Scan progress and oldest resumable point | |

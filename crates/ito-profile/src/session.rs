@@ -7,6 +7,7 @@ mod network;
 pub(crate) use hold::{Hold, Local};
 pub(crate) use network::RouteFact;
 mod observation;
+mod pressure;
 use observation::Flow;
 pub(crate) use observation::Observation;
 mod registration;
@@ -57,6 +58,7 @@ pub(crate) struct SessionWorker<'a> {
     sharing: Option<ito_ports::sharing::SharingReply>,
     hold: Hold,
     network: network::Route,
+    received: u64,
     checked: bool,
     inspection: Option<ito_ports::control::Action>,
 }
@@ -67,6 +69,7 @@ impl<'a> SessionWorker<'a> {
         let mut schedule = DriveSchedule::default();
         let mut previous = None;
         let mut previous_intent = None;
+        let mut pressure = pressure::Eligibility::default();
         loop {
             *self
                 .signal
@@ -123,6 +126,7 @@ impl<'a> SessionWorker<'a> {
             if self.transfer == Transfer::Interrupted {
                 self.transfer = Transfer::WaitingForFiles;
             }
+            let fresh = pressure.publish(&self, &task, &work, pending);
             #[cfg(all(test, unix))]
             if !retiring && self.signal.current(&task) && self.idle(&task) {
                 let gate = shared.before_yield.lock().expect("yield gate").take();
@@ -132,20 +136,20 @@ impl<'a> SessionWorker<'a> {
                 }
             }
             if binding.is_some()
-                && (retiring || (!work.contains(&DriveAction::Control) && self.yield_slot(&task)))
+                && (retiring
+                    || (!work.contains(&DriveAction::Control) && self.yield_slot(&task, fresh)))
                 && self.can_retire(&task, &work, pending)
                 && let Ok(_guard) = shared.exclusive(self.task_id)
             {
                 // A reader could have entered before the edit reservation.
-                if (!retiring && !self.yield_slot(&task))
+                if (!retiring && !self.yield_slot(&task, fresh))
                     || reread(shared, || shared.task(self.task_id))? != task
-                    || (!retiring && !self.signal.begin_yield())
+                    || (!retiring && !self.claim(pressure.advanced())?)
                 {
                     continue;
                 }
                 return self.retire(&task);
             }
-            self.signal.publish(&task, self.idle(&task));
             shared.parking.set(
                 &task,
                 Report::Live(
@@ -163,6 +167,9 @@ impl<'a> SessionWorker<'a> {
             ) {
                 DriveStep::Run(action) => {
                     let outcome = self.turn(action, &task, binding, pending)?;
+                    if action == DriveAction::Sharing && matches!(outcome, DriveOutcome::After(_)) {
+                        pressure.sampled();
+                    }
                     // Let the coordinator retry a blocked drain without
                     // occupying a session. During close we still own it.
                     if action == DriveAction::Recover

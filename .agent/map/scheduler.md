@@ -3,6 +3,7 @@
 ## Entry
 
 - Managed sessions: [admission](../../crates/ito-profile/src/coordinator/admission.rs) and [slots](../../crates/ito-profile/src/coordinator/slots.rs)
+- [Queue policy](../../crates/ito-engine/src/drive/queue.rs), [coordinator turns](../../crates/ito-profile/src/coordinator/queue.rs) and [writer observations](../../crates/ito-profile/src/session/pressure.rs)
 - Session decisions: [drive.rs](../../crates/ito-engine/src/drive.rs) (`plan_drive`), [drive/schedule.rs](../../crates/ito-engine/src/drive/schedule.rs) (`DriveSchedule`)
 - [scheduler.rs](../../crates/ito-runtime/src/scheduler.rs) (`Scheduler::new`, `usage`), [scheduler/limits.rs](../../crates/ito-runtime/src/scheduler/limits.rs) (`Limits`)
 - Lanes and accounting: [scheduler/ledger.rs](../../crates/ito-runtime/src/scheduler/ledger.rs), [scheduler/permit.rs](../../crates/ito-runtime/src/scheduler/permit.rs)
@@ -31,7 +32,15 @@ See [why](../decisions/drain-wakeups.md) and the [race tests](../../crates/ito-r
 - A live writer [retries transient reads](../../crates/ito-profile/src/reading.rs)
   on its original driver. A busy or stale read cannot prove closure or authorize a replay.
 - A stop page continues immediately. An unfinished stop, busy resource or failed call backs off.
-- Only a shortage of session slots can displace [idle sessions](../../crates/ito-profile/src/session/hold.rs) after selection completion
+- Rank the next eight across all pages, with one turn per waiting intent or surviving
+  delay. Treat both interrupted registration paths as existing obligations. An earlier
+  [playback claim](../../crates/ito-profile/src/coordinator/slots/pressure.rs) still
+  needs live demand on the scan that receives the slot. Admission rereads each task.
+- Use a fresh matching picker observation to withdraw an incomplete writer. An
+  increasing payload counter or verified peak restarts the stall clock. Recheck
+  both intents, waiter demand and incomplete reader protection before the claim.
+  See the [decision](../decisions/session-queue.md).
+- Under pressure prefer [idle sessions](../../crates/ito-profile/src/session/hold.rs) after selection completion
   or confirmed pause. A [refused choice](../../tests/contracts/libtorrent/profile/capacity.rs)
   can yield with no effective or outstanding selection. Keep its successor parked until a
   change of intent or reopen. An [unfinished writer held on missing files](../../tests/contracts/libtorrent/profile/capacity/folders.rs)
@@ -68,3 +77,7 @@ See [why](../decisions/drain-wakeups.md) and the [race tests](../../crates/ito-r
 - [Stopping](../../tests/contracts/control/stopping.rs) counts SQLite commits under repeated wakeups.
 - [Blocked pause](../../tests/contracts/limits/instances/blocked.rs) checks independent stop and file release.
 - [Session pressure](../../crates/ito-profile/src/coordinator/tests.rs), [retry deadlines](../../crates/ito-profile/src/coordinator/slots/tests.rs) and [reader demand](../../crates/ito-profile/src/coordinator/parking/tests.rs)
+- [Demand under pressure](../../crates/ito-profile/src/playback/tests/queueing.rs),
+  [controlled stall](../../crates/ito-profile/src/playback/tests/completion/pressure.rs),
+  [late claims](../../crates/ito-profile/src/coordinator/slots/tests/pressure.rs) and
+  [killed owners](../../tests/faults/profile/steps/queueing.rs)

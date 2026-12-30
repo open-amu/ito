@@ -15,15 +15,21 @@ impl SessionWorker<'_> {
                 || self.shared.playback.idle(self.task_id))
     }
 
-    pub(super) fn yield_slot(&self, task: &Task) -> bool {
-        self.signal.requested()
-            && self.signal.current(task)
-            && self.idle(task)
+    pub(super) fn yield_slot(&self, task: &Task, fresh: bool) -> bool {
+        self.signal.waiting().is_some()
+            && (self.idle(task) || (fresh && self.shared.playback.idle(self.task_id)))
             && !self
                 .shared
                 .demand
                 .reader_pending(task, self.shared.demand.now())
             && self.root.identity().is_ok()
+    }
+
+    pub(super) fn claim(&self, advanced: bool) -> Result<bool, ProfileError> {
+        let Some(waiter) = self.signal.waiting() else {
+            return Ok(false);
+        };
+        Ok(waiter.current(self.shared)? && self.signal.begin_yield(waiter, advanced))
     }
 
     // A live partial picker cannot resume. Drain it and keep the full

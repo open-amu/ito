@@ -2,9 +2,9 @@
 //! any driver calls. This example uses only private temporary files.
 
 use ito_profile::{
-    Filter, LayoutEntry, ManagedProfile, Metainfo, NetworkConditions, NetworkSettings, PrincipalId,
-    ProfileError, ProfileOptions, ProfileRequest, ReadStatus, ShutdownState,
-    create_private_directory,
+    Activity, Filter, LayoutEntry, ManagedProfile, Metainfo, NetworkConditions, NetworkSettings,
+    PrincipalId, ProfileError, ProfileOptions, ProfileRequest, ReadStatus, ShutdownState,
+    WaitReason, create_private_directory,
 };
 use std::{
     error::Error,
@@ -109,6 +109,11 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     }
     changes.cancel();
 
+    // A queued download still has run intent. Opening a selected file
+    // requests priority without pausing or resuming any other task.
+    if client.task_view(chosen.task)?.status.activity == Activity::Waiting(WaitReason::Capacity) {
+        println!("Waiting for a download session");
+    }
     // The same calls read a completed selection offline, even while paused.
     // Here the selection is new and no peer can supply this missing byte.
     // A timeout must leave the caller's destination unchanged.

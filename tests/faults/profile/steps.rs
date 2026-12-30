@@ -7,6 +7,8 @@ mod completion;
 mod direct;
 #[path = "steps/inheritance.rs"]
 mod inheritance;
+#[path = "steps/queueing.rs"]
+mod queueing;
 
 use super::*;
 use ito_contracts::{Client, Host, managed};
@@ -53,47 +55,66 @@ fn key(client: Client) -> u64 {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Step {
     BeforeDispatch,
+    BehindQueue,
     Intent(Cut),
     BeforeSeal,
     AfterSeal,
     WritesAfterSeal,
     Inherited,
     Direct(bool),
+    Queueing(bool),
 }
 
 fn commit(database: &Path, path: &Path, step: Step) -> ! {
     let (store, lock) = ProcessLock::create(database, SystemClock).expect("create");
     let host = Host::from_store(store);
     let root = Root::register(path, host.history.profile).expect("root");
-    let files = host.files(&root);
-    let (info, _) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-    let creator = host.client(1);
-    let created = files
-        .create_with_metainfo(
-            creator.create(key(creator), 2, 3),
-            &managed::boundary_targets(),
-            info.metainfo_bytes(),
-        )
-        .expect("claim");
-    let task_id = created.task;
-    let snapshot = || host.snapshot(creator.scope, task_id);
-    let chooser = fresh(&host, creator);
-    let request = Request {
-        scope: chooser.scope,
-        window: chooser.window,
-        command: Command::Select(Select {
-            task: task_id,
-            expected: created.control_version,
-            request: ProfileRequest::from_window(chooser.window)
-                .expect("request")
-                .request_id(),
-        }),
+    let files = if step == Step::BehindQueue {
+        ito_runtime::Files::per_task(&*host.store, host.history, &root, &host.scheduler)
+    } else {
+        host.files(&root)
     };
-    let input =
-        SelectionInput::before_dispatch(&info, ManifestId::new(71).expect("layout"), &[file(2)])
-            .expect("choice");
-    let choice = input.choice().key();
-    let selected = files.select(request, input).expect("select");
+    let (info, _) = Metainfo::extract(&pieces::metadata()).expect("torrent");
+    let admit = |source, output| {
+        let creator = host.client(1);
+        let created = files
+            .create_with_metainfo(
+                creator.create(key(creator), source, output),
+                &managed::boundary_targets(),
+                info.metainfo_bytes(),
+            )
+            .expect("claim");
+        let task_id = created.task;
+        let chooser = fresh(&host, creator);
+        let request = Request {
+            scope: chooser.scope,
+            window: chooser.window,
+            command: Command::Select(Select {
+                task: task_id,
+                expected: created.control_version,
+                request: ProfileRequest::from_window(chooser.window)
+                    .expect("request")
+                    .request_id(),
+            }),
+        };
+        let input = SelectionInput::before_dispatch(
+            &info,
+            ManifestId::new(71).expect("layout"),
+            &[file(2)],
+        )
+        .expect("choice");
+        let choice = input.choice().key();
+        let selected = files.select(request, input).expect("select");
+        (creator, chooser, selected, choice)
+    };
+    if step == Step::BehindQueue {
+        for number in 11..=18 {
+            admit(number, number);
+        }
+    }
+    let (creator, chooser, selected, choice) = admit(2, 3);
+    let task_id = selected.task;
+    let snapshot = || host.snapshot(creator.scope, task_id);
     let ready = snapshot();
     assert_eq!(ready.revision(), selected.revision);
     assert_eq!(ready.creation(), Creation::Ready);
@@ -140,14 +161,21 @@ fn commit(database: &Path, path: &Path, step: Step) -> ! {
     assert_eq!(confirmed.revision().get(), pending.revision().get() + 1);
     assert_eq!(confirmed.confirmed_selection(), Some(choice));
     assert_eq!(confirmed.checkpoint_serial(), None);
-    if step == Step::Intent(Cut::Confirmed) {
+    if matches!(step, Step::Intent(Cut::Confirmed) | Step::BehindQueue) {
         owner::hold(selected, confirmed);
     }
     if matches!(
         step,
-        Step::BeforeSeal | Step::AfterSeal | Step::Inherited | Step::Direct(_)
+        Step::BeforeSeal | Step::AfterSeal | Step::Inherited | Step::Direct(_) | Step::Queueing(_)
     ) {
-        completion::transfer(&host, &driver, binding, &manifest, &confirmed);
+        completion::transfer(
+            &host,
+            &driver,
+            binding,
+            &manifest,
+            &confirmed,
+            !matches!(step, Step::Queueing(_)),
+        );
         if step == Step::BeforeSeal {
             owner::hold(selected, confirmed);
         }
@@ -157,8 +185,25 @@ fn commit(database: &Path, path: &Path, step: Step) -> ! {
         .periodic(binding)
         .expect("capture");
     assert!(matches!(sample, Periodic::Captured(_)));
-    if matches!(step, Step::Inherited | Step::Direct(_)) {
+    if matches!(step, Step::Inherited | Step::Direct(_) | Step::Queueing(_)) {
+        let expected = if matches!(step, Step::Queueing(_)) {
+            ito_domain::Completion::Incomplete
+        } else {
+            ito_domain::Completion::AllVerified
+        };
+        assert_eq!(snapshot().completion(), Some(expected));
         let ready = inheritance::retire(&host, &root, &lock, creator, driver, selected);
+        if let Step::Queueing(reassigned) = step {
+            use ito_ports::shutdown::ShutdownStore;
+            assert_eq!(
+                host.store
+                    .finish_shutdown(host.history, Duration::from_secs(10)),
+                Ok(true)
+            );
+            lock.close().expect("release profile");
+            root.close();
+            queueing::compete(database, path, selected, reassigned);
+        }
         if let Step::Direct(damaged) = step {
             direct::read(&host, &root, path, creator, selected, damaged);
         }

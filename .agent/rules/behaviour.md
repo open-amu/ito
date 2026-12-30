@@ -75,8 +75,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - A task predating metainfo storage requires a one-time supply matching its confirmed layout. After supply,
   recheck the whole selection even with the same driver format. If it contains data and no selected piece
   verifies, keep the writer paused and the files claimed. The host must report the failure to the user.
-- Commit bounded checkpoints, counters, serial, selection progress and event together in the database.
-  Seal fresh completion promptly. Publish any external checkpoint durably before referencing it.
+- Commit bounded checkpoints, counters, serial, selection progress and event together. Seal fresh completion promptly. Publish any external checkpoint durably before referencing it.
 - Restoring a backup rotates the store epoch. Requests and permissions of the old epoch no longer apply.
 - Leaving the program never changes the user's long-term intent.
 
@@ -87,6 +86,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - With a writer, require a successful `read_piece_alert`. A finished piece alone never proves readability.
 - Without a writer, require an unsent successor, a sealed complete inherited choice, a live grant and
   shared custody excluding writes and drain. A pause never enables transfer.
+- Only pending playback for a selected file may displace a progressing download. Protect incomplete readers and outstanding grants. Recheck both intents before retirement.
 - Verify whole pieces against stored metainfo before caching or cutting. Recheck authority and source at delivery.
 - Revoke inherited completion and emit its event atomically on verified damage. Path failures alone never revoke it. Repair needs released pins and run intent.
 - Seeking ends the old window. Late data never wakes a reader of the old window.

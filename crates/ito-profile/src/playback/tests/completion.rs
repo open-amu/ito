@@ -6,6 +6,7 @@ mod direct;
 mod expiry;
 #[cfg(unix)]
 mod handoff;
+mod pressure;
 #[cfg(unix)]
 mod readback;
 mod request;

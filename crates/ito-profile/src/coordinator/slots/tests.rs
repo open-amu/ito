@@ -4,11 +4,23 @@
 #[cfg(unix)]
 mod close;
 mod drain;
+mod pressure;
 mod reader;
 mod reading;
 mod registration;
 
+use super::super::SlotPressure;
 use super::*;
+
+fn waiters(count: u64) -> impl Iterator<Item = SlotPressure> {
+    (0..count).map(|key| {
+        SlotPressure::test_request(
+            TaskId::new(key + 9).expect("task"),
+            ControlVersion::INITIAL,
+            ito_engine::drive::queue::QueuePosition::Waiting,
+        )
+    })
+}
 use ito_domain::ControlVersion;
 
 #[test]
@@ -43,22 +55,22 @@ fn only_idle_sessions_needed_now_get_a_yield_request() {
         signal
     });
     let marked = || [&first, &second, &third].map(|signal| signal.requested());
-    slots.request_capacity(1, |task, _| task.get() != 1);
+    slots.request_capacity(waiters(1), |task, _| task.get() != 1);
     assert_eq!(marked(), [false, true, false]);
-    slots.request_capacity(2, |task, _| task.get() != 2);
+    slots.request_capacity(waiters(2), |task, _| task.get() != 2);
     assert_eq!(marked(), [true, false, true]);
-    slots.request_capacity(0, |_, _| true);
+    slots.request_capacity(waiters(0), |_, _| true);
     assert_eq!(marked(), [false; 3]);
-    assert!(!first.begin_yield());
-    slots.request_capacity(1, |task, _| task.get() == 3);
-    assert!(third.begin_yield());
+    assert!(!first.begin_yield(waiters(1).next().expect("earlier request"), false));
+    slots.request_capacity(waiters(1), |task, _| task.get() == 3);
+    assert!(third.begin_yield(third.waiting().expect("offer"), false));
     // Even a later slot in the map already draining must count before
     // the first writer is asked. Playback no longer knows the third.
-    slots.request_capacity(1, |task, _| task.get() != 3);
+    slots.request_capacity(waiters(1), |task, _| task.get() != 3);
     assert_eq!(marked(), [false; 3]);
-    slots.request_capacity(2, |_, _| true);
+    slots.request_capacity(waiters(2), |_, _| true);
     assert_eq!(marked(), [true, false, false]);
-    slots.request_capacity(0, |_, _| true);
+    slots.request_capacity(waiters(0), |_, _| true);
     assert_eq!(marked(), [false; 3]);
     assert!(third.retiring());
     for slot in slots.active.into_values() {
@@ -99,8 +111,10 @@ fn slow_retirement(check: impl FnOnce(&Shared, &Task, &mut Slots, &Signal)) {
 fn a_long_retirement_keeps_the_report_that_allowed_it_to_yield() {
     slow_retirement(|shared, task, slots, signal| {
         shared.parking.set(task, Report::Idle);
-        assert!(signal.request());
-        assert!(signal.begin_yield());
+        signal.publish_initial(task.execution().id);
+        let waiter = waiters(1).next().expect("waiting");
+        assert!(signal.request(signal.offer().expect("offer"), waiter));
+        assert!(signal.begin_yield(waiter, false));
         slots.reap(shared).expect("heartbeat");
         assert_eq!(shared.parking.get(task), Report::Idle);
     });

@@ -42,14 +42,14 @@ pub(super) fn check_writer(
     Ok(())
 }
 
-pub(super) fn check_members(
+pub(super) fn includes(
     db: &Connection,
     owner: ExecutionId,
     layout: ExecutionId,
     selected: SelectionVersion,
     manifest: ManifestId,
     file: FileId,
-) -> Result<()> {
+) -> Result<bool> {
     // A shared piece can span several payloads. Check every pin in this
     // bounded selection, without scanning files retained from old choices.
     let (complete, selected) = db
@@ -78,8 +78,5 @@ pub(super) fn check_members(
     if !complete {
         return Err(StoreError::Corrupt);
     }
-    if !selected {
-        return Err(StoreError::Unauthorized);
-    }
-    Ok(())
+    Ok(selected)
 }

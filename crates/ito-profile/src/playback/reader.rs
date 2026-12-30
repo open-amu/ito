@@ -33,15 +33,28 @@ pub(super) type ReadReply = SyncSender<Reply>;
 struct ReaderLease {
     lease: Arc<Requests>,
     waiting: Option<Interrupt>,
+    // Share one demand with sibling reads. The caller may still be blocked
+    // when cancel returns, so only this cancellable slot owns its reference.
+    renewal: Option<Arc<()>>,
 }
 
 // Keep admission closed through authorization and delivery, even after
 // the worker has dropped its sender. No lock spans either operation.
-struct ReadCall<'a>(&'a AtomicBool);
+struct ReadCall<'a>(&'a PlaybackReader);
 
 impl Drop for ReadCall<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        if let Some(current) = self
+            .0
+            .requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            current.renewal = None;
+            current.waiting = None;
+        }
+        self.0.reading.store(false, Ordering::Release);
     }
 }
 
@@ -85,6 +98,7 @@ impl PlaybackReader {
             requests: Mutex::new(Some(ReaderLease {
                 lease,
                 waiting: None,
+                renewal: None,
             })),
         }
     }
@@ -105,11 +119,10 @@ impl PlaybackReader {
         if self.reading.swap(true, Ordering::Acquire) {
             return Err(StoreFailure::Busy.into());
         }
-        let _call = ReadCall(&self.reading);
+        let _call = ReadCall(self);
         let deadline = Instant::now()
             .checked_add(timeout)
             .ok_or(StoreFailure::OutOfRange)?;
-        let mut demand = None;
         let result = shared.call_until(deadline, || {
             let mut lease = self.current(|current| Arc::clone(&current.lease))?;
             if lease.expired()? {
@@ -117,9 +130,7 @@ impl PlaybackReader {
                     shared: Arc::clone(&shared),
                     scope: self.group.scope,
                 };
-                let hold = demand.get_or_insert_with(Arc::default);
-                let (_, next) =
-                    client.acquire(self.group.task, self.file, deadline, Some((self, hold)))?;
+                let (_, next) = client.acquire(self.group.task, self.file, deadline, Some(self))?;
                 self.current(|current| current.lease = Arc::clone(&next))?;
                 lease = next;
             }
@@ -167,6 +178,18 @@ impl PlaybackReader {
         self.current(|current| current.waiting = Some(interrupt))
     }
 
+    pub(super) fn queue(
+        &self,
+        shared: &Shared,
+        task: &crate::Task,
+        now: Instant,
+    ) -> Result<bool, ProfileError> {
+        self.current(|current| {
+            let hold = current.renewal.get_or_insert_with(Arc::default);
+            shared.demand.queue(task, now, Some(hold))
+        })
+    }
+
     /// Permanently withdraw only this reader. Safe to repeat from another
     /// thread. Wake a caller waiting for a reply and return immediately.
     /// A queued or running database check must finish even if the disk stalls.
@@ -174,16 +197,19 @@ impl PlaybackReader {
     /// completes normally. The worker releases the lease asynchronously.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
+        // Withdraw demand under the same lock that joined it, before even
+        // a concurrent second cancel can return or wake the coordinator.
         let current = self
             .requests
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(current) = current {
-            if let Some(reply) = current.waiting {
+            .take()
+            .map(|current| (current.lease, current.waiting));
+        if let Some((lease, waiting)) = current {
+            if let Some(reply) = waiting {
                 reply.send(ProfileError::Cancelled);
             }
-            current.lease.wake.notify();
+            lease.wake.notify();
             if let Some(shared) = self.shared.upgrade() {
                 use ito_ports::watch::WatchStore;
                 shared.store.wake();

@@ -4,6 +4,7 @@ use core::{cmp::Reverse, time::Duration};
 use ito_domain::ControlVersion;
 use ito_ports::control::Progress;
 
+pub mod queue;
 mod schedule;
 pub use schedule::DriveSchedule;
 use schedule::Due;

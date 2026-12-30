@@ -1,6 +1,9 @@
 //! Retirement and reader admission share the same task reservation. Release
 //! it as soon as the worker owns the request, before waiting for its reply.
 
+#[cfg(test)]
+mod tests;
+
 use super::{
     FileId, Group, PlaybackReader, ProfileClient, ProfileError, StoreFailure, TaskId,
     reader::Requests,
@@ -42,9 +45,8 @@ impl ProfileClient {
         task: TaskId,
         file: FileId,
         deadline: Instant,
-        renewal: Option<(&PlaybackReader, &mut Arc<()>)>,
+        reader: Option<&PlaybackReader>,
     ) -> Result<(Group, Arc<Requests>), ProfileError> {
-        let reader = renewal.as_ref().map(|(reader, _)| *reader);
         let shared = &self.shared;
         let edit = shared.exclusive(task)?;
         let current = self.task(task)?;
@@ -89,23 +91,30 @@ impl ProfileClient {
             let complete = current
                 .completion()
                 .is_some_and(ito_domain::Completion::wanted_complete);
-            if current.desired() == Desired::Paused {
-                if complete && matches!(current.creation(), Creation::Bound(..)) {
-                    if shared.demand.request_reader(&current, now) {
-                        shared.store.wake();
-                    }
-                    return Err(StoreFailure::Busy.into());
-                }
+            let paused = current.desired() == Desired::Paused;
+            if paused && !(complete && matches!(current.creation(), Creation::Bound(..))) {
                 return Err(StoreFailure::StalePlan.into());
             }
-            if current.creation() == Creation::Ready || shared.demand.reader_pending(&current, now)
+            if paused
+                || current.creation() == Creation::Ready
+                || shared.demand.reader_pending(&current, now)
             {
-                let queued = match renewal {
-                    Some((_, hold)) => shared.demand.queue(&current, now, Some(hold)),
+                // Demand can displace a writer before a playback grant exists.
+                // Never register it for a file outside the effective choice.
+                match shared.store.playback_member(self.scope, &current, file) {
+                    Ok(true) => {}
+                    Ok(false) => return Err(ProfileError::ReaderClosed),
+                    Err(ito_sqlite::StoreError::StalePlan) => return Err(StoreFailure::Busy.into()),
+                    Err(error) => return Err(error.into()),
+                }
+                let queued = match reader {
+                    Some(reader) => reader.queue(shared, &current, now)?,
                     None => shared.demand.request_reader(&current, now),
                 };
                 if queued {
                     shared.store.wake();
+                }
+                if queued || paused {
                     return Err(StoreFailure::Busy.into());
                 }
             }
