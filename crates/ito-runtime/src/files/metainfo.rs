@@ -12,6 +12,22 @@ use ito_ports::{
 };
 
 impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
+    /// Read names and progress under the same exclusive bulk-read budget
+    /// as registration. One set of up to 8192 paths, at most 1024 bytes
+    /// each, may be materialized at a time. The caller owns the result.
+    pub fn file_listing(
+        &self,
+        scope: Scope,
+        task: TaskId,
+    ) -> Result<Option<ito_ports::sources::FileListing>, ServiceError> {
+        self.check_scope(scope)?;
+        let _permit = self
+            .scheduler
+            .ordinary(size_of::<ito_ports::sources::FileListing>())?;
+        let _bytes = self.scheduler.metainfo(MAX_METAINFO_BYTES)?;
+        Ok(self.store.file_listing(scope, task)?)
+    }
+
     /// Load one live task's verified envelope under the current grant.
     /// Missing or released bytes yield None. The caller owns the returned
     /// copy. Retry Busy after another admission or load finishes.

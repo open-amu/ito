@@ -53,7 +53,8 @@ pub use network::{
 };
 pub use range::{ByteRange, PieceMap, PieceSlice};
 pub use selection::{
-    Completion, ConfirmedSelection, Selection, SelectionKey, SelectionProgress, SelectionVersion,
+    Completion, ConfirmedSelection, FileProgress, Selection, SelectionKey, SelectionProgress,
+    SelectionVersion,
 };
 pub use sharing::{
     SharingCondition, SharingDecision, SharingGaps, SharingGoal, SharingInterval, SharingPolicy,

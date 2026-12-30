@@ -1,0 +1,119 @@
+//! Input inspection needs no profile or session. A stored file list uses
+//! the admitted spelling even if a later extractor would decode it differently.
+
+use crate::{
+    FileId, FileName, Metainfo, ProfileClient, ProfileError, SourceError, SourceList, StoreFailure,
+    TaskId,
+};
+use ito_ports::sources::TorrentNames;
+use std::sync::Arc;
+
+/// One parsed torrent, including its discovery inputs. They remain private
+/// until protected on admission. Dropping this value releases the input.
+///
+/// ```
+/// use ito_profile::Torrent;
+/// assert!(Torrent::parse(b"de").is_err());
+/// ```
+/// ```compile_fail
+/// use ito_profile::Torrent;
+/// fn change(t: &mut Torrent, other: Torrent) { t.info = other.info; }
+/// ```
+pub struct Torrent {
+    pub(crate) info: Metainfo,
+    pub(crate) sources: SourceList,
+    pub(crate) names: Arc<TorrentNames>,
+}
+
+impl std::fmt::Debug for Torrent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Torrent")
+            .field("bytes", &self.info.metainfo_bytes().bytes().len())
+            .field("sources", &self.sources.entries().len())
+            .field("files", &self.files().len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Torrent {
+    /// Reject incomplete v2 proof material before asking the host to select files.
+    pub fn parse(input: &[u8]) -> Result<Self, ProfileError> {
+        let (info, sources) = Metainfo::extract(input)?;
+        if !info.has_required_piece_layers() {
+            return Err(SourceError::Invalid.into());
+        }
+        let names = Arc::new(info.names()?);
+        Ok(Self {
+            info,
+            sources,
+            names,
+        })
+    }
+
+    /// Cleaned name, at most 255 UTF-8 bytes.
+    pub fn title(&self) -> &str {
+        self.names.title()
+    }
+
+    /// Display the payloads before admission. File IDs are local to this layout.
+    pub fn files(&self) -> &[FileName] {
+        self.names.files()
+    }
+}
+
+/// The caller owns these names. A selection or byte count cannot grant
+/// playback. Read through the profile to verify pieces before delivery.
+#[derive(Clone, Eq, PartialEq)]
+pub struct FileEntry {
+    /// One-based slot from the torrent, excluding padding from the list.
+    pub file_id: FileId,
+    /// Single file title or path within the multi-file directory.
+    pub path: String,
+    /// Logical payload length.
+    pub bytes: u64,
+    /// Part of the current choice, including a pending change.
+    pub selected: bool,
+    /// Bytes covered by verified pieces in this file. Unknown until sampled.
+    pub verified_bytes: Option<u64>,
+}
+
+impl ProfileClient {
+    /// List the authorized files at one revision. An empty list after
+    /// release is final. A later request cannot restore erased names.
+    pub fn files(&self, task_id: TaskId) -> Result<Vec<FileEntry>, ProfileError> {
+        self.shared.call(|| {
+            let observe = self.shared.parking.observe(task_id);
+            let root = self.shared.root()?;
+            let listing = self
+                .shared
+                .files(&root)
+                .file_listing(self.scope, task_id)?
+                .ok_or(ProfileError::Missing)?;
+            let task = &listing.task;
+            let selected = observe(task)
+                .file_progress(task)
+                .unwrap_or(listing.selected);
+            let mut progress = selected.iter().peekable();
+            let mut files = Vec::with_capacity(listing.files.len());
+            for file in listing.files {
+                let sample = progress.next_if(|p| p.file_id == file.file_id);
+                let verified_bytes = sample.and_then(|p| p.verified_bytes);
+                if verified_bytes.is_some_and(|n| n > file.bytes) {
+                    return Err(StoreFailure::Corrupt.into());
+                }
+                files.push(FileEntry {
+                    file_id: file.file_id,
+                    path: file.path,
+                    bytes: file.bytes,
+                    selected: sample.is_some(),
+                    verified_bytes,
+                });
+            }
+            if progress.next().is_some() {
+                return Err(StoreFailure::Corrupt.into());
+            }
+            self.shared.ensure_open()?;
+            Ok(files)
+        })
+    }
+}

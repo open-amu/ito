@@ -2,8 +2,18 @@
 //! Selected file lengths alone omit shared boundaries and padding.
 
 use super::{Completion, ConfirmedSelection, Selection, SelectionVersion};
-use crate::{ByteRange, DomainError, ManifestId, PieceMap};
-use alloc::{vec, vec::Vec};
+use crate::{ByteRange, DomainError, FileId, ManifestId, PieceMap};
+use alloc::{sync::Arc, vec, vec::Vec};
+
+/// Coverage of one selected payload, excluding adjacent data and padding.
+/// It describes an observation and never authorizes a read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FileProgress {
+    /// One of the effective selection's canonical file identities.
+    pub file_id: FileId,
+    /// Payload bytes in verified pieces. None means no applicable sample.
+    pub verified_bytes: Option<u64>,
+}
 
 /// A verdict and the coverage of its selection from one bitmap. This
 /// historical observation never authorizes a read.
@@ -63,6 +73,44 @@ impl SelectionProgress {
 }
 
 impl Selection {
+    /// Report selected files in ID order, including empty ones. Pass the
+    /// filtered bitmap from this exact choice or None for membership alone.
+    pub fn file_progress(
+        &self,
+        verified: Option<&[bool]>,
+    ) -> Result<Arc<[FileProgress]>, DomainError> {
+        if verified.is_some_and(|bits| bits.len() as u64 != self.manifest.piece_count()) {
+            return Err(DomainError::UnconfirmedSelection);
+        }
+        let mut rows = Vec::with_capacity(self.files().len());
+        for &file_id in self.files() {
+            let verified_bytes = verified
+                .map(|bits| {
+                    let file = self.manifest.file(file_id)?;
+                    if file.length() == 0 {
+                        return Ok(0);
+                    }
+                    let map = PieceMap::new(file, ByteRange::new(0, file.length())?)?;
+                    map.slices().try_fold(0_u64, |total, slice| {
+                        // Every index fits the checked bitmap length.
+                        if bits[slice.piece_index() as usize] {
+                            total
+                                .checked_add(slice.file_range().length())
+                                .ok_or(DomainError::RangeOverflow)
+                        } else {
+                            Ok(total)
+                        }
+                    })
+                })
+                .transpose()?;
+            rows.push(FileProgress {
+                file_id,
+                verified_bytes,
+            });
+        }
+        Ok(rows.into())
+    }
+
     /// Mark each distinct requested piece once. Bound the allocation by
     /// the caller's bitmap budget before expanding file ranges.
     pub fn wanted_pieces(&self, limit: usize) -> Result<Vec<bool>, DomainError> {

@@ -13,6 +13,14 @@ pub(crate) fn content_id(hashes: TorrentHashes) -> ContentId {
     }
 }
 
+pub(super) fn file_id(slot: usize) -> Result<FileId, SourceError> {
+    u64::try_from(slot)
+        .ok()
+        .and_then(|index| index.checked_add(1))
+        .and_then(FileId::new)
+        .ok_or(SourceError::Invalid)
+}
+
 pub(crate) fn layout(
     manifest: ManifestId,
     piece_length: u32,
@@ -26,12 +34,10 @@ pub(crate) fn layout(
             if file.padding {
                 return Ok(LayoutEntry::Padding { bytes });
             }
-            let file_id = u64::try_from(slot)
-                .ok()
-                .and_then(|index| index.checked_add(1))
-                .and_then(FileId::new)
-                .ok_or(SourceError::Invalid)?;
-            Ok(LayoutEntry::Payload { file_id, bytes })
+            Ok(LayoutEntry::Payload {
+                file_id: file_id(slot)?,
+                bytes,
+            })
         })
         .collect::<Result<Vec<_>, SourceError>>()?;
     FileManifest::new(manifest, piece_length.into(), &entries).map_err(|_| SourceError::Invalid)

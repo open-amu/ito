@@ -281,3 +281,44 @@ fn metainfo_rejects_empty_or_oversized_input_and_debug_hides_the_content() {
     let envelope = MetainfoBytes::new(b"private", content).expect("bounded");
     assert_eq!(format!("{envelope:?}"), "MetainfoBytes { length: 7, .. }");
 }
+
+#[test]
+fn untrusted_display_rows_cannot_escape_the_title_or_change_slot_order() {
+    let entry = |id, path: &str| FileName {
+        file_id: ito_domain::FileId::new(id).expect("nonzero"),
+        path: path.into(),
+        bytes: 3,
+    };
+    let names = |rows| TorrentNames::new("title".into(), true, rows);
+    for bad in [
+        "",
+        ".ito",
+        "..",
+        "dir/../a",
+        "con",
+        "file ",
+        "file.",
+        "ab\u{202e}c",
+        "ab\0c",
+    ] {
+        assert!(TaskTitle::new(bad).is_err(), "{bad:?}");
+        assert!(names(vec![entry(1, bad)]).is_err(), "{bad:?}");
+    }
+    for rows in [
+        vec![],
+        vec![entry(2, "a"), entry(2, "b")],
+        vec![entry(3, "b"), entry(2, "a")],
+        vec![entry(2, "a"), entry(3, "a/b")],
+        vec![entry(1, "a"), entry(3, "a")],
+        vec![entry(8193, "a")],
+    ] {
+        assert!(names(rows).is_err());
+    }
+    let max = "題".repeat(85);
+    let title = TaskTitle::new(&max).expect("255 bytes");
+    assert_eq!(&*title, max);
+    assert!(!format!("{title:?}").contains("題"));
+    assert!(TaskTitle::new(&(max + "x")).is_err());
+    assert!(names(vec![entry(1, "a"), entry(8192, "b")]).is_ok());
+    assert!(TorrentNames::new("a".into(), false, vec![entry(1, "b")]).is_err());
+}

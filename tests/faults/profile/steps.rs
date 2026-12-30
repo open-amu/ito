@@ -81,7 +81,10 @@ fn commit(database: &Path, path: &Path, step: Step) -> ! {
             .create_with_metainfo(
                 creator.create(key(creator), source, output),
                 &managed::boundary_targets(),
-                info.metainfo_bytes(),
+                &info
+                    .metainfo_bytes()
+                    .clone()
+                    .with_names(std::sync::Arc::new(info.names().expect("display names"))),
             )
             .expect("claim");
         let task_id = created.task;

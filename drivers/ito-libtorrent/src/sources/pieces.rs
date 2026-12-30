@@ -1,6 +1,7 @@
 //! Hold only authenticated digests for a writerless reader. Identical files
 //! share their layer and use independent coordinates in native slot order.
 
+use super::field;
 use ito_domain::FileManifest;
 use ito_lt_sys::{Bencode, NativeError, TorrentFile, V2Piece, inspect_metainfo, verify_piece};
 use ito_ports::{
@@ -41,10 +42,11 @@ pub struct PieceHashes {
 impl PieceVerifier for PieceHashes {
     fn from_metainfo(bytes: &MetainfoBytes, manifest: &FileManifest) -> Result<Self, StoreFailure> {
         let input = bytes.bytes();
-        let parsed = inspect_metainfo(input).map_err(|error| match error {
-            NativeError::Invalid => Corrupt,
-            _ => StoreFailure::Unavailable,
-        })?;
+        let parsed = inspect_metainfo(&super::native_metadata(input.into()).ok_or(Corrupt)?)
+            .map_err(|error| match error {
+                NativeError::Invalid => Corrupt,
+                _ => StoreFailure::Unavailable,
+            })?;
         let content = bytes.content_id();
         if super::content_id(parsed.hashes) != content
             || !parsed.has_required_piece_layers
@@ -117,13 +119,6 @@ impl PieceVerifier for PieceHashes {
             _ => StoreFailure::Unavailable,
         })
     }
-}
-
-fn field<'a>(value: Bencode<'a>, key: &[u8]) -> Option<Bencode<'a>> {
-    value
-        .dictionary()?
-        .find(|(name, _)| *name == key)
-        .map(|(_, value)| value)
 }
 
 fn layers(

@@ -25,15 +25,15 @@ pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus,
     let mut status = TaskStatus {
         activity: Activity::Starting,
         discovery: Discovery::Off,
-        verified: task.progress().map(Into::into),
+        verified: report
+            .sample(task)
+            .map(|sample| sample.progress)
+            .or_else(|| task.progress())
+            .map(Into::into),
         traffic: None,
     };
     status.activity = match report {
-        Report::Idle => inactive(task),
-        Report::Retained(verified) => {
-            status.verified = Some(verified);
-            inactive(task)
-        }
+        Report::Idle | Report::Retained(_) => inactive(task),
         Report::LostWorker => Activity::Blocked(TaskBlocker::Worker),
         Report::Waiting(cause) => waiting(task.desired(), cause),
         Report::Live(hold, route, observation) => {
@@ -45,11 +45,6 @@ pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus,
             if task.desired() == Desired::Run {
                 status.discovery = discovery(route, now);
             }
-            status.verified = observation
-                .flow
-                .as_ref()
-                .and_then(|flow| flow.verified(task))
-                .or(status.verified);
             let current = observation.flow.as_ref().filter(|flow| flow.current(task));
             status.traffic = current.map(|flow| flow.traffic());
             let sampled = current.map(|flow| flow.at);

@@ -2,7 +2,7 @@
 //! replaced it. A snapshot must retain the answer after replay expires.
 
 use super::*;
-use ito_domain::{Completion, SelectionProgress};
+use ito_domain::{Completion, FileProgress, SelectionProgress};
 use ito_ports::watch::{Filter, Retention, StatusKey, VisibleStatus};
 use ito_runtime::{PickerSample, ServiceError, VerifiedBytes, Watch};
 use std::num::NonZeroU16;
@@ -211,6 +211,11 @@ fn only_a_new_complete_observation_forces_a_running_seal_inside_the_periodic_int
     let sample = |completion, bytes| PickerSample {
         serial: trial.snapshot().checkpoint_serial(),
         progress: SelectionProgress::new(completion, bytes, 5).expect("coverage"),
+        files: [FileProgress {
+            file_id: file(7),
+            verified_bytes: Some(bytes),
+        }]
+        .into(),
         downloaded_bytes: 5,
         uploaded_bytes: 0,
         needs_recheck: false,
@@ -257,6 +262,13 @@ fn a_newly_complete_observation_reports_only_the_fenced_picker_and_its_counters(
     }));
     let sample = worker.record_completion(trial.binding).expect("seal");
     assert_eq!(sample.progress.completion(), Completion::Incomplete);
+    assert_eq!(
+        &*sample.files,
+        &[FileProgress {
+            file_id: file(7),
+            verified_bytes: Some(1)
+        }]
+    );
     assert_eq!(
         VerifiedBytes::from(sample.progress),
         VerifiedBytes {
@@ -337,7 +349,7 @@ fn an_empty_choice_counts_nothing_and_boundary_padding_counts_only_once() {
         ],
     )
     .expect("seven pieces");
-    for (files, expected, completion) in [
+    for (files, expected, completion, counts) in [
         (
             vec![file(9)],
             VerifiedBytes {
@@ -345,6 +357,7 @@ fn an_empty_choice_counts_nothing_and_boundary_padding_counts_only_once() {
                 wanted: 0,
             },
             Completion::WantedOnly,
+            vec![(file(9), Some(0))],
         ),
         (
             vec![file(5), file(6), file(7), file(2)],
@@ -353,6 +366,12 @@ fn an_empty_choice_counts_nothing_and_boundary_padding_counts_only_once() {
                 wanted: 9,
             },
             Completion::Incomplete,
+            vec![
+                (file(2), Some(1)),
+                (file(5), Some(1)),
+                (file(6), Some(1)),
+                (file(7), Some(0)),
+            ],
         ),
     ] {
         let trial = Trial::new();
@@ -381,6 +400,13 @@ fn an_empty_choice_counts_nothing_and_boundary_padding_counts_only_once() {
             .expect("observation");
         assert_eq!(VerifiedBytes::from(sample.progress), expected);
         assert_eq!(sample.progress.completion(), completion);
+        assert!(
+            sample
+                .files
+                .iter()
+                .map(|row| (row.file_id, row.verified_bytes))
+                .eq(counts)
+        );
     }
 }
 

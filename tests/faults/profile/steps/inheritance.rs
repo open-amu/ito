@@ -90,6 +90,11 @@ fn killing_the_new_writer_before_selection_readback_keeps_the_original_seal() {
         let row = &view.record;
         assert_eq!(row.completion(), Some(Completion::AllVerified));
         assert_eq!(view.status.verified, row.progress.map(Into::into));
+        let entries = app.files(task).expect("inherited choice");
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[1].verified_bytes, Some(16_384));
+        assert!(entries[1].selected);
+        assert!(!entries[0].selected && !entries[2].selected);
         assert!(matches!(row.selection, Some(SelectionStatus::Pending(_))));
         assert_eq!(*parked.get_or_insert(row.revision), row.revision);
         assert_eq!(

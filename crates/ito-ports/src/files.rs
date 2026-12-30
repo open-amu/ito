@@ -27,7 +27,7 @@ pub use store::{FileStore, ManagedDriver};
 use crate::store::{ProfileId, StoreFailure};
 pub use manifest::{
     Artifact, FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_KEY_BYTES, MAX_PATH_BYTES, MAX_TARGETS,
-    Manifest, Target, check_keys,
+    Manifest, Target, check_keys, device_name,
 };
 
 /// A verified read handle. Drop cancels without a final audit.

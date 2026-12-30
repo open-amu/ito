@@ -172,6 +172,24 @@ fn verify_read(db: &Database, app: &ProfileClient, barrier: &Barrier, expected: 
     let current = app.task_view(task).expect("rechecked");
     assert_eq!(current.record.progress, Some(exact));
     assert_eq!(current.status.verified, Some(exact.into()));
+    assert_eq!(current.title.as_deref(), Some("test"));
+    let counts = app.files(task).expect("exact payloads");
+    let middle = if expected == Completion::Incomplete {
+        16_381
+    } else {
+        16_384
+    };
+    assert_eq!(
+        counts
+            .iter()
+            .map(|entry| (entry.file_id, entry.selected, entry.verified_bytes))
+            .collect::<Vec<_>>(),
+        [
+            (file(1), false, None),
+            (file(2), true, Some(middle)),
+            (file(3), false, None)
+        ]
+    );
     reader.cancel();
 }
 

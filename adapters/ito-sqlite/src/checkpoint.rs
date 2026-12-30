@@ -4,6 +4,8 @@
 mod baseline;
 mod columns;
 mod exit;
+mod files;
+pub(crate) use files::file_progress;
 mod origin;
 mod record;
 mod restart;

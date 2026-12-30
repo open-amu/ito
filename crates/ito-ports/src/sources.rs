@@ -6,10 +6,12 @@ mod endpoint;
 mod list;
 mod metadata;
 mod metainfo;
+mod names;
 pub use metainfo::{
     ContentId, MAX_METAINFO_BYTES, MetainfoBytes, MetainfoLayout, MetainfoPlan, MetainfoStatus,
     MetainfoStore,
 };
+pub use names::{FileListing, FileName, TaskTitle, TorrentNames};
 mod sealed;
 #[cfg(test)]
 mod tests;

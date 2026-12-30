@@ -13,6 +13,10 @@ fn upgrading_a_parked_task_does_not_invalidate_its_inherited_selection() -> Resu
         let db = writer(&path, existing_mode())?;
         assert_eq!(schema::read_version(&db, false)?, CURRENT);
         assert!(db.table_exists(Some("main"), "completion_invalidations")?);
+        for table in ["task_titles", "task_file_names"] {
+            assert!(db.table_exists(Some("main"), table)?);
+            assert!(!db.prepare(&format!("SELECT 1 FROM {table}"))?.exists([])?);
+        }
         let id = ito_domain::TaskId::new((11 << 32) | 46).expect("retired task");
         let task = crate::projection::task(&db, id)?.expect("retained");
         assert_eq!(task.revision().get(), 7);

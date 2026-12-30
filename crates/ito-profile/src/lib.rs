@@ -19,6 +19,8 @@ mod session;
 mod shared;
 mod status;
 mod subscription;
+mod torrent;
+pub use torrent::{FileEntry, Torrent};
 
 pub use client::{ProfileClient, ProfileRequest};
 pub use error::ProfileError;
@@ -26,9 +28,9 @@ pub use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey};
 use ito_domain::Task;
 pub use ito_domain::{
     Attempt, Binding, BindingId, Completion, ControlVersion, CreateAttempt, Desired, DomainError,
-    Execution, ExecutionId, FileId, FileManifest, Generation, InstanceEpoch, InstanceId,
-    LayoutEntry, NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkLimits,
-    NetworkSettings, OutputId, RequestId, SelectionProgress, SelectionStatus, Session, TaskId,
+    Execution, ExecutionId, FileId, Generation, InstanceEpoch, InstanceId, NetworkCapabilities,
+    NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings, OutputId, RequestId,
+    SelectionProgress, SelectionStatus, Session, TaskId,
 };
 pub use ito_engine::PlanError;
 pub use ito_fs::create_private_directory;
@@ -38,7 +40,7 @@ pub use ito_ports::{
     acceptance::{PrincipalId, Receipt, Scope, WindowId},
     network::TrackerError,
     recovery::{LiveWriter, PayloadCustody, ProfileInventory, RecoverySurvey},
-    sources::{SourceError, SourceKind, SourceList},
+    sources::{FileName, SourceError, SourceKind, SourceList, TaskTitle},
     store::{History, ProfileId, StoreEpoch, StoreFailure},
 };
 pub use ito_runtime::VerifiedBytes;

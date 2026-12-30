@@ -2,7 +2,7 @@
 //! authenticated task. Replays keep their original selection across handoff.
 
 use super::{ProfileClient, ProfileRequest};
-use crate::{ControlVersion, FileId, FileManifest, Metainfo, ProfileError, Receipt, Task, TaskId};
+use crate::{ControlVersion, FileId, Metainfo, ProfileError, Receipt, Task, TaskId};
 use ito_domain::{ManifestId, Selection};
 use ito_ports::{
     acceptance::{Command, Select},
@@ -38,17 +38,6 @@ impl ProfileClient {
             return Err(StoreFailure::Corrupt.into());
         }
         Ok(info)
-    }
-
-    /// Read the verified layout before opening a writer. The returned
-    /// file IDs are manifest-local. No name from the torrent becomes a path.
-    pub fn layout(&self, task_id: TaskId) -> Result<FileManifest, ProfileError> {
-        self.shared.call(|| {
-            let task = self.task(task_id)?;
-            Ok(self
-                .metainfo(task_id)?
-                .layout(manifest(&self.shared, &task)?)?)
-        })
     }
 
     /// Commit the complete set under the observed control version.

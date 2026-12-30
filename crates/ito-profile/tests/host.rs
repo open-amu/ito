@@ -163,6 +163,12 @@ fn a_host_can_observe_the_same_task_view_in_a_full_list_and_in_changed_rows() {
         .create(app.request().expect("request"), &info, &sources)
         .expect("create");
     let view: TaskView = app.task_view(row.task).expect("task");
+    assert_eq!(view.title.as_deref(), Some("x"));
+    let files = app.files(row.task).expect("payloads");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "x");
+    assert_eq!(files[0].bytes, 1);
+    assert!(!files[0].selected);
     let record: Projection = view.record.clone();
     let status: TaskStatus = view.status;
     assert_eq!(record.creation, CreationStage::Ready);
@@ -205,4 +211,6 @@ fn managed_objects_and_list_updates_are_owned_and_shareable() {
     owned::<PlaybackReader>();
     owned::<Subscription>();
     owned::<ListUpdate>();
+    owned::<ito_profile::Torrent>();
+    owned::<ito_profile::FileEntry>();
 }

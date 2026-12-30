@@ -132,11 +132,17 @@ impl ProfileClient {
     /// concurrent change. A status never grants file or network access.
     pub fn task_view(&self, task_id: TaskId) -> Result<TaskView, ProfileError> {
         self.shared.call(|| {
-            let view = read_view(&self.shared.parking, task_id, || {
+            let mut view = read_view(&self.shared.parking, task_id, || {
                 ito_runtime::Watch::new(&*self.shared.store)
                     .current(self.scope, task_id)?
                     .ok_or(ProfileError::Missing)
             })?;
+            titles(
+                &self.shared,
+                self.scope,
+                std::slice::from_mut(&mut view),
+                || Ok(()),
+            )?;
             self.shared.ensure_open()?;
             Ok(view)
         })
@@ -161,5 +167,31 @@ fn read_view(
     let report = parking.observe(task_id);
     let (task, record) = current()?;
     let status = reason::status(&task, report(&task), std::time::Instant::now());
-    Ok(TaskView { record, status })
+    Ok(TaskView {
+        title: None,
+        record,
+        status,
+    })
+}
+
+// Titles are immutable across edits and release. Bound the lookup scratch
+// space independently of the full list, and recheck the grant on every page.
+pub(crate) fn titles(
+    shared: &crate::Shared,
+    scope: crate::Scope,
+    rows: &mut [TaskView],
+    check: impl Fn() -> Result<(), ProfileError>,
+) -> Result<(), ProfileError> {
+    for page in rows.chunks_mut(ito_ports::watch::STATUS_ROWS) {
+        check()?;
+        let ids: Vec<_> = page.iter().map(|row| row.record.task).collect();
+        let titles = shared.store.task_titles(scope, &ids)?;
+        if titles.len() != page.len() {
+            return Err(StoreFailure::Corrupt.into());
+        }
+        for (row, title) in page.iter_mut().zip(titles) {
+            row.title = title;
+        }
+    }
+    Ok(())
 }

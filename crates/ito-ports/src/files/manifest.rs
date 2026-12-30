@@ -94,7 +94,8 @@ fn check_path(path: &str) -> Result<(), StoreFailure> {
     Ok(())
 }
 
-fn device_name(component: &str) -> bool {
+/// Whether the stem names a reserved Windows device, even with an extension.
+pub fn device_name(component: &str) -> bool {
     let stem = component
         .split('.')
         .next()

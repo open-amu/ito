@@ -199,10 +199,9 @@ impl Parking {
             // A command can commit before the worker sees it. Carry only the
             // current writer's verified bytes through that interval.
             if let Report::Live(_, _, observation) = report
-                && let Some(flow) = observation.flow
-                && let Some(verified) = flow.verified(task)
+                && observation.sample(task).is_some()
             {
-                return Report::Retained(verified);
+                return Report::Retained(observation);
             }
             Report::Idle
         }

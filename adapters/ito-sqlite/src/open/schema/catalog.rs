@@ -188,14 +188,20 @@ const SCHEMA: &[Migration] = &[
     },
     Migration {
         schema_version: 17,
-        scripts: &[include_str!(
-            "../../../migrations/040_completion_invalidations.sql"
-        )],
+        scripts: &[
+            include_str!("../../../migrations/040_completion_invalidations.sql"),
+            include_str!("../../../migrations/041_torrent_names.sql"),
+        ],
         before: None,
-        after: Some(|db, _| invalidations::validate(db)),
-        validate: Some(invalidations::validate),
+        after: Some(|db, _| validate_current(db)),
+        validate: Some(validate_current),
     },
 ];
+
+fn validate_current(db: &Connection) -> Result<()> {
+    invalidations::validate(db)?;
+    crate::sources::metainfo::validate_names(db)
+}
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;
 

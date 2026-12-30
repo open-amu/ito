@@ -7,9 +7,15 @@ publish.workspace = true
 
 [features]
 default = []
-native = ["dep:ito-lt-sys", "ito-lt-sys/native","dep:rustix"]
+native = [
+    "dep:ito-lt-sys", "ito-lt-sys/native", "dep:rustix",
+    "dep:encoding_rs", "dep:chardetng", "dep:unicode-normalization",
+]
 
 [dependencies]
+encoding_rs = { workspace = true, optional = true }
+chardetng = { workspace = true, optional = true }
+unicode-normalization = { workspace = true, optional = true }
 rustix = { workspace = true, optional = true, features = ["net"] }
 ito-domain.workspace = true
 ito-ports.workspace = true

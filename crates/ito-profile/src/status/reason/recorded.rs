@@ -29,7 +29,11 @@ impl TaskView {
             verified: record.progress.map(Into::into),
             traffic: None,
         };
-        Self { record, status }
+        Self {
+            title: None,
+            record,
+            status,
+        }
     }
 }
 

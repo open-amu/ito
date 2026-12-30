@@ -45,13 +45,16 @@ fn a_refused_choice_cannot_erase_the_layout_across_retirement() {
     client
         .supply_metainfo(task, &info)
         .expect("matching layout");
-    assert_eq!(
-        client.layout(task).expect("old layout").manifest_id().get(),
-        71
-    );
     let selected = client
         .select(request(&client), task, accepted.control_version, &[file(2)])
         .expect("new choice on the old layout");
+    let choice = client
+        .task_view(task)
+        .expect("chosen")
+        .record
+        .selection
+        .expect("effective");
+    assert_eq!(choice.key().manifest_id.get(), 71);
     eventually(|| {
         client.task_view(task).expect("status").status.activity
             == Activity::Blocked(TaskBlocker::MetainfoUnconfirmed)

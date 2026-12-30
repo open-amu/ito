@@ -6,6 +6,10 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
+| 种子、种子标题 | `Torrent`, `TaskTitle` | Parsed input and the bounded display name retained after release | No authority over a path |
+| 清理后的文件名 | `TorrentNames`, `FileName`, `names`, `clean`, `canonical_encoding` | Portable title and relative names in native payload order, decoded from the canonical charset label when needed | Padding has no user file |
+| 重名 | `collision_key` | Conservative component comparison before assigning suffixes | The filesystem can admit fewer names |
+| 文件条目、文件进度 | `FileListing`, `file_listing`, `FileEntry`, `FileProgress`, `file_progress` | Display metadata and verified bytes in each selected file | Absence of a sample is different from measured zero |
 | 卷标识 | `VolumeId` | File system UUID and subvolume ID where present | Independent of the current device number |
 | 磁盘序号 | `diskseq` | Linux sequence assigned to a disk attachment, shared by its partitions | Comparable only within a boot |
 | 磁盘标识 | `DiskIdentity` | Complete ordered set of filesystem device numbers and their disks' sequence numbers | A Btrfs subvolume's synthetic device number cannot identify its disks |

@@ -17,7 +17,7 @@ fn a_store_closed_after_admission_is_visible_as_shutdown_across_the_managed_api(
     let (info, sources) = Metainfo::extract(TORRENT).expect("torrent");
     for operation in [
         "task_view",
-        "layout",
+        "files",
         "receipt",
         "client",
         "revoke",
@@ -43,7 +43,7 @@ fn a_store_closed_after_admission_is_visible_as_shutdown_across_the_managed_api(
         }));
         let error = match operation {
             "task_view" => app.task_view(row.task).err(),
-            "layout" => app.layout(row.task).err(),
+            "files" => app.files(row.task).err(),
             "receipt" => app.receipt(key).err(),
             "client" => host.client(principal).err(),
             "revoke" => host.revoke(principal).err(),

@@ -2,6 +2,7 @@
 //! may translate them into an exact, ordered priority vector.
 
 mod completion;
+mod files;
 mod layout;
 mod recheck;
 

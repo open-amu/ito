@@ -80,3 +80,24 @@ fn one_more_piece_is_permanently_too_large_but_a_second_caller_can_wait() {
     drop(permit);
     assert_eq!(scheduler.usage(), Ok(Capacity::default()));
 }
+
+#[test]
+fn each_selected_slot_pays_for_its_file_sample_as_well_as_the_physical_groups() {
+    let cost = |slot_count| {
+        layout_bytes(GroupSize {
+            target_count: 1,
+            slot_count,
+        })
+        .expect("layout")
+    };
+    let physical = 2 * (size_of::<Payload>() + 2 * PAYLOAD_PATH_BYTES);
+    let sample = 2 * size_of::<ito_domain::FileProgress>();
+    assert_eq!(
+        cost(MAX_TARGETS) - cost(1),
+        (MAX_TARGETS - 1) * (physical + sample + LAYOUT_SLOT_BYTES)
+    );
+    assert_eq!(
+        cost(MAX_SLOTS) - cost(MAX_TARGETS),
+        (MAX_SLOTS - MAX_TARGETS) * LAYOUT_SLOT_BYTES
+    );
+}

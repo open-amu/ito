@@ -5,6 +5,7 @@ use super::{
     NetworkCapabilities, NetworkCapability, Registration, Session, Source, SourcePrivacy,
     TorrentSlot,
 };
+use crate::backend::admission_metadata;
 
 impl Mode {
     pub(in crate::backend) fn tracked(self) -> bool {
@@ -31,9 +32,8 @@ impl<W: ManagedWrite> Libtorrent<W> {
         metadata: Vec<u8>,
         queue_limit: usize,
     ) -> Result<Self, DriverError> {
-        if !(1..=1024).contains(&queue_limit) || !ito_lt_sys::validate_tracker_metainfo(&metadata) {
-            return Err(DriverError::Invalid);
-        }
+        let metadata =
+            admission_metadata(metadata, queue_limit, ito_lt_sys::validate_tracker_metainfo)?;
         let slot = TorrentSlot::reserve_trackers(queue_limit)?;
         Self::spawn(
             session,
@@ -57,9 +57,8 @@ impl<W: ManagedWrite> Libtorrent<W> {
         metadata: Vec<u8>,
         queue_limit: usize,
     ) -> Result<Self, DriverError> {
-        if !(1..=1024).contains(&queue_limit) || !ito_lt_sys::validate_private_metainfo(&metadata) {
-            return Err(DriverError::Invalid);
-        }
+        let metadata =
+            admission_metadata(metadata, queue_limit, ito_lt_sys::validate_private_metainfo)?;
         let slot = TorrentSlot::reserve_trackers(queue_limit)?;
         Self::spawn(
             session,

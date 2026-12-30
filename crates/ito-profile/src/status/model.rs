@@ -9,6 +9,8 @@ use std::time::Duration;
 /// One visible revision and the best available observation of that intent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TaskView {
+    /// Original cleaned title. Retained after release. Older tasks can lack a title.
+    pub title: Option<crate::TaskTitle>,
     /// Durable facts. Its sequence identifies the revision, not a resume cursor.
     pub record: Projection,
     /// Live observations carry no authority to read files or send data.

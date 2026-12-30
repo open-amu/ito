@@ -1,6 +1,8 @@
 //! The grant is fixed for a client lifetime. Retry keys outlive grants,
 //! but cannot cross a restore or silently target another principal.
 
+#[cfg(test)]
+mod names;
 mod request;
 mod selection;
 pub use request::ProfileRequest;
@@ -78,6 +80,11 @@ impl ProfileClient {
         info: &Metainfo,
         sources: &SourceList,
     ) -> Result<Receipt, ProfileError> {
+        self.shared.ensure_open()?;
+        let named = info
+            .metainfo_bytes()
+            .clone()
+            .with_names(Arc::new(info.names()?));
         self.shared.call(|| {
             let request = self.header(
                 key,
@@ -103,7 +110,7 @@ impl ProfileClient {
                     kind: FileKind::Control,
                 },
             ];
-            let bytes = info.metainfo_bytes();
+            let bytes = &named;
             if sources.entries().is_empty() {
                 Ok(files.create_with_metainfo(request, &targets, bytes)?)
             } else {

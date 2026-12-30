@@ -2,7 +2,7 @@
 //! any driver calls. This example uses only private temporary files.
 
 use ito_profile::{
-    Activity, Filter, LayoutEntry, ListUpdate, ManagedProfile, Metainfo, NetworkCapability,
+    Activity, FileEntry, Filter, ListUpdate, ManagedProfile, Metainfo, NetworkCapability,
     NetworkConditions, NetworkLimits, NetworkSettings, PrincipalId, ProfileError, ProfileOptions,
     ProfileRequest, ReadStatus, ShutdownState, WaitReason, create_private_directory,
 };
@@ -75,8 +75,8 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     let create = client.request()?;
     save(&database.join("create"), create, TORRENT)?;
     let receipt = client.create(create, &info, &sources)?;
-    let entries = client.layout(receipt.task)?.entries();
-    let [LayoutEntry::Payload { file_id, .. }] = entries.as_slice() else {
+    let entries = client.files(receipt.task)?;
+    let [FileEntry { file_id, .. }] = entries.as_slice() else {
         return Err("expected one selectable file".into());
     };
     let select = client.request()?;
@@ -110,6 +110,10 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
         .get(&receipt.task.get())
         .ok_or("creation absent from the list")?;
     assert_eq!(current.record.control_version, chosen.control_version);
+    assert_eq!(current.title.as_deref(), Some("a"));
+    let files = client.files(receipt.task)?;
+    assert_eq!(files[0].path, "a");
+    assert!(files[0].selected);
     println!(
         "selected task {}: {:?}",
         receipt.task.get(),

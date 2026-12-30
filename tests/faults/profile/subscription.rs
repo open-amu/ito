@@ -34,6 +34,7 @@ fn receive(database: &Path, root: &Path) -> ! {
     let [created] = rows.as_slice() else {
         panic!("expected one creation");
     };
+    assert_eq!(created.title.as_deref(), Some("test"));
     assert_eq!(created.record.task, first.task);
     assert_eq!(created.record.sequence, first.sequence);
     assert_eq!(created.record.revision, first.revision);
@@ -89,6 +90,25 @@ fn a_kill_after_delivery_rebuilds_the_latest_authorized_list() {
         let receipt = verify_receipt(&app, &barrier);
         assert_eq!(owner::replay(&app, Cut::Queued, receipt), Ok(receipt));
         let latest = app.task_view(receipt.task).expect("latest");
+        assert_eq!(latest.title.as_deref(), Some("test"));
+        let files = app.files(receipt.task).expect("committed names");
+        assert_eq!(
+            files
+                .iter()
+                .map(|f| (
+                    f.file_id,
+                    f.path.as_str(),
+                    f.bytes,
+                    f.selected,
+                    f.verified_bytes
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (file(1), "a", 3, false, None),
+                (file(2), "b", 16384, true, None),
+                (file(3), "c", 4, false, None)
+            ]
+        );
         assert_eq!(latest.record.sequence, receipt.sequence);
         assert_eq!(latest.record.revision, receipt.revision);
         assert_eq!(latest.record.desired, Desired::Paused);
@@ -104,6 +124,10 @@ fn a_kill_after_delivery_rebuilds_the_latest_authorized_list() {
         let renewed = client(&host);
         assert_eq!(
             old.next(Duration::ZERO).err(),
+            Some(StoreFailure::Unauthorized.into())
+        );
+        assert_eq!(
+            app.files(receipt.task).err(),
             Some(StoreFailure::Unauthorized.into())
         );
         let fresh = renewed.subscribe(Filter::All).expect("new grant");

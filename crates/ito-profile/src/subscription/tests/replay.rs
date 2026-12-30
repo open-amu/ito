@@ -186,6 +186,8 @@ fn a_full_list_charges_its_inline_task_views_and_releases_each_snapshot_credit()
         let stream = app.subscribe(Filter::All).expect("reserve");
         let rows = full(&stream);
         assert_eq!(rows.len(), 65);
+        assert_eq!(rows[0].title.as_deref(), Some("a"));
+        assert!(rows[1..].iter().all(|r| r.title.as_deref() == Some("x")));
         assert!(rows.capacity() * size_of::<TaskView>() <= SNAPSHOT_BYTES);
         subscriptions.push(stream);
     }

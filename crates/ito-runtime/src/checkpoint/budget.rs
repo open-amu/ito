@@ -38,10 +38,14 @@ fn layout_bytes(size: GroupSize) -> Result<usize, StoreFailure> {
     if !(1..=MAX_SLOTS).contains(&size.slot_count) {
         return Err(StoreFailure::OutOfRange);
     }
+    // The selected file counts coexist with their final shared slice
+    // during conversion. No bitmap is retained by an observation.
     let payload_bytes = size
         .slot_count
         .min(MAX_TARGETS)
-        .checked_mul(size_of::<Payload>() + 2 * PAYLOAD_PATH_BYTES)
+        .checked_mul(
+            size_of::<Payload>() + 2 * PAYLOAD_PATH_BYTES + size_of::<ito_domain::FileProgress>(),
+        )
         .ok_or(StoreFailure::OutOfRange)?;
     group_bytes(size.target_count)?
         .checked_add(payload_bytes)
