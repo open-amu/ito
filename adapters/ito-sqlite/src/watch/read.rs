@@ -20,17 +20,17 @@ pub(super) fn bounds(db: &Connection) -> Result<(u64, u64)> {
     )?)
 }
 
-pub(super) fn validate(db: &Connection, scanned: u64) -> Result<u64> {
+pub(super) fn validate(db: &Connection, scanned: u64) -> Result<(u64, u64)> {
     let (retained_after, high_water) = bounds(db)?;
     if scanned < retained_after || scanned > high_water {
         return Err(StoreError::CursorExpired);
     }
-    Ok(high_water)
+    Ok((retained_after, high_water))
 }
 
 // Selection versions restart with the execution. Resolve the refusal
 // by its unique sequence, then check the owner even for a pruned head.
-const HEADS: &str =
+pub(super) const HEADS: &str =
     "SELECT t.task_id AS owner,t.updated_seq,e.*,
             r.selection_version AS declined,r.reason AS refusal FROM operations o JOIN tasks t USING(task_id)
      LEFT JOIN events e ON e.seq=t.updated_seq AND e.task_id=t.task_id AND e.revision=t.revision
@@ -38,8 +38,13 @@ const HEADS: &str =
      LEFT JOIN selection_rejections r ON r.event_seq=t.updated_seq
         AND EXISTS (SELECT 1 FROM executions x
                     WHERE x.execution_id=r.execution_id AND x.task_id=t.task_id)
-     WHERE o.principal_id=?1 AND o.kind='create' AND o.task_id BETWEEN ?2 AND ?3
-     ORDER BY o.task_id LIMIT ?4 + 1";
+     WHERE o.principal_id=?1 AND o.kind='create'";
+
+fn range(db: &Connection) -> rusqlite::Result<rusqlite::CachedStatement<'_>> {
+    db.prepare_cached(&format!(
+        "{HEADS} AND o.task_id BETWEEN ?2 AND ?3 ORDER BY o.task_id LIMIT ?4 + 1"
+    ))
+}
 
 fn sequence(row: &Row<'_>, high_water: u64) -> Result<NonZeroU64> {
     NonZeroU64::new(row.get("updated_seq")?)
@@ -59,13 +64,29 @@ fn rebuild(
     Ok((task, record))
 }
 
+// The matching head event already carries these exact public facts.
+// Only a pruned head requires rebuilding the private writer history.
+pub(super) fn head(
+    db: &Connection,
+    row: &Row<'_>,
+    task_id: TaskId,
+    (retained_after, high_water): (u64, u64),
+) -> Result<Projection> {
+    let sequence = sequence(row, high_water)?;
+    if sequence.get() > retained_after {
+        event::decode(row)
+    } else {
+        Ok(rebuild(db, row, task_id, sequence)?.1)
+    }
+}
+
 pub(super) fn current(
     db: &Connection,
     scope: Scope,
     task: TaskId,
 ) -> Result<Option<(Task, Projection)>> {
     let (retained_after, high_water) = bounds(db)?;
-    let mut query = db.prepare_cached(HEADS)?;
+    let mut query = range(db)?;
     let mut results = query.query(params![scope.principal.get(), task.get(), task.get(), 1])?;
     let Some(row) = results.next()? else {
         return Ok(None);
@@ -103,7 +124,7 @@ pub(super) fn snapshot(
             (first, last)
         }
     };
-    let mut query = db.prepare_cached(HEADS)?;
+    let mut query = range(db)?;
     let mut results = query.query(params![scope.principal.get(), first, last, limit])?;
     let mut rows = Vec::new();
     let mut excluded = None;
@@ -115,21 +136,13 @@ pub(super) fn snapshot(
             excluded = Some(task_id);
             break;
         }
-        let sequence = sequence(row, high_water)?;
-        // The matching head event already carries these exact public facts.
-        // Only a pruned head requires rebuilding the private writer history.
-        let head = if sequence.get() > retained_after {
-            event::decode(row)?
-        } else {
-            rebuild(db, row, task_id, sequence)?.1
-        };
         // A version watermark makes the byte ceiling fall between powers
         // of two. Do not double the last allocation beyond that ceiling.
         let maximum = usize::from(limit);
         if rows.len() == rows.capacity() && rows.len() > maximum / 2 {
             rows.reserve_exact(maximum - rows.len());
         }
-        rows.push(head);
+        rows.push(head(db, row, task_id, (retained_after, high_water))?);
     }
     let snapshot = SnapshotRows {
         rows,
@@ -146,7 +159,7 @@ pub(super) fn scan(
     after: u64,
     limit: NonZeroU16,
 ) -> Result<Scan> {
-    let high_water = validate(db, after)?;
+    let (_, high_water) = validate(db, after)?;
     let limit = limit.get().min(SCAN_ROWS);
     // Retired generations still own their earlier events.
     let mut query = db.prepare_cached(

@@ -99,9 +99,12 @@ fn interrupt(change: Change) {
     eventually(|| {
         app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });
-    let cursor = app.snapshot(Filter::Task(task)).expect("task").cursor();
-    let changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
-    assert!(!durable_change(&changes, Duration::from_millis(500)));
+    let (changes, mut latest) = watch(&app, &original);
+    assert!(!durable_change(
+        &changes,
+        &mut latest,
+        Duration::from_millis(500)
+    ));
     assert_eq!(app.task(task).expect("held"), original);
     assert!(claim == manifest());
     assert_eq!(
@@ -129,14 +132,13 @@ fn interrupt(change: Change) {
     );
     changes.cancel();
     let timeout = Duration::from_secs(10);
-    let cursor = app.snapshot(Filter::Task(task)).expect("task").cursor();
-    let changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
+    let (changes, mut latest) = watch(&app, &held);
     match change {
         Change::Moved => fs::rename(&away, &target),
         Change::Linked => fs::remove_file(&away),
         Change::Folder => fs::rename(&away, &folder),
         Change::Deleted | Change::Replaced => {
-            reselect(&app, &held, first, second, changes);
+            reselect(&app, &held, first, second, changes, latest);
             assert!(claim == manifest());
             let current = app.task(task).expect("rechecked");
             app.remove(key(), task, current.control_version())
@@ -153,7 +155,7 @@ fn interrupt(change: Change) {
     }
     .expect("return originals");
     assert!(
-        durable_change(&changes, timeout),
+        durable_change(&changes, &mut latest, timeout),
         "no handoff after the original pins returned"
     );
     changes.cancel();
@@ -201,7 +203,8 @@ fn reselect(
     held: &Task,
     first: FileId,
     second: FileId,
-    changes: crate::Subscription,
+    changes: Subscription,
+    mut latest: Projection,
 ) {
     let task = held.execution().task;
     let key = || app.request().expect("key");
@@ -228,7 +231,7 @@ fn reselect(
     assert_eq!(accepted.revision.get(), held.revision().get() + 1);
     assert!(
         (0..10).any(|_| {
-            durable_change(&changes, Duration::from_secs(1));
+            durable_change(&changes, &mut latest, Duration::from_secs(1));
             app.task(task).expect("successor").execution() != held.execution()
         }),
         "no handoff for the unsent choice of surviving files"

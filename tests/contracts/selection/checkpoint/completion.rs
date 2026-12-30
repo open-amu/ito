@@ -3,7 +3,7 @@
 
 use super::*;
 use ito_domain::{Completion, SelectionProgress};
-use ito_ports::watch::{Filter, Retention, StatusKey};
+use ito_ports::watch::{Filter, Retention, StatusKey, VisibleStatus};
 use ito_runtime::{PickerSample, ServiceError, VerifiedBytes, Watch};
 use std::num::NonZeroU16;
 
@@ -23,12 +23,12 @@ fn a_new_seal_excludes_a_buffered_status_even_without_an_intent_or_writer_change
     let buffered = StatusKey::from(&before);
     let scope = trial.client.scope;
     let watch = Watch::new(host.store.as_ref());
-    let cursor = watch
+    let initial = watch
         .snapshot(scope, Filter::Task(buffered.task))
         .expect("snapshot")
         .into_view(scope)
-        .expect("one task")
-        .cursor();
+        .expect("one task");
+    let cursor = initial.cursor();
     let mut stream = watch
         .subscribe(scope, cursor, NonZeroU16::MIN)
         .expect("subscribe");
@@ -36,7 +36,10 @@ fn a_new_seal_excludes_a_buffered_status_even_without_an_intent_or_writer_change
     assert_eq!(sample.progress.verified_bytes(), 4);
     assert_eq!(
         stream.visible_statuses(scope, &[buffered]),
-        Ok(vec![buffered])
+        Ok(vec![VisibleStatus {
+            key: buffered,
+            record: initial.rows()[0].clone(),
+        }])
     );
 
     // The checkpoint committed before the worker published a replacement
@@ -51,16 +54,22 @@ fn a_new_seal_excludes_a_buffered_status_even_without_an_intent_or_writer_change
     assert_eq!(stream.poll_batch(scope, Duration::ZERO), Ok(true));
     assert_eq!(stream.visible_statuses(scope, &[buffered]), Ok(Vec::new()));
     let fresh = StatusKey::from(&after);
-    assert_eq!(
-        stream.visible_statuses(scope, &[fresh, buffered]),
-        Ok(vec![fresh])
-    );
+    let statuses = stream
+        .visible_statuses(scope, &[fresh, buffered])
+        .expect("visible seal");
     let batch = stream
         .latest_batch(scope)
         .expect("authorized")
         .expect("seal");
     assert_eq!(batch.changes()[0].revision, after.revision());
     assert_eq!(batch.changes()[0].progress, Some(sealed.progress));
+    assert_eq!(
+        statuses,
+        [VisibleStatus {
+            key: fresh,
+            record: batch.changes()[0].clone(),
+        }]
+    );
     assert_eq!(stream.last_applied(), cursor);
 }
 

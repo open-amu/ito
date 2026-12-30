@@ -48,6 +48,10 @@ impl Cursor {
         self.scanned
     }
 
+    pub(super) fn scope(self) -> Scope {
+        self.scope
+    }
+
     pub(super) fn authorize(self, scope: Scope) -> Result<(), StoreFailure> {
         if scope.epoch != self.scope.epoch {
             return Err(StoreFailure::WrongEpoch);

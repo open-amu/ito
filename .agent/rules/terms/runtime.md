@@ -45,11 +45,14 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 播放请求 | `request_reader`, `playback_member` | Temporary demand for a file in the effective choice, including repair | Does not grant a reader or skip verification |
 | 任务范围、分片快照 | `TaskRange`, `Watch::partition` | Read and resume half-open task ID ranges separately | Each range has its own cursor |
 | 订阅、快照、视图、游标 | `Watch`, `Snapshot`, `View`, `Cursor` | The view a caller may see and where to resume | |
+| 待交付列表 | `ListRows` | Complete rows still charged to snapshot capacity until checked for delivery | Never retained between managed polls |
+| 订阅预留 | `watch::Reservation` | The slot, grant and cancellation before an initial list or while replacing an expired cursor | No position until every page has been reconciled |
 | 扫描水位、裁剪下界 | `scanned`, `retained_after` | Scan progress and oldest resumable point | |
-| 订阅批次、持久变化、状态更新 | `Batch`, `Changes`, `StatusUpdate` | The application owns the ordered durable changes and up to 64 disposable observations | Only durable changes advance a cursor |
+| 订阅批次、持久变化、状态更新 | `Batch`, `Projection`, `Latest` | Ordered durable changes and up to 64 disposable observations | Only durable changes advance a cursor |
+| 列表更新、完整列表、变化的行 | `ListUpdate`, `Full`, `Changed` | Replace the whole managed list or overwrite complete task views in delivery order | The subscription keeps the cursor and acknowledges on the next call |
 | 最新任务状态 | `Recent`, `Latest`, `Delivery` | Bounded per-profile observations, coalesced by task, rate limited separately for each subscription | No registration, wakeup or database write on publication |
 | 拉取、最近的持久批次 | `poll_batch`, `latest_batch` | Poll and then borrow the latest authorized result after checking transient visibility | No duplicate delivery after timeout |
-| 状态筛选、状态筛选键 | `visible_statuses`, `StatusKey`, `STATUS_ROWS` | At most 64 transient observations checked together against the current grant, subscription range, task, execution, control version and task revision | A newer seal supersedes an observation even under the same intent |
+| 状态筛选、状态筛选键、可见状态 | `visible_statuses`, `StatusKey`, `VisibleStatus`, `STATUS_ROWS` | At most 64 transient observations checked together against the current grant, subscription range, task, execution, control version and task revision and paired with their exact public rows | A newer seal supersedes an observation even under the same intent |
 | 关停驱动、已停写声明、关停凭证 | `ShutdownDriver`, `StoppedWriter`, `ShutdownProof` | After the driver confirms closure, the host takes the drain lease itself and checks the last checkpoint | Not a substitute for a removal's stop obligation |
 | 准入检查 | `AdmissionGuard`, `seal_after` | Checks command admission and send grants around the shutdown preflight | A queued reservation is not a right to run |
 | 句柄刷盘 | `sync_pins` | A native flush fence on the original descriptors. Force fresh path checks before further payload I/O | Cannot authorize checkpoints, possession or a clean close |

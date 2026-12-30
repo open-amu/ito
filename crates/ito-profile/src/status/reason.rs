@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::{
+    CreationStage, Projection,
     announce::AnnounceResult,
     coordinator::{Parked, Report},
     session::{Hold, Local, Observation, RouteFact},
@@ -10,8 +11,10 @@ use crate::{
 use ito_domain::{Creation, SelectionStatus, Task};
 use std::time::Instant;
 
+mod recorded;
 #[cfg(test)]
 mod tests;
+use recorded::{resting, waiting};
 
 pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
     let (status, sampled) = project(task, report, now);
@@ -32,7 +35,7 @@ pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus,
             inactive(task)
         }
         Report::LostWorker => Activity::Blocked(TaskBlocker::Worker),
-        Report::Waiting(cause) => waiting(task, cause),
+        Report::Waiting(cause) => waiting(task.desired(), cause),
         Report::Live(hold, route, observation) => {
             if observation.execution != task.execution().id {
                 status.activity =
@@ -68,48 +71,12 @@ fn inactive(task: &Task) -> Activity {
             TaskBlocker::Frozen
         });
     }
-    match task.desired() {
-        Desired::Removed => Activity::Stopping,
-        Desired::Paused => match task.creation() {
-            Creation::Ready | Creation::Rejected(..) => Activity::Idle,
-            Creation::Dispatching(_)
-            | Creation::Uncertain(_)
-            | Creation::Bound(..)
-            | Creation::Superseded
-            | Creation::Quarantined { .. } => Activity::Stopping,
-        },
-        Desired::Run if task.selection().is_none() => Activity::Blocked(TaskBlocker::Selection),
-        Desired::Run
-            if task.creation() == Creation::Ready
-                && task.completion().is_some_and(Completion::wanted_complete) =>
-        {
-            Activity::Idle
-        }
-        Desired::Run => Activity::Starting,
-    }
-}
-
-fn waiting(task: &Task, cause: Parked) -> Activity {
-    Activity::Blocked(match cause {
-        Parked::Capacity => return Activity::Waiting(WaitReason::Capacity),
-        Parked::Retry | Parked::Recheck { .. } => return Activity::Waiting(WaitReason::Retry),
-        Parked::Files => TaskBlocker::Files,
-        Parked::Damaged => TaskBlocker::Damaged,
-        Parked::Space => TaskBlocker::DiskFull,
-        Parked::Survey => TaskBlocker::Restore,
-        Parked::Frozen => TaskBlocker::Frozen,
-        Parked::NoMetainfo => TaskBlocker::MissingMetainfo,
-        Parked::NoSelection => TaskBlocker::Selection,
-        Parked::ExitRequired => TaskBlocker::ExitProof,
-        Parked::Unavailable => TaskBlocker::Backend,
-        Parked::Failed(
-            ProfileError::Storage(StoreFailure::Busy | StoreFailure::StalePlan)
-            | ProfileError::Driver(ito_libtorrent::DriverError::Pending),
-        ) => {
-            return Activity::Waiting(WaitReason::Retry);
-        }
-        Parked::Failed(error) => TaskBlocker::after_failure(task.desired(), error),
-    })
+    resting(
+        task.desired(),
+        task.creation().into(),
+        task.selection(),
+        task.completion(),
+    )
 }
 
 fn live(task: &Task, hold: Hold, route: RouteFact, observation: Observation) -> Activity {

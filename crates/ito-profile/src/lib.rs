@@ -33,7 +33,7 @@ pub use ito_domain::{
 pub use ito_engine::PlanError;
 pub use ito_fs::create_private_directory;
 pub use ito_libtorrent::sources::Metainfo;
-pub use ito_ports::watch::{CreationStage, Projection};
+pub use ito_ports::watch::{CreationStage, Projection, TaskRange};
 pub use ito_ports::{
     acceptance::{PrincipalId, Receipt, Scope, WindowId},
     network::TrackerError,
@@ -49,10 +49,10 @@ pub use playback::{PlaybackReader, ReadStatus};
 pub use profile::ManagedProfile;
 use shared::Shared;
 pub use status::{
-    Activity, Discovery, DiscoveryIssue, StatusUpdate, TaskAction, TaskBlocker, TaskStatus,
-    TaskView, Traffic, WaitReason,
+    Activity, Discovery, DiscoveryIssue, TaskAction, TaskBlocker, TaskStatus, TaskView, Traffic,
+    WaitReason,
 };
-pub use subscription::{Batch, Changes, Cursor, Filter, Subscription, View};
+pub use subscription::{Filter, ListUpdate, Subscription};
 
 const SESSIONS: std::num::NonZeroU8 = std::num::NonZeroU8::new(8).expect("eight sessions");
 

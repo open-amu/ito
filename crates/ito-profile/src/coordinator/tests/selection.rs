@@ -157,7 +157,7 @@ fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_c
 #[test]
 fn pausing_a_queued_task_delivers_idle_for_the_new_intent_once() {
     use crate::{
-        Activity, Filter,
+        Activity, Filter, ListUpdate, WaitReason,
         coordinator::{Parked, Report, Slots, admission},
     };
     let (_temp, app, row) = crate::fixture::unscheduled();
@@ -165,10 +165,24 @@ fn pausing_a_queued_task_delivers_idle_for_the_new_intent_once() {
     let task = row.task;
     let mut slots = Slots::default();
     slots.defer(shared, &app.task(task).expect("waiting"), Parked::Capacity);
-    let mut view = app.snapshot(Filter::Task(task)).expect("baseline");
-    let stream = app
-        .subscribe(view.cursor(), std::num::NonZeroU16::MIN)
-        .expect("subscribe");
+    let stream = app.subscribe(Filter::Task(task)).expect("subscribe");
+    let Some(ListUpdate::Full(rows)) = stream.next(Duration::ZERO).expect("baseline") else {
+        panic!("missing queued task");
+    };
+    let [queued] = rows.as_slice() else {
+        panic!("one queued task");
+    };
+    assert_eq!(queued.record.task, task);
+    assert_eq!(queued.record.revision, row.revision);
+    assert_eq!(
+        queued.status.activity,
+        Activity::Waiting(WaitReason::Capacity)
+    );
+    let mut after = 0;
+    let reports = shared.parking.recent().since(&mut after);
+    assert_eq!(after, 1);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].key.revision, row.revision);
     let paused = app
         .pause(app.request().expect("key"), task, row.control_version)
         .expect("pause");
@@ -183,22 +197,40 @@ fn pausing_a_queued_task_delivers_idle_for_the_new_intent_once() {
         Ok(None)
     );
     assert_eq!(shared.parking.get(&next.task), Report::Idle);
-    let batch = stream
-        .next_batch(Duration::ZERO)
-        .expect("poll")
-        .expect("pause");
-    view.apply(&batch.durable.expect("new revision"))
-        .expect("apply");
-    let [update] = batch.statuses.as_slice() else {
+    let Some(ListUpdate::Changed(rows)) = stream.next(Duration::ZERO).expect("pause") else {
+        panic!("missing pause");
+    };
+    let [update] = rows.as_slice() else {
         panic!("one idle update");
     };
-    assert_eq!(update.task, task);
-    assert_eq!(update.control_version, paused.control_version);
+    assert_eq!(update.record.task, task);
+    assert_eq!(update.record.control_version, paused.control_version);
     assert_eq!(update.status.activity, Activity::Idle);
-    assert_eq!(view.rows()[0].revision, paused.revision);
-    stream.acknowledge(view.cursor()).expect("ack");
-    let mut after = 0;
-    assert_eq!(shared.parking.recent().since(&mut after).len(), 1);
+    assert_eq!(update.record.revision, paused.revision);
+    assert_eq!(
+        update.record.sequence.get(),
+        queued.record.sequence.get() + 1
+    );
+    assert_eq!(update, &app.task_view(task).expect("paused"));
+    let reports = shared.parking.recent().since(&mut after);
+    assert_eq!(after, 2);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(
+        reports[0].key,
+        ito_ports::watch::StatusKey::from(&next.task)
+    );
+    assert_eq!(
+        reports[0].at(std::time::Instant::now()).activity,
+        Activity::Idle
+    );
+
+    // The first stream may still be waiting to deliver the observation
+    // after the durable pause. A fresh full list consumes it immediately.
+    let current = app.subscribe(Filter::Task(task)).expect("fresh stream");
+    let Some(ListUpdate::Full(rows)) = current.next(Duration::ZERO).expect("current list") else {
+        panic!("missing paused task");
+    };
+    assert_eq!(rows.as_slice(), std::slice::from_ref(update));
     assert_eq!(
         admission::assign(
             &mut slots,
@@ -209,6 +241,16 @@ fn pausing_a_queued_task_delivers_idle_for_the_new_intent_once() {
         Ok(None)
     );
     assert!(shared.parking.recent().since(&mut after).is_empty());
+    assert_eq!(after, 2);
+    for _ in 0..2 {
+        assert!(
+            current
+                .next(Duration::ZERO)
+                .expect("no duplicate")
+                .is_none()
+        );
+    }
+    current.cancel();
     stream.cancel();
     shared.stop();
     shared.announcers.join().expect("join");

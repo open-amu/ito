@@ -5,18 +5,19 @@ use super::{Subscription, closed};
 use crate::ServiceError;
 use ito_ports::{
     acceptance::Scope,
-    watch::{StatusKey, WatchStore},
+    watch::{StatusKey, VisibleStatus, WatchStore},
 };
 
 impl<S: WatchStore> Subscription<'_, S> {
     /// Check current observations against the last acknowledged cursor
-    /// in one store read. A busy shared read can be repeated here. Other
-    /// errors close the stream with that cursor intact.
+    /// and read their exact records together. A record may be newer than
+    /// the polled batch. A busy shared read can be repeated here. Rebuild
+    /// an expired shared stream. Other errors disconnect it.
     pub fn visible_statuses(
         &mut self,
         scope: Scope,
         keys: &[StatusKey],
-    ) -> Result<Vec<StatusKey>, ServiceError> {
+    ) -> Result<Vec<VisibleStatus>, ServiceError> {
         self.read_statuses(scope, keys)
             .map_err(|error| self.read_failure(error))
     }
@@ -25,7 +26,7 @@ impl<S: WatchStore> Subscription<'_, S> {
         &self,
         scope: Scope,
         keys: &[StatusKey],
-    ) -> Result<Vec<StatusKey>, ServiceError> {
+    ) -> Result<Vec<VisibleStatus>, ServiceError> {
         self.check_scope(scope)?;
         let visible = self.store.visible_statuses(
             scope,

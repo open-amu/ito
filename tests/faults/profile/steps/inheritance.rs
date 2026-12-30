@@ -3,7 +3,6 @@
 
 use super::*;
 use ito_domain::Completion;
-use ito_profile::Filter;
 use ito_runtime::{Retirements, WorkerError};
 
 const TEST: &str = "profile::faults::steps::inheritance::killing_the_new_writer_before_selection_readback_keeps_the_original_seal";
@@ -86,9 +85,11 @@ fn killing_the_new_writer_before_selection_readback_keeps_the_original_seal() {
             assert_eq!(view.record.progress.map(Into::into), Some(exact));
             view.record.creation == CreationStage::Ready && view.status.activity == Activity::Idle
         });
-        let view = app.snapshot(Filter::Task(task)).expect("snapshot");
-        let row = &view.rows()[0];
+        let view = subscription::single(&app, task);
+        assert_eq!(view.status.activity, Activity::Idle);
+        let row = &view.record;
         assert_eq!(row.completion(), Some(Completion::AllVerified));
+        assert_eq!(view.status.verified, row.progress.map(Into::into));
         assert!(matches!(row.selection, Some(SelectionStatus::Pending(_))));
         assert_eq!(*parked.get_or_insert(row.revision), row.revision);
         assert_eq!(

@@ -37,11 +37,8 @@ fn each_subscriber_gets_up_to_64_latest_values_once_per_quarter_second() {
     assert_eq!(updates.len(), 64);
     assert_eq!(updates[0].key.task.get(), 3);
     let newest = updates[63].at(start);
-    assert_eq!(newest.task.get(), 2);
-    assert_eq!(
-        newest.status.activity,
-        Activity::Blocked(TaskBlocker::Files)
-    );
+    assert_eq!(updates[63].key.task.get(), 2);
+    assert_eq!(newest.activity, Activity::Blocked(TaskBlocker::Files));
     first.delivered(start);
     recent.publish(&changed, Report::Waiting(Parked::Capacity), start);
     let before = start + Duration::from_millis(249);

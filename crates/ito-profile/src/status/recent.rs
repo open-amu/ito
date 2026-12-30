@@ -9,19 +9,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A disposable observation for a specific task and intent. Ignore an
-/// obsolete control version. Refresh a missed value with task_view.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub struct StatusUpdate {
-    /// Task in the subscription's profile.
-    pub task: TaskId,
-    /// The accepted user intent for this observation.
-    pub control_version: ito_domain::ControlVersion,
-    /// Latest activity, discovery and progress, without a replay position.
-    pub status: TaskStatus,
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct Latest {
     pub(crate) key: StatusKey,
@@ -32,7 +19,7 @@ pub(crate) struct Latest {
 }
 
 impl Latest {
-    pub(crate) fn at(self, now: Instant) -> StatusUpdate {
+    pub(crate) fn at(self, now: Instant) -> TaskStatus {
         let mut status = with_current_traffic(self.status, self.traffic_sampled, now);
         if let Discovery::Waiting(delay) = status.discovery {
             let remaining = delay.saturating_sub(now.saturating_duration_since(self.published));
@@ -42,11 +29,7 @@ impl Latest {
                 Discovery::Waiting(remaining)
             };
         }
-        StatusUpdate {
-            task: self.key.task,
-            control_version: self.key.control_version,
-            status,
-        }
+        status
     }
 }
 
@@ -115,11 +98,16 @@ impl Recent {
         !self.entries.is_empty() && after != self.sequence
     }
 
+    #[cfg(test)]
     pub(crate) fn since(&self, after: &mut u64) -> Vec<Latest> {
+        self.pending(after, &[])
+    }
+
+    pub(crate) fn pending(&self, after: &mut u64, deferred: &[StatusKey]) -> Vec<Latest> {
         let rows = self
             .entries
             .iter()
-            .filter(|entry| entry.sequence > *after)
+            .filter(|entry| entry.sequence > *after || deferred.contains(&entry.key))
             .copied()
             .collect();
         *after = self.sequence;

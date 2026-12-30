@@ -1,5 +1,8 @@
 //! Inject a commit at the registration/scan boundary or at timeout without relying on wall time.
 
+#[path = "wake/pages.rs"]
+mod pages;
+
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU32, Ordering},
@@ -10,13 +13,17 @@ use ito_domain::{Task, TaskId};
 use ito_ports::{
     acceptance::Scope,
     store::History,
-    watch::{Capacity, Projection, Pruned, Retention, Scan, SnapshotRows, StatusKey, WatchStore},
+    watch::{
+        Capacity, Projection, Pruned, Retention, Scan, SnapshotRows, StatusKey, TaskRange,
+        WatchStore,
+    },
 };
 
 enum AtWait {
     LostCommit,
     Revoke,
     Close(Arc<AtomicBool>),
+    Pages(Arc<pages::Pages>),
 }
 
 // Delegate authorization and ordering to the real store. The wait hook
@@ -69,6 +76,7 @@ impl WatchStore for WaitProbe {
         assert_eq!(timeout, Duration::from_secs(1));
         self.waits.fetch_add(1, Ordering::Relaxed);
         match &self.inject {
+            AtWait::Pages(_) => panic!("building the list must not wait for another event"),
             AtWait::Close(closing) => {
                 create(&self.host, self.client, 1);
                 closing.store(true, Ordering::Release);
@@ -86,6 +94,10 @@ impl WatchStore for WaitProbe {
         Ok(())
     }
 
+    fn check_grant(&self, scope: Scope) -> Result<(), StoreFailure> {
+        self.host.store.check_grant(scope)
+    }
+
     fn current(
         &self,
         scope: Scope,
@@ -101,9 +113,17 @@ impl WatchStore for WaitProbe {
     fn partition(
         &self,
         scope: Scope,
-        start: Option<TaskId>,
+        range: TaskRange,
     ) -> Result<(SnapshotRows, Option<TaskId>), StoreFailure> {
-        self.host.store.partition(scope, start)
+        let (mut page, mut next) = self.host.store.partition(scope, range)?;
+        if let AtWait::Pages(pages) = &self.inject {
+            if let Some(second) = page.rows.get(1) {
+                next = Some(second.task);
+                page.rows.truncate(1);
+            }
+            pages.read(self, &page, next);
+        }
+        Ok((page, next))
     }
 
     fn validate_cursor(&self, scope: Scope, scanned: u64) -> Result<u64, StoreFailure> {
@@ -118,7 +138,11 @@ impl WatchStore for WaitProbe {
         after: u64,
         limit: NonZeroU16,
     ) -> Result<Scan, StoreFailure> {
-        assert!(self.registered.lock().expect("registered").is_some());
+        // Catch-up during a build scans a bounded suffix without waiting.
+        // Polling the resulting stream still registers before its first scan.
+        if !matches!(self.inject, AtWait::Pages(_)) || limit == ALL {
+            assert!(self.registered.lock().expect("registered").is_some());
+        }
         self.host.store.scan(scope, filter, after, limit)
     }
 
@@ -128,7 +152,7 @@ impl WatchStore for WaitProbe {
         filter: Filter,
         scanned: u64,
         keys: &[StatusKey],
-    ) -> Result<Vec<StatusKey>, StoreFailure> {
+    ) -> Result<Vec<ito_ports::watch::VisibleStatus>, StoreFailure> {
         self.check_busy()?;
         self.host
             .store

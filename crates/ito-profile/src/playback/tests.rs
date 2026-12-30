@@ -34,7 +34,7 @@ fn published_picker(app: &ProfileClient, task: TaskId) -> Option<crate::TaskStat
         .since(&mut 0)
         .into_iter()
         .find(|entry| entry.key == key)
-        .map(|entry| entry.at(std::time::Instant::now()).status)
+        .map(|entry| entry.at(std::time::Instant::now()))
         .filter(|status| status.traffic.is_some())
 }
 

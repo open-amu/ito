@@ -10,26 +10,27 @@ fn returning_a_snapshot_or_subscription_slot_satisfies_the_original_call() {
     let _others = (0..3)
         .map(|_| capacity.snapshot().expect("slot"))
         .collect::<Vec<_>>();
-    let block = || {
-        let last = capacity.snapshot().expect("last");
-        *app.shared.before_retry.lock().expect("gate") = Some(Box::new(move || drop(last)));
-    };
-    block();
-    let start = app.snapshot(Filter::All).expect("retry snapshot").cursor();
-    block();
-    let part = app.partition(None).expect("retry partition");
-    assert_eq!(part.cursor().scanned(), start.scanned());
     let _streams = (0..15)
         .map(|_| capacity.subscription().expect("slot"))
         .collect::<Vec<_>>();
     let last = capacity.subscription().expect("last");
     *app.shared.before_retry.lock().expect("gate") = Some(Box::new(move || drop(last)));
-    let stream = app
-        .subscribe(start, NonZeroU16::MIN)
-        .expect("retry subscription");
-    assert_eq!(stream.last_applied(), start);
-    assert_eq!(capacity.subscription().err(), Some(StoreFailure::Busy));
-    stream.cancel();
+    let mut start = None;
+    for filter in [
+        Filter::All,
+        Filter::Task(crate::TaskId::new(1).expect("first")),
+    ] {
+        let stream = app.subscribe(filter).expect("retry subscription");
+        assert_eq!(capacity.subscription().err(), Some(StoreFailure::Busy));
+        let last = capacity.snapshot().expect("last");
+        *app.shared.before_retry.lock().expect("gate") = Some(Box::new(move || drop(last)));
+        let empty = stream.next(WAIT).expect("retry materialization");
+        assert_eq!(empty, Some(ListUpdate::Full(Vec::new())));
+        let cursor = applied(&stream);
+        assert_eq!(cursor.filter(), filter);
+        assert_eq!(*start.get_or_insert(cursor.scanned()), cursor.scanned());
+        stream.cancel();
+    }
     assert!(capacity.subscription().is_ok());
     assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
 }
@@ -37,19 +38,27 @@ fn returning_a_snapshot_or_subscription_slot_satisfies_the_original_call() {
 #[test]
 fn shutdown_after_admission_reports_profile_closure_for_every_watch_entry() {
     let mut errors = Vec::new();
-    for entry in 0..3 {
+    for entry in 0..4 {
         let (_sessions, _temp, host, app) = profile();
-        let start = app.snapshot(Filter::All).expect("snapshot").cursor();
+        let filter = if entry == 1 {
+            Filter::Task(crate::TaskId::new(1).expect("first"))
+        } else {
+            Filter::All
+        };
+        let stream = app.subscribe(filter).expect("subscribe");
+        if entry == 2 {
+            start_empty(&stream);
+        }
         *app.shared.after_admission.lock().expect("gate") = Some(Box::new(move || {
             assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
         }));
-        errors.push(match entry {
-            0 => app.snapshot(Filter::All).err(),
-            1 => app.partition(None).err(),
-            _ => app.subscribe(start, NonZeroU16::MIN).err(),
+        errors.push(if entry == 3 {
+            app.subscribe(Filter::All).err()
+        } else {
+            stream.next(Duration::ZERO).err()
         });
     }
-    assert_eq!(errors, vec![Some(ProfileError::Closed); 3]);
+    assert_eq!(errors, vec![Some(ProfileError::Closed); 4]);
 }
 
 #[test]
@@ -58,41 +67,74 @@ fn a_disconnected_stream_does_not_close_profile_admission() {
     let (stream, start, _) = pending_change(&app);
     stream
         .with_stream(|queue| {
-            queue.runtime.close();
+            following(queue).0.close();
             Ok(())
         })
         .expect("disconnect");
     let disconnected = ProfileError::Storage(StoreFailure::Closed);
-    assert_eq!(stream.next_batch(WAIT).err(), Some(disconnected.clone()));
-    assert_eq!(stream.acknowledge(start), Err(disconnected));
-    assert_eq!(stream.last_applied(), start);
-    assert!(app.subscribe(start, NonZeroU16::MIN).is_ok());
+    assert_eq!(stream.next(WAIT).err(), Some(disconnected.clone()));
+    assert_eq!(stream.next(Duration::ZERO).err(), Some(disconnected));
+    assert_eq!(applied(&stream), start);
+    assert!(app.subscribe(Filter::All).is_ok());
     assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
 }
 
 #[test]
 fn an_exhausted_wait_after_queueing_never_skips_or_repeats_a_change() {
     let (_sessions, _temp, host, app) = profile();
-    let start = app.snapshot(Filter::All).expect("snapshot").cursor();
-    let stream = app.subscribe(start, NonZeroU16::MIN).expect("stream");
-    add(&app, 2);
+    let stream = app.subscribe(Filter::All).expect("subscribe");
+    let start = start_empty(&stream);
+    let first = create(&app);
     let result = stream.with_stream(|queue| {
-        let deadline = stream.advance(queue, Duration::ZERO)?;
-        assert!(queue.awaiting_delivery);
-        stream.shared.call_until::<()>(deadline, || Err(BUSY))
+        let (runtime, stage) = following(queue);
+        super::super::polling::advance(runtime, stage, app.scope, |_| Duration::ZERO)?;
+        assert!(matches!(stage, Poll::Queued));
+        stream.shared.call_until::<()>(Instant::now(), || Err(BUSY))
     });
     assert_eq!(result, Err(BUSY));
-    assert_eq!(stream.last_applied(), start);
-    for sequence in [1, 2] {
-        let next = stream
-            .next_batch(Duration::ZERO)
-            .expect("poll")
-            .expect("batch");
-        let delivered = next.durable.expect("change").cursor();
-        assert_eq!(delivered.scanned(), start.scanned() + sequence);
-        stream.acknowledge(delivered).expect("ack");
-        stream.acknowledge(delivered).expect("duplicate");
-        assert_eq!(stream.last_applied(), delivered);
+    assert_eq!(applied(&stream), start);
+    let second = app
+        .pause(
+            app.request().expect("key"),
+            first.task,
+            first.control_version,
+        )
+        .expect("pause");
+    for receipt in [first, second] {
+        let rows = changes(&stream);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].record.sequence, receipt.sequence);
+        stream
+            .with_stream(|queue| {
+                let cursor = delivered(queue);
+                assert_eq!(cursor.scanned(), receipt.sequence.get());
+                following(queue).0.acknowledge(app.scope, cursor)?;
+                following(queue).0.acknowledge(app.scope, cursor)?;
+                assert_eq!(queue.cursor(), Some(cursor));
+                Ok(())
+            })
+            .expect("repeat acknowledgment");
     }
+    assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn revoked_streams_return_every_slot_even_before_their_first_list() {
+    let (_sessions, _temp, host, app) = profile_with(|options| options.wait_budget(Duration::ZERO));
+    let streams = (0..16)
+        .map(|_| app.subscribe(Filter::All).expect("reserve"))
+        .collect::<Vec<_>>();
+    let next = host.client(app.scope.principal).expect("new grant");
+    for stream in &streams {
+        assert_eq!(
+            stream.next(Duration::ZERO).err(),
+            Some(StoreFailure::Unauthorized.into())
+        );
+    }
+    let new = (0..16)
+        .map(|_| next.subscribe(Filter::All).expect("reuse"))
+        .collect::<Vec<_>>();
+    assert_eq!(next.subscribe(Filter::All).err(), Some(BUSY));
+    assert!(full(&new[0]).is_empty());
     assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
 }
