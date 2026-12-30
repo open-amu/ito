@@ -12,7 +12,10 @@ use ito_ports::{
     store::StoreFailure,
 };
 use std::{
-    sync::{Arc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
@@ -54,6 +57,19 @@ impl PlaybackBuffer {
         store: &S,
         output: &mut [u8],
     ) -> Result<(), WorkerError> {
+        self.copy_to_unless_cancelled(store, output, &AtomicBool::new(false))
+            .map(|_| ())
+    }
+
+    /// Check this reader's cancellation signal after the storage recheck,
+    /// immediately before committing the copy. False discards the charged
+    /// reply without touching the destination. A copy already begun finishes.
+    pub fn copy_to_unless_cancelled<S: PlaybackStore>(
+        self,
+        store: &S,
+        output: &mut [u8],
+        cancelled: &AtomicBool,
+    ) -> Result<bool, WorkerError> {
         if output.len() != self.data.len() {
             return Err(StoreFailure::OutOfRange.into());
         }
@@ -69,8 +85,11 @@ impl PlaybackBuffer {
         if Instant::now() >= self.deadline {
             return Err(StoreFailure::RequestExpired.into());
         }
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(false);
+        }
         output.copy_from_slice(&self.data);
-        Ok(())
+        Ok(true)
     }
 }
 

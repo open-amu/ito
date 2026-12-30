@@ -25,7 +25,7 @@ fn thirty_seconds_after_recheck_an_abandoned_request_yields_to_the_ninth_task() 
 
 #[test]
 fn granting_a_lease_consumes_demand_before_the_client_handles_the_reply() {
-    let (_sessions, _temp, mut host, app) = profile();
+    let (_sessions, _temp, host, app) = profile();
     let task = complete(&app);
     let current = app.task(task).expect("live");
     let group = Group {
@@ -42,16 +42,16 @@ fn granting_a_lease_consumes_demand_before_the_client_handles_the_reply() {
         .expect("enqueue");
     let reader = reply.recv_timeout(TIMEOUT).expect("reply").expect("lease");
     assert!(!shared.demand.reader_pending(&current, Instant::now()));
-    reader.close().expect("reader");
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    reader.cancel();
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
 fn long_recheck(pressure: bool, open: bool) {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let task = complete(&app);
     let file = FileId::new(1).expect("one file");
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
-    let (mut host, app) = reopen(&temp);
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+    let (host, app) = reopen(&temp);
     let shared = &app.shared;
     if pressure {
         for _ in 1..crate::SESSIONS.get() {
@@ -128,7 +128,7 @@ fn long_recheck(pressure: bool, open: bool) {
         );
     }
     if open {
-        let mut reader = app.open_reader(task, file).expect("reader after recheck");
+        let reader = app.open_reader(task, file).expect("reader after recheck");
         assert!(!shared.demand.reader_pending(&checked, last));
         let mut bytes = [0; PIECE];
         assert_eq!(
@@ -140,7 +140,7 @@ fn long_recheck(pressure: bool, open: bool) {
             app.task(task).expect("same picker").execution(),
             checked.execution()
         );
-        reader.close().expect("close");
+        reader.cancel();
     } else {
         let expired = end + Duration::from_secs(30);
         shared.demand.set_time(expired);
@@ -153,5 +153,5 @@ fn long_recheck(pressure: bool, open: bool) {
         assert_ne!(parked.execution(), checked.execution());
         assert_eq!(parked.completion(), Some(AllVerified));
     }
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }

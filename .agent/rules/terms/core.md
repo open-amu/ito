@@ -44,6 +44,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 历史写者 | `historical` | A writer discovered on a retired attempt | |
 | 冻结 | `is_frozen()` | Quarantine, a historical writer, or a pending post-restore check | |
 | 重建 | `rebuild_*` | Rebuild a snapshot from durable facts. Authorizes no external call | Not restore |
+| 备份连接 | `backup_reader` | Read-only connection opened with the store for live backups | Only backups wait for one another on it |
 | 还原 | `restore`, `activate_backup` | Activate a backup and rotate the store epoch | Not 恢复 |
 | 被替换的数据库 | `Displaced` | Current database and its journals kept across restore, even if the old store epoch cannot be read | A readable foreign profile prevents replacement |
 | 核实 | `verify_restore`, `survey` | Prove with an independent survey that the restored writers are complete | |

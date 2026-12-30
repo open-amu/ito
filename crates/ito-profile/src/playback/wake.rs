@@ -1,10 +1,12 @@
 //! Opening the first reader and retiring the last share one lock so an
 //! accepted request cannot be stranded between playback workers.
 
-use super::{ControlVersion, FileId, PlaybackReader, ProfileError, StoreFailure};
+use super::{
+    ControlVersion, FileId, PlaybackReader, ProfileError, StoreFailure, reader::ReadReply,
+};
 use std::{
     sync::{
-        Condvar, Mutex, PoisonError,
+        Condvar, Mutex, PoisonError, Weak,
         mpsc::{self, Receiver, SyncSender},
     },
     time::Duration,
@@ -30,10 +32,13 @@ enum Inbox {
 
 /// A single worker consumes up to sixteen queued opens and a coalesced
 /// wakeup. Closing rejects new arrivals and disconnects every queued opener.
+/// Track one weak reply per pending read so shutdown can interrupt callers
+/// even while the worker is in the driver. Prune on admission and close.
 #[derive(Default)]
 pub(super) struct PlaybackWake {
     inbox: Mutex<Inbox>,
     changed: Condvar,
+    reads: Mutex<Vec<Weak<ReadReply>>>,
 }
 
 impl PlaybackWake {
@@ -78,6 +83,18 @@ impl PlaybackWake {
         }
     }
 
+    pub(super) fn read(&self, reply: Weak<ReadReply>) {
+        let mut reads = self.reads.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.is_closed() {
+            interrupt(reply);
+            return;
+        }
+        reads.retain(|pending| pending.strong_count() != 0);
+        reads.push(reply);
+        drop(reads);
+        self.notify();
+    }
+
     pub(super) fn take(&self, idle: bool, wait: Duration) -> Option<Vec<Open>> {
         let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
         if idle && matches!(*inbox, Inbox::Idle) {
@@ -102,5 +119,15 @@ impl PlaybackWake {
     pub(super) fn close(&self) {
         *self.inbox.lock().unwrap_or_else(PoisonError::into_inner) = Inbox::Closed;
         self.changed.notify_one();
+        let mut reads = self.reads.lock().unwrap_or_else(PoisonError::into_inner);
+        for reply in reads.drain(..) {
+            interrupt(reply);
+        }
+    }
+}
+
+fn interrupt(reply: Weak<ReadReply>) {
+    if let Some(reply) = reply.upgrade() {
+        let _ = reply.try_send(Err(ProfileError::ReaderClosed));
     }
 }

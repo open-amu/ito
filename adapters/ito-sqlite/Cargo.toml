@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Let the managed profile's test worker hold a staged backup before publication.
+backup-fixture = []
+
 [dependencies]
 getrandom.workspace = true
 ito-domain.workspace = true

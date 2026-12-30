@@ -113,7 +113,7 @@ fn close_with_ninth(test: &str, unanswered: bool) {
         })
         .collect();
     assert_eq!(guards.len(), 9);
-    let mut profile = reopen(&db.path(), root.path());
+    let profile = reopen(&db.path(), root.path());
     let app = client(&profile);
     eventually(|| {
         app.task_view(last.task).expect("status").status.activity
@@ -124,10 +124,13 @@ fn close_with_ninth(test: &str, unanswered: bool) {
     if unanswered {
         assert!(matches!(old.creation, CreationStage::Uncertain));
     }
-    assert_eq!(profile.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
+    assert_eq!(
+        profile.shutdown(Duration::ZERO),
+        Ok(ShutdownState::TimedOut)
+    );
     drop(guards);
     assert_eq!(
-        profile.close(Duration::from_secs(20)),
+        profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
     let after = db.totals();
@@ -142,14 +145,14 @@ fn close_with_ninth(test: &str, unanswered: bool) {
         before.events + if unanswered { 10 } else { 9 }
     );
     assert_eq!(after.effects, before.effects + 9);
-    let mut next = reopen(&db.path(), root.path());
+    let next = reopen(&db.path(), root.path());
     let app = client(&next);
     verify_receipt(&app, &last);
     let current = app.task_view(last.task).expect("retired").record;
     assert_eq!(current.creation, CreationStage::Ready);
     assert_ne!(active_execution(&db.path(), last.task), last.writer);
     assert_eq!(
-        next.close(Duration::from_secs(20)),
+        next.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
 }
@@ -170,19 +173,19 @@ fn immediate_close_after_a_kill_requires_the_original_exit_proof() {
             )
             .expect("remove coverage");
         }
-        let mut profile = reopen(&db.path(), root.path());
-        let result = profile.close(Duration::from_secs(20));
+        let profile = reopen(&db.path(), root.path());
+        let result = profile.shutdown(Duration::from_secs(20));
         if !proved {
             assert_eq!(
                 result,
                 Err(ProfileError::Storage(StoreFailure::UnmatchedBinding))
             );
-            assert_eq!(profile.close(Duration::ZERO), result);
+            assert_eq!(profile.shutdown(Duration::ZERO), result);
             assert_eq!(db.totals(), before);
             continue;
         }
         assert_eq!(result, Ok(ShutdownState::Clean));
-        let mut next = reopen(&db.path(), root.path());
+        let next = reopen(&db.path(), root.path());
         let app = client(&next);
         verify_receipt(&app, &last);
         let task = app.task_view(last.task).expect("still owned").record;
@@ -194,7 +197,7 @@ fn immediate_close_after_a_kill_requires_the_original_exit_proof() {
         ));
         assert_eq!(db.totals().claims, before.claims);
         assert_eq!(
-            next.close(Duration::from_secs(20)),
+            next.shutdown(Duration::from_secs(20)),
             Ok(ShutdownState::Clean)
         );
     }

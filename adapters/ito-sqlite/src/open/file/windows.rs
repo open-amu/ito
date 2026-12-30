@@ -63,7 +63,7 @@ fn create(parent: &File, name: &OsStr) -> Result<File> {
 }
 
 /// The synchronous opener owns one directory chain and at most one
-/// existing database handle until both connections open or it fails.
+/// existing database handle until all connections open or it fails.
 pub(crate) struct Pins {
     _directory: Directory,
     _main: Option<File>,
@@ -125,7 +125,7 @@ fn resolve(path: &Path, allow_missing: bool) -> Result<(PathBuf, Pins)> {
 }
 
 /// The caller locks the entire returned file and owns the directory
-/// handles for the lifetime of both connections. Never truncate a lock.
+/// handles for the lifetime of all connections. Never truncate a lock.
 pub(crate) fn profile_lock(path: &Path) -> Result<(File, Directory)> {
     let directory = Directory::open(path)?;
     open::check_local_directory(&directory.parent).map_err(storage_error)?;

@@ -27,7 +27,7 @@ fn finish_changed(change: Change, finish: Finish) {
     let db = ManagedDir::new().expect("db");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options.clone()).expect("create");
+    let profile = ManagedProfile::create(options.clone()).expect("create");
     let (before, payload) = selected(&profile, &root);
     let folder = payload.parent().expect("task folder");
     let moved = root.path().join("saved");
@@ -58,10 +58,10 @@ fn finish_changed(change: Change, finish: Finish) {
     };
     let original = fs::read(protected).expect("contents");
     match finish {
-        Finish::Remove => remove(&mut profile, &before),
+        Finish::Remove => remove(&profile, &before),
         Finish::Retire => {
-            close(&mut profile);
-            let mut next = ManagedProfile::open(options).expect("reopen");
+            close(&profile);
+            let next = ManagedProfile::open(options).expect("reopen");
             let app = client(&next);
             eventually(|| {
                 app.task_view(task_id).expect("status").status.activity
@@ -89,7 +89,7 @@ fn finish_changed(change: Change, finish: Finish) {
                     assert_eq!(held.selection, None);
                 }
             }
-            remove(&mut next, &held);
+            remove(&next, &held);
         }
         Finish::PauseThenRemove => {
             let app = client(&profile);
@@ -106,7 +106,7 @@ fn finish_changed(change: Change, finish: Finish) {
             let paused = app.task_view(task_id).expect("paused").record;
             assert_eq!(checkpoint(&db, task_id), first);
             assert_eq!(paused.completion(), before.completion());
-            remove(&mut profile, &paused);
+            remove(&profile, &paused);
         }
     }
     assert_eq!(fs::read(protected).expect("unchanged"), original);

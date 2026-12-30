@@ -31,30 +31,32 @@
 这是现在的接口。接下来的改动见[宿主接口](../host-interface/calls.md)。
 
 ```rust
-let mut profile = ManagedProfile::open(options)?;       // 弄清上次停在哪里，不开始传输
+let profile = ManagedProfile::open(options)?;       // 弄清上次停在哪里，不开始传输
 profile.configure_network(settings, conditions)?;       // 本次运行确认之后才传输
 let client = profile.client(principal)?;                // 可以复制，可以交给别的线程
 let mut view = client.snapshot(Filter::All)?;
-let mut subscription = client.subscribe(view.cursor(), NonZeroU16::MAX)?;
+let subscription = client.subscribe(view.cursor(), NonZeroU16::MAX)?;
 let receipt = client.create(request, &metainfo, &sources)?;  // 返回时已经存盘
 client.select(next_request, receipt.task, receipt.control_version, &files)?;     // 派发之前也可以
 // 等选集确认、复检通过后再打开读者
-let mut reader = client.open_reader(receipt.task, file)?;
+let reader = client.open_reader(receipt.task, file)?;
 let status = reader.read_at(offset, &mut buffer, timeout)?;
 if let Some(batch) = subscription.next_batch(timeout)? {
     let statuses = batch.statuses;
     if let Some(durable) = batch.durable {
-        view.apply(durable)?;
+        view.apply(&durable)?;
         save(&view)?;                                  // 视图和游标一起保存
         subscription.acknowledge(view.cursor())?;
     }
     display(&view, statuses);                          // 只显示任务和控制版本匹配的状态
 }
-let state = profile.close(timeout)?;                    // 没有完成时可以再次调用
+reader.cancel();
+subscription.cancel();
+let state = profile.shutdown(timeout)?;                    // 没有完成时可以再次调用
 ```
 
 - 每次创建、选择或改变任务意图都带请求编号和请求窗口。应用先保存它们再提交，超时后用同一份重试，否则可能添加两次。
-- 每次调用都会阻塞，不能在界面线程里用。读取和拉取都有时限。
+- 会阻塞的调用放在界面线程之外。读取和拉取都有时限，另一线程可随时取消。
 - 第一次使用调用 `create`，启用备份调用 `restore`。`open` 找不到数据库时报错，不会新建。
 - `options` 里由应用给出密钥库和域名解析缓存。编号和退出证明由 Ito 自己处理，见[编号与退出证明](identity-and-exit.md)。平台没有退出证明时也能打开，但能处理的情况更少。
 - “本次运行确认”记在内存里。上次保存的策略可能允许联网，所以不能只看数据库。确认之前可以重新核对文件。
@@ -73,7 +75,7 @@ let state = profile.close(timeout)?;                    // 没有完成时可以
 | 进程寿命锁 | `ProcessLock` | 与已有的 `ProfileLock` 区分：后者随数据库关闭放开，前者随进程结束放开 |
 | 元信息 | `Metainfo`、`MetainfoBytes` | 沿用已有类型。不叫“元数据”，`MetadataStore` 已指来源增补 |
 
-其余沿用现有的动词：`create`、`select`、`pause`、`resume`、`remove`、`configure`、`next_batch`、`close`。
+其余沿用现有的动词：`create`、`select`、`pause`、`resume`、`remove`、`configure_network`、`next_batch`、`cancel`、`shutdown`。
 
 ## 没有采用的做法
 

@@ -64,7 +64,7 @@ fn the_profile_drives_a_queued_choice_pause_resume_and_removal_without_host_turn
     let db = ManagedDir::new().expect("private directory");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options).expect("open");
+    let profile = ManagedProfile::create(options).expect("open");
     let client = client(&profile);
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let create = request(&client);
@@ -107,7 +107,7 @@ fn the_profile_drives_a_queued_choice_pause_resume_and_removal_without_host_turn
         .expect("remove");
     eventually(|| task().record.released);
     assert_eq!(
-        profile.close(Duration::from_secs(10)).expect("close"),
+        profile.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
     );
     assert!(client.task_view(first.task).is_err());

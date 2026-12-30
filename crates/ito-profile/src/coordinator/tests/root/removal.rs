@@ -16,7 +16,7 @@ fn an_empty_replacement_root_after_a_confirmed_stop_delays_release_and_allows_cl
 }
 
 fn release_without_original_root(replace: bool) {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let row = add(&app, 2);
     let task = row.task;
     eventually(|| {
@@ -56,7 +56,7 @@ fn release_without_original_root(replace: bool) {
             == Ok(crate::Activity::Blocked(crate::status::Files))
     });
     assert!(!snapshot().retired);
-    assert_eq!(host.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
+    assert_eq!(host.shutdown(Duration::ZERO), Ok(ShutdownState::TimedOut));
     fs::rename(&saved, &root).expect("allow stop");
     eventually(|| snapshot().retired);
     let stopped = snapshot();
@@ -68,7 +68,7 @@ fn release_without_original_root(replace: bool) {
     }
     pin.close();
     assert_eq!(
-        host.close(Duration::from_secs(1)),
+        host.shutdown(Duration::from_secs(1)),
         Ok(ShutdownState::TimedOut)
     );
     let held = snapshot();
@@ -82,8 +82,8 @@ fn release_without_original_root(replace: bool) {
     }
     fs::rename(saved, &root).expect("permit drain");
     let timeout = Duration::from_secs(10);
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-    let mut host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
+    let host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
         .expect("reopen in the same process");
     let app = host
         .client(PrincipalId::new(1).expect("principal"))
@@ -93,5 +93,5 @@ fn release_without_original_root(replace: bool) {
     assert_eq!(released.execution(), stopped.task.execution());
     assert_eq!(released.control_version(), removed.control_version);
     assert_eq!(app.remove(key, task, row.control_version), Ok(removed));
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }

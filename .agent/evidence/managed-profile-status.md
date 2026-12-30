@@ -113,9 +113,8 @@ and native checks (665 Rust tests, 18 CTest cases, the example and linkage audit
   for a status. At `9a41690c` [a rejected creation](../../crates/ito-profile/src/status/reason/tests.rs)
   settles a pause immediately. Dispatch and uncertain delivery still require settlement.
 
-All seven fixes built in sequence on Linux arm64. Each step compiled the managed profile
-unit tests, the selection contracts and the native transfer contracts, and checked the 38
-migration digests. Each passed both workspace format checks and document validation.
+All seven Linux arm64 builds compiled the profile unit tests, selection contracts and native transfer contracts.
+Each verified 38 migration digests and passed both workspace format checks and document validation.
 At `06c3d0cb` the isolated Linux build passed 58 targeted profile tests and three process
 kill tests. The unshaped WAN rerun passed 25 of 25 listed tests, with all 13 HTTPS scenarios
 verified. No public network, faulting storage device or upload setting was used.
@@ -126,23 +125,24 @@ On macOS arm64 at `06c3d0cb`, `./tools/check.sh` passed both workspaces (1,435 R
 tests). `./tools/check.sh native` passed 635 Rust tests, 18 CTest cases, the managed
 example and native provenance checks. This does not cover Windows, mobile or sanitizers.
 
-The first idle run stopped at the old zero-import check. The final capacity image used
-seven certificate imports from security-framework and three from rustls-platform-verifier.
-[Linkage checks](../../tools/native/apple_trust.py) now require exactly these imports from
-system Security and one Apple verifier. The native bridge still cannot import Security.
-The next run stopped at `Storage(Busy)` while admitting eight tasks. The benchmark now
-retries the original request before the measurement. Native Clippy passed again.
+The [linkage check](../../tools/native/apple_trust.py) now requires one Apple verifier and the
+seven security-framework and three rustls-platform-verifier certificate imports from Security.
+The bridge still imports none. If admission returns `Storage(Busy)` during the eight-task run,
+the benchmark retries the original request before sampling. Native Clippy passed.
 
-At `06c3d0cb`, `./tools/check.sh network capacity --profile idle` passed in release mode.
-[The observer](../../docs/guides/profile-measurements.md) measured 11 two-second intervals
-per group. All 22 closes returned to one thread, three descriptors and zero sockets.
-CPU percentages refer to one core. The idle application waits on the test pipe.
-The subscriber's wait policy is checked separately by the clock tests above.
+The macOS arm64 release runs used `./tools/check.sh network capacity --profile idle` in isolation.
+[Each group](../../docs/guides/profile-measurements.md) waited for network permission on creation
+and ten reopens, two seconds each. Every close returned to one thread, three descriptors and zero sockets.
+The table shows `06c3d0cb` with CPU as a percentage of one core. The app waited on a pipe.
 
 | Tasks | Threads | Descriptors | Sockets | Median CPU | Peak CPU |
 |---|---:|---:|---:|---:|---:|
 | 1 | 12 | 32 | 0 | 0.342% | 0.371% |
 | 8 | 47 | 102 | 0 | 1.797% | 2.015% |
+
+With the dedicated backup connection at `69571d74` (rebased as `b8f05f00`), the process used 34 descriptors
+with one session and 104 with eight. A repeat at `8fe076a1` on 2026-12-30 confirmed both counts.
+For each profile, `lsof` showed nine descriptors across the main database (3), WAL (3), shared memory (1) and locks (2).
 
 ## Unreadable pieces and refused uploads
 

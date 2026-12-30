@@ -57,7 +57,7 @@ fn certify(db: &Connection, history: History) -> Result<()> {
 }
 
 impl SqliteStore {
-    // Validate the open history even if a backup is occupying the reader.
+    // Validate the open history without waiting for either reader.
     fn check_owner(&self, history: History) -> Result<()> {
         if history.profile != self.history.profile {
             return Err(StoreError::WrongProfile);
@@ -107,7 +107,11 @@ impl ShutdownStore for SqliteStore {
         let evidence = proofs::collect(history, proofs)?;
         let clean = self.writer.finish(
             deadline,
-            || self.reader.quiesce(deadline),
+            || {
+                let backup = self.backup_reader.quiesce(deadline)?;
+                let ordinary = self.reader.quiesce(deadline)?;
+                Ok(backup && ordinary)
+            },
             move |db| {
                 proofs::verify(db, history, &evidence)?;
                 if !evidence.is_empty() {
@@ -117,7 +121,7 @@ impl ShutdownStore for SqliteStore {
             },
         )?;
         if clean {
-            self.reader.close()?;
+            self.close_readers()?;
             if let Some(process) = &self.process {
                 // The final transaction counted every active managed binding
                 // and ruled out unanswered creates that could hide a writer.

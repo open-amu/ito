@@ -75,11 +75,14 @@ impl Profile {
         }))?;
         let clock: Arc<dyn Clock + Send + Sync> = Arc::new(FixedClock);
         let watch = watch::Signal::default();
-        let reader = Reader::new(open::reader(&path)?, owner);
+        let owner = Arc::new(owner);
+        let reader = Reader::new(open::reader(&path)?, Arc::clone(&owner));
+        let backup_reader = Reader::new(open::reader(&path)?, owner);
         let writer =
             writer::Writer::start(WriteConnection::new(db)?, watch.clone(), clock.clone())?;
         let store = SqliteStore {
             writer,
+            backup_reader,
             reader,
             clock,
             watch,

@@ -9,6 +9,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 配置、受管配置 | profile, `ManagedProfile`, `ito-profile` | One store, its files, credentials and download sessions assembled and driven by Ito | Network settings belong to an individual profile |
 | 配置客户端 | `ProfileClient` | One principal's entry to an open managed profile | The tracker client serves a different role |
 | 受管配置选项、配置错误 | `ProfileOptions`, `ProfileError` | Host directories, key provider, resolver and the outcome of one blocking call | No session or epoch allocation by the application |
+| 主动取消、已取消 | `cancel`, `ProfileError::Cancelled` | Withdraw one managed subscription or playback reader and interrupt its wait. Repeated calls have no additional effect | `ProfileError::Closed` ends profile admission |
+| 受管配置关停 | `ManagedProfile::shutdown` | Stop admission once and share the final coordinator result across callers with independent timeouts | A timeout never releases ownership |
 | 配置请求 | `ProfileRequest` | One durable request key and its original history-bound window | Changing the key may submit a second create |
 | 任务受阻原因、可用操作 | `TaskBlocker`, `TaskAction` | A current obstacle and what the caller can do to resolve it | Not a durable intent change |
 | 任务视图、任务状态 | `TaskView`, `TaskStatus` | One authorized projection and observations for that intent | An observation cannot grant permission |
@@ -25,7 +27,9 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 配置线程、会话线程、公告线程 | `Coordinator`, `SessionWorker`, `Announcers` | One admission owner, one pump per live session, and up to four tracker calls per profile | A worker cannot confer writer authority |
 | 会话登记方式 | `RegistrationPath` | Use the current task to choose driver registration, independent exit settlement or neither | This check reserves no epoch and grants no write |
 | 配置启动方式 | `Startup` | Create a new profile, open an existing one or restore a backup | Opening never creates a missing database |
-| 配置线程归属 | `CoordinatorState` | One join handle until completion, then the final outcome | Timing out leaves the handle with its owner |
+| 配置线程归属 | `CoordinatorState` | One join handle temporarily held by one waiter, then one shared final outcome | A timeout returns the handle to the profile |
+| 共享订阅、订阅句柄、名额 | `Watch::subscribe_shared`, `Handle`, `Slot` | One reservation on the same store with a borrowed or shared handle | No second capacity pool |
+| 订阅调用 | `Access`, `Stream` | One poll or acknowledgment at a time on the managed stream | A busy stream holds no queue of waiting callers |
 | 调度、预算、关停 | `Scheduler`, `Limits`, `Shutdown` | Resource limits from admission to release, and a timed exit | |
 | 元信息字节预留 | `MetainfoReservation` | Per-profile share of the metainfo byte limit until admission or read completes | Never consumes the stop reserve |
 | 绑定发送时段 | `BindingTurn` | Sharing grant, control send and checkpoint capture of one writer exclude each other | No scheduler lock while waiting outside |
@@ -37,7 +41,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 任务范围、分片快照 | `TaskRange`, `Watch::partition` | Read and resume half-open task ID ranges separately | Each range has its own cursor |
 | 订阅、快照、视图、游标 | `Watch`, `Snapshot`, `View`, `Cursor` | The view a caller may see and where to resume | |
 | 扫描水位、裁剪下界 | `scanned`, `retained_after` | Scan progress and oldest resumable point | |
-| 订阅批次、持久变化、状态更新 | `Batch`, `Changes`, `StatusUpdate` | The profile lends one ordered durable batch and returns up to 64 disposable observations | Only durable changes advance a cursor |
+| 订阅批次、持久变化、状态更新 | `Batch`, `Changes`, `StatusUpdate` | The application owns the ordered durable changes and up to 64 disposable observations | Only durable changes advance a cursor |
 | 最新任务状态 | `Recent`, `Latest`, `Delivery` | Bounded per-profile observations, coalesced by task, rate limited separately for each subscription | No registration, wakeup or database write on publication |
 | 拉取、最近的持久批次 | `poll_batch`, `latest_batch` | Poll and then borrow the latest authorized result after checking transient visibility | No duplicate delivery after timeout |
 | 状态筛选、状态筛选键 | `visible_statuses`, `StatusKey`, `STATUS_ROWS` | At most 64 transient observations checked together against the current grant, subscription range, task, execution, control version and task revision | A newer seal supersedes an observation even under the same intent |

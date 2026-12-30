@@ -18,7 +18,7 @@ fn running(loss: Loss, removing: bool) {
     let db = ManagedDir::new().expect("db");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options.clone()).expect("create");
+    let profile = ManagedProfile::create(options.clone()).expect("create");
     let (task, path) = selected(&profile, &root);
     let first = checkpoint(&db, task.task).0;
     let folder = path.parent().expect("visible group");
@@ -47,10 +47,10 @@ fn running(loss: Loss, removing: bool) {
         }
     }
     if removing {
-        remove(&mut profile, &task);
+        remove(&profile, &task);
     } else {
-        close(&mut profile);
-        let mut next = ManagedProfile::open(options).expect("reopen");
+        close(&profile);
+        let next = ManagedProfile::open(options).expect("reopen");
         let retained = client(&next).task_view(task.task).expect("retained").record;
         let (successor, serial) = checkpoint(&db, task.task);
         assert_ne!(successor, first);
@@ -62,7 +62,7 @@ fn running(loss: Loss, removing: bool) {
             Some(SelectionStatus::Pending(_))
         ));
         assert_eq!(serial, None);
-        remove(&mut next, &retained);
+        remove(&next, &retained);
     }
     assert_eq!(folder.is_dir(), !missing.is_empty());
     if folder.is_dir() {

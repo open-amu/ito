@@ -6,8 +6,14 @@ completion and errors and build an independent inventory with live writers
 using the [profile exports](../../crates/ito-profile/src/lib.rs) alone.
 The [profile](../../crates/ito-profile/src/profile.rs) owns one database, root, process lock
 and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) distinguishes create, open and restore.
-[Shared state](../../crates/ito-profile/src/shared.rs) lends the same store
-and scheduler to every runtime entry. No runtime entry depends on this crate.
+[Shared state](../../crates/ito-profile/src/shared.rs) supplies the same store and scheduler
+to every runtime entry. No runtime entry depends on this crate.
+
+The application owns `ManagedProfile`, `ProfileClient`, [`Subscription`](watch.md) and
+[`PlaybackReader`](playback.md). Their methods take `&self`. The [compile-time checks](../../crates/ito-profile/tests/host.rs)
+require `Send + Sync + 'static` for all four and for delivered batches. Share a handle
+through `Arc` or clone a client to keep its grant. Calling `client` again for the same
+principal replaces that grant. Only the profile owns [shutdown](shutdown.md).
 
 Only `ManagedProfile::open` retries `Busy` while acquiring the database lock,
 [process lifetime lock](recovery.md#process-lifetime-lock) or root, including a living previous owner.
@@ -62,7 +68,7 @@ during recheck or without a live sample. Rates require the same intent too.
    Admission and registration both [check the current intent](../../crates/ito-profile/src/shared/admission.rs).
    A [startup failure](native-bridge.md#must-not-break) or a [full native table](../../crates/ito-profile/src/coordinator/slots/tests/registration.rs)
    can return an unused registration. Preserve this result through join.
-   Defer admission during normal operation. During close, [check the stored task](../../crates/ito-profile/src/coordinator/finish.rs)
+   Defer admission during normal operation. During shutdown, [check the stored task](../../crates/ito-profile/src/coordinator/finish.rs)
    before proceeding to certification. A later driver error cannot use this path.
    A [reservation](../../crates/ito-profile/src/session/reserved.rs)
    can settle an old execution under independent evidence without creating a new writer.
@@ -105,19 +111,19 @@ during recheck or without a live sample. Rates require the same intent too.
    can instead leave a missing payload behind. Require the original root,
    verified closure and an exclusive drain for either handoff.
    [Retirement](../../crates/ito-profile/src/session/retirement.rs) can then proceed
-   without waiting for slot pressure. A close deadline cannot replace the writer.
+   without waiting for slot pressure. A shutdown deadline cannot replace the writer.
    During shutdown [Windows workers](../../crates/ito-profile/src/session/retirement/windows.rs)
    stagger retries for the single drain slot within their existing backoff.
    On [output space exhaustion](../decisions/output-space.md), keep a failed
    [transfer](../../crates/ito-profile/src/session/transfer.rs) until a command
-   or close. An issued pause can keep inspecting the same pending sync.
+   or shutdown. An issued pause can keep inspecting the same pending sync.
    After a confirmed removal stop, a [delayed drain](../../crates/ito-profile/src/coordinator/tests/root/removal.rs)
    can retry release alone even if another directory occupies the root path.
    An outstanding grant still needs inspection
    and bars live [retirement](checkpoint-and-restart.md#retire-one-writer).
    A paused successor can [change its choice repeatedly](selection.md) until dispatch.
    A [network review](../../crates/ito-profile/src/session/network.rs) requires fresh host
-   [confirmation](../../crates/ito-profile/src/profile/network.rs). See [announcements](sources-and-trackers.md), [playback](playback.md)
+   [confirmation](network.md#managed-confirmation). See [announcements](sources-and-trackers.md), [playback](playback.md)
    and [subscriptions](watch.md).
 5. The coordinator [certifies shutdown](../../crates/ito-profile/src/coordinator/finish.rs)
    only after sessions and announcement workers have joined. A stale reservation never
@@ -129,7 +135,7 @@ during recheck or without a live sample. Rates require the same intent too.
 - [Startup with an injected clock](../../crates/ito-profile/src/profile/startup/tests.rs)
   checks retries, the deadline, release of each lock and immediate return on a wrong profile.
 - [Native client operations](../../tests/contracts/libtorrent/profile.rs),
-  [startup and close](../../tests/contracts/libtorrent/profile/lifecycle.rs),
+  [startup and shutdown](../../tests/contracts/libtorrent/profile/lifecycle.rs),
   [restore](../../tests/contracts/libtorrent/profile/restore.rs)
 - [Kill after commit](../../tests/faults/profile.rs), [one step at a time](../../tests/faults/profile/steps.rs),
   [legacy layout](../../tests/faults/profile/legacy/rejected.rs)

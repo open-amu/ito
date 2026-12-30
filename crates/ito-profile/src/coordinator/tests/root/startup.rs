@@ -52,7 +52,7 @@ fn startup(reopen: bool) {
         let paused = app
             .pause(app.request().expect("key"), row.task, row.control_version)
             .expect("pause");
-        assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+        assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
         host = ManagedProfile::open(options.clone()).expect("open");
         app = client(&host);
         let retained = app.task(row.task).expect("retired");
@@ -96,7 +96,7 @@ fn startup(reopen: bool) {
     assert!(!root.exists());
     if reopen {
         assert_eq!(
-            host.close(Duration::from_millis(250)),
+            host.shutdown(Duration::from_millis(250)),
             Ok(ShutdownState::TimedOut)
         );
     }
@@ -120,8 +120,8 @@ fn startup(reopen: bool) {
                 .is_some_and(|c| c.wanted_complete())
         });
     }
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-    let mut host = ManagedProfile::open(options).expect("no leaked process registration");
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
+    let host = ManagedProfile::open(options).expect("no leaked process registration");
     let app = client(&host);
     let successor = app.task(task).expect("successor");
     if successor.creation() == Creation::Ready
@@ -147,5 +147,5 @@ fn startup(reopen: bool) {
     app.remove(app.request().expect("key"), task, row.control_version)
         .expect("remove");
     eventually(|| app.task(task).expect("released").is_released());
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }

@@ -5,7 +5,10 @@ mod replay;
 mod snapshot;
 mod subscription;
 
-use std::num::NonZeroU16;
+use std::{
+    num::NonZeroU16,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use ito_domain::{Task, TaskId};
 use ito_ports::{
@@ -17,6 +20,7 @@ use ito_ports::{
 use crate::ServiceError;
 pub use replay::{Batch, Cursor, View};
 pub use snapshot::Snapshot;
+use subscription::Handle;
 pub use subscription::{Cancellation, Subscription};
 
 /// Share one instance across all sessions for this open profile. It owns no
@@ -85,10 +89,27 @@ impl<'a, S: WatchStore> Watch<'a, S> {
         cursor: Cursor,
         limit: NonZeroU16,
     ) -> Result<Subscription<'a, S>, ServiceError> {
-        cursor.authorize(scope)?;
-        let slot = self.store.watch_capacity().subscription()?;
-        self.store.validate_cursor(scope, cursor.scanned())?;
-        Ok(Subscription::new(self.store, slot, cursor, limit))
+        Subscription::new(Handle::Borrowed(self.store), None, scope, cursor, limit)
+    }
+
+    /// Resume a stream that can outlive the calling endpoint. It retains the
+    /// store and one of its sixteen slots, under the same rules as [Self::subscribe].
+    /// Set the closing flag before [WatchStore::wake] to interrupt all waits.
+    /// Drop or close the stream to release its queue and slot.
+    pub fn subscribe_shared(
+        store: Arc<S>,
+        closing: Arc<AtomicBool>,
+        scope: Scope,
+        cursor: Cursor,
+        limit: NonZeroU16,
+    ) -> Result<Subscription<'static, S>, ServiceError> {
+        Subscription::new(
+            Handle::Shared(store),
+            Some(Handle::Shared(closing)),
+            scope,
+            cursor,
+            limit,
+        )
     }
 
     /// Run one host maintenance pass. Repeat on a later turn while more

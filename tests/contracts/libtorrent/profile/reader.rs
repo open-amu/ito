@@ -17,7 +17,7 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
     let db = ManagedDir::new().expect("private directory");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options).expect("create");
+    let profile = ManagedProfile::create(options).expect("create");
     let client = client(&profile);
     let mut view = client.snapshot(Filter::All).expect("view");
     assert!(view.rows().is_empty());
@@ -29,7 +29,7 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
         other.subscribe(cursor, NonZeroU16::MIN),
         Err(ProfileError::Storage(StoreFailure::Unauthorized))
     ));
-    let mut stream = client.subscribe(cursor, NonZeroU16::MIN).expect("stream");
+    let stream = client.subscribe(cursor, NonZeroU16::MIN).expect("stream");
     assert!(stream.next_batch(Duration::ZERO).expect("empty").is_none());
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let accepted = client
@@ -39,7 +39,8 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
         .next_batch(Duration::ZERO)
         .expect("poll")
         .expect("delivery");
-    view.apply(batch.durable.expect("creation")).expect("apply");
+    view.apply(&batch.durable.expect("creation"))
+        .expect("apply");
     assert_eq!(view.rows()[0].task, accepted.task);
     assert_eq!(stream.last_applied(), cursor);
     stream.acknowledge(view.cursor()).expect("save");
@@ -49,7 +50,7 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
         accepted.task
     );
     assert_eq!(
-        profile.close(Duration::from_secs(10)).expect("close"),
+        profile.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
     );
     assert!(matches!(
@@ -64,7 +65,7 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
     let db = ManagedDir::new().expect("private directory");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options).expect("create");
+    let profile = ManagedProfile::create(options).expect("create");
     let client = client(&profile);
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let row = client
@@ -75,7 +76,7 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
         .expect("select");
     let task = || client.task_view(row.task).expect("profile remains open");
     eventually(|| running(&task()));
-    let mut reader = client.open_reader(row.task, file(2)).expect("reader");
+    let reader = client.open_reader(row.task, file(2)).expect("reader");
     let paused = client
         .pause(request(&client), row.task, selected.control_version)
         .expect("pause");
@@ -88,7 +89,7 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
         }
     });
     assert_eq!(output, [7; 3]);
-    reader.close().expect("lease was released");
+    reader.cancel();
     eventually(|| {
         let view = task();
         view.record.desired == Desired::Paused && view.status.activity == Activity::Idle
@@ -100,27 +101,26 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
     client
         .open_reader(row.task, file(2))
         .expect("new reader")
-        .close()
-        .expect("release");
+        .cancel();
     assert_eq!(
-        profile.close(Duration::from_secs(10)),
+        profile.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
 }
 
 #[test]
-fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
+fn shutdown_with_a_live_client_subscription_and_reader_allows_reopening() {
     let db = ManagedDir::new().expect("private directory");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options.clone()).expect("create");
+    let profile = ManagedProfile::create(options.clone()).expect("create");
     let client = client(&profile);
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let first = client
         .create(request(&client), &info, &sources)
         .expect("commit");
     let mut view = client.snapshot(Filter::Task(first.task)).expect("view");
-    let mut changes = client
+    let changes = client
         .subscribe(view.cursor(), NonZeroU16::MAX)
         .expect("subscribe");
     client
@@ -146,12 +146,12 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
             .expect("poll")
             .and_then(|batch| batch.durable)
         {
-            view.apply(durable).expect("apply");
+            view.apply(&durable).expect("apply");
             changes.acknowledge(view.cursor()).expect("acknowledge");
         }
     }
-    let mut first_reader = client.open_reader(first.task, file(2)).expect("reader");
-    let mut second_reader = client.open_reader(first.task, file(2)).expect("second");
+    let first_reader = client.open_reader(first.task, file(2)).expect("reader");
+    let second_reader = client.open_reader(first.task, file(2)).expect("second");
     assert!(client.open_reader(first.task, file(1)).is_err());
     let mut output = [9; 3];
     assert_eq!(
@@ -159,20 +159,41 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
         Ok(ReadStatus::TimedOut)
     );
     assert_eq!(output, [9; 3]);
-    first_reader.close().expect("close one lease");
+    first_reader.cancel();
     assert_eq!(
-        profile.close(Duration::from_secs(10)).expect("close"),
+        profile.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
+    );
+    assert_eq!(client.request(), Err(ProfileError::Closed));
+    assert_eq!(
+        changes.next_batch(Duration::MAX).err(),
+        Some(ProfileError::Closed)
+    );
+    assert_eq!(
+        changes.acknowledge(view.cursor()),
+        Err(ProfileError::Closed)
     );
     assert_eq!(
         second_reader.read_at(0, &mut output, Duration::ZERO),
         Err(ProfileError::Closed)
     );
     assert_eq!(output, [9; 3]);
-    let mut reopened =
-        ManagedProfile::open(options).expect("old client and reader no longer pin root");
+    let reopened = ManagedProfile::open(options).expect("old handles no longer pin root");
+    assert_eq!(reopened.profile_id(), profile.profile_id());
     assert_eq!(
-        reopened.close(Duration::from_secs(10)).expect("close"),
+        client.task_view(first.task).err(),
+        Some(ProfileError::Closed)
+    );
+    assert_eq!(
+        changes.next_batch(Duration::ZERO).err(),
+        Some(ProfileError::Closed)
+    );
+    assert_eq!(
+        second_reader.read_at(0, &mut output, Duration::ZERO),
+        Err(ProfileError::Closed)
+    );
+    assert_eq!(
+        reopened.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
     );
 }

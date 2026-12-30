@@ -51,7 +51,7 @@ fn quiet(listener: &TcpListener) {
 fn reconnect(change: Change, candidate: Candidate) {
     let db = ManagedDir::new().expect("database");
     let root = ManagedDir::new().expect("root");
-    let mut host = ManagedProfile::create(options(&db, &root).resolver(Arc::new(Dns::default())))
+    let host = ManagedProfile::create(options(&db, &root).resolver(Arc::new(Dns::default())))
         .expect("profile");
     let app = client(&host);
     let tracker = Tracker::new();
@@ -81,13 +81,13 @@ fn reconnect(change: Change, candidate: Candidate) {
         Candidate::Replace => Some(tracker.start_long(&partial, 2)),
         Candidate::Available | Candidate::Gone => Some(tracker.start_long(&partial, 1800)),
     };
-    let mut reader = app.open_reader(task, file()).expect("prefix");
+    let reader = app.open_reader(task, file()).expect("prefix");
     let mut bytes = vec![0; peer::payload().len()];
     assert_eq!(
         reader.read_at(0, &mut bytes[..PARTIAL], WAIT),
         Ok(ReadStatus::Ready)
     );
-    reader.close().expect("close prefix");
+    reader.cancel();
     let original = partial.peer_id().expect("first handshake");
     if let Some(announced) = announced {
         assert_eq!(original, announced);
@@ -163,7 +163,7 @@ fn reconnect(change: Change, candidate: Candidate) {
                 let view = app.task_view(task).expect("station minimum");
                 matches!(view.status.discovery, Discovery::Waiting(remaining) if !remaining.is_zero()).then_some(())
             });
-            assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
+            assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
             tracker.quiet();
             if let Some(queue) = retained {
                 quiet(&queue);
@@ -184,9 +184,9 @@ fn reconnect(change: Change, candidate: Candidate) {
                 )
         })
     });
-    let mut reader = app.open_reader(task, file()).expect("read remainder");
+    let reader = app.open_reader(task, file()).expect("read remainder");
     assert_eq!(reader.read_at(0, &mut bytes, WAIT), Ok(ReadStatus::Ready));
-    reader.close().expect("release");
+    reader.cancel();
     assert_eq!(bytes, peer::payload());
     assert_eq!(seed.peer_id(), Some(next));
     let after = app.task_view(task).expect("same writer").record;
@@ -196,7 +196,7 @@ fn reconnect(change: Change, candidate: Candidate) {
     );
     assert_eq!(before.selection, after.selection);
     assert_eq!(after.control_version, current.control_version);
-    assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
     assert_eq!(seed.finish_resume(), (bytes.len() - PARTIAL, 0));
     tracker.quiet();
 }

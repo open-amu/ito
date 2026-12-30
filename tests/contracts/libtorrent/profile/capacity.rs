@@ -43,7 +43,7 @@ fn eight_refused_choices_yield_one_writer_for_a_ninth_download() {
     let db = Database::temporary();
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path(), root.path());
-    let mut profile = ManagedProfile::create(options.clone()).expect("create");
+    let profile = ManagedProfile::create(options.clone()).expect("create");
     let app = client(&profile);
     let mut tasks = Vec::new();
     for _ in 0..8 {
@@ -52,7 +52,7 @@ fn eight_refused_choices_yield_one_writer_for_a_ninth_download() {
         tasks.push(accepted.task);
     }
     assert_eq!(
-        profile.close(Duration::from_secs(10)),
+        profile.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
     let mut deleted = 0;
@@ -69,7 +69,7 @@ fn eight_refused_choices_yield_one_writer_for_a_ninth_download() {
         }
     }
     assert_eq!(deleted, 8);
-    let mut profile = ManagedProfile::open(options).expect("reopen");
+    let profile = ManagedProfile::open(options).expect("reopen");
     let app = client(&profile);
     let refused = |task| {
         app.task_view(task).expect("status").status.activity
@@ -114,7 +114,7 @@ fn eight_refused_choices_yield_one_writer_for_a_ninth_download() {
     assert!(!refused(task));
     assert_eq!(db.totals().claims, 8);
     assert_eq!(
-        profile.close(Duration::from_secs(10)),
+        profile.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
     println!("\nREFUSED_OK");

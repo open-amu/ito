@@ -26,7 +26,7 @@ const METAINFO: &[u8] = b"d4:infod9:file treed1:ad0:d6:lengthi16384e11:pieces ro
 
 // Status updates can arrive throughout an outage. Only a durable
 // change can witness a handoff, and each poll may wait less than requested.
-fn durable_change(changes: &mut crate::Subscription<'_>, timeout: Duration) -> bool {
+fn durable_change(changes: &crate::Subscription, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         let wait = deadline.saturating_duration_since(Instant::now());
@@ -55,7 +55,7 @@ fn close_during_a_failed_payload_write_waits_for_the_root_and_releases_the_regis
 }
 
 fn write_during_outage(close_early: bool) {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let (input, sources) = Metainfo::extract(METAINFO).expect("two pieces");
     let request = || app.request().expect("key");
     let row = app.create(request(), &input, &sources).expect("create");
@@ -85,7 +85,7 @@ fn write_during_outage(close_early: bool) {
     });
 
     let cursor = app.snapshot(Filter::Task(task)).expect("view").cursor();
-    let mut changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
+    let changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
     let root = temp.path().join("output");
     let away = temp.path().join("away");
     fs::rename(&root, &away).expect("move root");
@@ -104,14 +104,14 @@ fn write_during_outage(close_early: bool) {
                 ))
             );
         }
-        changes.close();
+        changes.cancel();
         assert_eq!(
-            host.close(Duration::from_millis(250)),
+            host.shutdown(Duration::from_millis(250)),
             Ok(ShutdownState::TimedOut)
         );
     } else {
-        assert!(!durable_change(&mut changes, Duration::from_secs(1)));
-        changes.close();
+        assert!(!durable_change(&changes, Duration::from_secs(1)));
+        changes.cancel();
         assert_eq!(app.task(task).expect("held"), original);
     }
     assert!(!root.exists());
@@ -138,8 +138,8 @@ fn write_during_outage(close_early: bool) {
         assert!(group == store.manifest(store.history(), task).expect("same claim"));
     }
     let timeout = Duration::from_secs(10);
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-    let mut host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
+    let host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
         .expect("reopen in the same process");
     let app = host
         .client(PrincipalId::new(1).expect("principal"))
@@ -160,20 +160,21 @@ fn write_during_outage(close_early: bool) {
         Ok(selected)
     );
     let mut bytes = vec![0; PIECE];
-    let mut reader = app.open_reader(task, first).expect("first");
+    let reader = app.open_reader(task, first).expect("first");
     assert_eq!(
         reader.read_at(0, &mut bytes, timeout),
         Ok(ReadStatus::Ready)
     );
     assert_eq!(bytes, vec![b'A'; PIECE]);
-    reader.close().expect("release");
-    let mut missing = app.open_reader(task, second).expect("second");
+    reader.cancel();
+    eventually(|| app.shared.playback.idle(task));
+    let missing = app.open_reader(task, second).expect("second");
     assert_eq!(
         missing.read_at(0, &mut bytes, Duration::from_millis(100)),
         Ok(ReadStatus::TimedOut)
     );
     assert_eq!(bytes, vec![b'A'; PIECE]);
-    missing.close().expect("release");
+    missing.cancel();
     driver(&app, task)
         .submit_piece(&reopened, 1, vec![b'B'; PIECE])
         .expect("retry on successor");
@@ -183,5 +184,5 @@ fn write_during_outage(close_early: bool) {
             .expect("sample")
             .is_some_and(|sample| sample.wanted_complete())
     });
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }

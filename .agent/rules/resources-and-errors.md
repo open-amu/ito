@@ -15,8 +15,9 @@
   cancellation and release point in its type documentation. [review]
 - **E6 must** The store keeps one writer thread and a bounded queue. A full queue
   returns `Busy` and never blocks the caller. [test]
-- **E7 must** Drain and shut down through an explicit `close`. `Drop` is only a
-  synchronous fallback. [review]
+- **E7 must** Drain and shut down explicitly through `ManagedProfile::shutdown` on the
+  managed host or `close` on lower-level owners. `Drop` is only a synchronous fallback.
+  Abandonment cannot certify a clean shutdown. [review]
 - **E8 must** Core crates forbid `unsafe`. Native code lives in `*-sys` crates. Every
   `unsafe` has a `// SAFETY:` comment naming the precondition and who guarantees it,
   with tests for wrong lengths, double release and dead callbacks. [tool, test]

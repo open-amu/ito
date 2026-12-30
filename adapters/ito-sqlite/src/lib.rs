@@ -40,14 +40,16 @@ pub use projection::InventoryTicket;
 type Result<T> = std::result::Result<T, StoreError>;
 
 /// The host shares one store per profile through `Arc`. Each store owns one
-/// writer thread with 64 waiting jobs and one exclusive read-only connection
-/// shared by reads and backups. Admitted calls run synchronously to completion.
+/// writer thread with 64 waiting jobs and two read-only connections, one
+/// reserved for backup. Neither holds a transaction while idle.
+/// Admitted calls run synchronously to completion.
 /// Use [`Self::close`] to drain work and release the profile lock. Dropping
 /// the final handle is a synchronous fallback. A plain close or Drop
 /// leaves the profile dirty. Only [`ito_ports::shutdown::ShutdownStore`] can certify a clean exit.
 pub struct SqliteStore {
-    // Field order drains the writer before Drop releases the profile lock.
+    // Drop drains the writer, then closes backup before the ordinary reader.
     writer: writer::Writer,
+    backup_reader: reader::Reader,
     reader: reader::Reader,
     clock: Arc<dyn Clock + Send + Sync>,
     watch: watch::Signal,
@@ -73,6 +75,7 @@ impl SqliteStore {
         keep_coverage: bool,
         clock: impl Clock + Send + Sync + 'static,
     ) -> Result<Self> {
+        let owner = Arc::new(owner);
         let mut db = writer::WriteConnection::new(db)?;
         let clock: Arc<dyn Clock + Send + Sync> = Arc::new(clock);
         let previous_clean = db.transaction(
@@ -88,11 +91,13 @@ impl SqliteStore {
             rusqlite::Transaction::commit,
         )?;
         let watch = watch::Signal::default();
-        let reader = reader::Reader::new(open::reader(path)?, owner);
+        let reader = reader::Reader::new(open::reader(path)?, Arc::clone(&owner));
+        let backup_reader = reader::Reader::new(open::reader(path)?, Arc::clone(&owner));
         let writer = writer::Writer::start(db, watch.clone(), Arc::clone(&clock))?;
         Ok(Self {
-            reader,
             writer,
+            backup_reader,
+            reader,
             clock,
             watch,
             spans: playback::Spans::default(),
@@ -104,26 +109,37 @@ impl SqliteStore {
     }
 
     /// Publish a consistent, isolated backup. Only restore mode may activate it.
-    /// Wait for the shared reader. A started backup cannot be cancelled.
+    /// Backups take turns on a dedicated connection opened with the store.
+    /// Ordinary reads continue. A running backup cannot be cancelled.
+    /// [`Self::close`] waits for it to finish.
     /// An ordinary error leaves the connection available for another backup.
     /// On Windows the destination directory must also be private. If its
     /// flush fails after publication, [`StoreError::OutcomeUnknown`] leaves
     /// the complete file in place. Inspect it before choosing a new name.
     pub fn backup(&self, destination: &Path) -> Result<()> {
         self.writer.check_open()?;
-        self.reader.with(|db| open::backup(db, destination))
+        self.backup_reader.with(|db| {
+            self.reader.check_usable()?;
+            open::backup(db, destination)
+        })
     }
 
-    /// Stop admissions, drain admitted writes and wait for the current read
-    /// or backup. Repeated closes are safe. A reader interrupted by a panic
+    /// Stop admissions, drain admitted writes and wait for both backup and
+    /// ordinary reads. Repeated closes are safe. A reader interrupted by a panic
     /// cannot be reused and reports [`StoreError::Closed`] during shutdown.
     pub fn close(&self) -> Result<()> {
         let result = self.writer.close();
-        self.reader.close()?;
+        self.close_readers()?;
         if let Some(process) = &self.process {
             process.closed();
         }
         result
+    }
+
+    fn close_readers(&self) -> Result<()> {
+        let backup = self.backup_reader.close();
+        let ordinary = self.reader.close();
+        backup.and(ordinary)
     }
 
     fn read<T>(&self, query: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {

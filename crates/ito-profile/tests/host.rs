@@ -145,7 +145,7 @@ fn a_host_can_observe_the_same_record_in_a_task_view_and_a_snapshot_before_selec
     let root = workspace.path().join("downloads");
     create_private_directory(&db).expect("database directory");
     create_private_directory(&root).expect("download directory");
-    let mut profile =
+    let profile =
         ManagedProfile::create(ProfileOptions::new(db.join("tasks.db"), root)).expect("profile");
     let app = profile
         .client(PrincipalId::new(1).expect("owner"))
@@ -171,7 +171,18 @@ fn a_host_can_observe_the_same_record_in_a_task_view_and_a_snapshot_before_selec
     assert_eq!(status.discovery, Discovery::Off);
     assert!(status.verified.is_none() && status.traffic.is_none());
     assert_eq!(
-        profile.close(Duration::from_secs(20)),
+        profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
+}
+
+#[test]
+fn managed_objects_and_delivered_batches_are_owned_and_shareable() {
+    use ito_profile::{Batch, ManagedProfile, PlaybackReader, ProfileClient, Subscription};
+    fn owned<T: Send + Sync + 'static>() {}
+    owned::<ManagedProfile>();
+    owned::<ProfileClient>();
+    owned::<PlaybackReader>();
+    owned::<Subscription>();
+    owned::<Batch>();
 }

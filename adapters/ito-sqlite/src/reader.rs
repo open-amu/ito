@@ -1,9 +1,9 @@
-//! Move the original read-only connection to one caller at a time.
+//! Move each read-only connection to one caller at a time.
 //! Never hold the handoff mutex during SQLite work, file publication or teardown.
 
 use std::{
     mem,
-    sync::{Condvar, Mutex, PoisonError},
+    sync::{Arc, Condvar, Mutex, PoisonError},
     time::Instant,
 };
 
@@ -26,9 +26,8 @@ pub(super) fn guard_row<T>(
     db.query_row(sql, [], read)
 }
 
-/// The store owns one reader for its entire lifetime. Reads and backups
-/// wait for exclusive use without queuing any work in the store. Closing
-/// cancels waiters and drains the active operation before releasing ownership.
+/// Each reader serializes its own callers. Closing cancels waiters and
+/// drains the active operation before releasing ownership.
 pub(super) struct Reader {
     slot: Mutex<Slot>,
     changed: Condvar,
@@ -43,11 +42,11 @@ enum Slot {
     Closed,
 }
 
-/// The sole reader owns the profile lock until shutdown. Field order closes
-/// SQLite before unlocking the file, including during implicit shutdown.
+/// Field order closes both connections before the last reader unlocks
+/// the profile, including during implicit shutdown.
 struct Profile {
     db: Connection,
-    _owner: ProfileLock,
+    _owner: Arc<ProfileLock>,
 }
 
 /// One synchronous operation owns this connection until return or unwind.
@@ -58,10 +57,19 @@ struct Checkout<'a> {
 }
 
 impl Reader {
-    pub(super) fn new(db: Connection, owner: ProfileLock) -> Self {
+    pub(super) fn new(db: Connection, owner: Arc<ProfileLock>) -> Self {
         Self {
             slot: Mutex::new(Slot::Ready(Box::new(Profile { db, _owner: owner }))),
             changed: Condvar::new(),
+        }
+    }
+
+    // A failed ordinary reader still rules out backup. Never wait for a read.
+    pub(super) fn check_usable(&self) -> Result<()> {
+        let slot = self.slot.lock().map_err(|_| StoreError::Closed)?;
+        match *slot {
+            Slot::Ready(_) | Slot::InUse => Ok(()),
+            _ => Err(StoreError::Closed),
         }
     }
 
@@ -146,7 +154,7 @@ impl Reader {
         Ok(())
     }
 
-    // Every concurrent close must wait until the profile lock is actually gone.
+    // Every concurrent close must wait for this connection to be gone.
     fn retire(&self, profile: Box<Profile>) {
         drop(profile);
         *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Slot::Closed;

@@ -1,6 +1,7 @@
 //! A seal can spare an idle task a session. Only a new picker can grant
 //! access to its bytes after a clean handoff.
 
+mod cancellation;
 #[cfg(unix)]
 mod handoff;
 #[cfg(unix)]
@@ -88,7 +89,7 @@ fn parked(app: &ProfileClient, finished: &[(TaskId, Completion)], active: TaskId
 
 #[test]
 fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let first = add(&app, 1).task;
     eventually(|| {
         app.task_view(first).map(|view| view.record.completion()) == Ok(Some(WantedOnly))
@@ -103,7 +104,7 @@ fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
     let group = store
         .manifest(store.history(), finished[1].0)
         .expect("sealed file group");
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 
     // Even a probe without a dispatch would observe this missing lease
     // before the coordinator reaches the tenth task.
@@ -113,7 +114,7 @@ fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
         .join(format!(".ito-lease-{}", group.name()));
     let away = temp.path().join("held");
     fs::rename(&lease, &away).expect("withhold lease while closed");
-    let (mut host, app) = reopen(&temp);
+    let (host, app) = reopen(&temp);
     eventually(|| running(&app, last));
     assert_eq!(
         app.task_view(last).map(|view| view.record.completion()),
@@ -147,20 +148,20 @@ fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
     assert_eq!(after.execution(), before.execution());
     assert_eq!(after.revision(), resumed.revision);
     fs::rename(away, lease).expect("return lease");
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
 #[test]
 fn a_reader_rechecks_a_changed_file_before_it_can_receive_any_bytes() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let id = complete(&app);
     let file = FileId::new(1).expect("one file");
     let path = payload(&app, id, &temp);
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
     assert_eq!(fs::read(&path).expect("original"), [b'A'; PIECE]);
     fs::write(&path, [b'B'; PIECE]).expect("same file and length, different content");
 
-    let (mut host, app) = reopen(&temp);
+    let (host, app) = reopen(&temp);
     let queued = app.task(id).expect("retired");
     assert_eq!(queued.creation(), Creation::Ready);
     assert_eq!(queued.completion(), Some(AllVerified));
@@ -191,20 +192,20 @@ fn a_reader_rechecks_a_changed_file_before_it_can_receive_any_bytes() {
     );
     let writer = checked.writers().bindings().next().expect("bound");
     assert_eq!(driver(&app, id).have(writer, 0), Ok(false));
-    let mut reader = app.open_reader(id, file).expect("reader after recheck");
+    let reader = app.open_reader(id, file).expect("reader after recheck");
     let mut byte = [0x55];
     assert_eq!(
         reader.read_at(0, &mut byte, Duration::from_millis(100)),
         Ok(ReadStatus::TimedOut)
     );
     assert_eq!(byte, [0x55]);
-    reader.close().expect("release");
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    reader.cancel();
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
 #[test]
 fn pausing_a_live_picker_drops_the_previous_intents_traffic() {
-    let (_sessions, _temp, mut host, app) = profile();
+    let (_sessions, _temp, host, app) = profile();
     let task = complete(&app);
     eventually(|| {
         app.task_view(task)
@@ -226,12 +227,12 @@ fn pausing_a_live_picker_drops_the_previous_intents_traffic() {
     let after = app.task_view(task).expect("settled");
     assert_eq!(after.record.control_version, paused.control_version);
     assert_eq!(after.status.traffic, None);
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
 #[test]
 fn reopening_a_paused_task_preserves_verified_bytes_without_a_session() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let task = complete(&app);
     let before = app.task_view(task).expect("complete");
     app.pause(
@@ -241,8 +242,8 @@ fn reopening_a_paused_task_preserves_verified_bytes_without_a_session() {
     )
     .expect("pause");
     eventually(|| app.task_view(task).expect("paused").status.activity == crate::Activity::Idle);
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
-    let (mut host, app) = reopen(&temp);
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+    let (host, app) = reopen(&temp);
     let paused = app.task_view(task).expect("paused task");
     assert!(app.task(task).expect("retired").writers().is_empty());
     assert_eq!(paused.status.traffic, None);
@@ -253,12 +254,12 @@ fn reopening_a_paused_task_preserves_verified_bytes_without_a_session() {
             wanted: PIECE as u64
         })
     );
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
 #[test]
 fn an_unfinished_task_keeps_its_seal_after_reopen_while_waiting_for_a_slot() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let row = add(&app, 2);
     let task = row.task;
     eventually(|| running(&app, task));
@@ -266,9 +267,9 @@ fn an_unfinished_task_keeps_its_seal_after_reopen_while_waiting_for_a_slot() {
         .pause(app.request().expect("request"), task, row.control_version)
         .expect("pause");
     eventually(|| app.task_view(task).expect("paused").status.activity == crate::Activity::Idle);
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 
-    let (mut host, app) = reopen(&temp);
+    let (host, app) = reopen(&temp);
     let check = || {
         let view = app.task_view(task).expect("waiting");
         let saved = crate::SelectionProgress::new(Incomplete, 0, 1).expect("missing piece");
@@ -293,5 +294,5 @@ fn an_unfinished_task_keeps_its_seal_after_reopen_while_waiting_for_a_slot() {
             == crate::Activity::Waiting(crate::WaitReason::Capacity)
     });
     check();
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }

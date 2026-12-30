@@ -36,7 +36,7 @@ pub(super) fn replay(
 }
 
 pub(super) fn commit(database: &Path, root: &Path, cut: Cut) -> ! {
-    let mut profile = ManagedProfile::create(ProfileOptions::new(database, root)).expect("create");
+    let profile = ManagedProfile::create(ProfileOptions::new(database, root)).expect("create");
     let client = client(&profile);
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let created = client
@@ -108,7 +108,7 @@ pub(super) fn commit(database: &Path, root: &Path, cut: Cut) -> ! {
     }
     if cut == Cut::Reselected {
         assert_eq!(
-            profile.close(Duration::from_secs(20)),
+            profile.shutdown(Duration::from_secs(20)),
             Ok(ShutdownState::Clean)
         );
         let successor = reopen(database, root);

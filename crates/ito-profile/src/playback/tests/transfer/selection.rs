@@ -10,7 +10,7 @@ use std::{sync::mpsc::sync_channel, time::Instant};
 
 #[test]
 fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confirmed() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let timeout = Duration::from_secs(10);
     let (input, sources) = Metainfo::extract(METAINFO).expect("two pieces");
     let key = || app.request().expect("key");
@@ -102,6 +102,6 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
     app.remove(key(), task, selected.control_version)
         .expect("remove");
     eventually(|| app.task(task).expect("removed").is_released());
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
     assert_eq!(reason, Ok(Some(crate::status::Files)));
 }

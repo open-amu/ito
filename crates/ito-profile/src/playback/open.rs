@@ -11,7 +11,7 @@ impl ProfileClient {
     /// requests a slot for thirty seconds. Retry Busy through selection
     /// readback and automatic rechecks. On StalePlan, refresh the task
     /// and resolve its blocker. Once the writer resumes, the caller has a
-    /// fresh thirty seconds to open before the session can yield. Close
+    /// fresh thirty seconds to open before the session can yield. Cancel
     /// the reader before replacing its selection or retiring the task. After
     /// `ReaderClosed`, refresh the task before opening another reader.
     pub fn open_reader(&self, task: TaskId, file: FileId) -> Result<PlaybackReader, ProfileError> {

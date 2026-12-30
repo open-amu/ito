@@ -5,15 +5,15 @@ use super::{PARTIAL, ProfileClient, Receipt, poll};
 use ito_profile::{Filter, Subscription, TaskStatus};
 use std::{num::NonZeroU16, time::Duration};
 
-pub(super) fn baseline(client: &ProfileClient, intent: Receipt) -> Subscription<'_> {
+pub(super) fn baseline(client: &ProfileClient, intent: Receipt) -> Subscription {
     let view = client
         .snapshot(Filter::Task(intent.task))
         .expect("baseline");
-    let mut updates = client
+    let updates = client
         .subscribe(view.cursor(), NonZeroU16::MAX)
         .expect("subscribe");
     let status = poll("offline traffic baseline", || {
-        read(&mut updates, intent).filter(|status| status.traffic.is_some())
+        read(&updates, intent).filter(|status| status.traffic.is_some())
     });
     let progress = status.verified.expect("prefix");
     assert_eq!(progress.bytes, PARTIAL as u64);
@@ -25,10 +25,10 @@ pub(super) fn baseline(client: &ProfileClient, intent: Receipt) -> Subscription<
     updates
 }
 
-pub(super) fn downloaded(mut updates: Subscription<'_>, intent: Receipt, total: usize) {
+pub(super) fn downloaded(updates: Subscription, intent: Receipt, total: usize) {
     let mut observed_rate = false;
     poll("a live download rate and all verified bytes", || {
-        let status = read(&mut updates, intent)?;
+        let status = read(&updates, intent)?;
         let progress = status.verified?;
         assert_eq!(progress.wanted, total as u64);
         let traffic = status.traffic?;
@@ -37,7 +37,7 @@ pub(super) fn downloaded(mut updates: Subscription<'_>, intent: Receipt, total: 
     });
 }
 
-fn read(updates: &mut Subscription<'_>, intent: Receipt) -> Option<TaskStatus> {
+fn read(updates: &Subscription, intent: Receipt) -> Option<TaskStatus> {
     let batch = updates
         .next_batch(Duration::from_millis(250))
         .expect("poll")?;

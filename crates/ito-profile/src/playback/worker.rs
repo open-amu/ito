@@ -1,26 +1,14 @@
 //! One worker owns all readers for a single binding and selection. Transfer
 //! notifications wake it, but only the session may hold a transfer waiter.
 
-use super::{
-    Driver, Group, PlaybackReader, PlaybackWake, ProfileClient, ProfileError, Shared, StoreFailure,
-    reader::ReadRequest,
-};
-use ito_domain::FileId;
-use ito_fs::Root;
-use ito_runtime::{
-    Playback, WorkerError,
-    playback::{OwnedRangeStatus, ReadTicket, ReaderId},
-};
-use ito_sqlite::SqliteStore;
+mod lease;
+
+use super::{Driver, Group, PlaybackWake, ProfileClient, ProfileError, Shared, StoreFailure};
+use lease::Lease;
 use std::{
-    sync::{
-        Arc,
-        mpsc::{self, Receiver, SyncSender, TryRecvError},
-    },
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
-
-type Owner<'a> = Playback<'a, SqliteStore, Root, Driver>;
 
 // A panic or setup failure must disconnect even opens queued behind the
 // failed call. The session still owns the join handle and sees the error.
@@ -58,7 +46,7 @@ pub(super) fn run(
         let Some(batch) = wake.take(leases.is_empty(), wait) else {
             break;
         };
-        if shared.closing.load(std::sync::atomic::Ordering::Acquire) {
+        if shared.closing.load(Ordering::Acquire) {
             break;
         }
         // Idle readers still hold drain guards. A pause or removal cannot
@@ -96,107 +84,4 @@ pub(super) fn run(
     }
     owner.close()?;
     Ok(())
-}
-
-struct Lease {
-    reader: ReaderId,
-    expires: Instant,
-    requests: Receiver<ReadRequest>,
-    released: SyncSender<Result<(), ProfileError>>,
-    pending: Option<(ReadTicket, ReadRequest)>,
-}
-
-impl Lease {
-    fn open(
-        owner: &mut Owner<'_>,
-        shared: &Arc<Shared>,
-        wake: &Arc<PlaybackWake>,
-        file: FileId,
-    ) -> Result<(Self, PlaybackReader), ProfileError> {
-        let reader = owner.open(file)?;
-        let expires = owner.lease_deadline(reader)?;
-        let (send, requests) = mpsc::sync_channel(1);
-        let (released, done) = mpsc::sync_channel(1);
-        let lease = Self {
-            reader,
-            expires,
-            requests,
-            released,
-            pending: None,
-        };
-        Ok((lease, PlaybackReader::new(shared, wake, send, done)))
-    }
-
-    fn wait(&self, now: Instant) -> Duration {
-        let remaining = self.expires.saturating_duration_since(now);
-        match &self.pending {
-            Some((_, request)) => remaining
-                .min(request.deadline.saturating_duration_since(now))
-                .min(Duration::from_millis(25)),
-            None => remaining,
-        }
-    }
-
-    fn service(&mut self, owner: &mut Owner<'_>) -> bool {
-        if Instant::now() >= self.expires || owner.lease_deadline(self.reader).is_err() {
-            self.release(owner);
-            return false;
-        }
-        match self.requests.try_recv() {
-            Ok(request) => self.seek(owner, request),
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => {
-                self.release(owner);
-                return false;
-            }
-        }
-        if let Some((ticket, request)) = self.pending.take() {
-            if Instant::now() >= request.deadline {
-                let _ = owner.cancel(ticket);
-                let _ = request.reply.try_send(Ok(None));
-                return true;
-            }
-            let response = match owner.poll_owned(ticket) {
-                Ok(OwnedRangeStatus::Waiting(_))
-                | Err(WorkerError::Storage(StoreFailure::Busy)) => {
-                    self.pending = Some((ticket, request));
-                    return true;
-                }
-                Ok(OwnedRangeStatus::TimedOut(_)) => Ok(None),
-                Ok(OwnedRangeStatus::Ready(bytes)) => Ok(Some(bytes)),
-                Err(error) => Err(error.into()),
-            };
-            let _ = request.reply.try_send(response);
-        }
-        true
-    }
-
-    fn seek(&mut self, owner: &mut Owner<'_>, request: ReadRequest) {
-        // A caller can start another read as soon as its own wait times out.
-        if let Some((ticket, old)) = self.pending.take() {
-            let _ = owner.cancel(ticket);
-            let _ = old.reply.try_send(Ok(None));
-        }
-        if Instant::now() >= request.deadline {
-            let _ = request.reply.try_send(Ok(None));
-            return;
-        }
-        match owner.seek(
-            self.reader,
-            request.offset,
-            request.length,
-            request.deadline,
-        ) {
-            Ok(ticket) => self.pending = Some((ticket, request)),
-            Err(error) => {
-                let _ = request.reply.try_send(Err(error.into()));
-            }
-        }
-    }
-
-    fn release(&self, owner: &mut Owner<'_>) {
-        let _ = self
-            .released
-            .try_send(owner.close_reader(self.reader).map_err(Into::into));
-    }
 }

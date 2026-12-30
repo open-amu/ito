@@ -40,7 +40,7 @@ enum Change {
 }
 
 fn interrupt(change: Change) {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let (input, sources) = Metainfo::extract(METAINFO).expect("two pieces");
     let key = || app.request().expect("key");
     let row = app.create(key(), &input, &sources).expect("create");
@@ -100,8 +100,8 @@ fn interrupt(change: Change) {
         app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });
     let cursor = app.snapshot(Filter::Task(task)).expect("task").cursor();
-    let mut changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
-    assert!(!durable_change(&mut changes, Duration::from_millis(500)));
+    let changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
+    assert!(!durable_change(&changes, Duration::from_millis(500)));
     assert_eq!(app.task(task).expect("held"), original);
     assert!(claim == manifest());
     assert_eq!(
@@ -127,10 +127,10 @@ fn interrupt(change: Change) {
             .pending
             .is_none()
     );
-    changes.close();
+    changes.cancel();
     let timeout = Duration::from_secs(10);
     let cursor = app.snapshot(Filter::Task(task)).expect("task").cursor();
-    let mut changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
+    let changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
     match change {
         Change::Moved => fs::rename(&away, &target),
         Change::Linked => fs::remove_file(&away),
@@ -147,16 +147,16 @@ fn interrupt(change: Change) {
             } else {
                 assert_eq!(fs::read(target).expect("untouched"), b"other");
             }
-            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
             return;
         }
     }
     .expect("return originals");
     assert!(
-        durable_change(&mut changes, timeout),
+        durable_change(&changes, timeout),
         "no handoff after the original pins returned"
     );
-    changes.close();
+    changes.cancel();
     eventually(|| app.task(task).expect("successor").execution() != original.execution());
     if let Some(paused) = pause {
         let successor = app.task(task).expect("paused successor");
@@ -193,7 +193,7 @@ fn interrupt(change: Change) {
             .expect("verified")
             .is_some_and(|progress| progress.wanted_complete())
     });
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }
 
 fn reselect(
@@ -201,7 +201,7 @@ fn reselect(
     held: &Task,
     first: FileId,
     second: FileId,
-    mut changes: crate::Subscription<'_>,
+    changes: crate::Subscription,
 ) {
     let task = held.execution().task;
     let key = || app.request().expect("key");
@@ -228,12 +228,12 @@ fn reselect(
     assert_eq!(accepted.revision.get(), held.revision().get() + 1);
     assert!(
         (0..10).any(|_| {
-            durable_change(&mut changes, Duration::from_secs(1));
+            durable_change(&changes, Duration::from_secs(1));
             app.task(task).expect("successor").execution() != held.execution()
         }),
         "no handoff for the unsent choice of surviving files"
     );
-    changes.close();
+    changes.cancel();
     let successor = app.task(task).expect("successor");
     assert_eq!(successor.control_version(), accepted.control_version);
     assert_eq!(successor.desired(), held.desired());

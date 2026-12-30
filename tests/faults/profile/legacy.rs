@@ -122,7 +122,7 @@ fn unsealed(db: &Database, task: TaskId) -> u64 {
 #[test]
 fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     let (db, root, first) = kill_legacy(LEGACY, false);
-    let mut profile = reopen(&db.path(), root.path());
+    let profile = reopen(&db.path(), root.path());
     let client = client(&profile);
     let old = verify_receipt(&client, &first);
     if !crash::temp_exit_proof() {
@@ -193,14 +193,14 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     );
     assert_eq!(db.totals().claims, 2);
     assert_eq!(
-        profile.close(Duration::from_secs(20)),
+        profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
     supply(&db, root.path(), blocked, &info);
 }
 
 fn supply(db: &Database, root: &Path, blocked: Projection, info: &Metainfo) {
-    let mut profile = reopen(&db.path(), root);
+    let profile = reopen(&db.path(), root);
     let client = client(&profile);
     let task = blocked.task;
     let (wrong, _) = Metainfo::extract(&crate::admission::metadata(1)).expect("other layout");
@@ -226,10 +226,10 @@ fn supply(db: &Database, root: &Path, blocked: Projection, info: &Metainfo) {
     // No independent exit proof is available on a same-process reopen.
     // This writer cannot finish its recheck, even with unlimited time.
     assert_eq!(
-        profile.close(Duration::from_secs(20)),
+        profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
-    let mut profile = reopen(&db.path(), root);
+    let profile = reopen(&db.path(), root);
     let client = super::client(&profile);
     eventually(|| {
         client.task_view(task).expect("status").status.activity
@@ -249,7 +249,7 @@ fn supply(db: &Database, root: &Path, blocked: Projection, info: &Metainfo) {
     eventually(|| client.task_view(task).expect("tombstone").record.released);
     assert_eq!(db.totals().claims, 1);
     assert_eq!(
-        profile.close(Duration::from_secs(20)),
+        profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
 }

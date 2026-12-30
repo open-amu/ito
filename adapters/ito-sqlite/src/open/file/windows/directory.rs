@@ -16,7 +16,7 @@ use crate::{Result, StoreError};
 
 /// The profile lock or publisher holds the parent and at most 128
 /// ancestors without delete sharing. Drop releases them on failure,
-/// after both connections close or after the backup directory flush.
+/// after all connections close or after the backup directory flush.
 pub(crate) struct Directory {
     pub(in crate::open) parent: File,
     ancestors: Vec<File>,

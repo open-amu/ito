@@ -76,7 +76,7 @@ fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses()
         "a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses",
         Child::Current,
         || {
-            let (_sessions, _temp, mut host, app) = profile();
+            let (_sessions, _temp, host, app) = profile();
             let row = add(&app, 2);
             let task = row.task;
             eventually(|| {
@@ -106,7 +106,7 @@ fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses()
             assert_eq!(after.control_version(), paused.control_version);
             assert_eq!(app.pause(key, task, row.control_version), Ok(paused));
             assert_eq!(
-                host.close(Duration::from_secs(10)),
+                host.shutdown(Duration::from_secs(10)),
                 Ok(ShutdownState::Clean)
             );
         },
@@ -119,7 +119,7 @@ fn a_granted_start_without_descriptors_recovers_its_selection_and_releases() {
         "a_granted_start_without_descriptors_recovers_its_selection_and_releases",
         Child::NativeStart,
         || {
-            let (_sessions, _temp, mut host, app) = profile();
+            let (_sessions, _temp, host, app) = profile();
             let (send, receive) = mpsc::sync_channel(1);
             *app.shared.before_create.lock().expect("hook") = Some(Box::new(move || {
                 send.send(exhaust()).expect("hold through native load");
@@ -151,7 +151,7 @@ fn a_granted_start_without_descriptors_recovers_its_selection_and_releases() {
                 .expect("remove");
             eventually(|| app.task(task).expect("released").is_released());
             assert_eq!(
-                host.close(Duration::from_secs(10)),
+                host.shutdown(Duration::from_secs(10)),
                 Ok(ShutdownState::Clean)
             );
         },
@@ -166,7 +166,7 @@ fn eight_starts_near_the_descriptor_limit_keep_their_choices_and_release() {
         || {
             use crate::{ManagedProfile, ProfileOptions};
 
-            let (_sessions, temp, mut host, app) = profile();
+            let (_sessions, temp, host, app) = profile();
             let key = || app.request().expect("request");
             let (info, sources) = Metainfo::extract(TORRENT).expect("torrent");
             let file = FileId::new(1).expect("empty file");
@@ -234,11 +234,11 @@ fn eight_starts_near_the_descriptor_limit_keep_their_choices_and_release() {
                     .expect("remove");
                 eventually(|| app.task(row.task).expect("released").is_released());
             }
-            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
             let options =
                 ProfileOptions::new(temp.path().join("db/tasks.db"), temp.path().join("output"));
-            let mut reopened = ManagedProfile::open(options).expect("reopen in the same process");
-            assert_eq!(reopened.close(timeout), Ok(ShutdownState::Clean));
+            let reopened = ManagedProfile::open(options).expect("reopen in the same process");
+            assert_eq!(reopened.shutdown(timeout), Ok(ShutdownState::Clean));
         },
     );
 }
@@ -276,7 +276,7 @@ fn a_worker_refused_before_dispatch_allows_clean_close_and_reopen() {
             assert_eq!(shared.task(task), Ok(before.clone()));
             assert_eq!(joined, Ok(()), "unused reservation prevented shutdown");
             finish::certify(shared, &mut slots).expect("no active writer");
-            let mut next = ManagedProfile::open(ProfileOptions::new(
+            let next = ManagedProfile::open(ProfileOptions::new(
                 temp.path().join("db/tasks.db"),
                 temp.path().join("output"),
             ))
@@ -295,7 +295,7 @@ fn a_worker_refused_before_dispatch_allows_clean_close_and_reopen() {
             assert_eq!(after.confirmed_selection(), before.latest_selection());
             assert!(matches!(after.creation(), Creation::Bound(attempt, _) if attempt.get() == 1));
             assert_eq!(
-                next.close(Duration::from_secs(10)),
+                next.shutdown(Duration::from_secs(10)),
                 Ok(ShutdownState::Clean)
             );
         },

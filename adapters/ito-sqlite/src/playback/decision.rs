@@ -18,7 +18,7 @@ impl Version {
         let Some(before) = writer.idle_generation() else {
             return Ok(None);
         };
-        // On the sole read-only connection this opens the same read
+        // On the ordinary read connection this opens the same read
         // snapshot used by the fallback. It also observes independent
         // commits that never passed through our writer queue.
         let reader = db

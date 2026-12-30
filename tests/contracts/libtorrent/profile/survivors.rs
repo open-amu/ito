@@ -28,7 +28,7 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
     let root = ManagedDir::new().expect("root");
     let path = db.path().join("tasks.db");
     let options = ProfileOptions::new(&path, root.path());
-    let mut profile = ManagedProfile::create(options.clone()).expect("create");
+    let profile = ManagedProfile::create(options.clone()).expect("create");
     let app = client(&profile);
     let (info, sources) = Metainfo::extract(&independent_files()).expect("torrent");
     let first = app.create(request(&app), &info, &sources).expect("task");
@@ -43,7 +43,7 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
         .expect("all files");
     eventually(|| running(&app.task_view(task).expect("snapshot")));
     let timeout = Duration::from_secs(10);
-    assert_eq!(profile.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(profile.shutdown(timeout), Ok(ShutdownState::Clean));
 
     let dir = fs::read_dir(root.path())
         .expect("groups")
@@ -71,7 +71,7 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
     }
     fs::remove_file(dir.join(format!("payload-{:032x}", u128::from_be_bytes(token))))
         .expect("delete third");
-    let mut profile = ManagedProfile::open(options).expect("reopen");
+    let profile = ManagedProfile::open(options).expect("reopen");
     let app = client(&profile);
     eventually(|| {
         app.task_view(task).expect("status").status.activity
@@ -99,5 +99,5 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
     assert!(
         matches!(sealed.selection, Some(SelectionStatus::Confirmed(key)) if key.selection_version.get() == 2)
     );
-    assert_eq!(profile.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(profile.shutdown(timeout), Ok(ShutdownState::Clean));
 }

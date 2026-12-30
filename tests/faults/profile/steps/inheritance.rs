@@ -60,7 +60,7 @@ fn killing_the_new_writer_before_selection_readback_keeps_the_original_seal() {
     assert_eq!(db.totals().executions, 2);
     let mut parked = None;
     for _ in 0..2 {
-        let mut host = reopen(&db.path(), root.path());
+        let host = reopen(&db.path(), root.path());
         let app = client(&host);
         verify_receipt(&app, &barrier);
         eventually(|| {
@@ -80,7 +80,7 @@ fn killing_the_new_writer_before_selection_readback_keeps_the_original_seal() {
         assert!(matches!(row.selection, Some(SelectionStatus::Pending(_))));
         assert_eq!(*parked.get_or_insert(row.revision), row.revision);
         assert_eq!(
-            host.close(Duration::from_secs(20)),
+            host.shutdown(Duration::from_secs(20)),
             Ok(ShutdownState::Clean)
         );
         let totals = db.totals();

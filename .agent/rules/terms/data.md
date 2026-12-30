@@ -61,8 +61,9 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 播放线程、播放读者登记表 | `PlaybackWorker`, `Readers` | At most one playback owner per active task, notified after transfer observation | The session alone waits on its driver |
 | 播放登记、线程状态 | `PlaybackRegistration`, `WorkerSlot` | The original session driver and its idle, live or failed playback worker | A failed thread cannot restart in place |
 | 播放组、播放等待、播放请求 | `Group`, `PlaybackWake`, `ReadRequest` | One caller and selection, its shared wake signal and a single whole range per reader | A request never transfers the application buffer to the worker |
+| 读取调用、请求通道、读取回复 | `ReadCall`, `Requests`, `ReadReply` | Admit a single read until the last delivery check and copy. Interrupt only its private reply channel | No closure of the shared group on reader cancellation |
 | 播放交付、交付缓冲区 | `poll_owned`, `OwnedRangeStatus`, `PlaybackBuffer` | Transfer one verified window with its reservation until consumption or drop | Check the original grant again at consumption |
-| 配置订阅 | `ito_profile::Subscription` | One principal's pull stream tied to the client's profile and shutdown signal | No extra polling thread |
+| 配置订阅 | `ito_profile::Subscription` | One principal's owned pull stream, independent of the client but bound to the original profile and grant | No extra polling thread |
 | 播放窗口、读票据 | `WindowGeneration`, `ReadTicket`, `RangeStatus` | One generation of a range and its delivery, gap or timeout | In memory only, not the admission window |
 | 原生片读取 | `PlaybackDriver`, `PieceRequest`, `ReadId` | Native reads shared by piece within one binding and choice. IDs grow within the process | Never exposes neighbouring files |
 | 限时分片、取消轮次 | time-critical piece, cancellation round | Adding a missing piece to an empty deadline set schedules a pass over outstanding ordinary requests | A pass can cancel zero or more blocks |

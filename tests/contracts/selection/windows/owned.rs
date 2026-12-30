@@ -130,3 +130,29 @@ fn cancelling_the_lease_replacing_a_seek_or_revoking_access_discards_a_queued_re
         assert_eq!(t.host.scheduler.playback_bytes(), Ok(0));
     }
 }
+
+#[test]
+fn cancelling_after_a_worker_reply_preserves_the_output_and_returns_its_charge() {
+    let t = Trial::new();
+    let driver = Pieces::new(&t, choice(&[file(7)]));
+    let mut playback = driver.playback();
+    let reader = playback.open(file(7)).expect("lease");
+    let ticket = playback.seek(reader, 0, 3, deadline()).expect("window");
+    assert!(matches!(
+        playback.poll_owned(ticket),
+        Ok(OwnedRangeStatus::Waiting(_))
+    ));
+    driver.reply(driver.requests.borrow()[0].0, b"abcd");
+    let Ok(OwnedRangeStatus::Ready(bytes)) = playback.poll_owned(ticket) else {
+        panic!("complete window");
+    };
+    assert_eq!(t.host.scheduler.playback_bytes(), Ok(3));
+    let mut output = [9; 3];
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    assert_eq!(
+        bytes.copy_to_unless_cancelled(&*t.host.store, &mut output, &cancelled),
+        Ok(false)
+    );
+    assert_eq!(output, [9; 3]);
+    assert_eq!(t.host.scheduler.playback_bytes(), Ok(0));
+}

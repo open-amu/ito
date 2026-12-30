@@ -24,6 +24,9 @@ pub enum ProfileError {
     /// The playback lease or worker ended. Refresh the task and open a
     /// new reader if playback is still wanted. The profile can remain open.
     ReaderClosed,
+    /// The application cancelled this subscription or reader. Open a new
+    /// one to continue. Other handles remain usable.
+    Cancelled,
     /// Profile admission ended. Finish closing the profile before reopening.
     Closed,
     /// A worker failed or could not start. Close and recover the profile.
@@ -96,6 +99,7 @@ impl fmt::Display for ProfileError {
             Self::Driver(_) => "transfer backend unavailable",
             Self::Missing => "task or metainfo unavailable",
             Self::ReaderClosed => "playback reader closed",
+            Self::Cancelled => "operation cancelled",
             Self::Closed => "profile closed",
             Self::Thread => "profile worker unavailable",
             Self::Timeout => "operation timed out",

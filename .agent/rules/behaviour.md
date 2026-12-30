@@ -57,12 +57,13 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### Restart
 
-- Opening a profile starts no transfer. Open questions are settled first. A managed profile requires
-  fresh host confirmation of network settings and conditions after every open.
+- Opening starts no transfer. Resolve open questions first. Reconfirm managed network settings and conditions on every open.
 - A managed profile accepts commands through the same durable request and receipt path. A task blocker
   is a transient observation. A missing exit proof can block both network expansion and clean shutdown.
-- Closing rejects new calls and interrupts subscriptions, readers and announcements. A deadline does
-  not transfer ownership. Retry on the original profile. Drop alone cannot certify shutdown.
+- A second poll, acknowledgment or read on the same handle returns `Busy`. Shutdown takes precedence, rejects calls, wakes waiters with `Closed` and stops announcements.
+- `cancel` is repeatable, returns immediately and wakes callers waiting for events or playback replies. A queued or running database read must finish, even on a stalled disk.
+  The interrupted call returns `Cancelled` without delivering a batch, moving the cursor or changing the buffer. A copy already started finishes normally.
+- Backups use a dedicated connection in turn. Shutdown callers share one result. Each deadline covers both readers. Timeout retains ownership for retry. Drop cannot certify shutdown.
 - The same driver resumes with a new session epoch, and only after the old writer is proven to have stopped.
 - Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full
   claim to an unsent execution. Preserve the user's latest effective choice, verify its priorities again
@@ -85,11 +86,10 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### Playback
 
-- A range is delivered only when every byte in it is verified and readable. Holes are never filled with zeros,
-  and bytes of neighbouring files are never exposed.
+- Deliver only verified, readable ranges. Never fill holes with zeros or expose bytes of neighbouring files.
 - Bytes come from a successful `read_piece_alert`. `piece_finished_alert` does not prove that data is readable.
 - Seeking ends the old window. Late data never wakes a reader of the old window.
-- Closing playback withdraws only its own demand. Download and sharing continue.
+- Cancelling one reader withdraws only its demand. Other readers, download and sharing continue.
 
 ### Sharing
 

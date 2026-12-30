@@ -11,11 +11,17 @@
 ## Owns
 
 One database per profile, one writer thread with 64 waiting jobs (8 of them kept for stops,
-withdrawals and evidence), one shared read-only connection, a process lock, and all durable
+withdrawals and evidence), two read-only connections, a process lock, and all durable
 projections, events, receipts and witnesses.
 
 ## Must not break
 
+- Open both readers with the store. Never resolve the source path again for a live backup.
+  Only backups compete for `backup_reader`. Each [Reader](../../adapters/ito-sqlite/src/reader.rs)
+  returns its connection without an idle transaction and prevents reuse after panic.
+- [Managed shutdown](../../adapters/ito-sqlite/src/shutdown.rs) gives both readers the same
+  deadline. A timeout retains ownership. Plain close drains both. Close the backup reader
+  first and keep `ProfileLock` until the last connection closes.
 - Every task write goes through `CommitPlan` and `CheckedWrite`. The entry point picks the authority.
 - A lost `COMMIT` acknowledgement is resolved before another job can reuse its key. Only a witnessed rollback is a definite failure.
 - The writer generation is odd for the whole job. Playback reuse depends on that.
@@ -24,7 +30,7 @@ projections, events, receipts and witnesses.
   Reserve room on the resolved profile path for an [upgrade backup](../../adapters/ito-sqlite/src/open/backup.rs)
   and its lock. Backup destinations only need their own sidecars.
   Use one stored file name for the lock and journals. Keep the directory chain pinned
-  until both connections close. Refuse reparse points and multiple file links.
+  until all connections close. Refuse reparse points and multiple file links.
 - Opening an existing profile never creates a missing database. Creation is an explicit mode.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
@@ -70,6 +76,9 @@ even if the installed history has since become unreadable. Interrupted activatio
 
 ## Tests
 
+- [Reader handoff and path replacement](../../adapters/ito-sqlite/src/reader/tests.rs),
+  [shutdown retry](../../adapters/ito-sqlite/src/shutdown/tests.rs) and
+  [managed reads during backup](../../crates/ito-profile/src/playback/tests/completion/cancellation/backup.rs)
 - Unit tests next to each module, upgrades in `adapters/ito-sqlite/src/open/tests/upgrades/`
 - [Upgrade from v15 and damaged marks](../../adapters/ito-sqlite/src/open/tests/upgrades/v15.rs),
   [kill during v16 activation](../../adapters/ito-sqlite/src/open/tests/interruption/v15.rs)

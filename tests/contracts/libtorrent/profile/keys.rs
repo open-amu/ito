@@ -113,7 +113,7 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
         .clone()
         .keys(keys.clone(), KeyVersion::new(1).expect("key version"))
         .resolver(keys.clone());
-    let mut profile = ManagedProfile::create(configured).expect("create");
+    let profile = ManagedProfile::create(configured).expect("create");
     let app = client(&profile);
     let tracked = create(&app, true);
     let plain = create(&app, false);
@@ -122,7 +122,7 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
         NetworkLimits::new(16, 65_536, 8_192).expect("rates"),
     )
     .expect("tracker only");
-    let confirm = |profile: &mut ManagedProfile, app: &ProfileClient| {
+    let confirm = |profile: &ManagedProfile, app: &ProfileClient| {
         for task_id in [tracked, plain] {
             eventually(|| {
                 let view = app.task_view(task_id).expect("task");
@@ -135,7 +135,7 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
             .expect("confirm");
     };
     keys.locked.store(true, Ordering::Release);
-    confirm(&mut profile, &app);
+    confirm(&profile, &app);
     // A subsequent turn has already had a chance to report the first failure.
     eventually(|| keys.refused.load(Ordering::Acquire) >= 2);
     assert_eq!(
@@ -180,13 +180,13 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
         control_version
     );
     assert_eq!(
-        profile.close(Duration::from_secs(20)),
+        profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
 
-    let mut reopened = ManagedProfile::open(options).expect("no provider");
+    let reopened = ManagedProfile::open(options).expect("no provider");
     let app = client(&reopened);
-    confirm(&mut reopened, &app);
+    confirm(&reopened, &app);
     eventually(|| {
         app.task_view(tracked)
             .expect("provider missing")
@@ -198,7 +198,7 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
         app.task_view(plain).expect("plain route").status.activity == Activity::Transferring
     });
     assert_eq!(
-        reopened.close(Duration::from_secs(20)),
+        reopened.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
 }
@@ -208,7 +208,7 @@ fn changing_conditions_withdraw_and_restore_both_routes_without_editing_either_t
     let db = ManagedDir::new().expect("database");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("profile.db"), root.path());
-    let mut profile = ManagedProfile::create(options).expect("create");
+    let profile = ManagedProfile::create(options).expect("create");
     let app = client(&profile);
     let tasks = [create(&app, false), create(&app, false)];
     let snapshots = tasks.map(|task_id| {
@@ -249,7 +249,7 @@ fn changing_conditions_withdraw_and_restore_both_routes_without_editing_either_t
         }
     }
     assert_eq!(
-        profile.close(Duration::from_secs(20)),
+        profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
 }

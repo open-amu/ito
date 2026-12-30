@@ -1,0 +1,101 @@
+//! A backup must drain for shutdown without taking the read path needed
+//! to observe a task, acknowledge a batch or authorize playback.
+
+use super::*;
+use crate::{Filter, fixture::backup};
+use ito_ports::watch::WatchStore;
+use std::num::NonZeroU16;
+
+#[test]
+fn a_staged_backup_allows_observation_and_playback_but_holds_shutdown_until_publication() {
+    let (_sessions, temp, host, app) = profile();
+    let database = temp.path().join("db");
+    let copy = database.join("copy.db");
+    let mut view = app.snapshot(Filter::All).expect("baseline");
+    let stream = app
+        .subscribe(view.cursor(), NonZeroU16::MAX)
+        .expect("stream");
+    let task = missing(&app);
+    let file = FileId::new(1).expect("file");
+    let reader = app.open_reader(task, file).expect("reader");
+    let sibling = app.open_reader(task, file).expect("sibling");
+    backup::during(&host, &copy, || {
+        let current = app.task_view(task).expect("task during backup");
+        assert_eq!(current.record.completion(), Some(Incomplete));
+        let changes = stream
+            .next_batch(Duration::ZERO)
+            .expect("poll")
+            .expect("batch")
+            .durable
+            .expect("creation");
+        view.apply(&changes).expect("apply");
+        stream.acknowledge(view.cursor()).expect("acknowledge");
+        assert_eq!(stream.last_applied(), view.cursor());
+        assert_eq!(view.rows()[0].task, task);
+
+        let (done, wait) = sync_channel(1);
+        thread::scope(|threads| {
+            threads.spawn(|| {
+                let mut byte = [7];
+                let result = reader.read_at(0, &mut byte, TIMEOUT);
+                done.send((result, byte)).expect("interrupted");
+            });
+            eventually(|| app.shared.scheduler.playback_bytes() == Ok(1));
+            reader.cancel();
+            assert_eq!(
+                wait.recv_timeout(PROMPT)
+                    .expect("cancelled before publication"),
+                (Err(ProfileError::Cancelled), [7])
+            );
+        });
+        eventually(|| app.shared.scheduler.playback_bytes() == Ok(0));
+        driver(&app, task)
+            .submit_piece(&app.task(task).expect("writer"), 0, vec![b'A'; PIECE])
+            .expect("supply the missing piece");
+        let mut output = [0];
+        assert_eq!(
+            sibling.read_at(0, &mut output, TIMEOUT),
+            Ok(ReadStatus::Ready)
+        );
+        assert_eq!(output, *b"A");
+        assert_eq!(app.shared.scheduler.playback_bytes(), Ok(0));
+        eventually(|| {
+            app.task_view(task).expect("completed").record.completion() == Some(AllVerified)
+        });
+        assert_eq!(
+            host.shutdown(Duration::from_millis(25)),
+            Ok(ShutdownState::TimedOut)
+        );
+        assert_eq!(app.request(), Err(ProfileError::Closed));
+    });
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+
+    // Restore and inspect the snapshot made before the piece arrived.
+    let restored = ito_sqlite::SqliteStore::restore(
+        &database.join("saved.db"),
+        &copy,
+        Some(host.profile_id()),
+        ito_runtime::SystemClock,
+    )
+    .expect("complete backup");
+    let grant = restored
+        .authorize(PrincipalId::new(1).expect("principal"))
+        .expect("grant");
+    let (_, saved) = restored
+        .current(grant, task)
+        .expect("snapshot")
+        .expect("task");
+    assert_eq!(saved.completion(), Some(Incomplete));
+    restored.close().expect("release restored copy");
+    let (next, client) = reopen(&temp);
+    assert_eq!(next.profile_id(), host.profile_id());
+    assert_eq!(
+        client
+            .task_view(task)
+            .expect("current task")
+            .record
+            .completion(),
+        Some(AllVerified)
+    );
+    assert_eq!(next.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+}

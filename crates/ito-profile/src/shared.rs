@@ -42,7 +42,7 @@ pub(crate) struct Shared {
     pub(crate) playback: Readers,
     pub(crate) parking: Parking,
     pub(crate) demand: Demand,
-    pub(crate) closing: AtomicBool,
+    pub(crate) closing: Arc<AtomicBool>,
     pub(crate) abandoned: AtomicBool,
     pub(crate) tracker: ito_tracker::Client,
     pub(crate) network: Mutex<Option<NetworkSnapshot>>,
@@ -88,7 +88,7 @@ impl Shared {
             demand: Demand::default(),
             failure: Mutex::new(None),
             playback: Readers::default(),
-            closing: AtomicBool::new(false),
+            closing: Arc::default(),
             abandoned: AtomicBool::new(false),
             clock: ElapsedClock::default(),
         }
@@ -135,6 +135,15 @@ impl Shared {
     }
 
     pub(crate) fn ensure_open(&self) -> Result<(), ProfileError> {
+        self.check_admission()?;
+        // Shutdown can release the lifetime lock while the caller is
+        // checking it. That release must not turn a clean exit into failure.
+        let checked = self.lock.check();
+        self.check_admission()?;
+        checked.map_err(|cause| self.lock_failure(cause))
+    }
+
+    pub(crate) fn check_admission(&self) -> Result<(), ProfileError> {
         if let Some(cause) = self
             .failure
             .lock()
@@ -146,19 +155,23 @@ impl Shared {
         if self.closing.load(Ordering::Acquire) {
             return Err(ProfileError::Closed);
         }
-        self.verify_lock()
+        Ok(())
     }
 
     pub(crate) fn verify_lock(&self) -> Result<(), ProfileError> {
-        self.lock.check().map_err(|cause| {
-            let error = ProfileError::from(cause);
-            self.fail(error.clone());
-            error
-        })
+        self.lock.check().map_err(|cause| self.lock_failure(cause))
+    }
+
+    fn lock_failure(&self, cause: ito_sqlite::StoreError) -> ProfileError {
+        let error = ProfileError::from(cause);
+        self.fail(error.clone());
+        error
     }
 
     pub(crate) fn stop(&self) {
-        self.closing.store(true, Ordering::Release);
+        if self.closing.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.announcers.close();
         self.playback.close();
         self.store.wake();

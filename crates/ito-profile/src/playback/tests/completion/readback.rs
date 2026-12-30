@@ -10,7 +10,7 @@ fn damage(app: &ProfileClient, original: &Task, path: &std::path::Path) -> Playb
     let id = original.execution().task;
     let writer = original.writers().bindings().next().expect("binding");
     let file = FileId::new(1).expect("single file");
-    let mut reader = app.open_reader(id, file).expect("reader");
+    let reader = app.open_reader(id, file).expect("reader");
     // Opening needs the edit reservation. Reading uses the independent
     // playback worker. Hold only the final retirement comparison here.
     let edit = app.shared.exclusive(id).expect("hold retirement");
@@ -74,7 +74,7 @@ fn yielding_after_the_last_reader_closes_counts_damage_before_the_next_observati
     use ito_ports::watch::WatchStore;
     use std::time::Instant;
 
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let id = complete(&app);
     let original = app.task(id).expect("complete");
     let path = payload(&app, id, &temp);
@@ -94,7 +94,8 @@ fn yielding_after_the_last_reader_closes_counts_damage_before_the_next_observati
     app.shared
         .parking
         .damaged(&original, now - Duration::from_secs(3));
-    damage(&app, &original, &path).close().expect("last reader");
+    damage(&app, &original, &path).cancel();
+    eventually(|| app.shared.playback.idle(id));
     let ninth = add(&app, 2).task;
     eventually(|| {
         app.task(id).expect("handoff").execution() != original.execution()
@@ -108,16 +109,16 @@ fn yielding_after_the_last_reader_closes_counts_damage_before_the_next_observati
         Report::Waiting(Parked::Damaged)
     );
     assert!(running(&app, ninth));
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
 #[test]
 fn a_failed_read_rechecks_without_a_user_command_and_can_finish_again() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let id = complete(&app);
     let original = app.shared.task(id).expect("complete");
     let path = payload(&app, id, &temp);
-    let mut old_reader = damage(&app, &original, &path);
+    let old_reader = damage(&app, &original, &path);
     let replacement = rechecked(&app, &original);
     assert_eq!(
         old_reader.read_at(0, &mut [0], Duration::ZERO),
@@ -125,20 +126,20 @@ fn a_failed_read_rechecks_without_a_user_command_and_can_finish_again() {
     );
     repair(&app, &replacement);
     let file = FileId::new(1).expect("one file");
-    let mut reader = app.open_reader(id, file).expect("new reader");
+    let reader = app.open_reader(id, file).expect("new reader");
     let mut bytes = vec![0; PIECE];
     assert_eq!(
         reader.read_at(0, &mut bytes, TIMEOUT),
         Ok(ReadStatus::Ready)
     );
     assert_eq!(bytes, vec![b'A'; PIECE]);
-    reader.close().expect("release");
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    reader.cancel();
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
 #[test]
 fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let id = complete(&app);
     let path = payload(&app, id, &temp);
     let mut current = app.shared.task(id).expect("complete");
@@ -209,5 +210,5 @@ fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
     let fresh = app.shared.task(id).expect("new intent");
     assert_eq!(fresh.execution(), parked.execution());
     repair(&app, &fresh);
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }

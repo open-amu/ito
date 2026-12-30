@@ -19,21 +19,21 @@ const LIFETIME_SECONDS: u64 = 30;
 pub struct Snapshot<'a, S> {
     store: &'a S,
     cursor: Cursor,
-    open: Option<Materialization<'a>>,
+    open: Option<Materialization>,
 }
 
-struct Materialization<'a> {
+struct Materialization {
     rows: Vec<Projection>,
     offset: usize,
     issued_at: u64,
     // Release capacity only after dropping the rows.
-    _slot: Slot<'a>,
+    _slot: Slot,
 }
 
 impl<'a, S: WatchStore> Snapshot<'a, S> {
     pub(super) fn new(
         store: &'a S,
-        slot: Slot<'a>,
+        slot: Slot,
         scope: Scope,
         filter: Filter,
         rows: SnapshotRows,

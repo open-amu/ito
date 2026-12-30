@@ -14,17 +14,17 @@ cargo run --locked -p ito-profile --no-default-features --features native --exam
 
 ## 打开受管配置
 
-所有调用都可能阻塞，请放在工作线程里。把 `ManagedProfile` 留给负责启动和关闭的线程，给界面和播放器传递配置客户端。
+应用分别持有受管配置 `ManagedProfile`、配置客户端 `ProfileClient`、配置订阅 `Subscription` 和播放读者 `PlaybackReader`。这四个对象互不借用，都满足 `Send + Sync + 'static`，实例方法用 `&self`。可把对象交给工作线程，或用 `Arc` 在多个线程间共享。会阻塞的调用要放在界面线程之外。
 
 1. 准备数据库和保存目录的绝对路径。数据库要放在保存目录之外。第一次用的保存目录必须私有且为空。可用 `ito_profile::create_private_directory` 在已有的可信目录下新建最后一级，见[登记目录](../design/file-ownership.md#登记目录)。
 2. 调用 `ProfileOptions::new(database, downloads)`。种子带有来源时用 `keys` 提供[密钥库和密钥版本](../design/sources-and-credentials.md)，需要域名时用 `resolver` 提供应用维护的解析缓存。密钥不可用时保留原始来源，等解锁后再试。
 3. 新配置调用 `ManagedProfile::create(options)`，日常启动调用 `ManagedProfile::open(options)`。找不到数据库时 `open` 会报错。配置编号和存储世代由数据库保管，也可用 `options.expected(profile_id)` 核对指定的配置编号。
-4. 每次启动都要用 `profile.configure_network(settings, conditions)` 确认本次的[联网条件](../design/networking.md)。确认之前只做本地工作。网络发生变化时重新确认，离线可传 `NetworkSettings::CLOSED`。联网时用 `ito_profile` 导出的 `NetworkCapability` 和 `NetworkLimits` 设置能力和上限。受管配置只通过跟踪器寻找对端，不启用 DHT 或 PEX。
+4. 每次启动都要用 `profile.configure_network(settings, conditions)` 确认本次的[联网条件](../design/networking.md)。确认之前只做本地工作。网络发生变化时重新确认，离线可传 `NetworkSettings::CLOSED`。多个线程同时确认时，Ito 逐次读取、提交并更新缓存，以最后成功提交的策略为准。联网时用 `ito_profile` 导出的 `NetworkCapability` 和 `NetworkLimits` 设置能力和上限。受管配置只通过跟踪器寻找对端，不启用 DHT 或 PEX。
 5. 应用核实用户身份后调用 `profile.client(principal)`。多个线程要共用同一份授权时复制客户端。对同一用户再次调用 `client` 会使旧授权失效，`profile.revoke(principal)` 可撤销授权。
 
 ### 预留文件描述符
 
-写者会为每个选中的文件保持一个打开的句柄。在 macOS 和 Linux 上，每个句柄占用一个文件描述符。暂停后改选时，新旧两组文件会同时打开一段时间。多个任务同时启动时，单是各会话的工作线程就可能用完剩余的描述符。估算峰值时要合计所有会话，还要给数据库、网络连接、临时核对文件和宿主自己的操作留出余量。
+写者会为每个选中的文件保持一个打开的句柄。在 macOS 和 Linux 上，每个句柄占用一个文件描述符。暂停后改选时，新旧两组文件会同时打开一段时间。多个任务同时启动时，单是各会话的工作线程就可能用完剩余的描述符。估算峰值时要合计所有会话。以 macOS 为例，每个受管配置还要为数据库和锁预留 9 个描述符。三个连接分别打开主文件和 WAL 日志，共用一个共享内存文件，另有两把锁。备份目标、网络连接、临时核对文件和宿主自己的操作还需另留余量。
 
 macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`RLIMIT_NOFILE`）。如果不够，在硬上限允许的范围内调高软上限，或减少同时打开的文件。描述符用尽时，新的选集可能暂时打不开，已经发出的暂停或移除也可能要等到有空闲描述符才能完成。若任务在启动或下载中因此中断，腾出描述符后，Ito 会[核对原文件，按当前意图决定是否重新派发](../design/running-and-shutdown.md#输出根目录暂时不可用)。
 
@@ -43,7 +43,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 ## 观察和播放
 
-查看单个任务时，调用 `client.task_view(task)?` 得到 `TaskView`。持续观察任务列表时，先用 `client.snapshot(Filter::All)?` 取得视图，再从视图的游标开始[订阅](../design/subscriptions.md#正常的用法)。收到 `next_batch(timeout)?` 的批次后，先应用并保存 `durable` 中的持久变化和游标，再确认游标。用 `statuses` 刷新任务编号和控制版本都匹配的状态。只有状态更新时不用确认。
+查看单个任务时，调用 `client.task_view(task)?` 得到 `TaskView`。持续观察任务列表时，先用 `client.snapshot(Filter::All)?` 取得视图，再从视图的游标开始[订阅](../design/subscriptions.md#正常的用法)。`next_batch(timeout)?` 交给应用的批次可以独立保存。先应用并保存 `durable` 中的持久变化和游标，再确认游标。用 `statuses` 刷新任务编号和控制版本都匹配的状态。只有状态更新时不用确认。
 
 - `record` 和快照中的任务记录相同。`record.progress` 为 `Some(value)` 时，用 `value.verified_bytes()`、`value.wanted_bytes()` 和 `value.completion()` 读取上次封存的[选集进度](../design/file-selection.md#怎样算下完)。只看完成度可用 `record.completion()`。没有适用记录时，进度和完成度都为 `None`。
 - 显示进度条时，读取 `status.verified` 中的 `bytes` 和 `wanted`。Ito 优先采用当前写者对当前选集的采样，暂停时保留到封存成功。缺少采样时用已记录的进度，等待会话或重开配置后也能显示。只有进度未知时才为 `None`。复检期间仍显示上次封存的进度，`Activity::Checking` 单独统计已经检查的字节，包括缺失的分片。
@@ -54,13 +54,13 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 - `DiskFull` 的处理见[输出磁盘写满](../design/running-and-shutdown.md#输出磁盘写满)。缺少元信息的旧任务可用 `client.supply_metainfo(task, &info)` 补上，再等复检。
 - 重启后，已完成且不需要继续分享的任务保留文件占用，不启动会话，也不探测文件。外接盘上的文件若已移走，要到打开读者、重新核对时才能发现。首次打开会申请一个会话，最多排队 30 秒。确认优先级和复检期间重试仍返回 `Busy`。写者恢复运行后，有新的 30 秒打开读者。
 - **播放**要等选集确认。用 `client.open_reader(task, file)` 打开读者，`read_at(offset, &mut buffer, timeout)` 从文件内指定位置读取。`ReadStatus::Ready` 表示已填满，超时或失败时缓冲区不变。读租约过期需重新打开，详见[播放](../design/playback.md)。
-- 不再使用时分别调用订阅和读者的 `close`。关闭读者会等到读租约释放，不会中止下载。
+- 同一订阅正在拉取或确认时，另一次拉取或确认立即返回 `Busy`。同一读者也只能有一次读取。另一线程可调用 `subscription.cancel()` 或 `reader.cancel()`，立即返回且可重复。取消只影响这个对象，能唤醒正在等新事件或播放线程答复的调用。已经排队或执行的短查询会继续，数据库所在的磁盘没有响应时，被取消的调用也要等查询结束。调用返回 `ProfileError::Cancelled`，不交付批次、不推进游标、不改缓冲区。已经开始的复制照常完成。播放线程随后释放读租约。
 
 ## 备份和关闭
 
-`profile.backup(destination)` 复制期间会占用数据库的读连接。从备份还原调用 `ManagedProfile::restore(options, backup)`。旧授权、请求和游标失效，须重新授权并取快照。用 `verify_restore` 提交独立盘点结果，核对通过后才会派发。
+`profile.backup(destination)` 使用打开配置时预留的[备份连接](../design/storage.md#备份和还原)。多个备份依次进行，查询、订阅和播放可继续。从备份还原调用 `ManagedProfile::restore(options, backup)`。旧授权、请求和游标失效，须重新授权并取快照。用 `verify_restore` 提交独立盘点结果，核对通过后才会派发。
 
-退出前调用 `profile.close(timeout)`。只有 `ShutdownState::Clean` 表示已正常关闭。若返回 `TimedOut`，保留同一个对象，稍后再次调用 `close`。直接丢弃对象会留下未正常关闭的配置，下一次打开时需要[核对上次的状态](../design/crash-recovery.md)。
+退出前调用 [`profile.shutdown(timeout)`](../design/running-and-shutdown.md#正常关闭)。多线程可同时等待，各用自己的时限。关停也要等备份完成。到期仍未关停时，Ito 返回 `TimedOut` 并保留配置锁。请保留原对象，稍后再次调用。只有 `ShutdownState::Clean` 表示已正常关闭。无需先丢弃客户端、订阅或读者。关停后，旧对象提交操作、拉取或读取都会得到 `ProfileError::Closed`。直接丢弃未关停的配置，下次打开时需要[核对上次的状态](../design/crash-recovery.md)。
 
 依靠进程寿命锁自动恢复前，先核对[平台和验收范围](../platforms/README.md#进程退出证明)及[本地卷的挂载条件](../design/crash-recovery.md#旧写者和宿主一起消失时)。Windows 宿主不要把数据库、锁或载荷文件的句柄复制给其他进程。使用 Linux 容器时，检查[更换容器的条件](troubleshooting.md#停不下来放不开文件)。缺少退出证明时，Ito 保留文件占用，旧写者可能阻止放宽联网限制和正常关闭。
 

@@ -13,7 +13,7 @@ fn provisional_epochs_advance_independently_of_an_unsent_ready_session() {
     let root = temp.path().join("output");
     create_private_directory(&db).expect("private database");
     create_private_directory(&root).expect("private output");
-    let mut host =
+    let host =
         ManagedProfile::create(ProfileOptions::new(db.join("tasks.db"), root)).expect("profile");
     let client = host
         .client(PrincipalId::new(1).expect("principal"))
@@ -44,7 +44,7 @@ fn provisional_epochs_advance_independently_of_an_unsent_ready_session() {
     assert_eq!(shared.registration(&task), Ok(ready));
     assert!(shared.provisional.lock().expect("reservations").is_empty());
     assert_eq!(
-        host.close(Duration::from_secs(20)),
+        host.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
 }
