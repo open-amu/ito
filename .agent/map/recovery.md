@@ -38,12 +38,15 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
    volume allows open without proof. An I/O failure reading the volume fails the open.
    [Windows](../../adapters/ito-sqlite/src/process_lock/file/windows.rs) binds a single full volume
    serial and both 128-bit file IDs. Only the locking handle can read the locked range.
+   Recheck the private parent and resolve both names relative to the
+   [pinned directory](../../adapters/ito-sqlite/src/open/file/windows/directory.rs).
 4. [Install the stamp](../../adapters/ito-sqlite/src/process_lock/file/stamp.rs) using the
    [database mark](store.md). A missing or mismatched record starts coverage after the highest existing execution.
    Overwrite a complete record without first truncating it. Sync the new owner record and
    directory before [registration](../../adapters/ito-sqlite/src/process_lock/authority.rs).
 5. The [exit survey](../../adapters/ito-sqlite/src/process_lock/survey.rs) checks both files and the
-   complete record again. A second independent open must conflict on the lock. Only a previously
+   complete record again. A second independent open must conflict on the lock.
+   On Windows this requires a fresh checked walk from the drive root. Only a previously
    unsettled managed execution in the covered range with its own session can qualify.
 6. [Handoff](../../adapters/ito-sqlite/src/process_lock/close.rs) records release after certified
    [shutdown](shutdown.md) and return of all registrations. A failed startup may cancel after closing

@@ -110,6 +110,34 @@ therefore changes the length and checks it. The [retry fixture](../../crates/ito
 provokes a failed release by briefly adding a second database name after database close.
 The lock is free, the process is alive and the record must survive the retry unchanged.
 
+## Repeated checks and shutdown
+
+At `97b4125`, 500 ordinary lock checks took 348 ms and added 8,000 process handles.
+In isolation, 500 calls to `CfGetSyncRootInfoByHandle` on local NTFS returned
+`0x80070001` and added 500 handles, with or without a length output. At `9f61f52`,
+[member checks](../../adapters/ito-sqlite/src/process_lock/file/windows.rs) through the
+pinned directory took 47.7 ms for 500 calls and added zero handles. The initial open
+and independent conflict check still walk the path and can incur this cost. Changes to
+sync root configuration during a session were outside this test.
+
+The [capacity test](../../tests/contracts/libtorrent/profile/capacity.rs) timed out
+on the first 10 s close at both revisions. Eight workers entered retirement within
+4 ms. Of 110 busy results, 91 came from competing for the first file drain permit.
+At `46a3a1f` [Windows shutdown](../../crates/ito-profile/src/session/retirement/windows.rs)
+spread retries between half and all of the original delay. The unchanged release child
+passed five consecutive trials, including both closes. The single permit and deadlines
+were unchanged.
+
+## Local checks at `46a3a1f`
+
+The ordinary Windows run passed 1,522 core Rust tests. All 33 exact release receipts
+were present. MSVC native Release and the subsequent AddressSanitizer run each
+passed 613 Rust tests and 19 CTests. Both ran all three
+[shutdown faults](../../tests/faults/profile/legacy/close.rs). The Fedora Linux 45
+WSL run of `./tools/check.sh` passed 1,530 Rust tests, including the shared reopen
+cases. Neither platform ignored any Rust tests. The VHDX test ran once on the earlier
+qualification binary described above.
+
 ## Limits
 
 No second computer, physical unplug, power cut, elevated same-user process query,

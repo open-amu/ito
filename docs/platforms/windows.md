@@ -67,11 +67,11 @@ TCP 监听、uTP 和 DHT 使用独占端口。子进程不会继承桥创建的�
 
 ## 进程退出证明
 
-受管配置在本地 NTFS 上用 [`.ito-life` 记录](../design/storage.md#windows-进程寿命锁记录)核实上次的持有者。适用范围见[平台表](README.md#进程退出证明)。先确认原卷符合[单机挂载条件](../design/crash-recovery.md#旧写者和宿主一起消失时)。Windows 只查本机进程，不记录电脑或系统启动标识。休眠、快速启动和启动标识变化都不能证明进程退出。
+受管配置从 [`.ito-life` 记录](../design/storage.md#windows-进程寿命锁记录)读取上次持有者的进程编号和创建时间。Windows [只查本机](../../adapters/ito-process-sys/src/windows.rs)，不保存电脑或系统启动标识。休眠和快速启动都不能证明进程退出。适用范围见[平台表](README.md#进程退出证明)和[单机挂载条件](../design/crash-recovery.md#旧写者和宿主一起消失时)。
 
-[进程查询](../../adapters/ito-process-sys/src/windows.rs)按记录的进程编号打开句柄，读取创建时间，再用同一句柄以零等待时间调用 `WaitForSingleObject`。即使退出码是 259、进程对象仍被引用，也以等待结果为准。
+Ito 用同一个进程句柄查询创建时间，并以零等待时间调用 `WaitForSingleObject`。即使退出码是 259、进程对象仍被引用，也以等待结果为准。创建时间相同且进程仍在运行时，打开和还原都返回 `Busy`，锁记录不变。编号不存在、创建时间不同或进程已退出时，继续核对数据库、锁和文件占用。无权查询或调用出错时不给证明，也不靠磁盘序号或进程序号推断，见[长期受阻的处理办法](../guides/troubleshooting.md#停不下来放不开文件)。
 
-创建时间相同且尚未退出时，打开和还原都返回 `Busy`，锁记录不变。编号不存在、创建时间不同或进程已退出时，继续核对数据库、锁和文件占用。无权查询或调用出错时不能证明退出，也不靠磁盘序号或进程序号 `SequenceNumber` 推断，见[长期受阻的处理办法](../guides/troubleshooting.md#停不下来放不开文件)。
+日常检查从打开配置时固定的父目录出发，复查目录权限和两个文件的身份。给出退出证明前，Ito 还会从盘符根目录重新逐级检查路径，独立打开锁文件并确认加锁冲突。见[句柄用量实测](../../.agent/evidence/windows-exit-proof.md#repeated-checks-and-shutdown)。
 
 旧进程退出后，即使子进程仍拿着继承的句柄，另一个进程也可能已经能加锁。Ito 打开的数据库、锁和载荷文件句柄均不可继承。[继承测试](../../tests/platform/windows/locks/inheritance.rs)在子进程仍存活时逐个核对这些文件，并用一个允许继承的文件做对照。
 
