@@ -34,21 +34,14 @@
 let profile = ManagedProfile::open(options)?;       // 弄清上次停在哪里，不开始传输
 profile.configure_network(settings, conditions)?;       // 本次运行确认之后才传输
 let client = profile.client(principal)?;                // 可以复制，可以交给别的线程
-let mut view = client.snapshot(Filter::All)?;
-let subscription = client.subscribe(view.cursor(), NonZeroU16::MAX)?;
+let subscription = client.subscribe(Filter::All)?;
 let receipt = client.create(request, &metainfo, &sources)?;  // 返回时已经存盘
 client.select(next_request, receipt.task, receipt.control_version, &files)?;     // 派发之前也可以
 // 等选集确认、复检通过后再打开读者
 let reader = client.open_reader(receipt.task, file, timeout)?;
 let status = reader.read_at(offset, &mut buffer, timeout)?;
-if let Some(batch) = subscription.next_batch(timeout)? {
-    let statuses = batch.statuses;
-    if let Some(durable) = batch.durable {
-        view.apply(&durable)?;
-        save(&view)?;                                  // 视图和游标一起保存
-        subscription.acknowledge(view.cursor())?;
-    }
-    display(&view, statuses);                          // 只显示任务和控制版本匹配的状态
+if let Some(update) = subscription.next(timeout)? {
+    display(update);                                   // 替换完整列表，或按顺序覆盖变化的行
 }
 reader.cancel();
 subscription.cancel();
@@ -75,7 +68,7 @@ let state = profile.shutdown(timeout)?;                    // 没有完成时可
 | 进程寿命锁 | `ProcessLock` | 与已有的 `ProfileLock` 区分：后者随数据库关闭放开，前者随进程结束放开 |
 | 元信息 | `Metainfo`、`MetainfoBytes` | 沿用已有类型。不叫“元数据”，`MetadataStore` 已指来源增补 |
 
-其余沿用现有的动词：`create`、`select`、`pause`、`resume`、`remove`、`configure_network`、`next_batch`、`cancel`、`shutdown`。
+其余沿用现有的动词：`create`、`select`、`pause`、`resume`、`remove`、`configure_network`、`next`、`cancel`、`shutdown`。
 
 ## 没有采用的做法
 

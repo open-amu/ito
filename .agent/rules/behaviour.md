@@ -56,16 +56,16 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 - Opening starts no transfer. Resolve open questions first. Reconfirm managed network settings and conditions on every open.
 - Managed commands use the same durable requests and receipts. Blockers are transient. Missing exit proof can block network expansion and clean shutdown.
-- A second poll, acknowledgment or read on the same handle returns `Busy`. Shutdown takes precedence, rejects calls, wakes waiters with `Closed` and stops announcements.
+- A managed list starts or rebuilds at one position. Each pull confirms the prior update. Live observations cannot precede replay of their revision.
+- A concurrent pull or read on the same managed handle returns `Busy`. Shutdown takes precedence, rejects calls, wakes waiters with `Closed` and stops announcements.
 - `cancel` is repeatable, returns immediately and wakes callers waiting for events or playback replies. A queued or running database read must finish, even on a stalled disk.
-  The interrupted call returns `Cancelled` without delivering a batch, moving the cursor or changing the buffer. A copy already started finishes normally.
+  The interrupted call returns `Cancelled` without delivering a list update, moving the cursor or changing the buffer. A copy already started finishes normally.
 - Backups use a dedicated connection in turn. Shutdown callers share one result. Each deadline covers both readers. Timeout retains ownership for retry. Drop cannot certify shutdown.
 - The same driver resumes with a new session epoch, and only after the old writer is proven to have stopped.
 - Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full
   claim to an unsent execution. Preserve the user's latest effective choice. Every replacement writer
   verifies the priorities and rechecks all selected pieces. Retirement never releases files or grants a create.
-  During a recheck, a managed profile can retire its own paused writer after flushing and verifying
-  closure. Discard the partial scan. Never save it as a checkpoint or require a separate process exit.
+  During a recheck, a managed profile can retire its own paused writer after flushing and verifying closure. Discard the partial scan. Never save it as a checkpoint or require a separate process exit.
   Flush the installed picker before carrying unsent choices or pauses. Never infer a user pause.
   Grants need a result or independent exit. Wait for the root. Missing or changed paths and an interrupted
   disk worker require [unsealed retirement](../decisions/retire-changed-paths.md), without a shutdown receipt.
@@ -123,7 +123,7 @@ Tests and benchmarks name the scenario they cover. "None" means that no test may
 | T05 | Paths and processes: aliases, swapped links, competing profiles, surviving writer | `tests/faults/managed.rs`, `tests/platform/` |
 | T06 | Publishing a file and resuming HTTP, killed around the rename | None |
 | T07 | Restored backup. Switching drivers or machines | `tests/contracts/restore.rs`, the switch: none |
-| T08 | Views: concurrent update, lost wakeup, repeated event, narrowed permission | `tests/contracts/watch.rs`, `tests/contracts/libtorrent/profile/reader.rs` |
+| T08 | Views: concurrent update, lost wakeup, repeated event, narrowed permission, kill | `tests/contracts/watch.rs`, `tests/faults/profile/subscription.rs`, `tests/contracts/libtorrent/profile/reader.rs` |
 | T09 | Pieces and sharing: failed selection, boundary piece, two readers, seek, counter reset | `tests/contracts/selection/`, `tests/contracts/libtorrent_peer/` |
 | T10 | Overload: full queues, slow subscriber, stuck instance | `tests/contracts/limits.rs`, `crates/ito-profile/src/coordinator/tests.rs` |
 | T11 | Lifecycle: kill, clean exit, repeated loading, ABI mismatch | `tests/faults/shutdown.rs`, `tests/faults/profile.rs`, `native/ito-lt-sys/tests/` |

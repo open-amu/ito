@@ -43,22 +43,22 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 ## 观察和播放
 
-查看单个任务时，调用 `client.task_view(task)?` 得到 `TaskView`。持续观察任务列表时，先用 `client.snapshot(Filter::All)?` 取得视图，再从视图的游标开始[订阅](../design/subscriptions.md#正常的用法)。`next_batch(timeout)?` 交给应用的批次可以独立保存。先应用并保存 `durable` 中的持久变化和游标，再确认游标。用 `statuses` 刷新任务编号和控制版本都匹配的状态。只有状态更新时不用确认。
+查看单个任务时，调用 `client.task_view(task)?` 得到 `TaskView`。持续观察时，用 `let list = client.subscribe(Filter::All)?;` 开始[订阅](../design/subscriptions.md#正常的用法)。第一次 `list.next(timeout)?` 给出完整列表。收到 `ListUpdate::Full(rows)` 就替换整个列表，收到 `ListUpdate::Changed(rows)` 就按顺序用 `row.record.task` 覆盖对应的行。处理完再拉取，返回 `None` 时可以继续等。
 
 - `record` 和快照中的任务记录相同。`record.progress` 为 `Some(value)` 时，用 `value.verified_bytes()`、`value.wanted_bytes()` 和 `value.completion()` 读取上次封存的[选集进度](../design/file-selection.md#怎样算下完)。只看完成度可用 `record.completion()`。没有适用记录时，进度和完成度都为 `None`。
 - 显示进度条时，读取 `status.verified` 中的 `bytes` 和 `wanted`。Ito 优先采用当前写者对当前选集的采样，暂停时保留到封存成功。缺少采样时用已记录的进度，等待会话或重开配置后也能显示。只有进度未知时才为 `None`。复检期间仍显示上次封存的进度，`Activity::Checking` 单独统计已经检查的字节，包括缺失的分片。
 - `status.activity` 表示当前活动。联网条件允许时，新建或继续任务会先显示 `Starting`。等写者确认选集或解除暂停，再等联网生效即可，无需改动网络设置。`Waiting` 会自动重试，`Blocked(reason)` 可以通过 `reason.action()` 取得建议操作。
-- 暂停后，先确认 `record.control_version` 与回执一致，且意图是 `Paused`。`Idle` 表示暂停已生效，排队中的任务可能跳过 `Stopping`。订阅中缺少对应版本的状态时，用 `task_view` 补齐。
+- 暂停后，先确认 `record.control_version` 与回执一致，且意图是 `Paused`。`Idle` 表示暂停已生效，排队中的任务可能跳过 `Stopping`。需要单独核实当前活动时，可调用 `task_view`。
 - `status.discovery` 单独反映发现对端的情况。没有可用路由时为 `Off`，复检期间也是如此。跟踪器失败时，已有连接仍能传输。`Waiting` 给出[最短公告间隔](../design/sources-and-credentials.md#最短公告间隔)的剩余时间。
 - `status.traffic` 只在当前会话有采样时给出累计收发字节、两次采样间的每秒速率和连接数。首次采样的速率为零。查询或接收状态时，若文件缺失、磁盘已满或样本已满 3 秒，速率归零，连接数为 `None`，保留累计值。异常退出后的累计值可能偏低。
 - `DiskFull` 的处理见[输出磁盘写满](../design/running-and-shutdown.md#输出磁盘写满)。缺少元信息的旧任务可用 `client.supply_metainfo(task, &info)` 补上，再等复检。
 - 重启后，已完成且不需要继续分享的任务保留文件占用，不启动会话，也不探测文件。外接盘上的文件若已移走，要到打开读者、重新核对时才能发现。打开已完成的文件时，Ito 会锁住文件组并逐片核对，即使暂停或八个会话都在下载也可以播放。
 - **播放**时用 `client.open_reader(task, file, timeout)` 打开读者，`read_at(offset, &mut buffer, timeout)` 从文件内指定位置读取。`ReadStatus::Ready` 表示已填满，超时或失败时缓冲区不变。成功读取会续期，空闲 30 秒后让出文件，下次读取会重新申请，详见[播放](../design/playback.md)。
-- 同一订阅正在拉取或确认时，另一次拉取或确认立即返回 `Busy`。同一读者也只能有一次读取。另一线程可调用 `subscription.cancel()` 或 `reader.cancel()`，立即返回且可重复。取消只影响这个对象，能唤醒正在等新事件或播放线程答复的调用。已经排队或执行的短查询会继续，数据库所在的磁盘没有响应时，被取消的调用也要等查询结束。调用返回 `ProfileError::Cancelled`，不交付批次、不推进游标、不改缓冲区。已经开始的复制照常完成。播放线程随后释放读租约。
+- 同一订阅正在拉取时，另一次拉取立即返回 `Busy`。同一读者也只能有一次读取。另一线程可调用 `subscription.cancel()` 或 `reader.cancel()`，立即返回且可重复。取消只影响这个对象，能唤醒正在等新事件或播放线程答复的调用。已经排队或执行的短查询会继续，数据库所在的磁盘没有响应时，被取消的调用也要等查询结束。调用返回 `ProfileError::Cancelled`，不交付列表更新、不改缓冲区。已经开始的复制照常完成。播放线程随后释放读租约。
 
 ## 备份和关闭
 
-`profile.backup(destination)` 使用打开配置时预留的[备份连接](../design/storage.md#备份和还原)。多个备份依次进行，查询、订阅和播放可继续。从备份还原调用 `ManagedProfile::restore(options, backup)`。旧授权、请求和游标失效，须重新授权并取快照。用 `verify_restore` 提交独立盘点结果，核对通过后才会派发。
+`profile.backup(destination)` 使用打开配置时预留的[备份连接](../design/storage.md#备份和还原)。多个备份依次进行，查询、订阅和播放可继续。从备份还原调用 `ManagedProfile::restore(options, backup)`。旧授权和请求失效，须重新授权并订阅。用 `verify_restore` 提交独立盘点结果，核对通过后才会派发。
 
 退出前调用 [`profile.shutdown(timeout)`](../design/running-and-shutdown.md#正常关闭)。多线程可同时等待，各用自己的时限。关停也要等备份完成。多个会话一起退役时，Ito 在排空名额归还后唤醒等待的写者，应用无需逐个暂停任务。到期仍未关停时，Ito 返回 `TimedOut` 并保留配置锁。请保留原对象，稍后再次调用。只有 `ShutdownState::Clean` 表示已正常关闭。无需先丢弃客户端、订阅或读者。关停后，旧对象提交操作、拉取或读取都会得到 `ProfileError::Closed`。直接丢弃未关停的配置，下次打开时需要[核对上次的状态](../design/crash-recovery.md)。
 

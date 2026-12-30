@@ -2,87 +2,79 @@
 
 ## Entry
 
-- The [managed subscription](../../crates/ito-profile/src/subscription.rs) holds the original
-  grant and can outlive the client. Its `Batch` owns optional durable `Changes` and a vector
-  of `StatusUpdate` values. Neither borrows the stream.
-- [WatchStore](../../crates/ito-ports/src/watch.rs) defines the durable scans and the visibility check for `StatusKey`.
-- [Watch](../../crates/ito-runtime/src/watch.rs) serves both borrowed stores (`subscribe`) and
-  shared store and shutdown handles (`subscribe_shared`). Both paths use the same runtime
-  [subscription](../../crates/ito-runtime/src/watch/subscription.rs) for polling and acknowledgments.
-- [SQLite](../../adapters/ito-sqlite/src/watch.rs) checks authorization and the retained cursor on each read.
+- The [managed subscription](../../crates/ito-profile/src/subscription.rs) holds its grant
+  independently of the client. The [example](../../crates/ito-profile/examples/managed_profile.rs)
+  consumes owned `ListUpdate` values. See the [decision](../decisions/list-updates.md).
+- [Watch](../../crates/ito-runtime/src/watch.rs) serves borrowed and shared stores.
+  [WatchStore](../../crates/ito-ports/src/watch.rs) defines the authorized reads.
+  [SQLite](../../adapters/ito-sqlite/src/watch.rs) checks the grant and retained position.
   [Retention](../../adapters/ito-sqlite/src/watch/retention.rs) removes a contiguous prefix only.
 
-## Read and replay
+## First pull and expiration
 
-[Current](../../adapters/ito-sqlite/src/watch/read.rs) checks visibility, reads the task and
-rebuilds the projection at its actual update sequence, even after [pruning](../../tests/contracts/watch/current.rs).
-Both events and snapshots expose [recorded selection progress](../decisions/recorded-completion.md)
-as `Projection.progress`. Its completion and both byte counts refer to the same revision.
-[Invalidating a completed default](store.md) publishes a new revision with no progress.
-The stored [checkpoint event](../../adapters/ito-sqlite/src/commit/event.rs) on a ready task
-records that withdrawal. It grants no serial or change of intent.
-A live observation can advance the displayed bytes without advancing the replay cursor.
-A [disconnected client](../../tests/contracts/selection/checkpoint/completion.rs) can replay each
-revision or rebuild the latest result after pruning.
+1. [Reservation](../../crates/ito-runtime/src/watch/subscription/reservation.rs) binds a
+   stream slot, filter, scope, cancellation and scan limit. Rebuilding transfers these
+   from the old stream, discarding its queue. A busy retry never waits with partial pages.
+2. [Build the list](../../crates/ito-runtime/src/watch/subscription/reservation/pages.rs)
+   directly into the result vector, ordered by task ID. Read half-open ranges up to
+   4,096 rows per call. Each page and its high water come from one transaction.
+   Replay through the final page's position, starting after the first page. Insert
+   late creations at any ID. Overwrite only older revisions. Pruning can force a restart.
+3. [Managed polling](../../crates/ito-profile/src/subscription/polling.rs) matches
+   stable waiting reports by revision and reads transient samples before
+   [finishing delivery](../../crates/ito-runtime/src/watch/subscription/reservation/delivery.rs).
+   Check the same grant, cursor, cancellation and age again. A second expiration
+   can return `Busy`. No partial list escapes to the application.
 
-## Deliver one batch
+## Deliver changes
 
-1. [Parking](../../crates/ito-profile/src/coordinator/parking.rs) publishes the latest observation per task to `status/recent.rs`.
-   `Recent` holds at most 64 tasks per profile. Publishing writes no event and calls no store wakeup.
-   Publish the first idle report after a queued pause. On a missing or evicted intent,
-   the [host](../../docs/design/subscriptions.md) can fill the gap with one task view.
-2. [Runtime polling](../../crates/ito-runtime/src/watch/subscription/polling.rs) registers before reading.
-   `poll_batch` queues at most one new durable batch. The [managed caller](../../crates/ito-profile/src/subscription/polling.rs) caps the wait at
-   250 ms with live sessions and one second otherwise. A shorter caller timeout wins.
-3. Each subscription tracks its last delivery in `subscription/delivery.rs` and can return
-   up to 64 statuses every 250 ms. Release the observation lock before checking all keys through
-   `visible_statuses` in one store read. The grant, retained cursor, filter, task owner,
-   active execution, control version and task revision must still match. A new seal
-   supersedes the old sample even on the same writer and intent. Exclude released tasks.
-4. `latest_batch` rechecks the grant and last acknowledged cursor. The managed caller shares
-   the [immutable rows](../../crates/ito-runtime/src/watch/replay.rs) with the queue. Acknowledgment
-   or disconnection releases the queue's copy. The application keeps its own until drop.
-   The runtime's own `next_batch` continues to lend durable changes alone.
+1. Confirm the previous delivery, including an invisible scan. [Runtime polling](../../crates/ito-runtime/src/watch/subscription/polling.rs)
+   registers before reading. Wait at most one second, 250 ms with active sessions or
+   less at the caller's request. A busy check after queuing retries that batch first.
+2. Create [one row per durable revision](../../crates/ito-profile/src/status/reason/recorded.rs).
+   [Recorded progress](../decisions/recorded-completion.md) and the completion refer
+   to the same seal. [Invalidation](store.md) publishes a new revision without progress.
+3. [Parking](../../crates/ito-profile/src/coordinator/parking.rs) publishes up to 64
+   [latest observations](../../crates/ito-profile/src/status/recent.rs) per profile,
+   including a first idle report after a queued pause. No event or store wakeup.
+   [Delivery](../../crates/ito-profile/src/subscription/delivery.rs) limits each stream
+   to one sample set per 250 ms. Release the observation lock before reading storage.
+4. In one read [check visibility](../../adapters/ito-sqlite/src/watch/status.rs) and
+   get the [current projection](../../adapters/ito-sqlite/src/watch/read.rs), even for a
+   pruned event. Require the principal, filter, active execution, control version,
+   revision and unreleased claim. Defer only the keys ahead of replay. Match the
+   final changed row of that task or deliver its current row. Observations may expire.
 
-## Cancel a managed subscription
+## Cancellation and shutdown
 
-[`Access`](../../crates/ito-profile/src/subscription/access.rs) moves the stream from `Idle`
-to the caller for one poll or acknowledgment. `Active` keeps only the last applied cursor.
-On unwind `StreamCall` cancels from that cursor and releases the slot. An unfinished delivery
-after a busy visibility check takes priority over the next scan.
-No mutex spans a store call. Check profile admission before reporting `Busy` and again
-before delivery. Shutdown wins over a racing acknowledgment's storage error.
-`last_applied` remains available during the call and after cancellation.
-
-An idle `cancel` or drop releases the queue and its slot immediately. During a call,
-`cancel` records the cursor, signals the runtime and wakes the store without waiting.
-The active call finishes any queued or running database read, discards the result, keeps
-the prior cursor and returns the slot as it exits. Repeated cancellation
-is harmless. The managed caller sees `Cancelled` for its stream and `Closed` for [profile shutdown](shutdown.md).
+[Access](../../crates/ito-profile/src/subscription/access.rs) lends the stream to one
+pull at a time. It keeps the prior cursor during a call. An unwind cancels the stream.
+No handle mutex spans a store call. Check admission before reporting `Busy` and before
+delivery. Set the [shutdown signal](shutdown.md) before waking the store.
+A repeatable cancellation drops an idle stream or signals the active caller to
+discard results after any running query. Shutdown takes precedence over cancellation.
 
 ## Must not break
 
-- A snapshot and its cursor come from one transaction, so no event between them is lost.
-- [Apply](../../crates/ito-runtime/src/watch/replay.rs) and save even an empty filtered batch
-  before acknowledging in order. A receipt or task sequence cannot replace the paired cursor.
-- A status can precede replay of its intent. The [host](../../crates/ito-profile/examples/managed_profile.rs)
-  matches task and control version. A status alone consumes no durable slot and needs no acknowledgment.
-- Four unacknowledged batches fit per stream. A fifth disconnects a slow reader.
-  Resume from a saved view and cursor or rebuild after expiration.
-- A timeout cannot reissue a delivered batch. Shared streams retain the queue through a busy read.
-  Other visibility errors disconnect the stream and preserve `last_applied`.
-- Set the shutdown flag before waking the store. The stream checks that flag after
-  registration and again before delivering a batch. No polling thread belongs to a subscription.
-- [Capacity](../../crates/ito-ports/src/watch/capacity.rs) covers four snapshots with a 30-second
-  deadline each and sixteen subscriptions reserving 1 MiB each from a 16 MiB delivery budget.
-  Each `Slot` owns a reference to its shared counter and returns its credit exactly once.
+- [Capacity](../../crates/ito-ports/src/watch/capacity.rs) covers four 1 MiB snapshot
+  credits, held through the last check within 30 seconds of the first page. A list
+  takes one to four credits by row width. No second retained replica.
+- Sixteen streams each reserve 1 MiB. Bound page input, replay queues and managed
+  change delivery separately. Managed pulls queue at most one durable batch.
+- Borrowed hosts [apply](../../crates/ito-runtime/src/watch/replay.rs) and save even
+  empty filtered batches before acknowledging in order. A receipt is no cursor.
+  Four batches fit. A fifth disconnects the stream. Resume from the paired view and
+  cursor or rebuild after expiration. A timeout cannot reissue an earlier delivery.
+- Keep [pruned reads](../../tests/contracts/watch/current.rs) and [disconnected replay](../../tests/contracts/selection/checkpoint/completion.rs)
+  consistent. No subscription owns a polling thread.
 
 ## Tests
 
-- [Watch contracts](../../tests/contracts/watch.rs) include `watch/status.rs` for visibility, revocation and ordering.
-- [Managed stream tests](../../crates/ito-profile/src/subscription/tests.rs) check independent
-  delivery, concurrent calls, interruption and reuse of the sixteenth slot.
-- The [managed completion tests](../../crates/ito-profile/src/playback/tests/completion/subscription.rs) cover
-  a slow subscriber, an unacknowledged seal, status-only delivery, revocation and shutdown.
-- [Crash history](../../tests/faults/checkpoint/history.rs) and [replay after shutdown](../../tests/faults/checkpoint/closing/replay.rs).
+- [Delivery checks](../evidence/list-updates.md), [watch contracts](../../tests/contracts/watch.rs)
+  and [concurrent pages](../../tests/contracts/watch/wake/pages.rs).
+- [Managed cancellation](../../crates/ito-profile/src/subscription/tests.rs),
+  [rebuild](../../crates/ito-profile/src/subscription/tests/replay.rs) and
+  [completion](../../crates/ito-profile/src/playback/tests/completion/subscription.rs).
+- [Kill after delivery](../../tests/faults/profile/subscription.rs), [crash history](../../tests/faults/checkpoint/history.rs)
+  and [replay after shutdown](../../tests/faults/checkpoint/closing/replay.rs).
 - [Slow subscriber benchmark](../../bench/network/control/watch.rs) checks retained and pruned histories.

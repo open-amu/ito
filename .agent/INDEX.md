@@ -29,7 +29,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Uploading and sharing goals | [sharing](map/sharing.md) |
 | Network policy, listening, proxy | [network](map/network.md), [managed shares](evidence/network-shares.md) |
 | Trackers, magnets, credentials, DHT, PEX | [sources-and-trackers](map/sources-and-trackers.md) |
-| Snapshots and subscriptions | [watch](map/watch.md) |
+| Snapshots and subscriptions | [watch](map/watch.md), [list checks](evidence/list-updates.md) |
 | Session queue, budgets, `Busy` and `OutOfRange` | [scheduler](map/scheduler.md), [queue tests](evidence/session-queue.md) |
 | Clean shutdown | [shutdown](map/shutdown.md), [drain checks](evidence/drain-wakeups.md) |
 | SQLite, threads, schema | [store](map/store.md) |
