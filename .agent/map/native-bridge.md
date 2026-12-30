@@ -54,6 +54,7 @@ and [partial download followed by pause](../../native/ito-lt-sys/tests/native/to
 
 - Session-free [metainfo](../../native/ito-lt-sys/cpp/torrent/metainfo.cpp) returns a v2 root per slot.
   [Piece verification](../../native/ito-lt-sys/src/ffi/torrent/metainfo.rs) accepts at most one whole logical piece.
+  The [MSVC map](../../tools/native/pe.py) requires both entries in the metainfo object.
   It opens no session and establishes no possession.
 - The ABI version (22 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
 - No C++ exception crosses the ABI. No pointer outlives its call.

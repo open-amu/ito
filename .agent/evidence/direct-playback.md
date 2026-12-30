@@ -69,4 +69,12 @@ logical payload budget together. Each submitted ten 16 KiB files, 8 MiB and anot
   read the immutable layout twice in eight decisions after previously reading it eight times.
   Removing a different selected claim or changing authority still denied access.
 
+## Windows link ownership
+
+At 6bba9c76 the Windows release link audit failed on the old object owner after splitting
+the session-free bridge. [The portable checks](../../tools/native/test_linkage.py) reproduced
+two incorrect owners and acceptance of a missing verifier. They now check all 53 declared
+entries against their defining objects and reject substitution of the former API object.
+Only the managed contract requires the verifier. Other programs may omit unused code.
+
 No cold-cache, power loss, removable volume, physical Windows host or public-swarm claim.

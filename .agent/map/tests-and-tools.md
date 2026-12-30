@@ -78,7 +78,7 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
 | [tools/migrations](../../tools/migrations) | Append-only migration digests |
 | [tools/native](../../tools/native) | Fetch, verify, build and audit the native inputs, isolated network runs |
 | [windows_build.py](../../tools/native/windows_build.py), [msvc.py](../../tools/native/msvc.py) | Developer shell, Cargo link inputs, Ninja dependencies and cl command lines |
-| [coff.py](../../tools/native/coff.py), [pe.py](../../tools/native/pe.py) | MSVC archive members and symbols, executable sections, DLL imports and linker map owners |
+| [coff.py](../../tools/native/coff.py), [pe.py](../../tools/native/pe.py) | MSVC archive members and symbols, executable sections, DLL imports and linker map owners. [Check all public definitions](../../tools/native/test_linkage.py) against their expected objects on every host |
 | [tools/network](../../tools/network) | Platform TLS and key store archives, public smoke test |
 | [platforms.py](../../tools/network/platforms.py) | Windows-only trust archive, separate tracker and verifier test receipts. [Negative tests](../../tools/network/test_platforms.py) catch omissions and duplicates |
 
