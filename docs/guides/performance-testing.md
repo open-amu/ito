@@ -6,12 +6,9 @@
 
 ## 先弄清要问什么
 
-测之前写下四件事：要回答的问题、只改变哪一样、看哪个数字、到多少算通过。看到结果再定标准没有意义。
+测之前写下要回答的问题、唯一改变的条件、指标和判定标准。看到结果再定标准没有意义。
 
-测量分两种：
-
-- **诊断**：找原因，跑几分钟，不下结论。
-- **正式测量**：判断达没达标，条件严格，样本多。
+**诊断**用来找原因，通常跑几分钟，不下结论。**正式测量**用来判断是否达标，对环境和样本数有更严格的要求。
 
 选能回答问题的最小规模。多源下载和播放都会写大量数据，先算好要写多少，准备种源、两边各自的写入和失败重来都要算进去。
 
@@ -30,6 +27,7 @@
 |---|---|
 | 热缓存播放，正式 | `./tools/check.sh network playback --hot-v1 prepare`，再 `preflight`，最后 `run` |
 | 播放，快速诊断 | `./tools/check.sh network playback --rounds 5` |
+| 边下边播时重复下载多少 | `./tools/check.sh network playback --cancels`，在 macOS 或 Linux 上单独运行 |
 | 下载速度 | `./tools/check.sh network throughput` |
 | 下载排队情况 | `./tools/check.sh network throughput --pressure owner --reuse-slots` |
 | 上传速度 | `./tools/check.sh network throughput --seeding paired`，多个接收者用 `receivers` |
@@ -42,6 +40,8 @@
 | 参考机正式测量 | `./tools/check.sh baseline calibrate`，再 `baseline session` |
 
 `baseline` 类命令只能在 macOS 上以普通用户运行，正式测量需要名为 `ItoBench` 的专用卷。`baseline groups` 列出全部场景。
+
+用 `--cancels` 测三种分片，每种跑四轮。每轮比较只下载、逐片读和 8 MiB 窗口读。36 次传输共写 4,608 MiB 载荷。按[实测口径](../../.agent/evidence/playback-cancels.md)区分重复请求和实际收到的重复字节。
 
 热缓存播放要求参与编译的文件没有未提交的改动，`docs/`、`.agent/`、`README.md` 和 `AGENTS.md` 除外。
 
@@ -74,7 +74,7 @@ python -X utf8 -B tools/check.py network playback --rounds 100
 
 吞吐含对照共 14 次，每次种源、受测端和接收端各写 64 MiB，共 2,688 MiB。播放的种源和发送端合计写 768 MiB，每个完整接收端再计 64 MiB，三次中断的末尾接收端各预留 64 MiB。失败尝试另计。运行前自行预留写入量，工具不会按此预算截断。
 
-这些诊断不清空系统缓存，不写入正式基线。Windows 不支持 `capacity`、`mixed`、`--seeding`、`--pressure`、`--hot-v1` 和正式基线。适用范围见[候选机数据](../reference/performance.md#windows-候选机诊断)。
+这些诊断不清空系统缓存，不写入正式基线。Windows 不支持 `capacity`、`mixed`、`--seeding`、`--pressure`、`--hot-v1`、`--cancels` 和正式基线。适用范围见[候选机数据](../reference/performance.md#windows-候选机诊断)。
 
 ### Windows 下载中的检查点和播放
 
@@ -135,7 +135,7 @@ B 的每次检查点都必须短于 50 毫秒，每次读写等待不超过 50 �
 
 ## 容易误判的地方
 
-- 达到限速后，libtorrent 每秒会停一下等额度，看起来像卡顿。限速要高于预期速度。
+- 达到限速后，libtorrent 会停下来等下一次分配额度，看起来像卡顿。限速要高于预期速度。
 - 传输刚开始的几秒和稳定后不同，短测会把启动过程算进去。
 - 整台机器的磁盘写入量包含其他程序。
 - Linux 虚拟机只用来比较差异，不能用来判断达标。

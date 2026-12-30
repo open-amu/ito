@@ -69,7 +69,11 @@ per-platform state is in [platforms](../evidence/platforms.md).
   Never request the verified prefix. Only concurrent playback may repeat a cancelled block.
   [Namespace counters and sockets](../../tests/contracts/libtorrent_peer/wan/managed/tracker.rs)
   observe connections independently of the engine. [Evidence collection](../../tools/native/wan_evidence.py)
-  requires each managed test to report success in the current isolated run.
+  requires each managed test to report success in the current isolated run. On failure inspect
+  `plain.json` → `resume_traces`. Each [trace](../../tests/contracts/libtorrent_peer/resume.rs)
+  preserves requests, replies and cancels in peer order, including the event that broke the bound.
+  The [controlled loopback peer](../../tests/contracts/libtorrent_peer/resume/controlled/peer.rs) delays replies
+  to expose [successive cancellation rounds](../evidence/playback-cancels.md#one-read-can-exceed-64-frames).
 - Crash: [network.rs](../../tests/faults/network.rs), [wan.rs](../../tests/faults/wan.rs)
 - Windows: [synthetic assignments](../../native/ito-lt-sys/tests/native/transport/adapters.hpp),
   [shared group](../../drivers/ito-libtorrent/src/backend/local/sockets/windows.rs),

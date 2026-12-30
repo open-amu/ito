@@ -93,6 +93,8 @@ def check() -> None:
         if name == "playback":
             trial = probe.add_mutually_exclusive_group()
             trial.add_argument("--rounds", type=int, choices=range(1, 101), metavar="1..100")
+            trial.add_argument("--cancels", action="store_true",
+                               help="Measure repeated requests and discarded payload during playback")
             trial.add_argument("--hot-v1", choices=("preflight", "prepare", "run"),
                                help="Bounded eight-piece macOS comparison with fixed pair counts")
             probe.add_argument("--prior-mib", type=int, metavar="MiB",
@@ -136,8 +138,8 @@ def check() -> None:
             parser.error(f"{args.experiment} is unavailable on Windows")
         if args.experiment == "throughput" and (args.pressure or args.seeding):
             parser.error("--pressure and --seeding are unavailable on Windows")
-        if args.experiment == "playback" and args.hot_v1:
-            parser.error("--hot-v1 is unavailable on Windows")
+        if args.experiment == "playback" and (args.hot_v1 or args.cancels):
+            parser.error("--hot-v1 and --cancels are unavailable on Windows")
     if args.experiment == "capacity" and args.profile:
         if sys.platform != {"idle": "darwin", "download": "linux"}[args.profile]:
             parser.error("profile idle requires macOS and download requires isolated Linux")
@@ -149,6 +151,9 @@ def check() -> None:
     elif args.experiment == "mixed":
         build_benchmark("contention", PEERS["throughput"])
         run(sys.executable, "-B", "-m", "bench.network.contention.mixed", args.workload, args.service)
+    elif args.experiment == "playback" and args.cancels:
+        build_benchmark("playback", Path("probe/playback/probe_cancels"))
+        run(sys.executable, "-B", "-m", "bench.network.playback.cancels")
     elif args.experiment == "playback" and args.hot_v1:
         command = (sys.executable, "-B", "-m", "bench.network.playback.hot")
         prior = [str(args.prior_mib)] if args.prior_mib else []

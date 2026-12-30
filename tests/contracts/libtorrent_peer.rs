@@ -7,6 +7,8 @@ mod checkpoint;
 mod discovery;
 #[path = "libtorrent_peer/layout.rs"]
 mod layout;
+#[path = "libtorrent_peer/resume.rs"]
+mod resume;
 #[path = "libtorrent_peer/seed.rs"]
 mod seed;
 #[path = "libtorrent_peer/slots.rs"]

@@ -68,4 +68,6 @@ profile, 8 native requests and 8 MiB per session, 30 seconds per reader lease.
 - [selection/playback.rs](../../tests/contracts/selection/playback.rs), [selection/windows.rs](../../tests/contracts/selection/windows.rs) and `tests/contracts/selection/windows/`
 - Real driver: [libtorrent/playback.rs](../../tests/contracts/libtorrent/playback.rs), bridge: [playback.rs](../../native/ito-lt-sys/tests/playback.rs)
 - Crash: [checkpoint/playback.rs](../../tests/faults/checkpoint/playback.rs)
+- [Single read across successive cancellations](../../tests/contracts/libtorrent_peer/resume/controlled.rs) and
+  [duplicate payload by window size](../evidence/playback-cancels.md)
 - Numbers: [playback-latency](../evidence/playback-latency.md)
