@@ -36,7 +36,9 @@ fn a_confirmed_choice_cannot_reopen_after_its_worker_was_lost() {
     // lost worker. The durable choice can still look ready to open.
     shared.playback.stop(id).expect("detach");
     shared.parking.lost_worker(id, Some(&writer));
-    let error = app.open_reader(id, FileId::new(1).expect("selected")).err();
+    let error = app
+        .open_reader(id, FileId::new(1).expect("selected"), Duration::ZERO)
+        .err();
     shared.stop();
     slots.join(shared).expect("stop session");
     shared.announcers.join().expect("announcers");
@@ -122,7 +124,24 @@ fn a_rejected_successor_cannot_keep_a_reader_waiting_for_its_inherited_choice() 
     let rejected = app.task(id).expect("rejected");
     assert!(matches!(rejected.creation(), Creation::Rejected(n, _) if n == attempt.number));
     assert!(rejected.rechecking() && rejected.selection().is_some());
-    let open = || app.open_reader(id, FileId::new(1).expect("selected")).err();
+    let open = || {
+        app.open_reader(id, FileId::new(1).expect("selected"), Duration::ZERO)
+            .err()
+    };
+    let key = app.request().expect("select key");
+    *shared.before_retry.lock().expect("gate") = Some(Box::new(|| {
+        panic!("a rejected writer cannot accept the selection")
+    }));
+    assert_eq!(
+        app.select(
+            key,
+            id,
+            rejected.control_version(),
+            &[FileId::new(1).expect("file")]
+        ),
+        Err(ProfileError::Storage(StoreFailure::StalePlan))
+    );
+    assert_eq!(app.receipt(key), Ok(None));
     let first = open();
     assert_eq!(
         owner.admit(shared, shared.delivery_snapshot(id)),
@@ -176,7 +195,10 @@ fn an_unproven_exit_stops_playback_retries_until_the_current_intent_changes() {
     let binding = checking.writers().bindings().next().expect("binding");
     assert!(checking.rechecking() && checking.checkpoint_serial().is_none());
     let claim = store.manifest(history, id).expect("claim");
-    let open = || app.open_reader(id, FileId::new(1).expect("selected")).err();
+    let open = || {
+        app.open_reader(id, FileId::new(1).expect("selected"), Duration::ZERO)
+            .err()
+    };
     assert_eq!(open(), Some(ProfileError::Storage(StoreFailure::Busy)));
     assert_eq!(
         owner.admit(shared, shared.delivery_snapshot(id)),
@@ -240,7 +262,9 @@ fn open_parked(report: impl FnOnce(&Task, Instant) -> Report) -> (Option<Profile
     shared.demand.set_time(now);
     let report = report(&original, now);
     shared.parking.set(&parked, report.clone());
-    let error = app.open_reader(id, FileId::new(1).expect("selected")).err();
+    let error = app
+        .open_reader(id, FileId::new(1).expect("selected"), Duration::ZERO)
+        .err();
     let requested = shared.demand.reader_pending(&parked, now);
     assert_eq!(app.task(id), Ok(parked.clone()));
     assert_eq!(shared.parking.get(&parked), report);

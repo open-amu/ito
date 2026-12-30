@@ -19,44 +19,47 @@ impl ManagedProfile {
         settings: NetworkSettings,
         conditions: NetworkConditions,
     ) -> Result<NetworkSnapshot, ProfileError> {
-        let shared = &self.shared;
-        shared.ensure_open()?;
-        // A second confirmation must neither plan against the same predecessor
-        // nor publish a restriction before an older relaxation reaches the cache.
-        // Sessions only need the cache and remain free to read it during a commit.
-        let configuration = self
-            .configuration
-            .lock()
-            .map_err(|_| ProfileError::Thread)?;
-        shared.check_admission()?;
-        let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
-        let before = network.policy()?;
-        let next = match network.configure_shared(&before, settings, conditions, crate::SESSIONS) {
-            Ok(next) => next,
-            Err(ito_runtime::WorkerError::Storage(
-                cause @ (StoreFailure::StalePlan | StoreFailure::OutcomeUnknown),
-            )) => {
-                // Never leave a cached relaxation in effect after an ambiguous write.
-                let observed = network.policy();
-                match observed {
-                    Ok(current)
-                        if current.policy().settings() == settings
-                            && current.policy().conditions() == conditions
-                            && current.policy().budget_shares() == crate::SESSIONS =>
-                    {
-                        current
+        self.shared.call(|| {
+            let shared = &self.shared;
+
+            // A second confirmation must neither plan against the same predecessor
+            // nor publish a restriction before an older relaxation reaches the cache.
+            // Sessions only need the cache and remain free to read it during a commit.
+            let configuration = self.configuration.try_lock().map_err(|cause| match cause {
+                std::sync::TryLockError::WouldBlock => StoreFailure::Busy.into(),
+                std::sync::TryLockError::Poisoned(_) => ProfileError::Thread,
+            })?;
+            shared.check_admission()?;
+            let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
+            let before = network.policy()?;
+            let next =
+                match network.configure_shared(&before, settings, conditions, crate::SESSIONS) {
+                    Ok(next) => next,
+                    Err(ito_runtime::WorkerError::Storage(
+                        cause @ (StoreFailure::StalePlan | StoreFailure::OutcomeUnknown),
+                    )) => {
+                        // Never leave a cached relaxation in effect after an ambiguous write.
+                        let observed = network.policy();
+                        match observed {
+                            Ok(current)
+                                if current.policy().settings() == settings
+                                    && current.policy().conditions() == conditions
+                                    && current.policy().budget_shares() == crate::SESSIONS =>
+                            {
+                                current
+                            }
+                            _ => {
+                                shared.fail(cause.into());
+                                return Err(cause.into());
+                            }
+                        }
                     }
-                    _ => {
-                        shared.fail(cause.into());
-                        return Err(cause.into());
-                    }
-                }
-            }
-            Err(error) => return Err(error.into()),
-        };
-        *shared.network.lock().map_err(|_| ProfileError::Thread)? = Some(next.clone());
-        drop(configuration);
-        shared.store.wake();
-        Ok(next)
+                    Err(error) => return Err(error.into()),
+                };
+            *shared.network.lock().map_err(|_| ProfileError::Thread)? = Some(next.clone());
+            drop(configuration);
+            shared.store.wake();
+            Ok(next)
+        })
     }
 }

@@ -38,11 +38,21 @@ fn granting_a_lease_consumes_demand_before_the_client_handles_the_reply() {
     assert!(shared.demand.request_reader(&current, Instant::now()));
     let reply = shared
         .playback
-        .enqueue(shared, group, FileId::new(1).expect("file"))
+        .enqueue(
+            shared,
+            group,
+            FileId::new(1).expect("file"),
+            Instant::now() + TIMEOUT,
+            None,
+        )
         .expect("enqueue");
-    let reader = reply.recv_timeout(TIMEOUT).expect("reply").expect("lease");
+    let reader = reply
+        .result
+        .recv_timeout(TIMEOUT)
+        .expect("reply")
+        .expect("lease");
     assert!(!shared.demand.reader_pending(&current, Instant::now()));
-    reader.cancel();
+    drop(reader);
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
@@ -105,7 +115,7 @@ fn long_recheck(pressure: bool, open: bool) {
     let refused = if pressure {
         None
     } else {
-        app.open_reader(task, file).err()
+        app.open_reader(task, file, Duration::ZERO).err()
     };
     resume.send(()).expect("continue");
     if !pressure {
@@ -128,7 +138,9 @@ fn long_recheck(pressure: bool, open: bool) {
         );
     }
     if open {
-        let reader = app.open_reader(task, file).expect("reader after recheck");
+        let reader = app
+            .open_reader(task, file, Duration::from_secs(10))
+            .expect("reader after recheck");
         assert!(!shared.demand.reader_pending(&checked, last));
         let mut bytes = [0; PIECE];
         assert_eq!(
@@ -153,5 +165,39 @@ fn long_recheck(pressure: bool, open: bool) {
         assert_ne!(parked.execution(), checked.execution());
         assert_eq!(parked.completion(), Some(AllVerified));
     }
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn one_open_waits_for_the_parked_task_to_confirm_recheck_and_resume() {
+    let (_sessions, temp, host, app) = profile();
+    let task = complete(&app);
+    let file = FileId::new(1).expect("one file");
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+    let (host, app) = reopen(&temp);
+    let (entered, scheduled) = sync_channel(1);
+    let (release, hold) = sync_channel(1);
+    *app.shared.before_selection.lock().expect("gate") = Some(Box::new(move || {
+        entered.send(()).expect("started");
+        hold.recv_timeout(TIMEOUT).expect("continue");
+    }));
+    thread::scope(|scope| {
+        let opening = scope.spawn(|| app.open_reader(task, file, TIMEOUT));
+        scheduled
+            .recv_timeout(TIMEOUT)
+            .expect("reader requested recheck");
+        let checking = app.task(task).expect("checking");
+        assert!(checking.rechecking());
+        assert!(!opening.is_finished());
+        release.send(()).expect("continue");
+        let reader = opening.join().expect("caller").expect("reader");
+        assert!(running(&app, task));
+        let mut output = [9];
+        assert_eq!(
+            reader.read_at(0, &mut output, TIMEOUT),
+            Ok(ReadStatus::Ready)
+        );
+        assert_eq!(output, *b"A");
+    });
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }

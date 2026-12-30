@@ -7,12 +7,14 @@ pub use request::ProfileRequest;
 pub(crate) use selection::manifest;
 
 use crate::{ControlVersion, Metainfo, ProfileError, Receipt, Shared, SourceList, Task, TaskId};
-use ito_domain::{Download, OutputId, SourceId};
+use ito_domain::{DomainError, Download, OutputId, SourceId};
+use ito_engine::PlanError;
 use ito_ports::{
-    acceptance::{Command, Create, EngineService, Pause, Remove, Request, Resume, Scope},
+    acceptance::{Command, Create, EngineService, Pause, Remove, Resume, Scope},
     files::{FileKind, Target},
     store::StoreFailure,
 };
+use ito_runtime::ServiceError;
 use std::{num::NonZeroU32, sync::Arc};
 
 /// A copyable grant to one principal's local profile. Clone to share
@@ -42,10 +44,11 @@ impl ProfileClient {
     /// Issue one new key. First submission must occur within 24 hours.
     /// Accepted receipts remain replayable after expiration.
     pub fn request(&self) -> Result<ProfileRequest, ProfileError> {
-        self.shared.ensure_open()?;
-        const TTL: NonZeroU32 = NonZeroU32::new(86_400).expect("one day");
-        let window = self.shared.store.issue_window(self.scope, TTL)?;
-        ProfileRequest::from_window(window).ok_or(StoreFailure::OutOfRange.into())
+        self.shared.call(|| {
+            const TTL: NonZeroU32 = NonZeroU32::new(86_400).expect("one day");
+            let window = self.shared.store.issue_window(self.scope, TTL)?;
+            ProfileRequest::from_window(window).ok_or(StoreFailure::OutOfRange.into())
+        })
     }
 
     /// Read one visible task. Missing and unauthorized task IDs are indistinguishable.
@@ -59,22 +62,11 @@ impl ProfileClient {
 
     /// Look up an uncertain submission. Absence never authorizes a different key.
     pub fn receipt(&self, key: ProfileRequest) -> Result<Option<Receipt>, ProfileError> {
-        self.shared.ensure_open()?;
-        if key.window().history != self.scope.history() {
-            return Err(StoreFailure::WrongEpoch.into());
-        }
-        Ok(self.shared.service.receipt(self.scope, key.request_id())?)
-    }
-
-    fn header(&self, key: ProfileRequest, command: Command) -> Result<Request, ProfileError> {
-        self.shared.ensure_open()?;
-        if key.window().history != self.scope.history() {
-            return Err(StoreFailure::WrongEpoch.into());
-        }
-        Ok(Request {
-            scope: self.scope,
-            window: key.window(),
-            command,
+        self.shared.call(|| {
+            if key.window().history != self.scope.history() {
+                return Err(StoreFailure::WrongEpoch.into());
+            }
+            Ok(self.shared.service.receipt(self.scope, key.request_id())?)
         })
     }
 
@@ -86,39 +78,41 @@ impl ProfileClient {
         info: &Metainfo,
         sources: &SourceList,
     ) -> Result<Receipt, ProfileError> {
-        let request = self.header(
-            key,
-            Command::Create(Create {
-                request: key.request_id(),
-                download: Download {
-                    source: SourceId::new(key.request_id().get())
-                        .ok_or(StoreFailure::OutOfRange)?,
-                    output: OutputId::new(key.request_id().get())
-                        .ok_or(StoreFailure::OutOfRange)?,
+        self.shared.call(|| {
+            let request = self.header(
+                key,
+                Command::Create(Create {
+                    request: key.request_id(),
+                    download: Download {
+                        source: SourceId::new(key.request_id().get())
+                            .ok_or(StoreFailure::OutOfRange)?,
+                        output: OutputId::new(key.request_id().get())
+                            .ok_or(StoreFailure::OutOfRange)?,
+                    },
+                }),
+            )?;
+            let root = self.shared.root()?;
+            let files = self.shared.files(&root);
+            let targets = [
+                Target {
+                    path: "edge".into(),
+                    kind: FileKind::Boundary,
                 },
-            }),
-        )?;
-        let root = self.shared.root()?;
-        let files = self.shared.files(&root);
-        let targets = [
-            Target {
-                path: "edge".into(),
-                kind: FileKind::Boundary,
-            },
-            Target {
-                path: "checkpoint".into(),
-                kind: FileKind::Control,
-            },
-        ];
-        let bytes = info.metainfo_bytes();
-        if sources.entries().is_empty() {
-            Ok(files.create_with_metainfo(request, &targets, bytes)?)
-        } else {
-            let vault = self.shared.vault()?;
-            Ok(files
-                .sources(&vault)
-                .create_with_metainfo(request, &targets, sources, bytes)?)
-        }
+                Target {
+                    path: "checkpoint".into(),
+                    kind: FileKind::Control,
+                },
+            ];
+            let bytes = info.metainfo_bytes();
+            if sources.entries().is_empty() {
+                Ok(files.create_with_metainfo(request, &targets, bytes)?)
+            } else {
+                let vault = self.shared.vault()?;
+                Ok(files
+                    .sources(&vault)
+                    .create_with_metainfo(request, &targets, sources, bytes)?)
+            }
+        })
     }
 
     /// Commit a pause. Observe the writer independently for physical quiescence.
@@ -139,7 +133,8 @@ impl ProfileClient {
         )
     }
 
-    /// Request progress. Network conditions and file verification still apply.
+    /// Request progress. Wait for a paused scan to retire within the call
+    /// budget. Network conditions and file verification still apply.
     pub fn resume(
         &self,
         key: ProfileRequest,
@@ -182,7 +177,22 @@ impl ProfileClient {
         key: ProfileRequest,
         command: Command,
     ) -> Result<Receipt, ProfileError> {
-        let _edit = self.shared.exclusive(task)?;
-        Ok(self.shared.service.submit(self.header(key, command)?)?)
+        self.shared.call(|| {
+            let request = self.header(key, command)?;
+            let _edit = self.shared.exclusive(task)?;
+            match self.shared.service.submit(request) {
+                // A paused scan cannot resume on its partial picker. Drop
+                // this edit so retirement can hand off the same intent.
+                Err(ServiceError::Planning(PlanError::Domain(DomainError::NotReady)))
+                    if matches!(command, Command::Resume(_)) =>
+                {
+                    Err(StoreFailure::Busy.into())
+                }
+                Err(ServiceError::Storage(StoreFailure::StalePlan)) => {
+                    Err(StoreFailure::Busy.into())
+                }
+                result => Ok(result?),
+            }
+        })
     }
 }

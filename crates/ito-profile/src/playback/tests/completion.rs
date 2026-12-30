@@ -2,6 +2,7 @@
 //! access to its bytes after a clean handoff.
 
 mod cancellation;
+mod expiry;
 #[cfg(unix)]
 mod handoff;
 #[cfg(unix)]
@@ -192,7 +193,9 @@ fn a_reader_rechecks_a_changed_file_before_it_can_receive_any_bytes() {
     );
     let writer = checked.writers().bindings().next().expect("bound");
     assert_eq!(driver(&app, id).have(writer, 0), Ok(false));
-    let reader = app.open_reader(id, file).expect("reader after recheck");
+    let reader = app
+        .open_reader(id, file, Duration::from_secs(10))
+        .expect("reader after recheck");
     let mut byte = [0x55];
     assert_eq!(
         reader.read_at(0, &mut byte, Duration::from_millis(100)),

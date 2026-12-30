@@ -1,7 +1,9 @@
 //! Bind each reader to an authenticated file and pin the shared drain lock
 //! until explicit close. Seeking never extends that lease.
 
-use super::{Playback, ReadTicket, ReaderId, WindowGeneration, window::Window};
+use super::{
+    Playback, ReadTicket, ReaderId, WindowGeneration, lease::LeaseDeadline, window::Window,
+};
 use crate::{
     WorkerError,
     files::group_bytes,
@@ -16,10 +18,7 @@ use ito_ports::{
     session::DriverResolver,
     store::StoreFailure,
 };
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Instant};
 
 pub(super) struct Reader<G> {
     pub grant: PlaybackGrant,
@@ -29,7 +28,7 @@ pub(super) struct Reader<G> {
     pub buffer: Reservation,
     // The last detached window loses permission on seek or reader close.
     pub(super) handoff: Option<Arc<PlaybackGrant>>,
-    pub expires: Instant,
+    pub expires: Arc<LeaseDeadline>,
     _guard: G,
     permit: Permit,
 }
@@ -85,7 +84,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
                 last_generation: None,
                 buffer: Reservation::new(self.scheduler),
                 handoff: None,
-                expires: Instant::now() + Duration::from_secs(30),
+                expires: Arc::new(LeaseDeadline::new(Instant::now())),
                 _guard: guard,
                 permit,
             },
@@ -101,7 +100,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             .get(&reader_id)
             .ok_or(StoreFailure::StalePlan)?;
         reader.permit.check_open()?;
-        Ok((Instant::now() < reader.expires).then_some(reader.grant))
+        Ok((Instant::now() < reader.expires.get()).then_some(reader.grant))
     }
 
     pub(super) fn authorized(&self, reader_id: ReaderId) -> Result<PlaybackGrant, WorkerError> {
@@ -111,7 +110,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             .ok_or(StoreFailure::StalePlan)?;
         reader.permit.check_open()?;
         self.store.recheck_playback(self.scope, reader.grant)?;
-        if Instant::now() >= reader.expires {
+        if Instant::now() >= reader.expires.get() {
             return Err(StoreFailure::RequestExpired.into());
         }
         Ok(reader.grant)
@@ -154,7 +153,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         reader.last_generation = Some(ticket.window_generation);
         reader.window = Some(Window::new(
             ticket,
-            deadline.min(reader.expires),
+            deadline.min(reader.expires.get()),
             plan,
             size,
         ));

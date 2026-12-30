@@ -2,6 +2,8 @@
 //! notifications wake it, but only the session may hold a transfer waiter.
 
 mod lease;
+#[cfg(test)]
+mod tests;
 
 use super::{Driver, Group, PlaybackWake, ProfileClient, ProfileError, Shared, StoreFailure};
 use lease::Lease;
@@ -41,7 +43,7 @@ pub(super) fn run(
         let review = Duration::from_secs(1).saturating_sub(now.saturating_duration_since(checked));
         let wait = leases
             .iter()
-            .map(|lease| lease.wait(now))
+            .map(|lease| lease.wait(&owner, now))
             .fold(review, Duration::min);
         let Some(batch) = wake.take(leases.is_empty(), wait) else {
             break;
@@ -52,36 +54,61 @@ pub(super) fn run(
         // Idle readers still hold drain guards. A pause or removal cannot
         // depend on a future application read to retire those guards.
         if checked.elapsed() >= Duration::from_secs(1) {
-            let task = client.task(group.task);
-            if matches!(
-                task,
-                Err(ProfileError::Closed
-                    | ProfileError::Missing
-                    | ProfileError::Storage(StoreFailure::Unauthorized))
-            ) || task?.control_version() != group.control_version
-            {
+            if !current(client.task(group.task), group.control_version)? {
                 break;
             }
             checked = Instant::now();
         }
         for open in batch {
-            let reader =
-                Lease::open(&mut owner, &shared, &wake, open.file).map(|(lease, reader)| {
-                    leases.push(lease);
-                    // A late client reply could otherwise consume a request
-                    // for a successor that kept this same control version.
-                    shared
-                        .demand
-                        .reader_opened(group.task, group.control_version);
-                    reader
-                });
+            let reader = open.check().and_then(|()| {
+                let (lease, reader) = Lease::open(&mut owner, &wake, open.file)?;
+                leases.push(lease);
+                // A caller can abandon the open while the file system
+                // is blocked. Its reply must not consume newer demand.
+                open.check()?;
+                // A late client reply could otherwise consume a request
+                // for a successor that kept this same control version.
+                shared
+                    .demand
+                    .reader_opened(group.task, group.control_version);
+                Ok(reader)
+            });
             let _ = open.reply.try_send(reader);
         }
-        leases.retain_mut(|lease| lease.service(&mut owner));
+        #[cfg(test)]
+        let advance = wake.advance.lock().expect("test clock").take();
+        leases.retain_mut(|lease| {
+            let now = Instant::now();
+            #[cfg(test)]
+            let now = advance.as_ref().map_or(now, |(fixed, _)| *fixed);
+            lease.service(&mut owner, now)
+        });
+        #[cfg(test)]
+        if let Some((_, done)) = advance {
+            done.send(()).expect("expiry turn");
+        }
     }
     for lease in leases {
         lease.release(&mut owner);
     }
     owner.close()?;
     Ok(())
+}
+
+fn current(
+    task: Result<crate::Task, ProfileError>,
+    expected: crate::ControlVersion,
+) -> Result<bool, ProfileError> {
+    match task {
+        Ok(task) => Ok(task.control_version() == expected),
+        // This review only retires idle readers. A missed review cannot
+        // authorize a seek or delivery. Those always consult the store.
+        Err(ProfileError::Storage(StoreFailure::Busy)) => Ok(true),
+        Err(
+            ProfileError::Closed
+            | ProfileError::Missing
+            | ProfileError::Storage(StoreFailure::Unauthorized),
+        ) => Ok(false),
+        Err(error) => Err(error),
+    }
 }

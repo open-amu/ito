@@ -2,7 +2,9 @@
 //! backend call or database transaction holds a profile mutex.
 
 mod admission;
+mod waiting;
 pub(crate) use admission::RegistrationPath;
+pub(crate) use waiting::retry;
 #[cfg(test)]
 mod tests;
 use crate::announce::Announcers;
@@ -34,6 +36,11 @@ pub(crate) struct Shared {
     pub(crate) before_yield: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
     #[cfg(test)]
     pub(crate) before_selection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    pub(crate) after_admission: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    pub(crate) before_retry: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    pub(crate) wait_budget: std::time::Duration,
     pub(crate) store: Arc<SqliteStore>,
     pub(crate) service: Service<SqliteStore>,
     pub(crate) scheduler: Scheduler,
@@ -73,6 +80,11 @@ impl Shared {
             before_yield: Mutex::default(),
             #[cfg(test)]
             before_selection: Mutex::default(),
+            #[cfg(test)]
+            after_admission: Mutex::default(),
+            #[cfg(test)]
+            before_retry: Mutex::default(),
+            wait_budget: options.wait_budget,
             store,
             scheduler,
             lock,
@@ -132,30 +144,6 @@ impl Shared {
         self.store
             .delivery_snapshot(self.store.history(), task_id)?
             .ok_or(ProfileError::Missing)
-    }
-
-    pub(crate) fn ensure_open(&self) -> Result<(), ProfileError> {
-        self.check_admission()?;
-        // Shutdown can release the lifetime lock while the caller is
-        // checking it. That release must not turn a clean exit into failure.
-        let checked = self.lock.check();
-        self.check_admission()?;
-        checked.map_err(|cause| self.lock_failure(cause))
-    }
-
-    pub(crate) fn check_admission(&self) -> Result<(), ProfileError> {
-        if let Some(cause) = self
-            .failure
-            .lock()
-            .map_err(|_| ProfileError::Thread)?
-            .clone()
-        {
-            return Err(cause);
-        }
-        if self.closing.load(Ordering::Acquire) {
-            return Err(ProfileError::Closed);
-        }
-        Ok(())
     }
 
     pub(crate) fn verify_lock(&self) -> Result<(), ProfileError> {

@@ -33,7 +33,7 @@ impl ManagedProfile {
 
     /// Open only an existing profile. Reconcile claims with all transport
     /// gates initially closed, regardless of the previous policy.
-    /// Retry contention for up to 250 ms before returning Busy. An individual
+    /// Retry contention within [ProfileOptions::wait_budget]. An individual
     /// filesystem or database operation can outlast that retry window.
     pub fn open(options: ProfileOptions) -> Result<Self, ProfileError> {
         Self::start(
@@ -53,6 +53,11 @@ impl ManagedProfile {
     }
 
     fn start(mut options: ProfileOptions, startup: Startup<'_>) -> Result<Self, ProfileError> {
+        // Refuse an unrepresentable budget before publishing a database
+        // that the caller would then be unable to use.
+        std::time::Instant::now()
+            .checked_add(options.wait_budget)
+            .ok_or(StoreFailure::OutOfRange)?;
         let tracker = ito_tracker::Client::new(Duration::from_secs(45))
             .map_err(|_| StoreFailure::Unavailable)?
             .with_profile_tls();
@@ -104,25 +109,20 @@ fn open(
     clock: &dyn MonotonicClock,
     wait: &mut dyn FnMut(Duration),
 ) -> Result<(SqliteStore, ProcessLock, Root), ProfileError> {
-    const LIMIT: Duration = Duration::from_millis(250);
     let started = clock.elapsed();
-    let elapsed = || clock.elapsed().saturating_sub(started);
-    let mut delay = Duration::from_millis(10);
-    loop {
-        let result = ProcessLock::open(&options.database, options.expected, SystemClock)
-            .map_err(ProfileError::from)
-            .and_then(|pair| register(options, pair));
-        if !matches!(result, Err(ProfileError::Storage(StoreFailure::Busy))) {
-            return result;
-        }
-        let remaining = LIMIT.saturating_sub(elapsed());
-        if remaining.is_zero() {
-            return result;
-        }
-        wait(delay.min(remaining));
-        if elapsed() >= LIMIT {
-            return result;
-        }
-        delay = delay.saturating_mul(2).min(Duration::from_millis(50));
-    }
+    crate::shared::retry(
+        || {
+            options
+                .wait_budget
+                .saturating_sub(clock.elapsed().saturating_sub(started))
+        },
+        |delay| {
+            wait(delay);
+            Ok(())
+        },
+        || {
+            let pair = ProcessLock::open(&options.database, options.expected, SystemClock)?;
+            register(options, pair)
+        },
+    )
 }

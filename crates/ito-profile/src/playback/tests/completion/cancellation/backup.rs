@@ -17,8 +17,12 @@ fn a_staged_backup_allows_observation_and_playback_but_holds_shutdown_until_publ
         .expect("stream");
     let task = missing(&app);
     let file = FileId::new(1).expect("file");
-    let reader = app.open_reader(task, file).expect("reader");
-    let sibling = app.open_reader(task, file).expect("sibling");
+    let reader = app
+        .open_reader(task, file, Duration::from_secs(10))
+        .expect("reader");
+    let sibling = app
+        .open_reader(task, file, Duration::from_secs(10))
+        .expect("sibling");
     backup::during(&host, &copy, || {
         let current = app.task_view(task).expect("task during backup");
         assert_eq!(current.record.completion(), Some(Incomplete));

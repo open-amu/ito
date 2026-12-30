@@ -43,10 +43,12 @@ impl ProfileClient {
     /// Read the verified layout before opening a writer. The returned
     /// file IDs are manifest-local. No name from the torrent becomes a path.
     pub fn layout(&self, task_id: TaskId) -> Result<FileManifest, ProfileError> {
-        let task = self.task(task_id)?;
-        Ok(self
-            .metainfo(task_id)?
-            .layout(manifest(&self.shared, &task)?)?)
+        self.shared.call(|| {
+            let task = self.task(task_id)?;
+            Ok(self
+                .metainfo(task_id)?
+                .layout(manifest(&self.shared, &task)?)?)
+        })
     }
 
     /// Commit the complete set under the observed control version.
@@ -64,76 +66,96 @@ impl ProfileClient {
         expected: ControlVersion,
         files: &[FileId],
     ) -> Result<Receipt, ProfileError> {
-        let _edit = self.shared.exclusive(task)?;
-        let request = self.header(
-            key,
-            Command::Select(Select {
-                request: key.request_id(),
-                task,
-                expected,
-            }),
-        )?;
-        if files.is_empty() || files.len() > MAX_TARGETS {
-            return Err(StoreFailure::OutOfRange.into());
-        }
-        let mut members = files.to_vec();
-        members.sort_unstable_by_key(|file_id| file_id.get());
-        if let Some(receipt) = self.shared.store.selection_receipt(request, &members)? {
-            return Ok(receipt);
-        }
-        let current = self.task(task)?;
-        let info = self.metainfo(task)?;
-        let manifest = manifest(&self.shared, &current)?;
-        let input = if current.can_select_before_dispatch() {
-            let queued = SelectionInput::before_dispatch(&info, manifest, &members)?;
-            match current.latest_selection() {
-                Some(latest) if !current.inherited_selection() => {
-                    queued.replace_before_dispatch(latest)?
+        self.shared.call(|| {
+            let request = self.header(
+                key,
+                Command::Select(Select {
+                    request: key.request_id(),
+                    task,
+                    expected,
+                }),
+            )?;
+            if files.is_empty() || files.len() > MAX_TARGETS {
+                return Err(StoreFailure::OutOfRange.into());
+            }
+            let _edit = self.shared.exclusive(task)?;
+            let mut members = files.to_vec();
+            members.sort_unstable_by_key(|file_id| file_id.get());
+            if let Some(receipt) = self.shared.store.selection_receipt(request, &members)? {
+                return Ok(receipt);
+            }
+            let current = self.task(task)?;
+            if current.is_frozen() {
+                return Err(StoreFailure::RecoveryRequired.into());
+            }
+            if current.desired() == ito_domain::Desired::Removed
+                || matches!(current.creation(), ito_domain::Creation::Rejected(..))
+            {
+                return Err(StoreFailure::StalePlan.into());
+            }
+            current
+                .check_command(task, expected)
+                .map_err(ito_engine::PlanError::from)
+                .map_err(ito_runtime::ServiceError::from)?;
+            let info = self.metainfo(task)?;
+            let manifest = manifest(&self.shared, &current)?;
+            let input = if current.can_select_before_dispatch() {
+                let queued = SelectionInput::before_dispatch(&info, manifest, &members)?;
+                match current.latest_selection() {
+                    Some(latest) if !current.inherited_selection() => {
+                        queued.replace_before_dispatch(latest)?
+                    }
+                    Some(_) | None => queued,
                 }
-                Some(_) | None => queued,
+            } else {
+                let binding = current
+                    .writers()
+                    .bindings()
+                    .next()
+                    .ok_or(StoreFailure::Busy)?;
+                let layout = info.layout(manifest)?;
+                let mut choice = Selection::new(&layout, manifest, &members)
+                    .map_err(|_| SourceError::Invalid)?;
+                if let Some(latest) = current.latest_selection() {
+                    choice = choice
+                        .for_recheck(latest)
+                        .map_err(|_| StoreFailure::OutOfRange)?;
+                }
+                SelectionInput::new(binding, choice)?
+            };
+            let root = self.shared.root()?;
+            let files = self.shared.files(&root);
+            match files.select(request, input) {
+                // A flush or first dispatch changed the facts. Rebuild both
+                // layout and binding instead of resending the previous plan.
+                Err(ito_runtime::ServiceError::Storage(
+                    StoreFailure::StalePlan | StoreFailure::UnmatchedBinding,
+                )) if self.task(task)?.revision() != current.revision() => {
+                    Err(StoreFailure::Busy.into())
+                }
+                Err(ito_runtime::ServiceError::Planning(ito_engine::PlanError::Domain(
+                    ito_domain::DomainError::NotReady,
+                ))) => Err(StoreFailure::Busy.into()),
+                result => Ok(result?),
             }
-        } else {
-            let binding = current
-                .writers()
-                .bindings()
-                .next()
-                .ok_or(StoreFailure::Busy)?;
-            let layout = info.layout(manifest)?;
-            let mut choice =
-                Selection::new(&layout, manifest, &members).map_err(|_| SourceError::Invalid)?;
-            if let Some(latest) = current.latest_selection() {
-                choice = choice
-                    .for_recheck(latest)
-                    .map_err(|_| StoreFailure::OutOfRange)?;
-            }
-            SelectionInput::new(binding, choice)?
-        };
-        let root = self.shared.root()?;
-        let files = self.shared.files(&root);
-        // A post-pause flush can change the revision without changing the
-        // caller's version. Retry a proven conflict once under the original
-        // request. Unknown outcomes still go back to the caller.
-        match files.select(request, input.clone()) {
-            Err(ito_runtime::ServiceError::Storage(StoreFailure::StalePlan)) => {
-                Ok(files.select(request, input)?)
-            }
-            result => Ok(result?),
-        }
+        })
     }
 
     /// Supply verified metainfo once for a legacy task. The first scan
     /// must verify a selected piece before resuming an existing download.
     /// Repeating the identical input resolves an uncertain result.
     pub fn supply_metainfo(&self, task_id: TaskId, info: &Metainfo) -> Result<(), ProfileError> {
-        let _edit = self.shared.exclusive(task_id)?;
-        let task = self.task(task_id)?;
-        let root = self.shared.root()?;
-        self.shared.files(&root).supply_metainfo(
-            self.scope,
-            task_id,
-            manifest(&self.shared, &task)?,
-            info,
-        )?;
-        Ok(())
+        self.shared.call(|| {
+            let _edit = self.shared.exclusive(task_id)?;
+            let task = self.task(task_id)?;
+            let root = self.shared.root()?;
+            self.shared.files(&root).supply_metainfo(
+                self.scope,
+                task_id,
+                manifest(&self.shared, &task)?,
+                info,
+            )?;
+            Ok(())
+        })
     }
 }

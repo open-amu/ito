@@ -160,7 +160,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             let now = Instant::now();
             for reader in self.readers.values_mut() {
                 if let Some(window) = reader.window.as_mut()
-                    && now < reader.expires
+                    && now < reader.expires.get()
                     && now < window.deadline
                 {
                     window.accept(request.index, &bytes)?;

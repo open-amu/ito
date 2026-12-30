@@ -20,7 +20,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 写者集合 | `Writers` | Latest delivery, current, quarantined and historical writers, pause observations and post-restore verification of one execution | An empty set does not prove there is no writer |
 | 占用 | `Claim` | Exclusive reservation of one output | |
 | 意图 | `intent`, `Desired` | What the user wants: running, paused or removed | |
-| 命令 | `Command`, `Create`, `Pause`, `Resume`, `Remove`, `Select` | A request that changes intent through admission | |
+| 命令 | `Command`, `Create`, `Pause`, `Resume`, `Remove`, `Select`, `check_command` | A request that changes intent through admission. Check task and version after resolving replay | |
 | 控制版本 | `ControlVersion` | Optimistic concurrency version of user commands. Name from the durable format | Not writer control |
 | 修订号 | `Revision` | Advances once per durable projection change | |
 | 控制 | `control`, `ControlEffect`, `Action`, `Controls` | Pause, resume, stop or commit a selection on one writer | Not a user command |

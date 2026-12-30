@@ -4,7 +4,8 @@
 #[cfg(test)]
 mod tests;
 
-use crate::{ProfileId, RequestId, WindowId};
+use crate::{ProfileClient, ProfileError, ProfileId, RequestId, StoreFailure, WindowId};
+use ito_ports::acceptance::{Command, Request};
 use ito_ports::store::{History, StoreEpoch};
 use std::num::NonZeroU64;
 
@@ -70,5 +71,22 @@ impl ProfileRequest {
     /// Stable key for receipt lookup under a renewed grant.
     pub fn request_id(self) -> RequestId {
         self.request_id
+    }
+}
+
+impl ProfileClient {
+    pub(super) fn header(
+        &self,
+        key: ProfileRequest,
+        command: Command,
+    ) -> Result<Request, ProfileError> {
+        if key.window().history != self.scope.history() {
+            return Err(StoreFailure::WrongEpoch.into());
+        }
+        Ok(Request {
+            scope: self.scope,
+            window: key.window(),
+            command,
+        })
     }
 }

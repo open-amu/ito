@@ -20,6 +20,18 @@ impl Access {
     }
 }
 
+/// A call can already have queued a change or advanced its private cursor
+/// when it unwinds. Cancel from the last published cursor in that case.
+struct StreamCall<'a>(Option<&'a Subscription>);
+
+impl Drop for StreamCall<'_> {
+    fn drop(&mut self) {
+        if let Some(stream) = self.0 {
+            stream.cancel();
+        }
+    }
+}
+
 impl Subscription {
     // Check admission both before reporting Busy and before publishing a
     // result. If shutdown won, keep the cursor from before the call, even
@@ -51,11 +63,13 @@ impl Subscription {
                 }
             }
         };
-        let result = self.shared.ensure_open().and_then(|()| call(&mut stream));
+        let mut guard = StreamCall(Some(self));
+        let result = call(&mut stream);
         let mut access = self.admitted_access()?;
         if matches!(*access, Access::Cancelled(_)) {
             return Err(ProfileError::Cancelled);
         }
+        guard.0 = None;
         *access = Access::Idle(stream);
         result
     }

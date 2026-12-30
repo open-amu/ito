@@ -39,7 +39,7 @@ let subscription = client.subscribe(view.cursor(), NonZeroU16::MAX)?;
 let receipt = client.create(request, &metainfo, &sources)?;  // 返回时已经存盘
 client.select(next_request, receipt.task, receipt.control_version, &files)?;     // 派发之前也可以
 // 等选集确认、复检通过后再打开读者
-let reader = client.open_reader(receipt.task, file)?;
+let reader = client.open_reader(receipt.task, file, timeout)?;
 let status = reader.read_at(offset, &mut buffer, timeout)?;
 if let Some(batch) = subscription.next_batch(timeout)? {
     let statuses = batch.statuses;

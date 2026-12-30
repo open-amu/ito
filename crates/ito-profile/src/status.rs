@@ -132,14 +132,15 @@ impl ProfileClient {
     /// Missing and invisible IDs are indistinguishable. Refresh after a
     /// concurrent change. A status never grants file or network access.
     pub fn task_view(&self, task_id: TaskId) -> Result<TaskView, ProfileError> {
-        self.shared.ensure_open()?;
-        let view = read_view(&self.shared.parking, task_id, || {
-            ito_runtime::Watch::new(&*self.shared.store)
-                .current(self.scope, task_id)?
-                .ok_or(ProfileError::Missing)
-        })?;
-        self.shared.ensure_open()?;
-        Ok(view)
+        self.shared.call(|| {
+            let view = read_view(&self.shared.parking, task_id, || {
+                ito_runtime::Watch::new(&*self.shared.store)
+                    .current(self.scope, task_id)?
+                    .ok_or(ProfileError::Missing)
+            })?;
+            self.shared.ensure_open()?;
+            Ok(view)
+        })
     }
 }
 

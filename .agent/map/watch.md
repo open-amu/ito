@@ -45,6 +45,8 @@ revision or rebuild the latest result after pruning.
 
 [`Access`](../../crates/ito-profile/src/subscription/access.rs) moves the stream from `Idle`
 to the caller for one poll or acknowledgment. `Active` keeps only the last applied cursor.
+On unwind `StreamCall` cancels from that cursor and releases the slot. An unfinished delivery
+after a busy visibility check takes priority over the next scan.
 No mutex spans a store call. Check profile admission before reporting `Busy` and again
 before delivery. Shutdown wins over a racing acknowledgment's storage error.
 `last_applied` remains available during the call and after cancellation.
@@ -64,8 +66,8 @@ is harmless. The managed caller sees `Cancelled` for its stream and `Closed` for
   matches task and control version. A status alone consumes no durable slot and needs no acknowledgment.
 - Four unacknowledged batches fit per stream. A fifth disconnects a slow reader.
   Resume from a saved view and cursor or rebuild after expiration.
-- A timeout cannot reissue a queued batch. A failed visibility check disconnects the
-  stream and preserves `last_applied`.
+- A timeout cannot reissue a delivered batch. Shared streams retain the queue through a busy read.
+  Other visibility errors disconnect the stream and preserve `last_applied`.
 - Set the shutdown flag before waking the store. The stream checks that flag after
   registration and again before delivering a batch. No polling thread belongs to a subscription.
 - [Capacity](../../crates/ito-ports/src/watch/capacity.rs) covers four snapshots with a 30-second

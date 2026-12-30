@@ -37,11 +37,10 @@ impl Task {
         })
     }
 
-    pub(super) fn check_command(
-        &self,
-        task: TaskId,
-        expected: ControlVersion,
-    ) -> Result<(), DomainError> {
+    /// Reject a command for a different task, an obsolete version or a
+    /// removed task before waiting for a writer. Resolve replay first.
+    /// The transition and the committing store still check the snapshot.
+    pub fn check_command(&self, task: TaskId, expected: ControlVersion) -> Result<(), DomainError> {
         if self.execution().task != task {
             return Err(DomainError::TaskMismatch);
         }

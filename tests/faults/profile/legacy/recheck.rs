@@ -107,7 +107,9 @@ fn a_clean_close_during_recheck_preserves_the_claim_until_verified_playback_and_
     let resumed = app.task_view(task).expect("continued").record;
     assert_ne!(active_execution(&db.path(), task), original);
     assert_eq!(resumed.control_version, selected.control_version);
-    let reader = app.open_reader(task, file(1)).expect("verified payload");
+    let reader = app
+        .open_reader(task, file(1), Duration::from_secs(10))
+        .expect("verified payload");
     let mut byte = [0];
     assert_eq!(
         reader.read_at(0, &mut byte, Duration::from_secs(5)),

@@ -60,6 +60,8 @@ impl<T> Deref for Handle<'_, T> {
 /// within its 1 MiB reservation. On overload, cancellation, revocation or
 /// expiration it disconnects. Resume with
 /// [`Self::last_applied`] if the original grant and cursor are still valid.
+/// On a shared stream, a busy read leaves the queue intact. Retry that
+/// stage before proceeding to the next batch.
 /// Explicitly close the handle or drop it to return all resources.
 pub struct Subscription<'a, S> {
     store: Handle<'a, S>,
@@ -163,12 +165,20 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
         Ok(())
     }
 
-    fn validate(&mut self, scope: Scope) -> Result<(), ServiceError> {
-        if let Err(error) = self.authorize(scope) {
+    // Managed callers can repeat a refused read before its deadline.
+    // Borrowed subscribers disconnect on any read error as before.
+    fn read_failure(&mut self, error: ServiceError) -> ServiceError {
+        if !matches!(self.store, Handle::Shared(_))
+            || !matches!(error, ServiceError::Storage(StoreFailure::Busy))
+        {
             self.close();
-            return Err(error);
         }
-        Ok(())
+        error
+    }
+
+    fn validate(&mut self, scope: Scope) -> Result<(), ServiceError> {
+        self.authorize(scope)
+            .map_err(|error| self.read_failure(error))
     }
 
     /// Acknowledge exactly the oldest pending batch after saving its view.

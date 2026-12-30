@@ -15,7 +15,7 @@
 The [managed reader](../../crates/ito-profile/src/playback/reader.rs) admits one `read_at`
 through [delivery](../../crates/ito-profile/src/playback/reader/delivery.rs). A second call returns `Busy` without queuing. Each call has its own
 reply channel so a late response cannot reach the next call. The [worker](../../crates/ito-profile/src/playback/worker/lease.rs) discards cancelled seeks and retires each old
-ticket before replacing it. One reader has one request slot and one charged result.
+ticket before replacing it. One reader has one replaceable request slot and one charged result.
 
 `poll` checks the grant, asks for missing pieces, collects replies, then checks the grant
 again before it lends bytes. The driver keeps the layout verified by its last full
@@ -34,7 +34,8 @@ interrupts all registered waits through weak references to the reply senders.
 The [delivery check](../../crates/ito-runtime/src/playback/owned.rs) lets the database read
 finish and checks cancellation before copying. A copy in progress completes normally.
 `Cancelled` ends one reader at the application's request. `ReaderClosed` indicates
-an expired lease or a retired worker. [Shutdown](shutdown.md) ends profile admission
+a lost intent or an unusable reader. A successful copy renews the [lease](../../crates/ito-runtime/src/playback/lease.rs).
+After idle expiry, validate the original caller, intent and file against the current writer within the read deadline. [Shutdown](shutdown.md) ends profile admission
 and returns `Closed` to waiting readers.
 
 ## Must not break
@@ -70,14 +71,15 @@ and returns `Closed` to waiting readers.
   yields or after a [restart](../../crates/ito-profile/src/playback/tests/completion.rs).
   Check the [parked report](../../crates/ito-profile/src/coordinator/parking.rs) before registering demand.
   A [blocked open](../../crates/ito-profile/src/coordinator/slots/tests/reader.rs) that needs host action returns
-  `StalePlan`. An automatic retry still returns `Busy`.
+  `StalePlan`. Automatic retries share the opening deadline. Exhaustion returns `Busy`.
   Admission ends the 30-second queue wait. Only a resumed writer starts the
   [fresh opening deadline](../../crates/ito-profile/src/playback/tests/completion/request.rs).
+  Reacquisition alone must not hold a slot after the last waiting read ends.
   [Unusable writers](../../crates/ito-profile/src/coordinator/parking/tests/reader.rs) must still yield.
   The recorded completion never authorizes delivery or bypasses selection readback and recheck.
 
 Limits: 8 MiB and 1,024 pieces per window, 4 MiB per piece, 64 MiB of delivery buffers per
-profile, 8 native requests and 8 MiB per session, 30 seconds per reader lease.
+profile, 8 native requests and 8 MiB per session, 30 idle seconds per reader lease.
 
 ## Tests
 

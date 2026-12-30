@@ -92,18 +92,19 @@ impl ManagedProfile {
     /// Authorize a trusted host principal. Existing clients for this
     /// principal lose access. Clone the returned client to share a grant.
     pub fn client(&self, principal: PrincipalId) -> Result<ProfileClient, ProfileError> {
-        self.shared.ensure_open()?;
-        let scope = self.shared.store.authorize(principal)?;
-        Ok(ProfileClient {
-            shared: self.shared.clone(),
-            scope,
+        self.shared.call(|| {
+            let scope = self.shared.store.authorize(principal)?;
+            Ok(ProfileClient {
+                shared: self.shared.clone(),
+                scope,
+            })
         })
     }
 
     /// Revoke an existing authorization. A later grant has a new version.
     pub fn revoke(&self, principal: PrincipalId) -> Result<(), ProfileError> {
-        self.shared.ensure_open()?;
-        Ok(self.shared.store.revoke(principal)?)
+        self.shared
+            .call(|| Ok(self.shared.store.revoke(principal)?))
     }
 
     /// Take a local backup on a dedicated connection. Backups wait for each
@@ -111,22 +112,23 @@ impl ManagedProfile {
     /// cancelled. If [`Self::shutdown`] times out, retry it on this profile
     /// after backup finishes. Inspect the destination after a backup error.
     pub fn backup(&self, destination: &Path) -> Result<(), ProfileError> {
-        self.shared.ensure_open()?;
-        Ok(self.shared.store.backup(destination)?)
+        self.shared
+            .call(|| Ok(self.shared.store.backup(destination)?))
     }
 
     /// Supply independent evidence covering every restored session.
     /// False leaves the restore barrier in place for another survey.
     pub fn verify_restore(&self, survey: &dyn RecoverySurvey) -> Result<bool, ProfileError> {
-        let shared = &self.shared;
-        shared.ensure_open()?;
-        Ok(Recovery::new(
-            &*shared.store,
-            shared.store.history(),
-            survey,
-            &shared.scheduler,
-        )
-        .verify_restore()?)
+        self.shared.call(|| {
+            let shared = &self.shared;
+            Ok(Recovery::new(
+                &*shared.store,
+                shared.store.history(),
+                survey,
+                &shared.scheduler,
+            )
+            .verify_restore()?)
+        })
     }
 }
 

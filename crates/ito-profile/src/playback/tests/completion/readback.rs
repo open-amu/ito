@@ -10,7 +10,9 @@ fn damage(app: &ProfileClient, original: &Task, path: &std::path::Path) -> Playb
     let id = original.execution().task;
     let writer = original.writers().bindings().next().expect("binding");
     let file = FileId::new(1).expect("single file");
-    let reader = app.open_reader(id, file).expect("reader");
+    let reader = app
+        .open_reader(id, file, Duration::from_secs(10))
+        .expect("reader");
     // Opening needs the edit reservation. Reading uses the independent
     // playback worker. Hold only the final retirement comparison here.
     let edit = app.shared.exclusive(id).expect("hold retirement");
@@ -126,7 +128,9 @@ fn a_failed_read_rechecks_without_a_user_command_and_can_finish_again() {
     );
     repair(&app, &replacement);
     let file = FileId::new(1).expect("one file");
-    let reader = app.open_reader(id, file).expect("new reader");
+    let reader = app
+        .open_reader(id, file, Duration::from_secs(10))
+        .expect("new reader");
     let mut bytes = vec![0; PIECE];
     assert_eq!(
         reader.read_at(0, &mut bytes, TIMEOUT),
@@ -191,7 +195,7 @@ fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
     assert!(blocked());
     let file = FileId::new(1).expect("single file");
     assert_eq!(
-        app.open_reader(id, file).err(),
+        app.open_reader(id, file, Duration::from_secs(10)).err(),
         Some(ProfileError::Storage(StoreFailure::StalePlan))
     );
     assert!(

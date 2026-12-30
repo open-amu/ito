@@ -116,6 +116,12 @@ fn restoring_an_idle_backup_rotates_grants_and_rejects_requests_from_both_histor
         app.task_view(row.task).expect("status").status.activity
             == Activity::Blocked(TaskBlocker::Restore)
     });
+    let blocked = request(&app);
+    assert_eq!(
+        app.select(blocked, row.task, row.control_version, &[file(2)]),
+        Err(ProfileError::Storage(StoreFailure::RecoveryRequired))
+    );
+    assert_eq!(app.receipt(blocked), Ok(None));
     assert!(!restored.verify_restore(&Empty(None)).expect("incomplete"));
     assert!(
         restored

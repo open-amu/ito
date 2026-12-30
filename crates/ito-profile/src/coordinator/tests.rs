@@ -96,7 +96,7 @@ fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck()
     assert_eq!(retained.latest_selection(), old.confirmed_selection());
     let payload = FileId::new(2).expect("selected file");
     assert!(matches!(
-        app.open_reader(task, payload),
+        app.open_reader(task, payload, Duration::ZERO),
         Err(ProfileError::Storage(StoreFailure::StalePlan))
     ));
     let extra = FileId::new(1).expect("empty file");
@@ -122,10 +122,12 @@ fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck()
     assert_eq!(current.execution(), retained.execution());
     assert!(!current.is_released());
     assert!(&manifest(task) == files);
-    let reader = app.open_reader(task, payload).expect("same selected file");
+    let reader = app
+        .open_reader(task, payload, Duration::from_secs(10))
+        .expect("same selected file");
     reader.cancel();
     eventually(|| app.shared.playback.idle(task));
-    app.open_reader(task, extra)
+    app.open_reader(task, extra, Duration::from_secs(10))
         .expect("additional selected file")
         .cancel();
     assert_eq!(
@@ -152,7 +154,9 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
             .is_some_and(|sample| sample.wanted_complete())
     });
     let payload = FileId::new(1).expect("empty file");
-    let reader = app.open_reader(first, payload).expect("active reader");
+    let reader = app
+        .open_reader(first, payload, Duration::from_secs(10))
+        .expect("active reader");
     assert!(!app.shared.playback.idle(first));
     let ninth = add(&app, 2).task;
     eventually(|| {
@@ -190,7 +194,7 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
     // Reopening must preserve the original selection while the successor
     // obtains independent readback, verification and resume confirmation.
     assert!(matches!(
-        app.open_reader(first, payload),
+        app.open_reader(first, payload, Duration::ZERO),
         Err(ProfileError::Storage(StoreFailure::Busy))
     ));
     eventually(|| {
@@ -231,7 +235,9 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
     let latest = app.task(first).expect("verified");
     assert_eq!(latest.control_version(), retained.control_version());
     assert_eq!(latest.execution(), retained.execution());
-    let reopened = app.open_reader(first, payload).expect("reopen reader");
+    let reopened = app
+        .open_reader(first, payload, Duration::from_secs(10))
+        .expect("reopen reader");
     reopened.cancel();
     assert!(!app.task(second).expect("still held").is_released());
     pin.close();

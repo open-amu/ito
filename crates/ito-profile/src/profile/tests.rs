@@ -1,6 +1,8 @@
 //! The host can share one shutdown across threads without lending its
 //! coordinator to a caller that might time out.
 
+mod admission;
+
 use crate::{
     ProfileError, ShutdownState,
     fixture::{eventually, profile},
@@ -46,4 +48,16 @@ fn dropping_an_unfinished_shutdown_still_signals_abandonment() {
     assert_eq!(client.request(), Err(ProfileError::Closed));
     drop(root);
     eventually(|| client.shared.failure.lock().expect("failure").is_some());
+}
+
+#[test]
+fn shutdown_after_admission_returns_profile_closed_for_a_refused_request() {
+    let (_sessions, _temp, host, client) = profile();
+    *client.shared.after_admission.lock().expect("gate") = Some(Box::new(move || {
+        assert_eq!(
+            host.shutdown(Duration::from_secs(10)),
+            Ok(ShutdownState::Clean)
+        );
+    }));
+    assert_eq!(client.request(), Err(ProfileError::Closed));
 }

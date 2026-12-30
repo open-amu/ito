@@ -3,7 +3,8 @@
 
 use ito_profile::{
     Filter, LayoutEntry, ManagedProfile, Metainfo, NetworkConditions, NetworkSettings, PrincipalId,
-    ProfileError, ProfileOptions, ProfileRequest, ShutdownState, create_private_directory,
+    ProfileError, ProfileOptions, ProfileRequest, ReadStatus, ShutdownState,
+    create_private_directory,
 };
 use std::{
     error::Error,
@@ -24,7 +25,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let downloads = workspace.path().join("downloads");
     create_private_directory(&database)?;
     create_private_directory(&downloads)?;
-    let options = ProfileOptions::new(database.join("tasks.db"), downloads);
+    let options = ProfileOptions::new(database.join("tasks.db"), downloads)
+        .wait_budget(Duration::from_secs(10));
     let profile = ManagedProfile::create(options)?;
     let operation = add_download(&profile, &database);
 
@@ -105,6 +107,17 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
         return Err("creation absent from the view".into());
     }
     changes.cancel();
+
+    // No peer can supply this byte offline. Opening waits for readback,
+    // then a timeout leaves the caller's destination unchanged.
+    let reader = client.open_reader(chosen.task, *file_id, Duration::from_secs(10))?;
+    let mut byte = [7];
+    if reader.read_at(0, &mut byte, Duration::from_millis(20))? != ReadStatus::TimedOut
+        || byte != [7]
+    {
+        return Err("unexpected offline playback".into());
+    }
+    reader.cancel();
 
     // Use one observation for the last sealed result and the current
     // activity. A fresh selection may still be waiting for its first seal.

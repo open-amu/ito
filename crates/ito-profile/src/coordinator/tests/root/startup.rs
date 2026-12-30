@@ -27,7 +27,7 @@ fn a_reopened_task_can_finish_after_losing_the_root_before_its_first_flush() {
 fn request_session(app: &ProfileClient, task: crate::TaskId) {
     let file = FileId::new(1).expect("empty file");
     assert!(matches!(
-        app.open_reader(task, file),
+        app.open_reader(task, file, Duration::ZERO),
         Err(ProfileError::Storage(StoreFailure::Busy))
     ));
 }
