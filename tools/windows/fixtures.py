@@ -67,7 +67,7 @@ def pin_directory(path):
     if handle == w.HANDLE(-1).value:
         raise ct.WinError(ct.get_last_error())
     try:
-        yield
+        yield handle
     finally:
         if not close(handle):
             raise ct.WinError(ct.get_last_error())

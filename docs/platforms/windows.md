@@ -108,7 +108,7 @@ python -X utf8 -B tools/check.py windows-volume NTFS (Read-Host 'NTFS 目录的�
 
 ### 文件测试
 
-在普通用户的开发者终端执行 `python -X utf8 -B tools/check.py windows-files local`。需要本地 NTFS 临时目录、一个空闲盘符和设置[目录大小写敏感](https://learn.microsoft.com/zh-cn/windows/wsl/case-sensitivity)的能力。检查仅改变临时夹具的权限和标志，为临时目录建立 `subst` 别名，结束时按目标精确删除别名。
+在普通用户的开发者终端执行 `python -X utf8 -B tools/check.py windows-files local`。需要本地 NTFS 临时目录、一个空闲盘符和设置[目录大小写敏感](https://learn.microsoft.com/zh-cn/windows/wsl/case-sensitivity)的能力。检查只改动临时夹具，建立的 `subst` 别名按目标精确删除。还会在新建的临时目录中登记 Cloud Files 同步根，不连接云服务。测试会确认创建被拒绝后没有留下空目录，注销同步根后能用原名重试，最后清理临时目录。
 
 文件测试使用发布版构建。以下命令共用前缀 `python -X utf8 -B tools/check.py windows-files`。每项都要成功退出，并为组内每条用例各输出一次 `ITO_WINDOWS_FILE_OK` 和完整测试名。缺少环境会失败。本地组也逐条核对进程观察、未封存任务恢复和旧进程丢锁等用例。覆盖范围见[文件实测记录](../../.agent/evidence/windows-contracts.md)和[退出证明实测记录](../../.agent/evidence/windows-exit-proof.md)。
 

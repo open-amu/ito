@@ -25,8 +25,9 @@ thread_local! {
 }
 
 /// Reject a pinned directory inside a sync root, even without a cloud tag.
-/// Call once on the final directory at admission. Keep the pin for its
-/// lifetime. Routine path checks still reject every reparse point.
+/// Check an existing directory at admission. For creation, check the
+/// pinned parent first so refusal cannot leave a child behind.
+/// Routine path checks still reject every reparse point.
 /// This synchronous query only borrows the caller's handle.
 pub fn check_local_directory(file: &File) -> io::Result<()> {
     super::require_directory(file)?;

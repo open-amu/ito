@@ -17,6 +17,9 @@ mod sparse;
 #[path = "windows/sqlite.rs"]
 mod sqlite;
 #[cfg(feature = "windows-fixtures")]
+#[path = "windows/sync.rs"]
+mod sync;
+#[cfg(feature = "windows-fixtures")]
 #[path = "windows/volumes.rs"]
 mod volumes;
 #[path = "windows/writeback.rs"]

@@ -48,8 +48,8 @@ pub enum Kind {
 
 /// Open one child of a pinned directory. Reparse points are refused even
 /// when they name a local target. No open requests delete sharing.
-/// At registration or initial open, call [`check_local_directory`] on
-/// the final directory before admitting it for managed use.
+/// At admission, call [`check_local_directory`] once on the existing
+/// directory or on its parent before creating a new directory.
 pub fn child(parent: &File, name: &OsStr, kind: Kind) -> io::Result<File> {
     let mut component = component(name)?;
     require_directory(parent)?;

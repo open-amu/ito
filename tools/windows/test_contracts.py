@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import contracts
 import fixtures
+import sync_root
 
 
 def successes(cases):
@@ -43,19 +44,25 @@ class ReceiptTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             contracts.run(contracts.WINDOWS, contracts.LOCAL)
 
-    def test_every_local_check_including_the_junction_and_subst_must_run(self):
+    def test_every_local_check_including_both_sync_phases_must_run(self):
+        child = {"ITO_SYNC_CHILD": "temporary child"}
         with patch.object(contracts, "substituted", return_value=nullcontext({})), \
+                patch.object(contracts, "sync_root", return_value=nullcontext(child)), \
                 patch.object(contracts, "run") as run, redirect_stdout(StringIO()) as output:
             self.assertEqual(contracts.main(["local"]), 0)
         self.assertEqual([entry.args[0] for entry in run.call_args_list],
                          [contracts.ROOTS, contracts.WINDOWS, contracts.WINDOWS,
+                          contracts.WINDOWS, contracts.WINDOWS,
                           contracts.PROCESS, contracts.SQLITE])
+        reject, retry = run.call_args_list[3:5]
+        self.assertEqual((reject.args[1], reject.kwargs), ([contracts.SYNC], child))
+        self.assertEqual((retry.args[1], retry.kwargs), ([contracts.RETRY], child))
         cases = [test for entry in run.call_args_list for test in entry.args[1]]
         self.assertIn("locks::inheritance::a_surviving_child_inherits_no_database_lock_or_payload_handle", cases)
         self.assertIn("windows::tests::a_retained_process_with_exit_code_259_is_gone", cases)
         self.assertIn("process_lock::file::tests::reopen::a_killed_owner_without_a_seal_can_be_recovered_twice",
                       cases)
-        self.assertEqual(len(cases), 33)
+        self.assertEqual(len(cases), 35)
         self.assertEqual(len(set(cases)), len(cases))
         self.assertEqual(output.getvalue().splitlines(), ["ITO_WINDOWS_FILE_OK " + c for c in cases])
 
@@ -109,6 +116,23 @@ class ReceiptTests(unittest.TestCase):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_only_a_successful_registration_is_undone_even_if_the_contract_fails(self):
+        for result in (0, 1):
+            with self.subTest(result=result), tempfile.TemporaryDirectory() as scratch, \
+                    patch.object(sync_root, "local_directory", return_value=True), \
+                    patch.object(sync_root, "membership", side_effect=[None, 7, 7]), \
+                    patch.object(sync_root, "directory_tag", return_value=(0x10, 0)), \
+                    patch.object(sync_root, "pin_directory", return_value=nullcontext()), \
+                    patch.object(sync_root, "api") as api:
+                api.return_value.side_effect = [result, 0]
+                with self.assertRaisesRegex(ValueError, "register" if result else "contract"):
+                    with sync_root.sync_root(scratch):
+                        raise ValueError("contract failed")
+                root = str(Path(scratch) / "sync")
+                calls = api.return_value.call_args_list
+                self.assertEqual((calls[0].args[0], calls[0].args[-1]), (root, 0))
+                self.assertEqual([call.args for call in calls[1:]], [] if result else [(root,)])
+
     def test_external_checks_reject_unc_devices_patterns_and_relative_names_before_lookup(self):
         for path in (r"\\server\share", r"\\?\D:\alias", "D:relative", r"D:\..\child",
                      r"D:\*", r"D:\name:stream", r"D:\name."):

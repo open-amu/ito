@@ -59,8 +59,8 @@ fn repeated_directory_walks_only_query_the_sync_root_at_admission() -> io::Resul
     let name = OsStr::new("nested");
     // Count actual calls even on systems where the OS releases its handles.
     let before = cloud::PROBES.get();
-    let admitted = child(&parent, name, Kind::CreateDirectory)?;
-    check_local_directory(&admitted)?;
+    check_local_directory(&parent)?;
+    let _admitted = child(&parent, name, Kind::CreateDirectory)?;
     for _ in 0..8 {
         drop(volume_root(letter)?);
         drop(child(&parent, name, Kind::Directory)?);

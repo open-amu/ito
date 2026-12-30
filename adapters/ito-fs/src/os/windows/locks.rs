@@ -45,12 +45,12 @@ impl LockDirectory {
         for name in path.names() {
             parent = directory(&parent, name)?;
         }
+        open::check_local_directory(&parent).map_err(failure)?;
         for name in ["Ito", "fs-locks"] {
             let next = private_child(&parent, name)?;
             check_private(&next, identity(&parent)?.device())?;
             parent = next;
         }
-        open::check_local_directory(&parent).map_err(failure)?;
         Ok(Self(parent))
     }
 

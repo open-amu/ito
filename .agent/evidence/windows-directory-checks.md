@@ -31,10 +31,10 @@ renewed per file after 4 MiB or 250 ms without starting background writeback.
 The [direct query](https://learn.microsoft.com/en-us/windows/win32/api/cfapi/nf-cfapi-cfgetsyncrootinfobyhandle)
 returned `0x80070001` initially and `0x80070186` after the first fixture exercise.
 Both added one process handle per call on this build. Initial admission can still
-incur this cost once per distinct directory being admitted, including the private
-lock directory. Repeated registration or new profile opens can still accumulate handles.
+incur this cost once per path, including the separate lock setup under `LocalAppData`.
+Repeated registration or new profile opens can still accumulate handles.
 The [call-count regression](../../adapters/ito-winfs-sys/src/open/tests.rs) went from
-18 queries to one for a final directory check, creation and eight repeated walks.
+18 queries to one for admission, creation and eight repeated walks.
 
 ## Unmarked descendants of a sync root
 
@@ -51,6 +51,13 @@ no reparse bit. The containing-root query succeeded on each of them.
 - [Unregistration](https://learn.microsoft.com/en-us/windows/win32/api/cfapi/nf-cfapi-cfunregistersyncroot)
   succeeded. The same registration and open operations succeeded locally. The
   temporary trees were removed. No existing cloud folder was used.
+
+The [creation regression](../../tests/platform/windows/sync.rs) covers a separate case.
+At `fb173d4`, both `create_private_directory` and `Root::create_and_register` returned
+`Unauthorized` and left empty directories. Both names failed again after unregistration.
+The [temporary fixture](../../tools/windows/sync_root.py) checks that the unmarked child
+belongs to its newly registered sync root. The two `windows-files local` cases require
+both names to remain absent on refusal and succeed on retry after unregistration.
 
 ## Eligibility and release
 
