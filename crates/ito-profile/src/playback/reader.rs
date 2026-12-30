@@ -146,7 +146,10 @@ impl PlaybackReader {
     }
 
     /// Permanently withdraw only this reader. Safe to repeat from another
-    /// thread. Returns without waiting for a read or the worker's release.
+    /// thread. Wake a caller waiting for a reply and return immediately.
+    /// A queued or running database check must finish even if the disk stalls.
+    /// The cancelled read leaves the buffer intact. A copy already in progress
+    /// completes normally. The worker releases the lease asynchronously.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
         let requests = self

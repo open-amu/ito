@@ -156,8 +156,8 @@ impl Subscription {
     }
 
     /// Interrupt an event wait without joining it. A queued or running
-    /// database read can finish. The cancelled call returns `Cancelled`
-    /// without delivering a batch or advancing [Self::last_applied].
+    /// database read must finish even if the disk stalls. The call then returns
+    /// `Cancelled` without delivering a batch or advancing [Self::last_applied].
     /// Profile shutdown takes precedence and returns `Closed`.
     /// An idle stream returns its slot now. An active call returns the slot
     /// as it exits. Repeated cancellation is harmless. Resume with a new

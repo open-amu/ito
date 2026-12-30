@@ -12,7 +12,7 @@ use std::{
 
 use crate::{Result, StoreError};
 
-/// The profile keeps this guard until both SQLite connections have closed.
+/// The profile keeps this guard until all SQLite connections have closed.
 /// An unsuccessful acquisition never owns an unlock operation.
 pub(crate) struct ProfileLock {
     file: File,

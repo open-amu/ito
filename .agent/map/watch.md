@@ -45,12 +45,14 @@ revision or rebuild the latest result after pruning.
 
 [`Access`](../../crates/ito-profile/src/subscription/access.rs) moves the stream from `Idle`
 to the caller for one poll or acknowledgment. `Active` keeps only the last applied cursor.
-No mutex spans the store call. A competing poll or acknowledgment returns `Busy` immediately.
+No mutex spans a store call. Check profile admission before reporting `Busy` and again
+before delivery. Shutdown wins over a racing acknowledgment's storage error.
 `last_applied` remains available during the call and after cancellation.
 
 An idle `cancel` or drop releases the queue and its slot immediately. During a call,
 `cancel` records the cursor, signals the runtime and wakes the store without waiting.
-The active call discards its result and returns the slot as it exits. Repeated cancellation
+The active call finishes any queued or running database read, discards the result, keeps
+the prior cursor and returns the slot as it exits. Repeated cancellation
 is harmless. The managed caller sees `Cancelled` for its stream and `Closed` for [profile shutdown](shutdown.md).
 
 ## Must not break

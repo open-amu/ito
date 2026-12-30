@@ -31,6 +31,8 @@ to release the physical guard. Notify the shared [`PlaybackWake`](../../crates/i
 without closing it so other readers of the same piece can continue. Group closure
 interrupts all registered waits through weak references to the reply senders.
 
+The [delivery check](../../crates/ito-runtime/src/playback/owned.rs) lets the database read
+finish and checks cancellation before copying. A copy in progress completes normally.
 `Cancelled` ends one reader at the application's request. `ReaderClosed` indicates
 an expired lease or a retired worker. [Shutdown](shutdown.md) ends profile admission
 and returns `Closed` to waiting readers.

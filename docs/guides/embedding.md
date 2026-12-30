@@ -24,7 +24,7 @@ cargo run --locked -p ito-profile --no-default-features --features native --exam
 
 ### 预留文件描述符
 
-写者会为每个选中的文件保持一个打开的句柄。在 macOS 和 Linux 上，每个句柄占用一个文件描述符。暂停后改选时，新旧两组文件会同时打开一段时间。多个任务同时启动时，单是各会话的工作线程就可能用完剩余的描述符。估算峰值时要合计所有会话，还要给数据库、网络连接、临时核对文件和宿主自己的操作留出余量。
+写者会为每个选中的文件保持一个打开的句柄。在 macOS 和 Linux 上，每个句柄占用一个文件描述符。暂停后改选时，新旧两组文件会同时打开一段时间。多个任务同时启动时，单是各会话的工作线程就可能用完剩余的描述符。估算峰值时要合计所有会话。以 macOS 为例，每个受管配置还要为数据库和锁预留 9 个描述符。三个连接分别打开主文件和 WAL 日志，共用一个共享内存文件，另有两把锁。备份目标、网络连接、临时核对文件和宿主自己的操作还需另留余量。
 
 macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`RLIMIT_NOFILE`）。如果不够，在硬上限允许的范围内调高软上限，或减少同时打开的文件。描述符用尽时，新的选集可能暂时打不开，已经发出的暂停或移除也可能要等到有空闲描述符才能完成。若任务在启动或下载中因此中断，腾出描述符后，Ito 会[核对原文件，按当前意图决定是否重新派发](../design/running-and-shutdown.md#输出根目录暂时不可用)。
 
@@ -54,13 +54,13 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 - `DiskFull` 的处理见[输出磁盘写满](../design/running-and-shutdown.md#输出磁盘写满)。缺少元信息的旧任务可用 `client.supply_metainfo(task, &info)` 补上，再等复检。
 - 重启后，已完成且不需要继续分享的任务保留文件占用，不启动会话，也不探测文件。外接盘上的文件若已移走，要到打开读者、重新核对时才能发现。首次打开会申请一个会话，最多排队 30 秒。确认优先级和复检期间重试仍返回 `Busy`。写者恢复运行后，有新的 30 秒打开读者。
 - **播放**要等选集确认。用 `client.open_reader(task, file)` 打开读者，`read_at(offset, &mut buffer, timeout)` 从文件内指定位置读取。`ReadStatus::Ready` 表示已填满，超时或失败时缓冲区不变。读租约过期需重新打开，详见[播放](../design/playback.md)。
-- 同一订阅正在拉取或确认时，另一次拉取或确认立即返回 `Busy`。同一读者也只能有一次读取。需要中断等待时，另一个线程可以调用 `subscription.cancel()` 或 `reader.cancel()`。调用立即返回，可以重复。主动取消只结束这个对象，等待读取或拉取的线程会收到 `ProfileError::Cancelled`。播放线程随后释放读租约。
+- 同一订阅正在拉取或确认时，另一次拉取或确认立即返回 `Busy`。同一读者也只能有一次读取。另一线程可调用 `subscription.cancel()` 或 `reader.cancel()`，立即返回且可重复。取消只影响这个对象，能唤醒正在等新事件或播放线程答复的调用。已经排队或执行的短查询会继续，数据库所在的磁盘没有响应时，被取消的调用也要等查询结束。调用返回 `ProfileError::Cancelled`，不交付批次、不推进游标、不改缓冲区。已经开始的复制照常完成。播放线程随后释放读租约。
 
 ## 备份和关闭
 
-`profile.backup(destination)` 复制期间会占用数据库的读连接。从备份还原调用 `ManagedProfile::restore(options, backup)`。旧授权、请求和游标失效，须重新授权并取快照。用 `verify_restore` 提交独立盘点结果，核对通过后才会派发。
+`profile.backup(destination)` 使用打开配置时预留的[备份连接](../design/storage.md#备份和还原)。多个备份依次进行，查询、订阅和播放可继续。从备份还原调用 `ManagedProfile::restore(options, backup)`。旧授权、请求和游标失效，须重新授权并取快照。用 `verify_restore` 提交独立盘点结果，核对通过后才会派发。
 
-退出前调用 [`profile.shutdown(timeout)`](../design/running-and-shutdown.md#正常关闭)。多线程可同时等待，各用自己的时限。返回 `TimedOut` 时保留原对象，稍后再次调用。只有 `ShutdownState::Clean` 表示已正常关闭。无需先丢弃客户端、订阅或读者。关停后，旧对象提交操作、拉取或读取都会得到 `ProfileError::Closed`。直接丢弃未关停的配置，下次打开时需要[核对上次的状态](../design/crash-recovery.md)。
+退出前调用 [`profile.shutdown(timeout)`](../design/running-and-shutdown.md#正常关闭)。多线程可同时等待，各用自己的时限。关停也要等备份完成。到期仍未关停时，Ito 返回 `TimedOut` 并保留配置锁。请保留原对象，稍后再次调用。只有 `ShutdownState::Clean` 表示已正常关闭。无需先丢弃客户端、订阅或读者。关停后，旧对象提交操作、拉取或读取都会得到 `ProfileError::Closed`。直接丢弃未关停的配置，下次打开时需要[核对上次的状态](../design/crash-recovery.md)。
 
 依靠进程寿命锁自动恢复前，先核对[平台和验收范围](../platforms/README.md#进程退出证明)及[本地卷的挂载条件](../design/crash-recovery.md#旧写者和宿主一起消失时)。Windows 宿主不要把数据库、锁或载荷文件的句柄复制给其他进程。使用 Linux 容器时，检查[更换容器的条件](troubleshooting.md#停不下来放不开文件)。缺少退出证明时，Ito 保留文件占用，旧写者可能阻止放宽联网限制和正常关闭。
 

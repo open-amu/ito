@@ -30,7 +30,7 @@ impl Spans {
                 return Ok(*span);
             }
         }
-        // The single reader serializes misses. Never keep the cache locked
+        // The ordinary reader serializes misses. Never keep the cache locked
         // while consulting SQLite or rebuilding the layout.
         let span = selection::span(db, execution, manifest, file)?;
         let mut spans = self.0.lock().map_err(|_| StoreError::Closed)?;

@@ -92,7 +92,7 @@ impl MetainfoStore for SqliteStore {
             }
             record::load(db, task)
         })?;
-        // Release the single reader before hashing up to 4 MiB.
+        // Release the ordinary reader before hashing up to 4 MiB.
         record.map(Record::verify).transpose().map_err(Into::into)
     }
 

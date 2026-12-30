@@ -43,9 +43,11 @@
 
 同一条配置订阅一次只能执行一个 `next_batch` 或 `acknowledge`。同时发起的第二次调用立即返回 `ProfileError::Storage(StoreFailure::Busy)`，不影响正在进行的调用。等它返回后再试。等待期间可以用 `last_applied()` 查看最后确认的游标。
 
-要停止等待，可以从另一个线程调用 `subscription.cancel()`。它立即返回，可以重复调用。等待中的拉取会被唤醒，返回 `ProfileError::Cancelled`。这条订阅以后也不能再拉取或确认。取消或丢弃空闲订阅会立即归还名额。有调用正在进行时，由这次调用在返回时归还。
+要停止等待，可以从另一个线程调用 `subscription.cancel()`。它立即返回，可以重复调用。正在等新事件的拉取会被唤醒并返回 `ProfileError::Cancelled`。这条订阅以后也不能再拉取或确认。取消或丢弃空闲订阅会立即归还名额。有调用正在进行时，由这次调用在返回时归还。
 
-受管配置[关停](running-and-shutdown.md#正常关闭)时，所有订阅都会停止，等待中的拉取返回 `ProfileError::Closed`。单独取消一条订阅不影响其他订阅或下载。
+已经排队或正在执行的数据库短查询会继续到结束。数据库所在的磁盘没有响应时，被取消的拉取或确认也要等这次查询返回。随后调用返回 `ProfileError::Cancelled`，不交付批次，也不推进 `last_applied()`。
+
+受管配置[关停](running-and-shutdown.md#正常关闭)时，所有订阅都会停止。关停先完成时，拉取和确认都返回 `ProfileError::Closed`，即使上次调用还没退出。单独取消一条订阅不影响其他订阅或下载。
 
 自行装配的宿主仍可用 `Watch::new(&store)` 订阅。底层 [Subscription](../../crates/ito-runtime/src/watch/subscription.rs) 的 `next_batch` 只借出持久变化，最多等待 1 秒。漏掉唤醒信号也会在超时后重新检查。先用 `cancellation()` 取得取消句柄，再从另一个线程调用 `Cancellation::cancel` 提前结束等待。用 `close` 或丢弃订阅释放名额。
 

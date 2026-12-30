@@ -106,8 +106,10 @@ impl ManagedProfile {
         Ok(self.shared.store.revoke(principal)?)
     }
 
-    /// Take an explicit local backup. The single reader is occupied until
-    /// the copy finishes. Inspect the destination after an error.
+    /// Take a local backup on a dedicated connection. Backups wait for each
+    /// other while ordinary reads continue. A running backup cannot be
+    /// cancelled. If [`Self::shutdown`] times out, retry it on this profile
+    /// after backup finishes. Inspect the destination after a backup error.
     pub fn backup(&self, destination: &Path) -> Result<(), ProfileError> {
         self.shared.ensure_open()?;
         Ok(self.shared.store.backup(destination)?)

@@ -40,13 +40,14 @@ pub use projection::InventoryTicket;
 type Result<T> = std::result::Result<T, StoreError>;
 
 /// The host shares one store per profile through `Arc`. Each store owns one
-/// writer thread with 64 waiting jobs and one exclusive read-only connection
-/// shared by reads and backups. Admitted calls run synchronously to completion.
+/// writer thread with 64 waiting jobs and two read-only connections, one
+/// reserved for backup. Neither holds a transaction while idle.
+/// Admitted calls run synchronously to completion.
 /// Use [`Self::close`] to drain work and release the profile lock. Dropping
 /// the final handle is a synchronous fallback. A plain close or Drop
 /// leaves the profile dirty. Only [`ito_ports::shutdown::ShutdownStore`] can certify a clean exit.
 pub struct SqliteStore {
-    // Field order drains the writer before Drop releases the profile lock.
+    // Drop drains the writer, then closes backup before the ordinary reader.
     writer: writer::Writer,
     backup_reader: reader::Reader,
     reader: reader::Reader,
@@ -108,7 +109,9 @@ impl SqliteStore {
     }
 
     /// Publish a consistent, isolated backup. Only restore mode may activate it.
-    /// Wait for the shared reader. A started backup cannot be cancelled.
+    /// Backups take turns on a dedicated connection opened with the store.
+    /// Ordinary reads continue. A running backup cannot be cancelled.
+    /// [`Self::close`] waits for it to finish.
     /// An ordinary error leaves the connection available for another backup.
     /// On Windows the destination directory must also be private. If its
     /// flush fails after publication, [`StoreError::OutcomeUnknown`] leaves
@@ -121,8 +124,8 @@ impl SqliteStore {
         })
     }
 
-    /// Stop admissions, drain admitted writes and wait for the current read
-    /// or backup. Repeated closes are safe. A reader interrupted by a panic
+    /// Stop admissions, drain admitted writes and wait for both backup and
+    /// ordinary reads. Repeated closes are safe. A reader interrupted by a panic
     /// cannot be reused and reports [`StoreError::Closed`] during shutdown.
     pub fn close(&self) -> Result<()> {
         let result = self.writer.close();

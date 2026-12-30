@@ -39,7 +39,7 @@
 
 再改接口，按顺序做：
 
-- [x] **对象归应用持有。** [受管配置、客户端、订阅和读者](../guides/embedding.md)都能跨线程共享，实例方法用 `&self`。订阅交付自有批次。另一线程可以调用 `cancel` 中断拉取或读取。配置用 `shutdown` 关停。
+- [x] **对象归应用持有。** [受管配置、客户端、订阅和读者](../guides/embedding.md)都能跨线程共享，实例方法用 `&self`。订阅交付自有批次。另一线程可以调用 `cancel` 中断拉取或读取。[备份](../design/storage.md#备份和还原)用单独的只读连接，普通读取不用等它。配置用 `shutdown` 关停，在同一时限内等待普通读取和备份结束。
 - [ ] **Ito 处理短暂的忙和续期。** 确定没有被接受的操作，在时限内自动重试。复检途中暂停后立刻继续，写者退役期间可能短暂返回 `NotReady` 或 `Busy`，这一步要一并处理。读取会延长读租约，空闲的读者仍然让出文件。
   - [ ] 关闭时，多个会话争用同一个文件排空名额。让等待的会话在名额归还时被唤醒。验证并发关闭后，删除 [Windows 的错峰重试](../../crates/ito-profile/src/session/retirement/windows.rs)。
 - [ ] **订阅管理自己的位置。** 视图、游标、确认和重新取快照都在订阅内部完成。
@@ -58,6 +58,7 @@
 | 条件 | 怎样证明 |
 |---|---|
 | 同一订阅或读者上并发等待返回 `Busy`。取消只中断自己的等待。配置关停后，旧对象不妨碍重开 | [编译期约束](../../crates/ito-profile/tests/host.rs)、[订阅](../../crates/ito-profile/src/subscription/tests.rs)、[同片双读者](../../crates/ito-profile/src/playback/tests/completion/cancellation.rs)和[重开](../../tests/contracts/libtorrent/profile/reader.rs)测试 |
+| 备份期间可以查询、拉取、确认、播放和取消。关停超时仍持锁，备份结束后可正常关停并重开 | [在发布前停住备份](../../crates/ito-profile/src/playback/tests/completion/cancellation/backup.rs)，核对读取、取消和还原结果，验证[超时后重试](../../adapters/ito-sqlite/src/shutdown/tests.rs) |
 | 并发确认网络策略以最后一次提交为准，同时关停各有时限 | 阻止[发布策略](../../crates/ito-profile/src/profile/network/tests.rs)或[完成关停](../../crates/ito-profile/src/profile/tests.rs)，核对并发结果 |
 | 示例程序里没有重试循环、请求编号、游标和确认 | 示例随原生检查编译和运行 |
 | 在 `add` 的每个提交点强行结束，用同一编号重试后只有一个任务，选集也正确 | 故障测试逐点结束进程 |
