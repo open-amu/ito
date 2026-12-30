@@ -42,7 +42,7 @@ fn close_mid_recheck_discards_the_partial_scan_and_preserves_intent() {
 }
 
 fn interrupt(action: Interrupt) {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let timeout = Duration::from_secs(15);
     let (info, sources) = Metainfo::extract(METAINFO).expect("two pieces");
     let key = || app.request().expect("key");
@@ -78,11 +78,11 @@ fn interrupt(action: Interrupt) {
         .pause(key(), task, choice.control_version)
         .expect("pause");
     eventually(|| app.task(task).expect("paused").writers().all_paused());
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 
     let root = temp.path().join("output");
     let away = temp.path().join("away");
-    let mut host = ManagedProfile::open(ProfileOptions::new(
+    let host = ManagedProfile::open(ProfileOptions::new(
         temp.path().join("db/tasks.db"),
         root.clone(),
     ))
@@ -163,7 +163,7 @@ fn interrupt(action: Interrupt) {
                 app.task(task).expect("new picker").completion(),
                 Some(Completion::AllVerified)
             );
-            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
             return;
         }
         Interrupt::PauseAway => {
@@ -181,7 +181,7 @@ fn interrupt(action: Interrupt) {
                 .expect("remove");
             fs::rename(&away, &root).expect("return original");
             eventually(|| app.task(task).expect("release").is_released());
-            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
             return;
         }
         Interrupt::Remove => {
@@ -192,14 +192,14 @@ fn interrupt(action: Interrupt) {
             assert_eq!(removed.control_version(), receipt.control_version);
             assert_eq!(removed.desired(), Desired::Removed);
             assert_eq!(removed.checkpoint_serial(), None);
-            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
             return;
         }
         Interrupt::Close => {
-            assert_eq!(host.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
+            assert_eq!(host.shutdown(Duration::ZERO), Ok(ShutdownState::TimedOut));
             proceed.send(()).expect("continue");
-            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-            let mut host =
+            assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
+            let host =
                 ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
                     .expect("reopen");
             let app = host
@@ -211,7 +211,7 @@ fn interrupt(action: Interrupt) {
             assert!(queued.needs_full_recheck() && queued.inherited_selection());
             assert_eq!(queued.checkpoint_serial(), None);
             assert_eq!(queued.completion(), Some(Completion::AllVerified));
-            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
             return;
         }
         Interrupt::Outage => {}
@@ -266,5 +266,5 @@ fn interrupt(action: Interrupt) {
         assert_eq!(bytes, vec![byte; PIECE]);
         reader.close().expect("release");
     }
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }

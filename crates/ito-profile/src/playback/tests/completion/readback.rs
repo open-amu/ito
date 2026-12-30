@@ -74,7 +74,7 @@ fn yielding_after_the_last_reader_closes_counts_damage_before_the_next_observati
     use ito_ports::watch::WatchStore;
     use std::time::Instant;
 
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let id = complete(&app);
     let original = app.task(id).expect("complete");
     let path = payload(&app, id, &temp);
@@ -108,12 +108,12 @@ fn yielding_after_the_last_reader_closes_counts_damage_before_the_next_observati
         Report::Waiting(Parked::Damaged)
     );
     assert!(running(&app, ninth));
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
 #[test]
 fn a_failed_read_rechecks_without_a_user_command_and_can_finish_again() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let id = complete(&app);
     let original = app.shared.task(id).expect("complete");
     let path = payload(&app, id, &temp);
@@ -133,12 +133,12 @@ fn a_failed_read_rechecks_without_a_user_command_and_can_finish_again() {
     );
     assert_eq!(bytes, vec![b'A'; PIECE]);
     reader.close().expect("release");
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
 #[test]
 fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let id = complete(&app);
     let path = payload(&app, id, &temp);
     let mut current = app.shared.task(id).expect("complete");
@@ -209,5 +209,5 @@ fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
     let fresh = app.shared.task(id).expect("new intent");
     assert_eq!(fresh.execution(), parked.execution());
     repair(&app, &fresh);
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }

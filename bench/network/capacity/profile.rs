@@ -76,7 +76,7 @@ pub(super) fn idle() {
     sample("baseline", Duration::ZERO);
     for cycle in 0..=10 {
         let started = Instant::now();
-        let mut profile = if cycle == 0 {
+        let profile = if cycle == 0 {
             let profile = ManagedProfile::create(options.clone()).expect("create");
             options = options.expected(profile.profile_id());
             let owner = client(&profile);
@@ -90,7 +90,7 @@ pub(super) fn idle() {
         sample("idle", started.elapsed());
         ready(&owner, &task_ids);
         let closing = Instant::now();
-        assert_eq!(profile.close(WAIT), Ok(ShutdownState::Clean));
+        assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
         drop(owner);
         drop(profile);
         sample("closed", closing.elapsed());

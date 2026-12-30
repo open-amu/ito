@@ -17,7 +17,7 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
     let db = ManagedDir::new().expect("private directory");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options).expect("create");
+    let profile = ManagedProfile::create(options).expect("create");
     let client = client(&profile);
     let mut view = client.snapshot(Filter::All).expect("view");
     assert!(view.rows().is_empty());
@@ -49,7 +49,7 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
         accepted.task
     );
     assert_eq!(
-        profile.close(Duration::from_secs(10)).expect("close"),
+        profile.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
     );
     assert!(matches!(
@@ -64,7 +64,7 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
     let db = ManagedDir::new().expect("private directory");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options).expect("create");
+    let profile = ManagedProfile::create(options).expect("create");
     let client = client(&profile);
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let row = client
@@ -103,7 +103,7 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
         .close()
         .expect("release");
     assert_eq!(
-        profile.close(Duration::from_secs(10)),
+        profile.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
 }
@@ -113,7 +113,7 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
     let db = ManagedDir::new().expect("private directory");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options.clone()).expect("create");
+    let profile = ManagedProfile::create(options.clone()).expect("create");
     let client = client(&profile);
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let first = client
@@ -161,7 +161,7 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
     assert_eq!(output, [9; 3]);
     first_reader.close().expect("close one lease");
     assert_eq!(
-        profile.close(Duration::from_secs(10)).expect("close"),
+        profile.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
     );
     assert_eq!(
@@ -169,10 +169,9 @@ fn two_readers_share_a_session_and_close_revokes_the_last_idle_lease() {
         Err(ProfileError::Closed)
     );
     assert_eq!(output, [9; 3]);
-    let mut reopened =
-        ManagedProfile::open(options).expect("old client and reader no longer pin root");
+    let reopened = ManagedProfile::open(options).expect("old client and reader no longer pin root");
     assert_eq!(
-        reopened.close(Duration::from_secs(10)).expect("close"),
+        reopened.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
     );
 }

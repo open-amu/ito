@@ -171,7 +171,7 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
         } else {
             Completion::AllVerified
         };
-        let mut profile = reopen(&db.path(), root.path());
+        let profile = reopen(&db.path(), root.path());
         let app = client(&profile);
         verify_receipt(&app, &barrier);
         if step == Step::BeforeSeal && !crash::temp_exit_proof() {
@@ -187,7 +187,7 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
                 None
             );
             assert_eq!(
-                profile.close(Duration::from_secs(20)),
+                profile.shutdown(Duration::from_secs(20)),
                 Err(ProfileError::Storage(StoreFailure::UnmatchedBinding))
             );
             original(&db, &barrier, false);
@@ -195,10 +195,10 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
         }
         verify_read(&db, &app, &barrier, expected);
         assert_eq!(
-            profile.close(Duration::from_secs(20)),
+            profile.shutdown(Duration::from_secs(20)),
             Ok(ShutdownState::Clean)
         );
-        let mut again = reopen(&db.path(), root.path());
+        let again = reopen(&db.path(), root.path());
         let app = client(&again);
         verify_receipt(&app, &barrier);
         assert_eq!(
@@ -209,7 +209,7 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
             Some(expected)
         );
         assert_eq!(
-            again.close(Duration::from_secs(20)),
+            again.shutdown(Duration::from_secs(20)),
             Ok(ShutdownState::Clean)
         );
         assert_eq!(db.totals().claims, 1);
@@ -255,14 +255,14 @@ fn a_kill_after_an_empty_seal_preserves_later_writes_in_both_boundary_pieces() {
     assert_eq!(fs::read(&file).expect("post-seal payload"), bytes);
 
     for _ in 0..2 {
-        let mut profile = reopen(&db.path(), root.path());
+        let profile = reopen(&db.path(), root.path());
         let app = client(&profile);
         verify_receipt(&app, &barrier);
         verify_read(&db, &app, &barrier, Completion::AllVerified);
         let writer = active_execution(&db.path(), barrier.task);
         assert_eq!(seal(writer), (vec![3], 16_391, 16_391));
         assert_eq!(
-            profile.close(Duration::from_secs(20)),
+            profile.shutdown(Duration::from_secs(20)),
             Ok(ShutdownState::Clean)
         );
         assert_eq!(db.totals().claims, 1);

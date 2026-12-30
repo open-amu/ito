@@ -7,7 +7,7 @@ use super::*;
 fn a_refused_choice_cannot_erase_the_layout_across_retirement() {
     let test = "profile::faults::legacy::rejected::a_refused_choice_cannot_erase_the_layout_across_retirement";
     let (db, root, first) = kill_legacy(test, true);
-    let mut profile = reopen(&db.path(), root.path());
+    let profile = reopen(&db.path(), root.path());
     let client = client(&profile);
     let accepted = verify_receipt(&client, &first);
     let task = accepted.task;
@@ -62,7 +62,7 @@ fn a_refused_choice_cannot_erase_the_layout_across_retirement() {
     eventually(|| client.task_view(task).expect("tombstone").record.released);
     assert_eq!(db.totals().claims, 0);
     assert_eq!(
-        profile.close(Duration::from_secs(20)),
+        profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
 }

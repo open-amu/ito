@@ -28,7 +28,7 @@ fn before_grant(app: &crate::ProfileClient, timeout: Duration) -> (crate::Receip
 }
 
 fn interrupt_selection(remove: bool) {
-    let (_sessions, _temp, mut host, app) = profile();
+    let (_sessions, _temp, host, app) = profile();
     let timeout = Duration::from_secs(10);
     let (row, proceed) = before_grant(&app, timeout);
     let task = row.task;
@@ -85,13 +85,13 @@ fn interrupt_selection(remove: bool) {
             .expect("remove");
         eventually(|| app.task(task).expect("removed").is_released());
     }
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }
 
 #[cfg(unix)]
 #[test]
 fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_choice() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let timeout = Duration::from_secs(10);
     let (row, proceed) = before_grant(&app, timeout);
     let task = row.task;
@@ -151,7 +151,7 @@ fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_c
     app.remove(app.request().expect("key"), task, row.control_version)
         .expect("remove");
     eventually(|| app.task(task).expect("removed").is_released());
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }
 
 #[test]

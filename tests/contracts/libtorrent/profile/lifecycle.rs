@@ -7,12 +7,12 @@ fn options(db: &ManagedDir, root: &ManagedDir) -> ProfileOptions {
     ProfileOptions::new(db.path().join("profile.db"), root.path())
 }
 
-fn close(profile: &mut ManagedProfile) {
+fn close(profile: &ManagedProfile) {
     assert_eq!(
-        profile.close(Duration::from_secs(10)),
+        profile.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
-    assert_eq!(profile.close(Duration::ZERO), Ok(ShutdownState::Clean));
+    assert_eq!(profile.shutdown(Duration::ZERO), Ok(ShutdownState::Clean));
 }
 
 #[test]
@@ -21,7 +21,7 @@ fn shutdown_before_or_after_first_confirmation_keeps_the_same_receipts_and_inten
         let db = ManagedDir::new().expect("database");
         let root = ManagedDir::new().expect("root");
         let opts = options(&db, &root);
-        let mut first = ManagedProfile::create(opts.clone()).expect("create");
+        let first = ManagedProfile::create(opts.clone()).expect("create");
         let old = client(&first);
         let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
         let add = request(&old);
@@ -34,10 +34,10 @@ fn shutdown_before_or_after_first_confirmation_keeps_the_same_receipts_and_inten
         if wait {
             eventually(|| running(&old.task_view(task_id).expect("snapshot")));
         }
-        close(&mut first);
+        close(&first);
         assert_eq!(old.task_view(task_id).err(), Some(ProfileError::Closed));
         for _ in 0..2 {
-            let mut next = ManagedProfile::open(opts.clone()).expect("reopen");
+            let next = ManagedProfile::open(opts.clone()).expect("reopen");
             let current = client(&next);
             assert_eq!(current.receipt(add), Ok(Some(create)));
             assert_eq!(
@@ -49,7 +49,7 @@ fn shutdown_before_or_after_first_confirmation_keeps_the_same_receipts_and_inten
                 running(&view)
                     && view.status.activity == Activity::Blocked(TaskBlocker::NetworkConfirmation)
             });
-            close(&mut next);
+            close(&next);
         }
     }
 }
@@ -60,8 +60,8 @@ fn failure_to_register_the_root_does_not_permanently_lock_a_new_profile() {
     let root = ManagedDir::new().expect("root");
     let wrong = ProfileOptions::new(db.path().join("profile.db"), root.path().join("missing"));
     assert!(ManagedProfile::create(wrong).is_err());
-    let mut profile = ManagedProfile::open(options(&db, &root)).expect("retry open");
-    close(&mut profile);
+    let profile = ManagedProfile::open(options(&db, &root)).expect("retry open");
+    close(&profile);
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn a_paused_reselection_is_delivered_without_a_resume_and_survives_close() {
     let db = ManagedDir::new().expect("database");
     let root = ManagedDir::new().expect("root");
     let opts = options(&db, &root);
-    let mut profile = ManagedProfile::create(opts.clone()).expect("profile");
+    let profile = ManagedProfile::create(opts.clone()).expect("profile");
     let app = client(&profile);
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let first = app.create(request(&app), &info, &sources).expect("task");
@@ -94,8 +94,8 @@ fn a_paused_reselection_is_delivered_without_a_resume_and_survives_close() {
         matches!(record.selection, Some(SelectionStatus::Confirmed(key)) if Some(key) == record.latest_selection)
     });
     assert_eq!(task().record.desired, Desired::Paused);
-    close(&mut profile);
-    let mut reopened = ManagedProfile::open(opts).expect("open again");
+    close(&profile);
+    let reopened = ManagedProfile::open(opts).expect("open again");
     let app = client(&reopened);
     assert_eq!(
         app.task_view(task_id).expect("task").record.desired,
@@ -104,7 +104,7 @@ fn a_paused_reselection_is_delivered_without_a_resume_and_survives_close() {
     app.resume(request(&app), task_id, changed.control_version)
         .expect("resume");
     eventually(|| running(&app.task_view(task_id).expect("checked")));
-    close(&mut reopened);
+    close(&reopened);
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn losing_the_process_lock_stops_every_client_and_cannot_certify_shutdown() {
     }
     let db = ManagedDir::new().expect("database");
     let root = ManagedDir::new().expect("root");
-    let mut profile = ManagedProfile::create(options(&db, &root)).expect("create");
+    let profile = ManagedProfile::create(options(&db, &root)).expect("create");
     let app = client(&profile);
     let life = db.path().join("profile.db.ito-life");
     #[cfg(unix)]
@@ -134,5 +134,5 @@ fn losing_the_process_lock_stops_every_client_and_cannot_certify_shutdown() {
     let key = app.request();
     assert!(key.is_err(), "lost lock must reject a new request window");
     assert_eq!(app.request(), key);
-    assert!(profile.close(Duration::from_secs(10)).is_err());
+    assert!(profile.shutdown(Duration::from_secs(10)).is_err());
 }

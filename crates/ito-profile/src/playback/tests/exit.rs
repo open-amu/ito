@@ -39,7 +39,7 @@ fn failed_worker(app: &ProfileClient, failure: fn() -> Result<(), ProfileError>)
 
 #[test]
 fn busy_is_reported_once_then_the_same_session_accepts_and_releases_a_reader() {
-    let (_sessions, _temp, mut host, app) = profile();
+    let (_sessions, _temp, host, app) = profile();
     let row = failed_worker(&app, || Err(StoreFailure::Busy.into()));
     let before = app.task(row.task).expect("live task");
     assert!(matches!(
@@ -62,14 +62,14 @@ fn busy_is_reported_once_then_the_same_session_accepts_and_releases_a_reader() {
     assert_eq!(after.control_version(), before.control_version());
     assert!(!after.is_released());
     assert_eq!(
-        host.close(Duration::from_secs(15)),
+        host.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
 }
 
 #[test]
 fn a_playback_error_without_another_open_does_not_block_removal() {
-    let (_sessions, _temp, mut host, app) = profile();
+    let (_sessions, _temp, host, app) = profile();
     let removed = failed_worker(&app, || Err(StoreFailure::Unavailable.into()));
     app.remove(
         app.request().expect("key"),
@@ -79,7 +79,7 @@ fn a_playback_error_without_another_open_does_not_block_removal() {
     .expect("remove");
     eventually(|| app.task(removed.task).expect("task").is_released());
     assert_eq!(
-        host.close(Duration::from_secs(15)),
+        host.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
     assert!(
@@ -94,11 +94,11 @@ fn a_playback_error_without_another_open_does_not_block_removal() {
 
 #[test]
 fn a_playback_error_without_another_open_does_not_block_close() {
-    let (_sessions, _temp, mut host, app) = profile();
+    let (_sessions, _temp, host, app) = profile();
     let closing = failed_worker(&app, || Err(StoreFailure::Unavailable.into()));
     assert!(!app.task(closing.task).expect("retained").is_released());
     assert_eq!(
-        host.close(Duration::from_secs(15)),
+        host.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
     assert!(
@@ -120,10 +120,10 @@ fn joining_during_close_preserves_terminal_store_failures_and_panics() {
         ),
         (|| panic!("playback worker lost"), ProfileError::Thread),
     ] {
-        let (_sessions, _temp, mut host, app) = profile();
+        let (_sessions, _temp, host, app) = profile();
         let row = failed_worker(&app, injected);
         let before = app.task(row.task).expect("retained");
-        assert_eq!(host.close(Duration::from_secs(15)), Err(expected));
+        assert_eq!(host.shutdown(Duration::from_secs(15)), Err(expected));
         assert_eq!(
             app.shared.task(row.task).expect("preserved").execution(),
             before.execution()
@@ -133,7 +133,7 @@ fn joining_during_close_preserves_terminal_store_failures_and_panics() {
 
 #[test]
 fn a_panicked_worker_cannot_be_replaced_or_certified_as_clean() {
-    let (_sessions, _temp, mut host, app) = profile();
+    let (_sessions, _temp, host, app) = profile();
     let row = failed_worker(&app, || panic!("playback worker lost"));
     for _ in 0..2 {
         assert!(matches!(
@@ -145,7 +145,7 @@ fn a_panicked_worker_cannot_be_replaced_or_certified_as_clean() {
     let before = app.task(row.task).expect("retained");
     assert!(!before.is_released());
     assert_eq!(
-        host.close(Duration::from_secs(15)),
+        host.shutdown(Duration::from_secs(15)),
         Err(ProfileError::Thread)
     );
     assert_eq!(

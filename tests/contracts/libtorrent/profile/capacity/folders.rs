@@ -26,7 +26,7 @@ fn eight_unfinished_tasks_with_missing_folders_let_a_ninth_task_run() {
     let db = Database::temporary();
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path(), root.path());
-    let mut profile = ManagedProfile::create(options).expect("create");
+    let profile = ManagedProfile::create(options).expect("create");
     let app = client(&profile);
     let mut tasks = Vec::new();
     for _ in 0..8 {
@@ -110,7 +110,7 @@ fn eight_unfinished_tasks_with_missing_folders_let_a_ninth_task_run() {
     eventually(|| app.task_view(task_id).expect("removed").record.released);
     assert_eq!(db.totals().claims, 8);
     assert_eq!(
-        profile.close(Duration::from_secs(10)),
+        profile.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
     println!("\nFOLDERS_OK");

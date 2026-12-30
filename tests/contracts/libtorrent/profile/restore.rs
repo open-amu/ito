@@ -17,17 +17,17 @@ fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() 
     let path = db.path().join("tasks.db");
     let backup = db.path().join("backup.db");
     let opts = ProfileOptions::new(&path, root.path());
-    let mut profile = ManagedProfile::create(opts.clone()).expect("create");
+    let profile = ManagedProfile::create(opts.clone()).expect("create");
     let original = client(&profile);
     let history = original.scope().history();
     profile.backup(&backup).expect("backup");
     assert_eq!(
-        profile.close(Duration::from_secs(15)),
+        profile.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
     std::fs::write(&path, b"damaged database").expect("damage");
     std::fs::write(path.with_extension("db-wal"), b"old WAL").expect("journal");
-    let mut restored = ManagedProfile::restore(opts, &backup).expect("restore over damage");
+    let restored = ManagedProfile::restore(opts, &backup).expect("restore over damage");
     let current = client(&restored).scope().history();
     assert_eq!(current.profile, history.profile);
     assert!(current.epoch.get() > history.epoch.get());
@@ -41,7 +41,7 @@ fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() 
         b"old WAL"
     );
     assert_eq!(
-        restored.close(Duration::from_secs(15)),
+        restored.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
 }
@@ -62,7 +62,7 @@ fn restoring_an_idle_backup_rotates_grants_and_rejects_requests_from_both_histor
     let root = ManagedDir::new().expect("root");
     let opts = ProfileOptions::new(db.path().join("tasks.db"), root.path());
     let backup = db.path().join("backup.db");
-    let mut profile = ManagedProfile::create(opts.clone()).expect("create");
+    let profile = ManagedProfile::create(opts.clone()).expect("create");
     let expired = client(&profile);
     let original = client(&profile);
     assert!(expired.request().is_err());
@@ -91,10 +91,10 @@ fn restoring_an_idle_backup_rotates_grants_and_rejects_requests_from_both_histor
         .pause(newer, row.task, row.control_version)
         .expect("post-backup intent");
     assert_eq!(
-        profile.close(Duration::from_secs(15)),
+        profile.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
-    let mut restored = ManagedProfile::restore(opts, &backup).expect("activate");
+    let restored = ManagedProfile::restore(opts, &backup).expect("activate");
     let app = client(&restored);
     assert_eq!(profile.profile_id(), restored.profile_id());
     assert_ne!(original.scope().history(), app.scope().history());
@@ -130,7 +130,7 @@ fn restoring_an_idle_backup_rotates_grants_and_rejects_requests_from_both_histor
         .expect("remove");
     eventually(|| app.task_view(row.task).expect("tombstone").record.released);
     assert_eq!(
-        restored.close(Duration::from_secs(15)),
+        restored.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
 }

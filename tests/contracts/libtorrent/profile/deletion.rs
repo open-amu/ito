@@ -46,14 +46,14 @@ fn selected(profile: &ManagedProfile, root: &ManagedDir) -> (Projection, PathBuf
     (snapshot().record, path)
 }
 
-fn close(profile: &mut ManagedProfile) {
+fn close(profile: &ManagedProfile) {
     assert_eq!(
-        profile.close(Duration::from_secs(10)),
+        profile.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
 }
 
-fn remove(profile: &mut ManagedProfile, task: &Projection) {
+fn remove(profile: &ManagedProfile, task: &Projection) {
     let app = client(profile);
     let task_id = task.task;
     let accepted = app
@@ -70,7 +70,7 @@ fn remove(profile: &mut ManagedProfile, task: &Projection) {
 }
 
 fn reopen(db: &ManagedDir, options: ProfileOptions, before: &Projection, original: u64) {
-    let mut profile = ManagedProfile::open(options).expect("reopen");
+    let profile = ManagedProfile::open(options).expect("reopen");
     let app = client(&profile);
     let task_id = before.task;
     eventually(|| {
@@ -95,7 +95,7 @@ fn reopen(db: &ManagedDir, options: ProfileOptions, before: &Projection, origina
     assert_eq!(serial, None);
     assert!(matches!(task.creation, CreationStage::Bound));
     assert!(!task.released);
-    remove(&mut profile, &task);
+    remove(&profile, &task);
 }
 
 #[test]
@@ -103,10 +103,10 @@ fn deletion_after_close_refuses_the_unsent_selection_and_keeps_removal_available
     let db = ManagedDir::new().expect("db");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options.clone()).expect("create");
+    let profile = ManagedProfile::create(options.clone()).expect("create");
     let (task, path) = selected(&profile, &root);
     let original = checkpoint(&db, task.task).0;
-    close(&mut profile);
+    close(&profile);
     fs::remove_file(&path).expect("delete while closed");
     reopen(&db, options, &task, original);
     assert!(!path.exists());
@@ -118,10 +118,10 @@ fn deletion_before_removal_still_releases_the_stopped_writer() {
     let db = ManagedDir::new().expect("db");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options).expect("create");
+    let profile = ManagedProfile::create(options).expect("create");
     let (task, path) = selected(&profile, &root);
     fs::remove_file(&path).expect("unlink open payload");
-    remove(&mut profile, &task);
+    remove(&profile, &task);
     assert!(!path.exists());
 }
 
@@ -131,11 +131,11 @@ fn deletion_before_close_retires_without_a_false_checkpoint_and_preserves_intent
     let db = ManagedDir::new().expect("db");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options.clone()).expect("create");
+    let profile = ManagedProfile::create(options.clone()).expect("create");
     let (task, path) = selected(&profile, &root);
     let original = checkpoint(&db, task.task).0;
     fs::remove_file(&path).expect("unlink open payload");
-    close(&mut profile);
+    close(&profile);
     reopen(&db, options, &task, original);
     assert!(!path.exists());
 }
@@ -145,19 +145,19 @@ fn closing_after_a_refused_choice_keeps_the_claim_until_the_next_removal() {
     let db = ManagedDir::new().expect("db");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options.clone()).expect("create");
+    let profile = ManagedProfile::create(options.clone()).expect("create");
     let (task, path) = selected(&profile, &root);
     let task_id = task.task;
-    close(&mut profile);
+    close(&profile);
     fs::remove_file(&path).expect("delete after close");
-    let mut refused = ManagedProfile::open(options.clone()).expect("reopen");
+    let refused = ManagedProfile::open(options.clone()).expect("reopen");
     let app = client(&refused);
     eventually(|| {
         app.task_view(task_id).expect("status").status.activity
             == Activity::Blocked(TaskBlocker::Files)
     });
-    close(&mut refused);
-    let mut ready = ManagedProfile::open(options).expect("open without the original choice");
+    close(&refused);
+    let ready = ManagedProfile::open(options).expect("open without the original choice");
     let app = client(&ready);
     let next = app.task_view(task_id).expect("retained").record;
     assert!(!next.released);
@@ -168,7 +168,7 @@ fn closing_after_a_refused_choice_keeps_the_claim_until_the_next_removal() {
         app.task_view(task_id).expect("status").status.activity,
         Activity::Blocked(TaskBlocker::Selection)
     );
-    remove(&mut ready, &next);
+    remove(&ready, &next);
     assert!(!path.exists());
 }
 
@@ -178,7 +178,7 @@ fn deletion_before_pause_keeps_the_writer_available_for_removal() {
     let db = ManagedDir::new().expect("db");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let mut profile = ManagedProfile::create(options).expect("create");
+    let profile = ManagedProfile::create(options).expect("create");
     let (task, path) = selected(&profile, &root);
     let task_id = task.task;
     let app = client(&profile);
@@ -202,5 +202,5 @@ fn deletion_before_pause_keeps_the_writer_available_for_removal() {
     assert_eq!(paused.completion(), task.completion());
     assert_eq!(paused.desired, Desired::Paused);
     assert!(!paused.released);
-    remove(&mut profile, &paused);
+    remove(&profile, &paused);
 }

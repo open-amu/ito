@@ -2,7 +2,10 @@
 //! final watermark releases the process lock. Drop signals abandonment.
 
 mod network;
+mod shutdown;
 mod startup;
+#[cfg(test)]
+mod tests;
 
 use crate::{
     PrincipalId, ProfileClient, ProfileError, ProfileId, Shared, ShutdownState,
@@ -13,20 +16,19 @@ use ito_runtime::Recovery;
 use std::{
     path::Path,
     sync::{
-        Arc,
+        Arc, Condvar, Mutex,
         atomic::Ordering,
-        mpsc::{self, Receiver, RecvTimeoutError},
+        mpsc::{self, Receiver},
     },
     thread::{self, JoinHandle},
-    time::Duration,
 };
 
 /// The owner of one open profile. Calls block and must stay off UI
-/// threads. Dropping an unclosed owner requests an unclean shutdown.
-/// Keep the object and retry [Self::close] after a timeout. The owner
+/// threads. Share it across threads with [Arc]. Dropping the last owner
+/// without [Self::shutdown] requests an unclean shutdown. The owner
 /// joins one coordinator through one final result slot. It owns at most
 /// eight sessions, four announcement workers and one playback worker per
-/// active session. Close signals cancellation before awaiting their joins.
+/// active session. Shutdown signals cancellation before awaiting their joins.
 ///
 /// ```
 /// use ito_profile::{ManagedProfile, ProfileId};
@@ -38,7 +40,9 @@ use std::{
 /// ```
 pub struct ManagedProfile {
     shared: Arc<Shared>,
-    coordinator: CoordinatorState,
+    configuration: Mutex<()>,
+    coordinator: Mutex<CoordinatorState>,
+    changed: Condvar,
 }
 
 enum CoordinatorState {
@@ -46,6 +50,7 @@ enum CoordinatorState {
         worker: JoinHandle<()>,
         finished: Receiver<Result<(), ProfileError>>,
     },
+    Waiting,
     Joined(Result<(), ProfileError>),
 }
 
@@ -73,7 +78,9 @@ impl ManagedProfile {
         };
         Ok(Self {
             shared,
-            coordinator: CoordinatorState::Running { worker, finished },
+            configuration: Mutex::new(()),
+            coordinator: Mutex::new(CoordinatorState::Running { worker, finished }),
+            changed: Condvar::new(),
         })
     }
 
@@ -119,38 +126,11 @@ impl ManagedProfile {
         )
         .verify_restore()?)
     }
-
-    /// Stop admission and readers, then wait for all accepted work and
-    /// the clean watermark. A timeout preserves the original coordinator.
-    pub fn close(&mut self, timeout: Duration) -> Result<ShutdownState, ProfileError> {
-        let finished = match &self.coordinator {
-            CoordinatorState::Running { finished, .. } => finished,
-            CoordinatorState::Joined(result) => {
-                return result.clone().map(|()| ShutdownState::Clean);
-            }
-        };
-        self.shared.stop();
-        let result = match finished.recv_timeout(timeout) {
-            Err(RecvTimeoutError::Timeout) => return Ok(ShutdownState::TimedOut),
-            Err(RecvTimeoutError::Disconnected) => Err(ProfileError::Thread),
-            Ok(result) => result,
-        };
-        let previous = std::mem::replace(
-            &mut self.coordinator,
-            CoordinatorState::Joined(Err(ProfileError::Thread)),
-        );
-        let CoordinatorState::Running { worker, .. } = previous else {
-            return Err(ProfileError::Thread);
-        };
-        worker.join().map_err(|_| ProfileError::Thread)?;
-        self.coordinator = CoordinatorState::Joined(result.clone());
-        result.map(|()| ShutdownState::Clean)
-    }
 }
 
 impl Drop for ManagedProfile {
     fn drop(&mut self) {
-        if matches!(self.coordinator, CoordinatorState::Running { .. }) {
+        if !matches!(self.coordinator.get_mut(), Ok(CoordinatorState::Joined(_))) {
             self.shared.abandoned.store(true, Ordering::Release);
             self.shared.stop();
         }

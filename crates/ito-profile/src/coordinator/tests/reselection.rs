@@ -25,7 +25,7 @@ fn a_shortened_piece_can_be_rechecked_then_closed_while_paused() {
 }
 
 fn recheck_shortened(remove: bool) {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let timeout = Duration::from_secs(10);
     let row = add(&app, 2);
     let task = row.task;
@@ -45,12 +45,12 @@ fn recheck_shortened(remove: bool) {
                 .starts_with("payload-")
         })
         .expect("selected file");
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 
     // Seed the stopped file. Only a fresh native verification can
     // establish the piece that the next selection will try to retain.
     fs::write(&path, b"a").expect("complete payload");
-    let (mut host, app) = reopen(&temp);
+    let (host, app) = reopen(&temp);
     let request = || app.request().expect("request");
     // The recheck seals while physically paused. Wait for its resume
     // before asking for a distinct, confirmed pause for reselection.
@@ -85,7 +85,7 @@ fn recheck_shortened(remove: bool) {
     let store = &*app.shared.store;
     assert!(store.manifest(store.history(), task) == Ok(claim));
     if !remove {
-        assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+        assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
     }
     assert_eq!(after.confirmed_selection(), expected);
     assert!(after.revision().get() > choice.revision.get());
@@ -104,14 +104,14 @@ fn recheck_shortened(remove: bool) {
             store.manifest(store.history(), task),
             Err(StoreFailure::StalePlan)
         ));
-        assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+        assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
     }
     assert_eq!(fs::metadata(&path).expect("retained").len(), 0);
 }
 
 #[test]
 fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let timeout = Duration::from_secs(45);
     let row = add(&app, 2);
     let task = row.task;
@@ -126,8 +126,8 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
         .expect("pause")
         .control_version;
     eventually(|| app.task(task).expect("writer").writers().all_paused());
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-    let (mut host, app) = reopen(&temp);
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
+    let (host, app) = reopen(&temp);
     let before = app.task(task).expect("retained");
     assert_eq!(before.creation(), Creation::Ready);
     assert!(before.latest_selection().is_some());
@@ -165,9 +165,9 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
     assert_eq!(queued.last_attempt(), None);
     assert_eq!(queued.desired(), Desired::Paused);
     assert_eq!(queued.confirmed_selection(), None);
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 
-    let (mut host, app) = reopen(&temp);
+    let (host, app) = reopen(&temp);
     assert_eq!(app.task(task).expect("recovered"), queued);
     assert_eq!(app.select(key, task, paused, &[replacement]), Ok(choice));
     assert_eq!(
@@ -203,8 +203,8 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
         app.task(task).expect("bound").confirmed_selection(),
         queued.latest_selection()
     );
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-    let (mut host, app) = reopen(&temp);
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
+    let (host, app) = reopen(&temp);
     assert_eq!(app.select(key, task, paused, &[replacement]), Ok(choice));
     assert_eq!(
         app.select(second_key, task, choice.control_version, &[old]),
@@ -214,5 +214,5 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
         app.select(third_key, task, second.control_version, &[replacement]),
         Ok(third)
     );
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }

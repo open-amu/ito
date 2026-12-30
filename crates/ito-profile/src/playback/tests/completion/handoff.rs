@@ -6,10 +6,10 @@ use super::*;
 #[test]
 fn closing_during_dispatch_keeps_completion_with_or_without_a_new_pause() {
     for pause in [false, true] {
-        let (_sessions, temp, mut host, app) = profile();
+        let (_sessions, temp, host, app) = profile();
         let task = complete(&app);
-        assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
-        let (mut host, app) = reopen(&temp);
+        assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+        let (host, app) = reopen(&temp);
         let before = app.task(task).expect("queued");
         assert_eq!(before.completion(), Some(AllVerified));
         let (started, held) = sync_channel(0);
@@ -31,10 +31,10 @@ fn closing_during_dispatch_keeps_completion_with_or_without_a_new_pause() {
         } else {
             pending.control_version()
         };
-        assert_eq!(host.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
+        assert_eq!(host.shutdown(Duration::ZERO), Ok(ShutdownState::TimedOut));
         release.send(()).expect("release");
-        assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
-        let (mut host, app) = reopen(&temp);
+        assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+        let (host, app) = reopen(&temp);
         let current = app.task(task).expect("handoff");
         assert_eq!(current.creation(), Creation::Ready);
         assert_eq!(current.control_version(), intent);
@@ -51,6 +51,6 @@ fn closing_during_dispatch_keeps_completion_with_or_without_a_new_pause() {
         let view = app.task_view(task).expect("parked");
         assert_eq!(view.record.completion(), Some(AllVerified));
         assert_eq!(view.status.activity, crate::Activity::Idle);
-        assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+        assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
     }
 }

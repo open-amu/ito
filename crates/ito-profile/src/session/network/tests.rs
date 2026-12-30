@@ -72,7 +72,7 @@ fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
     use ito_domain::{NetworkCapability, NetworkLimits};
     use ito_ports::network::NetworkSessionStore;
 
-    let (_sessions, _temp, mut host, app) = profile();
+    let (_sessions, _temp, host, app) = profile();
     let writers = [(); 2].map(|()| {
         let task = add(&app, 2).task;
         eventually(|| {
@@ -128,7 +128,7 @@ fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
         });
     }
     assert_eq!(
-        host.close(Duration::from_secs(15)),
+        host.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
 }
@@ -159,7 +159,7 @@ fn check_reopened_network(move_root: bool) {
     )
     .expect("transport");
     for switching in [true, false] {
-        let (_sessions, temp, mut host, app) = profile();
+        let (_sessions, temp, host, app) = profile();
         let row = add(&app, 2);
         let task = row.task;
         eventually(|| {
@@ -172,9 +172,9 @@ fn check_reopened_network(move_root: bool) {
             .pause(app.request().expect("pause"), task, row.control_version)
             .expect("paused");
         eventually(|| app.task(task).expect("paused").writers().all_paused());
-        assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+        assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 
-        let mut host = ManagedProfile::open(ProfileOptions::new(
+        let host = ManagedProfile::open(ProfileOptions::new(
             temp.path().join("db/tasks.db"),
             temp.path().join("output"),
         ))
@@ -227,6 +227,6 @@ fn check_reopened_network(move_root: bool) {
                 .checkpoint_serial()
                 .is_some()
         });
-        assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+        assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
     }
 }

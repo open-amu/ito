@@ -51,7 +51,7 @@ fn quiet(listener: &TcpListener) {
 fn reconnect(change: Change, candidate: Candidate) {
     let db = ManagedDir::new().expect("database");
     let root = ManagedDir::new().expect("root");
-    let mut host = ManagedProfile::create(options(&db, &root).resolver(Arc::new(Dns::default())))
+    let host = ManagedProfile::create(options(&db, &root).resolver(Arc::new(Dns::default())))
         .expect("profile");
     let app = client(&host);
     let tracker = Tracker::new();
@@ -163,7 +163,7 @@ fn reconnect(change: Change, candidate: Candidate) {
                 let view = app.task_view(task).expect("station minimum");
                 matches!(view.status.discovery, Discovery::Waiting(remaining) if !remaining.is_zero()).then_some(())
             });
-            assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
+            assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
             tracker.quiet();
             if let Some(queue) = retained {
                 quiet(&queue);
@@ -196,7 +196,7 @@ fn reconnect(change: Change, candidate: Candidate) {
     );
     assert_eq!(before.selection, after.selection);
     assert_eq!(after.control_version, current.control_version);
-    assert_eq!(host.close(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
     assert_eq!(seed.finish_resume(), (bytes.len() - PARTIAL, 0));
     tracker.quiet();
 }

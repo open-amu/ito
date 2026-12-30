@@ -42,10 +42,10 @@ fn missing_system_roots_block_only_the_task_that_needs_https() {
     let opts = ProfileOptions::new(db.path().join("tasks.db"), root.path())
         .keys(keys.clone(), KeyVersion::new(1).expect("key version"))
         .resolver(keys.clone());
-    let mut profile = ManagedProfile::create(opts.clone()).expect("create without trust");
+    let profile = ManagedProfile::create(opts.clone()).expect("create without trust");
     profile.backup(&backup).expect("backup");
-    profile.close(Duration::from_secs(20)).expect("close");
-    let mut profile = ManagedProfile::open(opts.clone()).expect("reopen without trust");
+    profile.shutdown(Duration::from_secs(20)).expect("close");
+    let profile = ManagedProfile::open(opts.clone()).expect("reopen without trust");
     let app = client(&profile);
     let plain = create(&app, false);
     let mut bytes = pieces::metadata();
@@ -85,12 +85,12 @@ fn missing_system_roots_block_only_the_task_that_needs_https() {
     accept(|| app.remove(remove, row.task, picked.control_version));
     eventually(|| app.task_view(row.task).expect("task").record.released);
     assert_eq!(
-        profile.close(Duration::from_secs(20)),
+        profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
-    let mut restored = ManagedProfile::restore(opts, &backup).expect("restore without trust");
+    let restored = ManagedProfile::restore(opts, &backup).expect("restore without trust");
     assert_eq!(
-        restored.close(Duration::from_secs(20)),
+        restored.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
     println!("TRUST_OK");

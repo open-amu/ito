@@ -14,7 +14,7 @@ pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
     let db = ManagedDir::new().expect("database");
     let root = ManagedDir::new().expect("root");
     let dns = Arc::new(Dns::default());
-    let mut profile =
+    let profile =
         ManagedProfile::create(options(&db, &root).resolver(dns.clone())).expect("create");
     let app = client(&profile);
     let seed = Peer::site();
@@ -78,6 +78,6 @@ pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
     assert_eq!(reader.read_at(0, &mut buffer, WAIT), Ok(ReadStatus::Ready));
     assert_eq!(buffer, expected);
     reader.close().expect("reader closed");
-    assert_eq!(profile.close(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
     assert_eq!(seed.finish(), expected.len());
 }

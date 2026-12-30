@@ -55,7 +55,7 @@ fn close_during_a_failed_payload_write_waits_for_the_root_and_releases_the_regis
 }
 
 fn write_during_outage(close_early: bool) {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let (input, sources) = Metainfo::extract(METAINFO).expect("two pieces");
     let request = || app.request().expect("key");
     let row = app.create(request(), &input, &sources).expect("create");
@@ -106,7 +106,7 @@ fn write_during_outage(close_early: bool) {
         }
         changes.close();
         assert_eq!(
-            host.close(Duration::from_millis(250)),
+            host.shutdown(Duration::from_millis(250)),
             Ok(ShutdownState::TimedOut)
         );
     } else {
@@ -138,8 +138,8 @@ fn write_during_outage(close_early: bool) {
         assert!(group == store.manifest(store.history(), task).expect("same claim"));
     }
     let timeout = Duration::from_secs(10);
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-    let mut host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
+    let host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
         .expect("reopen in the same process");
     let app = host
         .client(PrincipalId::new(1).expect("principal"))
@@ -183,5 +183,5 @@ fn write_during_outage(close_early: bool) {
             .expect("sample")
             .is_some_and(|sample| sample.wanted_complete())
     });
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }

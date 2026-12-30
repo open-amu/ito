@@ -40,7 +40,7 @@ enum Change {
 }
 
 fn interrupt(change: Change) {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let (input, sources) = Metainfo::extract(METAINFO).expect("two pieces");
     let key = || app.request().expect("key");
     let row = app.create(key(), &input, &sources).expect("create");
@@ -147,7 +147,7 @@ fn interrupt(change: Change) {
             } else {
                 assert_eq!(fs::read(target).expect("untouched"), b"other");
             }
-            assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+            assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
             return;
         }
     }
@@ -193,7 +193,7 @@ fn interrupt(change: Change) {
             .expect("verified")
             .is_some_and(|progress| progress.wanted_complete())
     });
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }
 
 fn reselect(

@@ -31,7 +31,7 @@ fn interrupt(app: &ProfileClient, task: &Task, path: &std::path::Path) -> Playba
 
 #[test]
 fn three_unreadable_pieces_on_the_original_file_stop_automatic_handoffs() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let id = complete(&app);
     let path = payload(&app, id, &temp);
     let store = &*app.shared.store;
@@ -71,5 +71,5 @@ fn three_unreadable_pieces_on_the_original_file_stop_automatic_handoffs() {
     let fresh = app.task(id).expect("new intent");
     assert_eq!(fresh.execution(), parked.execution());
     repair(&app, &fresh);
-    assert_eq!(host.close(TIMEOUT), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }

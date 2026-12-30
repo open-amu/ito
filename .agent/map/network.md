@@ -14,6 +14,16 @@ and restricted routes. A selection or control hold waits. For a closed writer us
 opening permission sampled by `NetworkTarget` and the host policy. Only an open route
 reports active discovery. A quota refusal remains visible but needs another activation.
 
+## Managed confirmation
+
+[`ManagedProfile::configure_network`](../../crates/ito-profile/src/profile/network.rs) checks the
+process lock before taking the profile's dedicated `configuration` mutex. Recheck admission
+after waiting. Keep the mutex from the policy read through commit, reconciliation and
+publication. Two simultaneous confirmations could otherwise plan against the same version
+or publish a superseded relaxation after a restriction. Take `Shared.network` only to
+replace the cached snapshot. [Sessions](../../crates/ito-profile/src/session/network.rs)
+can still read the cache during the transaction and must validate the version before use.
+
 ## Windows listeners
 
 The [native check](../../native/ito-lt-sys/cpp/torrent/tracker/listener/adapters.hpp)
@@ -55,6 +65,8 @@ per-platform state is in [platforms](../evidence/platforms.md).
 
 ## Tests
 
+- [Concurrent confirmations](../../crates/ito-profile/src/profile/network/tests.rs) hold back
+  publication after the first commit and compare the final cache with the stored policy.
 - [network.rs](../../tests/contracts/network.rs) and `tests/contracts/network/`, [libtorrent/network.rs](../../tests/contracts/libtorrent/network.rs)
 - [Competing allocations](../../tests/contracts/network/budget.rs) and
   [recovery during activation](../../tests/faults/network/inspection.rs)

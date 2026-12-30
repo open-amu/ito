@@ -12,6 +12,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 网络能力、网络能力集 | `NetworkCapability`, `NetworkCapabilities` | A behaviour and its canonical set with fixed durable bits | Compiled in is not authorized |
 | 来源属性、网络约束、有效网络能力、拒绝原因 | `SourcePrivacy`, `NetworkContext`, `EffectiveNetwork`, `NetworkDenial` | Intersection for one task and environment, with reasons per capability | Actual effect needs a session readback |
 | 网络策略提交、网络策略入口 | `NetworkPlan`, `NetworkStore`, `Network` | One change checked against the full policy and store history | Does not borrow task write authority |
+| 确认联网条件 | `ManagedProfile::configure_network` | Serialize the policy read, commit and cache update for this open profile | No session needs the confirmation mutex |
 | 网络策略快照、执行网络评估 | `NetworkSnapshot`, `NetworkAssessment` | Bound to history and policy, or to one execution and revision | Neither is a send right |
 | 单会话连接上限 | `NetworkLimits::MAX_SESSION_CONNECTIONS` | Connections one transfer session may use, limited by receive buffers and write budget | The profile total is separate |
 | 网络下发、网络序号、网络记录 | `NetworkAction`, `NetworkSequence`, `NetworkRecord` | Absolute setting for a binding, sent in order: awaiting readback, verified, or proof lost | Changed sources need a new sequence too |

@@ -34,9 +34,9 @@ fn open(
     )
 }
 
-fn close(mut profile: ManagedProfile) {
+fn close(profile: ManagedProfile) {
     assert_eq!(
-        profile.close(Duration::from_secs(10)),
+        profile.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
 }

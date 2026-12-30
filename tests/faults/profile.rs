@@ -73,7 +73,7 @@ fn verify_recovery(db: &Database, root: &ManagedDir, cut: Cut, barrier: &Barrier
     assert_eq!(before.tasks, 1);
     assert_eq!(before.operations, before.receipts);
     assert_eq!(before.receipts, barrier.control);
-    let mut profile = reopen(&db.path(), root.path());
+    let profile = reopen(&db.path(), root.path());
     let first = client(&profile);
     let receipt = verify_receipt(&first, barrier);
     // A replacement can be holding the task's short edit exclusion.
@@ -93,10 +93,10 @@ fn verify_recovery(db: &Database, root: &ManagedDir, cut: Cut, barrier: &Barrier
         .record;
     assert_eq!(settled.control_version, receipt.control_version);
     assert_eq!(
-        profile.close(Duration::from_secs(20)),
+        profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
-    let mut profile = reopen(&db.path(), root.path());
+    let profile = reopen(&db.path(), root.path());
     let client = client(&profile);
     assert_eq!(verify_receipt(&client, barrier), receipt);
     stabilize(db, &client, cut, receipt, barrier);
@@ -113,7 +113,7 @@ fn verify_recovery(db: &Database, root: &ManagedDir, cut: Cut, barrier: &Barrier
         u64::from(!matches!(cut, Cut::Remove | Cut::QueuedThenRemove))
     );
     assert_eq!(
-        profile.close(Duration::from_secs(20)),
+        profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean),
         "{cut:?}"
     );

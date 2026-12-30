@@ -22,7 +22,7 @@ fn wait_for_file_blocker(app: &crate::ProfileClient, task: crate::TaskId) {
 fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoint() {
     use std::time::Instant;
 
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let row = add(&app, 2);
     let task = row.task;
     eventually(|| {
@@ -83,7 +83,7 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
     app.remove(key(), task, resume.control_version)
         .expect("remove");
     eventually(|| app.task(task).expect("released").is_released());
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }
 
 fn selected_file(folder: std::path::PathBuf) -> std::path::PathBuf {
@@ -110,7 +110,7 @@ fn a_pause_blocked_by_a_replacement_root_reports_files_until_the_original_return
 }
 
 fn pause_without_original_root(replace: bool) {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let row = add(&app, 2);
     let task_id = row.task;
     eventually(|| {
@@ -161,7 +161,7 @@ fn pause_without_original_root(replace: bool) {
     assert_eq!(after.control_version(), resumed.control_version);
     assert!(!after.is_released());
     assert_eq!(
-        host.close(Duration::from_secs(10)),
+        host.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
     assert_eq!(after.execution(), original.execution());
@@ -178,7 +178,7 @@ fn close_waits_out_an_empty_replacement_root_on_the_same_writer() {
 }
 
 fn close_without_original_root(replace: bool) {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let row = add(&app, 2);
     eventually(|| {
         app.task_view(row.task)
@@ -193,7 +193,7 @@ fn close_without_original_root(replace: bool) {
         ito_fs::create_private_directory(&root).expect("empty replacement");
     }
     assert_eq!(
-        host.close(Duration::from_secs(1)),
+        host.shutdown(Duration::from_secs(1)),
         Ok(ShutdownState::TimedOut)
     );
     if replace {
@@ -203,7 +203,7 @@ fn close_without_original_root(replace: bool) {
     }
     fs::rename(&moved, &root).expect("return output root");
     assert_eq!(
-        host.close(Duration::from_secs(10)),
+        host.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
 }
@@ -219,7 +219,7 @@ fn a_parked_writer_waits_for_a_missing_payload_before_dispatching_the_inherited_
 }
 
 fn park_missing_group(payload_only: bool) {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let first = add(&app, 2);
     let task_id = first.task;
     eventually(|| {
@@ -302,7 +302,7 @@ fn park_missing_group(payload_only: bool) {
             .expect("same claim")
     );
     assert_eq!(
-        host.close(Duration::from_secs(10)),
+        host.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
 }
@@ -320,7 +320,7 @@ fn closing_before_the_root_returns_preserves_a_pause_accepted_while_away() {
 fn close_with_unsent_pause(close_early: bool) {
     use crate::{ManagedProfile, PrincipalId, ProfileOptions};
 
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let row = add(&app, 2);
     let task = row.task;
     eventually(|| {
@@ -339,15 +339,15 @@ fn close_with_unsent_pause(close_early: bool) {
     assert!(!app.task(task).expect("unsent").writers().all_paused());
     if close_early {
         assert_eq!(
-            host.close(Duration::from_millis(250)),
+            host.shutdown(Duration::from_millis(250)),
             Ok(ShutdownState::TimedOut)
         );
         assert!(!root.exists());
     }
     fs::rename(&moved, &root).expect("return original root");
     let timeout = Duration::from_secs(10);
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
-    let mut host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
+    let host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
         .expect("reopen in the same process");
     let app = host
         .client(PrincipalId::new(1).expect("principal"))
@@ -366,5 +366,5 @@ fn close_with_unsent_pause(close_early: bool) {
         let running = app.task(task).expect("resumed");
         running.checkpoint_serial().is_some() && !running.writers().all_paused()
     });
-    assert_eq!(host.close(timeout), Ok(ShutdownState::Clean));
+    assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }

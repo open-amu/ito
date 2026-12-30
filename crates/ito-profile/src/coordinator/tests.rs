@@ -17,7 +17,7 @@ mod selection;
 
 #[test]
 fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck() {
-    let (_sessions, _temp, mut host, app) = profile();
+    let (_sessions, _temp, host, app) = profile();
     let key = || app.request().expect("key");
     let store = &*app.shared.store;
     let manifest = |task| {
@@ -129,14 +129,14 @@ fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck()
         .close()
         .expect("release reader");
     assert_eq!(
-        host.close(Duration::from_secs(45)),
+        host.shutdown(Duration::from_secs(45)),
         Ok(ShutdownState::Clean)
     );
 }
 
 #[test]
 fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_files() {
-    let (_sessions, _temp, mut host, app) = profile();
+    let (_sessions, _temp, host, app) = profile();
     let mut active = Vec::new();
     for index in 0..8 {
         let task = add(&app, if index == 0 { 1 } else { 2 }).task;
@@ -238,18 +238,18 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
     eventually(|| app.task(second).expect("removed").is_released());
     // A caller deadline cannot give back a slot that is still draining.
     let edit = app.shared.exclusive(ninth).expect("hold final comparison");
-    assert_eq!(host.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
+    assert_eq!(host.shutdown(Duration::ZERO), Ok(ShutdownState::TimedOut));
     assert_eq!(app.request(), Err(ProfileError::Closed));
     drop(edit);
     assert_eq!(
-        host.close(Duration::from_secs(45)),
+        host.shutdown(Duration::from_secs(45)),
         Ok(ShutdownState::Clean)
     );
 }
 
 #[test]
 fn a_missing_lease_blocks_only_its_group_until_the_original_file_returns() {
-    let (_sessions, temp, mut host, app) = profile();
+    let (_sessions, temp, host, app) = profile();
     let (input, sources) = Metainfo::extract(TORRENT).expect("single byte");
     let row = app
         .create(app.request().expect("key"), &input, &sources)
@@ -285,7 +285,7 @@ fn a_missing_lease_blocks_only_its_group_until_the_original_file_returns() {
         Ok(None)
     );
     assert_eq!(
-        host.close(Duration::from_secs(45)),
+        host.shutdown(Duration::from_secs(45)),
         Ok(ShutdownState::Clean)
     );
 }
@@ -294,7 +294,7 @@ fn a_missing_lease_blocks_only_its_group_until_the_original_file_returns() {
 fn a_stopped_writer_can_release_after_its_lease_returns_without_an_exit_survey() {
     use ito_ports::control::ControlStore;
 
-    let (_sessions, _temp, mut host, app) = profile();
+    let (_sessions, _temp, host, app) = profile();
     let row = add(&app, 2);
     eventually(|| {
         app.task(row.task)
@@ -353,7 +353,7 @@ fn a_stopped_writer_can_release_after_its_lease_returns_without_an_exit_survey()
         app.task(row.task).expect("retired").is_released()
     });
     assert_eq!(
-        host.close(Duration::from_secs(45)),
+        host.shutdown(Duration::from_secs(45)),
         Ok(ShutdownState::Clean)
     );
 }

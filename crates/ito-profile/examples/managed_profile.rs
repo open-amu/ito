@@ -25,11 +25,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     create_private_directory(&database)?;
     create_private_directory(&downloads)?;
     let options = ProfileOptions::new(database.join("tasks.db"), downloads);
-    let mut profile = ManagedProfile::create(options)?;
-    let operation = add_download(&mut profile, &database);
+    let profile = ManagedProfile::create(options)?;
+    let operation = add_download(&profile, &database);
 
     // Even an uncertain command must leave the profile time to close.
-    let shutdown = profile.close(Duration::from_secs(20));
+    let shutdown = profile.shutdown(Duration::from_secs(20));
     if shutdown == Ok(ShutdownState::Clean) && operation.is_ok() {
         drop(profile);
         workspace.close()?;
@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn add_download(profile: &mut ManagedProfile, database: &Path) -> Result<(), Box<dyn Error>> {
+fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn Error>> {
     profile.configure_network(NetworkSettings::CLOSED, NetworkConditions::default())?;
     let principal = PrincipalId::new(1).ok_or("invalid principal")?;
     let client = profile.client(principal)?;

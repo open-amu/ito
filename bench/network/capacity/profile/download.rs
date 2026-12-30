@@ -109,7 +109,7 @@ fn managed(work: Workload) {
     let db = tempfile::tempdir().expect("database");
     let options = ProfileOptions::new(db.path().join("state.db"), work.root)
         .keys(work.keys, work.key_version);
-    let mut profile = ManagedProfile::create(options).expect("create");
+    let profile = ManagedProfile::create(options).expect("create");
     let owner = client(&profile);
     let task_id = select(&owner, &work.info, &work.sources);
     ready(&owner, &[task_id]);
@@ -128,5 +128,5 @@ fn managed(work: Workload) {
         std::thread::park_timeout(Duration::from_millis(100));
     }
     sample("verified", Duration::ZERO);
-    assert_eq!(profile.close(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
 }

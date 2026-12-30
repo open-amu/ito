@@ -1,6 +1,6 @@
 //! Blocking host entry for one local database and its private save tree.
 //! Enable `native` to build the managed libtorrent host. Applications persist
-//! each request before submission and call `ManagedProfile::close` explicitly.
+//! each request before submission and call `ManagedProfile::shutdown` explicitly.
 //! Neither opening a profile nor creating a client authorizes networking.
 #![forbid(unsafe_code)]
 #![cfg(feature = "native")]

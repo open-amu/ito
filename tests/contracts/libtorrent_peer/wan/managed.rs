@@ -144,7 +144,7 @@ fn reopen(playback: Playback) {
     let root = ManagedDir::new().expect("root");
     let options = options(&db, &root);
     let cold = outbound();
-    let mut first = ManagedProfile::create(options.clone()).expect("create profile");
+    let first = ManagedProfile::create(options.clone()).expect("create profile");
     let original = client(&first);
     let tracker = Tracker::new();
     let partial = Peer::partial();
@@ -165,7 +165,7 @@ fn reopen(playback: Playback) {
     assert_eq!(prefix, expected[..PARTIAL]);
     assert_eq!(partial.peer_id(), Some(announced));
     reader.close().expect("release first reader");
-    assert_eq!(first.close(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(first.shutdown(WAIT), Ok(ShutdownState::Clean));
     assert!(outbound().0 > cold.0);
     let port = partial.port();
     assert_eq!(partial.finish(), PARTIAL);
@@ -177,7 +177,7 @@ fn reopen(playback: Playback) {
         (Peer::resume(), None)
     };
     let quiet = outbound();
-    let mut second = ManagedProfile::open(options.expected(first.profile_id())).expect("reopen");
+    let second = ManagedProfile::open(options.expected(first.profile_id())).expect("reopen");
     let current = client(&second);
     ready(&current, accepted);
     let mut reader = current
@@ -240,7 +240,7 @@ fn reopen(playback: Playback) {
     assert_eq!(buffer, expected);
     assert_eq!(seed.peer_id(), Some(announced));
     reader.close().expect("close playback");
-    assert_eq!(second.close(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(second.shutdown(WAIT), Ok(ShutdownState::Clean));
     let (bytes, repeated) = seed.finish_resume();
     if matches!(playback, Playback::AfterCompletion) {
         assert_eq!(repeated, 0);
@@ -270,7 +270,7 @@ fn isolated_wan_four_silent_announces_do_not_delay_managed_removal_or_close() {
 fn silent_announces(remove_first: bool) {
     let db = ManagedDir::new().expect("database directory");
     let root = ManagedDir::new().expect("root");
-    let mut profile = ManagedProfile::create(options(&db, &root)).expect("create");
+    let profile = ManagedProfile::create(options(&db, &root)).expect("create");
     let owner = client(&profile);
     let stations = std::array::from_fn::<_, 4, _>(|_| Tracker::new());
     let accepted = stations.each_ref().map(|tracker| select(&owner, tracker));
@@ -302,7 +302,7 @@ fn silent_announces(remove_first: bool) {
         });
         sockets[0].withdrawn();
     }
-    assert_eq!(profile.close(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
     for socket in &sockets {
         socket.withdrawn();
     }
