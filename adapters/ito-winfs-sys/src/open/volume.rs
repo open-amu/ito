@@ -17,7 +17,7 @@ use windows_sys::{
     },
 };
 
-use super::{Kind, cloud::check_local, native, require_directory};
+use super::{Kind, native, require_directory};
 use crate::nt_error;
 
 /// Pin the root of a local disk by ASCII drive letter. The caller owns
@@ -38,7 +38,6 @@ pub fn volume_root(drive: u8) -> io::Result<File> {
     check_disk(&file)?;
     check_root(&file)?;
     require_directory(&file)?;
-    check_local(&file)?;
     Ok(file)
 }
 

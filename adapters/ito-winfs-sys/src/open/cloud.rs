@@ -1,5 +1,5 @@
 //! Ask about the containing sync root even before a new directory acquires
-//! placeholder attributes. Every ancestor is checked on the way down.
+//! placeholder attributes. A query on each reopen can leak process handles.
 
 use std::{fs::File, io, os::windows::io::AsRawHandle, ptr::null_mut};
 
@@ -19,7 +19,19 @@ use windows_sys::Win32::{
 
 use crate::handles::attribute_tag;
 
-pub(super) fn check_local(file: &File) -> io::Result<()> {
+#[cfg(test)]
+thread_local! {
+    pub(super) static PROBES: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
+/// Reject a pinned directory inside a sync root, even without a cloud tag.
+/// Call once on the final directory at admission. Keep the pin for its
+/// lifetime. Routine path checks still reject every reparse point.
+/// This synchronous query only borrows the caller's handle.
+pub fn check_local_directory(file: &File) -> io::Result<()> {
+    super::require_directory(file)?;
+    #[cfg(test)]
+    PROBES.set(PROBES.get() + 1);
     let mut info = CF_SYNC_ROOT_BASIC_INFO::default();
     // SAFETY: The file is borrowed for one synchronous query. The output
     // buffer matches BASIC and no pointer is retained by the cloud API.

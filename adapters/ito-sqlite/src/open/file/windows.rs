@@ -127,11 +127,18 @@ fn resolve(path: &Path, allow_missing: bool) -> Result<(PathBuf, Pins)> {
 /// The caller locks the entire returned file and owns the directory
 /// handles for the lifetime of both connections. Never truncate a lock.
 pub(crate) fn profile_lock(path: &Path) -> Result<(File, Directory)> {
-    sidecar_lock(path, LOCK)
+    let directory = Directory::open(path)?;
+    open::check_local_directory(&directory.parent).map_err(storage_error)?;
+    lock_in(directory, path, LOCK)
 }
 
+// The profile lock already pins the admitted parent. The lifetime lock
+// needs its own pins because it may outlive the SQLite connections.
 pub(crate) fn sidecar_lock(path: &Path, suffix: &str) -> Result<(File, Directory)> {
-    let directory = Directory::open(path)?;
+    lock_in(Directory::open(path)?, path, suffix)
+}
+
+fn lock_in(directory: Directory, path: &Path, suffix: &str) -> Result<(File, Directory)> {
     let mut name = leaf(path)?.to_owned();
     name.push(suffix);
     let acquire = || existing(&directory.parent, &name, Kind::Positioned);

@@ -84,6 +84,7 @@ fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
         });
         parent = child;
     }
+    open::check_local_directory(&parent).map_err(failure)?;
     let sensitive = handles::case_sensitive(&parent).map_err(failure)?;
     Ok(Lineage {
         steps,
