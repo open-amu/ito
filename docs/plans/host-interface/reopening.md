@@ -34,6 +34,8 @@
 
 ### 验证
 
+在 macOS 和 Linux 上，启动子进程时可能短暂继承文件描述符。完成关停或取消尚未登记过会话的启动之后，Ito 主动交还进程寿命锁。保存目录的注册锁也由取得它的进程主动交还。[强退和交接实测](../../../.agent/evidence/linux-exit-proof.md#concurrent-child-startup)同时核对普通打开、未同步的释放、仍然存活的子进程和文件占用。
+
 [实测范围和提交](../../../.agent/evidence/capabilities.md#process-lifetime-lock)按平台记录。
 
 - macOS arm64 用 `hdiutil` 在 APFS 和日志式 HFS+ 上实际重新挂载。强行结束旧进程再换设备编号，任务能恢复。旧进程挂起但仍活着时，无论设备编号是否改变，`ProcessLock::open` 和 `SqliteStore::open` 都返回 `Busy`，强行结束旧进程后再打开能恢复。

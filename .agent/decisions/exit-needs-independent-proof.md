@@ -17,6 +17,15 @@ the [process lifetime lock](../../adapters/ito-sqlite/src/process_lock.rs) and i
 item 1. Closing the store releases only `.ito-lock`. A forced unmount can take `.ito-life` away from
 a living owner. On Unix an inherited descriptor can also keep the lock after the owner dies.
 
+**Concurrent child startup.** On Unix explicitly unlock the host registration and
+unused lifetime reservations in the acquiring process. An active lifetime reservation
+requires a successful release before the last check drops it. Preserve the lock
+until process exit on abandonment. Involuntary loss closes only one reference.
+Close-on-exec alone leaves a [reproducible interval](../evidence/linux-exit-proof.md#concurrent-child-startup)
+where the child delays even an ordinary open after a confirmed handoff. Unlocking
+directly at the release write could let another owner race remaining checks.
+File-group leases still require the last close.
+
 **What the proof assumes**
 
 1. Only Ito changes the contents of the database and `.ito-life`. Putting back old contents of either

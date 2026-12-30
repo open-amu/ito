@@ -53,6 +53,10 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
    [shutdown](shutdown.md) and return of all registrations. A failed startup may cancel after closing
    the store only if it never registered a session. On Windows, obtain flush rights on the
    pinned parent before writing release, then flush the file and directory in that order.
+   On Unix the [last reference](../../adapters/ito-sqlite/src/process_lock/file/handoff.rs)
+   hands off the [host lock](../../adapters/ito-volume-sys/src/host_lock.rs) only after
+   successful release or while still unactivated. An acquiring process can unlock
+   despite a child waiting to exec. An inherited guard cannot unlock for its parent.
 
 ## Must not break
 
@@ -87,6 +91,9 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
   [remount probes](tests-and-tools.md#remount-probes).
   The Unix same-owner test isolates descriptor loss from concurrent forks. One inherited
   reference must block a fresh lock until its last close. The live PID still forbids reopen.
+  [Handoff tests](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/handoff.rs)
+  distinguish descriptor loss from deliberate release across a concurrent fork.
+  See the [reproduction](../evidence/linux-exit-proof.md#concurrent-child-startup).
 - [Linux disk fixtures](../../adapters/ito-volume-sys/src/linux/disk/tests.rs),
   [disk and process decisions](../../adapters/ito-sqlite/src/process_lock/file/record/linux/tests.rs)
 - [Killed successor after clean shutdown](../../tests/faults/managed/process_lock/successor.rs), [legacy and drained exclusions](../../tests/faults/managed/process_lock/handoff.rs)

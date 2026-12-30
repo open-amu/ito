@@ -120,7 +120,7 @@ Tests and benchmarks name the scenario they cover. "None" means that no test may
 | T02 | Atomicity: event insert fails, disk full at commit, reply lost after commit | `tests/faults/{atomicity,lost_reply}.rs`, disk full in `adapters/ito-sqlite/src/commit/tests/` |
 | T03 | Create against remove, before and after dispatch, and a wrong stop notice | `tests/faults/restart.rs` |
 | T04 | Notifications out of order: old session, old generation, duplicates, reused native IDs | `tests/contracts/delivery/notifications.rs` |
-| T05 | Paths and processes: aliases, swapped links, competing profiles, surviving writer | `tests/faults/managed.rs`, `tests/platform/` |
+| T05 | Paths and processes: aliases, swapped links, competing profiles, surviving writer, inherited locks | `tests/faults/managed.rs`, `tests/platform/`, `adapters/ito-sqlite/src/process_lock/file/tests/reopen/handoff.rs` |
 | T06 | Publishing a file and resuming HTTP, killed around the rename | None |
 | T07 | Restored backup. Switching drivers or machines | `tests/contracts/restore.rs`, the switch: none |
 | T08 | Views: concurrent update, lost wakeup, repeated event, narrowed permission, kill | `tests/contracts/watch.rs`, `tests/faults/profile/subscription.rs`, `tests/contracts/libtorrent/profile/reader.rs` |
