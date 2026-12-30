@@ -14,12 +14,14 @@ pub(super) fn directory(path: &Path) -> Result<File> {
     Ok(open::Directory::open(path)?.flush_handle()?)
 }
 
-// On local NTFS each containing-sync-root query can leave an OS handle
-// behind. Use the directory pinned at reservation for recurring checks.
+// Use the reservation's own pins for member checks and the release flush.
 // A proof still requires a fresh path walk and independent lock attempt.
+pub(super) fn parent(lock: &Reservation) -> Result<&open::Directory> {
+    lock.directory.as_ref().ok_or(StoreError::Closed)
+}
+
 fn member(lock: &Reservation, path: &Path) -> Result<File> {
-    let directory = lock.directory.as_ref().ok_or(StoreError::Closed)?;
-    directory.read_member(path.file_name().ok_or(StoreError::Configuration)?)
+    parent(lock)?.read_member(path.file_name().ok_or(StoreError::Configuration)?)
 }
 
 pub(super) fn check_held(lock: &Reservation) -> Result<()> {

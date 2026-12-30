@@ -101,3 +101,38 @@ fn an_execution_excluded_by_an_ordinary_open_never_walks_the_directory() -> Resu
     store.close()?;
     lock.cancel_startup()
 }
+
+#[test]
+fn cancellation_and_clean_shutdown_release_without_another_directory_walk() -> Result<()> {
+    use crate::open::Directory;
+
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("release.db");
+    let (store, lock) = ProcessLock::create(&path, Fixed)?;
+    store.close()?;
+    let before = Directory::walks();
+    lock.cancel_startup()?;
+    let cancelled = Directory::walks() - before;
+
+    let (store, lock) = ProcessLock::open(&path, None, Fixed)?;
+    crate::process_lock::tests::finish(&store);
+    let before = Directory::walks();
+    lock.close()?;
+    assert_eq!((cancelled, Directory::walks() - before), (0, 0));
+    Ok(())
+}
+
+#[test]
+fn a_failed_directory_flush_still_fails_release() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("flush.db");
+    let (store, lock) = ProcessLock::create(&path, Fixed)?;
+    store.close()?;
+    FAIL_SYNC.set(Some("directory"));
+    assert!(matches!(lock.cancel_startup(), Err(StoreError::Io(_))));
+    assert_eq!(FAIL_SYNC.get(), None);
+    let bytes = fs::read(path.with_extension("db.ito-life"))?;
+    assert_eq!(&bytes[56..68], &[0; 12]);
+    checksum(&bytes);
+    Ok(())
+}
