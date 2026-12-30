@@ -13,6 +13,7 @@
 | Question | Command |
 |---|---|
 | Hot playback of v1 pieces, judged | `./tools/check.sh network playback --hot-v1 {prepare,preflight,run}` |
+| [Duplicate payload during playback](../evidence/playback-cancels.md) | `./tools/check.sh network playback --cancels` on macOS or Linux, 4,608 MiB of logical payload writes |
 | Playback, quick diagnosis | `./tools/check.sh network playback --rounds N` |
 | Download and backpressure | `./tools/check.sh network throughput --pressure owner --reuse-slots` |
 | Seeding, paired or by receivers | `./tools/check.sh network throughput --seeding {paired,receivers}` |

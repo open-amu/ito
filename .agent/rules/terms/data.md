@@ -67,6 +67,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 原生片读取 | `PlaybackDriver`, `PieceRequest`, `ReadId` | Native reads shared by piece within one binding and choice. IDs grow within the process | Never exposes neighbouring files |
 | 限时分片、取消轮次 | time-critical piece, cancellation round | Adding a missing piece to an empty deadline set schedules a pass over outstanding ordinary requests | A pass can cancel zero or more blocks |
 | 重复请求字节、取消浪费字节 | repeated request bytes, cancelled waste bytes | Bytes requested again for the same block, and received payload discarded as `piece_cancelled`, respectively | A repeated request need not waste any payload |
+| 重复载荷 | `duplicate_bytes` | Bytes actually received again at the same block coordinates across suppliers | Can include late or end-game blocks, even without playback |
 | 完整读回、轻量收取 | `readback`, `collect` | The first verifies playback conditions behind a session fence. The second takes alerts and reports whether the last verification still holds | A collection grants nothing |
 | 载荷固定暂不可用 | `PayloadPinUnavailable` | Pinning failed for now. The host backs off by key | Neither a send right nor a refusal |
 
