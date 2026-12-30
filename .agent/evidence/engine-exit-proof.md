@@ -90,7 +90,7 @@ Removing each of 12 checks independently triggered its expected failure.
 
 **Container restart.** At `868e85a8` a different PID namespace ended earlier coverage.
 The [Linux container checks](linux-exit-proof.md) cover the subsequent disk comparison,
-recovery after SIGKILL on arm64 and the outstanding x64 checks. Hidden processes and a
+recovery after SIGKILL on arm64 and the [production x64 checks](linux-exit-proof.md#linux-x64-ci). Hidden processes and a
 sandboxed macOS app were outside the original run.
 
 On a temporary Btrfs volume the SQLite filters `process_lock v15` passed 33 cases at

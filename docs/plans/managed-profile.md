@@ -75,7 +75,7 @@
 
 移除和关闭各自用四个同时等待的无应答公告验证。底层宿主仍保留独立的协议测试和[性能对照](../../.agent/evidence/host-cpu.md#managed-profile)。
 
-[进程寿命锁](../platforms/README.md#进程退出证明)的适用范围按平台列出。Linux x64 已启用，仍需通过[容器重启和重新挂载检查](host-interface/reopening.md#容器重启)。缺少退出证明时保留文件占用。
+[进程寿命锁](../platforms/README.md#进程退出证明)的适用范围按平台列出。Linux x64 已通过[容器重启和重新挂载检查](host-interface/reopening.md#容器重启)。缺少退出证明时保留文件占用。
 
 还没有验证的事：
 

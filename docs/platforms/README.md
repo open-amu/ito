@@ -30,7 +30,7 @@
 |---|---|---|
 | macOS arm64 | 已启用 | APFS 和日志式 HFS+，包括[重新挂载](../../.agent/evidence/engine-exit-proof.md) |
 | Linux arm64 | 已启用 | Docker 中的 Btrfs，含[强行结束后换容器](../../.agent/evidence/linux-exit-proof.md)，未实测换盘 |
-| Linux x64（x86-64） | 已启用 | 容器恢复和启用后的整套检查均未验证，见[验收条件](../plans/host-interface/reopening.md#容器重启) |
+| Linux x64（x86-64） | 已启用 | XFS、ext4 和单设备 Btrfs 上的[回环设备重挂载和换容器恢复](../../.agent/evidence/linux-exit-proof.md#linux-x64-ci)，含 Btrfs 可写快照。未实测物理拔盘和多设备 Btrfs |
 | 其他平台，包括 Windows x64 | 未启用 | 不能靠这把锁证明退出 |
 
 ## 开放一项能力之前

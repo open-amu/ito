@@ -60,7 +60,7 @@
 ### 宿主的退出证明
 
 - [ ] 每个平台用强行结束的测试验证[进程寿命锁](managed-profile/identity-and-exit.md#进程寿命锁)：旧进程、它的线程或继承了锁的子进程还在时拿不到，全部结束后才能拿到。
-- [ ] **Linux x64** 在 XFS、ext4 和 Btrfs 上逐项验证[重新挂载、锁交接和容器重启](host-interface/reopening.md#容器重启)，不能沿用旧测试程序或 Linux arm64 的结果。
+- [x] **Linux x64** 在 XFS、ext4 和 Btrfs 上通过[重新挂载、锁交接和容器重启检查](../../.agent/evidence/linux-exit-proof.md#linux-x64-ci)。范围限于回环设备，Btrfs 用单个设备。
 - [ ] **iOS**：应用挂起时持有锁，确认不会被系统结束。在移植引擎之前先用[小实验](mobile-engine.md#步骤)得出结论。
 - [ ] **Windows**：核对子进程继承句柄时，锁什么时候放开。
 - [ ] 不用这把锁的宿主，要另外证明[旧进程确实已退出](../design/crash-recovery.md#旧写者和宿主一起消失时)：核对进程编号、启动时间和开机标识，并确认没有遗留的子进程和打开的文件。

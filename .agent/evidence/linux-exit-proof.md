@@ -1,8 +1,12 @@
 # Linux exit proof across containers
 
-2026-12-29. Linux arm64, kernel 7.3.7-orbstack, Debian bookworm-slim, Rust 1.99.1 debug builds.
 The [decision](../decisions/exit-needs-independent-proof.md) explains when a disk observation
-can support a handoff. Results here use private Docker volumes on Btrfs. No added capabilities,
+can support a handoff. The [x64 jobs](#linux-x64-ci) ran the production check on three filesystems.
+
+## Local arm64
+
+2026-12-29. Linux arm64, kernel 7.3.7-orbstack, Debian bookworm-slim, Rust 1.99.1 debug builds.
+Local runs used private Docker volumes on Btrfs. No added capabilities,
 host PID namespace, external networking or remount privileges were needed.
 
 ## A killed container before the first seal
@@ -53,15 +57,47 @@ whole-disk sequence 11. The local kernel exposed neither loop control nor XFS or
   A further build omitted disk capture at publication. Its live check passed and the replacement
   container failed at the proof assertion. Build failures and empty filters did not count.
 
-## Linux x64 pending CI
+## Linux x64 CI
 
-`217fc073` enabled the production path. The [earlier x64 results](engine-exit-proof.md#linux-x64-ci)
-used a private test switch that has since been removed. No x64 results for this change yet.
+2026-12-30 UTC, Ubuntu 26.04.1 LTS x86-64, runner image 20261214.36.1. PR #81 head `ec210b00`,
+merge checkout `d6ba6ec8`, [run 52660771380](https://github.com/open-amu/ito/actions/runs/52660771380/attempts/1),
+attempt 1. Both [Core (Linux)](https://github.com/open-amu/ito/actions/runs/52660771380/job/162968271760)
+(45 min 12 s) and [Native (Linux, debug)](https://github.com/open-amu/ito/actions/runs/52660771380/job/162968341821)
+(28 min) passed. These results cover those jobs only. A separate release WAN contract failed
+and the macOS job received no runner in this attempt.
 
-| Scheduled by the [Linux harness](../../tools/ci/remount.sh) on XFS, ext4 and Btrfs | Scope still unverified |
-|---|---|
-| Core and Native debug | Lock conflict after lazy unmount, new disk sequences for both same and different loop numbers |
-| Core and Native debug | Killed owner, visible live owner after lock loss, hidden live owner on a changed disk, Btrfs snapshot exclusion |
-| Core | Container death and second open, inherited descriptor, live disk readings and late writes with the early-close control |
+Each job ran the [harness](../../tools/ci/remount.sh) once per filesystem with production support
+enabled by `217fc073`. The [earlier x64 probe](engine-exit-proof.md#linux-x64-ci) used a test switch.
+Each sequence triple below is the initial attachment to loop 0, a fresh attachment to loop 0
+and a switch to loop 1. In between, a lazy unmount and remount kept the initial sequence,
+excluded a second lock and allowed it after close. The separate ext4 UUID change is outside the triples.
 
-No physical hot removal, hidden procfs deployment, Windows or mobile run was made for this change.
+| Filesystem | Core diskseq | Native debug diskseq | Hidden owner | Killed and visible owners |
+|---|---|---|---|---|
+| XFS | 12 → 14 → 16 | 12 → 14 → 16 | 1 passed per job | 1 passed per job |
+| ext4 | 18 → 20 → 22 | 18 → 20 → 22 | 1 passed per job | 1 passed per job |
+| Btrfs | 26 → 28 → 30 | 26 → 28 → 30 | 1 passed per job | 1 passed per job |
+
+In every group the hidden-owner marker and **two separate single-test passes** appeared, 12
+dedicated tests in all. The [fixture](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/remount.rs)
+checked an unchanged valid record and different disk observations. The new PID namespace could
+lock the file while the old owner was alive but got no proof on either open. A visible living owner
+without its descriptor gave `Busy` on both open paths and kept the record unchanged. Both killed
+owners yielded proof. Each Btrfs job created a writable snapshot with matching UUID, inodes and
+bytes but a different subvolume. Only the source yielded proof.
+
+| Core only | Live container | After SIGKILL in a new PID namespace | Changes after handoff | Early-close control |
+|---|---|---|---|---|
+| XFS | Both opens busy | Recovered, second open matched | 0/200 | 1/1 |
+| ext4 | Both opens busy | Recovered, second open matched | 0/200 | 1/1 |
+| Btrfs | Both opens busy | Recovered, second open matched | 0/200 | 1/1 |
+
+Core also passed the [inherited descriptor case](../../adapters/ito-sqlite/src/process_lock/file/tests.rs)
+and the [live disk check](../../adapters/ito-volume-sys/src/linux/disk/tests.rs) on all three mounts.
+The container probe used a test backend and verified the original file claim and next generation.
+In run 52654597017 at `0a4021fe` the kernel recycled the owner's PID namespace number on XFS.
+The supervisor stopped before recovery. At `ec210b00` an idle shell kept the reused number
+occupied on each filesystem. Exactly one distinct successor opened each profile for recovery.
+
+Physical hot removal, changes to a real multi-device Btrfs array, power loss and a deployment
+with hidden procfs entries remain unverified. These checks do not cover Windows or mobile exit proof.

@@ -33,7 +33,7 @@
 - [x] **复检速度。** 连续超出文件末尾的片按段核对路径，已有的片不再重写，每轮预算约 10 毫秒。门面接口和数据库格式不变，见[复检](host-interface/reopening.md#复检)。
 - [x] **重新挂载后核实旧进程是否退出。** 确认旧进程丢锁后仍在时返回 `Busy`，受管配置短暂重试。能直接核实退出时，设备编号改变不影响证明。[数据库升到第 16 版](../design/storage.md#升级)，见[退出证明](host-interface/reopening.md#退出证明)。
 - [x] **启用 Linux x64 的退出证明。** Linux arm64 和 x64 在[容器重启](host-interface/reopening.md#容器重启)后都可以用锁和磁盘记录核实旧写者退出。
-  - [ ] **Linux x64 验收。** 在持续集成中跑完[强行结束和丢锁测试](host-interface/reopening.md#扩大平台范围)，在三种文件系统上验证换容器恢复。
+  - [x] **Linux x64 验收。** 在 XFS、ext4 和 Btrfs 上通过[强行结束、丢锁、重新挂载和换容器恢复检查](../../.agent/evidence/linux-exit-proof.md#linux-x64-ci)。
 - [ ] **启用 Windows x64。** 实现锁记录和进程身份查询，在 Windows 真机上通过同样的测试。可以与后面的步骤同时进行。
 
 再改接口，按顺序做：
@@ -74,7 +74,7 @@
 
 ## 当前状态
 
-[复检提速](../../.agent/evidence/engine-recheck.md)和重新挂载后的退出证明已完成。换容器恢复未封存任务已在 Docker 的 Linux arm64、Btrfs 上验证。Linux x64 代码已启用，本版[各项 CI 检查](host-interface/reopening.md#容器重启)均未验证。门面接口尚未改动，联网仍然只用跟踪器和主动连出的 IPv4 TCP。
+[复检提速](../../.agent/evidence/engine-recheck.md)和重新挂载后的退出证明已完成。Linux x64 已通过[退出证明验收](host-interface/reopening.md#容器重启)。换容器接手未封存任务已在 Linux arm64 的 Btrfs 和 Linux x64 的三种文件系统上验证。下一步改为由应用持有接口对象，Windows x64 的退出证明可并行推进。门面接口尚未改动，联网仍然只用跟踪器和主动连出的 IPv4 TCP。
 
 2026-12-29 完成可行性研究后，维护者确定了以下四项安排。
 

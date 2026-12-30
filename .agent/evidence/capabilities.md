@@ -41,7 +41,7 @@ Open platform work is listed in [platforms](platforms.md).
 
 ## Process lifetime lock
 
-2026-12-29. Enabled on macOS arm64 and Linux arm64 and x64. Windows x64 remains disabled. See the
+2026-12-30 UTC. Enabled on macOS arm64 and Linux arm64 and x64. Windows x64 remains disabled. See the
 [tests and limits](engine-exit-proof.md) and [assumptions](../decisions/exit-needs-independent-proof.md).
 
 - macOS arm64 at `868e85a8` passed six remounts on APFS and journaled HFS+. A living owner blocked
@@ -49,8 +49,8 @@ Open platform work is listed in [platforms](platforms.md).
   the old PID occupied by a process of another user in a simulated reuse.
 - Linux arm64 at `9829d0dd` [recovered an unsealed task](linux-exit-proof.md) across Docker PID
   namespaces on Btrfs after SIGKILL. The live owner blocked both opens. A second open kept the claim.
-- Linux x64 [CI at `d9590f66`](engine-exit-proof.md#linux-x64-ci) passed six loop remounts on XFS,
-  ext4 and Btrfs with a test switch. [Production and container checks](linux-exit-proof.md#linux-x64-pending-ci) await CI.
+- Linux x64 [CI at `ec210b00`](linux-exit-proof.md#linux-x64-ci) passed remounts and container recovery
+  on XFS, ext4 and Btrfs. A hidden living writer on a changed disk and both snapshots received no proof.
 
 ## Managed metainfo
 
