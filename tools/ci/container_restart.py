@@ -1,7 +1,7 @@
 """Kill a bound writer in one PID namespace and recover in another on the same disk."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import select
@@ -109,21 +109,23 @@ def check(cli, image, mount, probe, run):
             print(f"Same boot, PID namespaces {old} and {other}. Both opens returned Busy.", flush=True)
         command(cli, "kill", "--signal=KILL", owner)
         require(command(cli, "wait", owner) == "137", "owner did not die by SIGKILL")
-    # The old namespace number can be reused after teardown. Only discard
-    # an idle shell, before the one and only recovery attempt.
-    for attempt in range(3):
-        name = f"{run}-successor-{attempt}"
-        with container(cli, image, mount, probe, name) as (successor, reader, current, new):
+    # A kernel can immediately recycle the lowest free namespace number.
+    # Keep an idle shell holding that number until a distinct shell starts.
+    with ExitStack() as candidates:
+        for attempt in range(2):
+            shell = container(cli, image, mount, probe, f"{run}-successor-{attempt}")
+            successor, reader, current, new = candidates.enter_context(shell)
             require(boot == current, "expected the same boot")
-            if new == old:
-                continue
-            print(f"After SIGKILL, same boot and new PID namespace {new}.", flush=True)
-            reader.stdin.write(b"recover\n")
-            require(reader.wait(timeout=60) == 0 and command(cli, "wait", successor) == "0",
-                    "successor failed to recover")
-            print("Recovered the unsealed writer and verified the second open.")
-            return
-    raise RuntimeError("could not obtain a distinct PID namespace")
+            if new != old:
+                break
+            print(f"Idle shell holds recycled PID namespace number {old}.", flush=True)
+        else:
+            raise RuntimeError("could not obtain a distinct PID namespace")
+        print(f"After SIGKILL, same boot and new PID namespace {new}.", flush=True)
+        reader.stdin.write(b"recover\n")
+        require(reader.wait(timeout=60) == 0 and command(cli, "wait", successor) == "0",
+                "successor failed to recover")
+        print("Recovered the unsealed writer and verified the second open.")
 
 
 def terminate(signum, _frame):
