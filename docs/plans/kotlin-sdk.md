@@ -2,6 +2,17 @@
 
 让 Kotlin Multiplatform 应用能像添加普通依赖一样使用 Ito，并自己决定带上哪些下载后端。
 
+## 放在哪里
+
+SDK 放在单独的仓库里，本仓库的计划完成之后再开始。
+
+| 仓库 | 负责 |
+|---|---|
+| Ito | [宿主接口](host-interface.md)、导出标记、`ito-ffi`，以及各平台能编译的引擎 |
+| SDK | Kotlin 接口、Swift 适配、Gradle 插件、打包和示例应用 |
+
+新仓库建好后，本页和两份细节页移过去。
+
 ## 目标
 
 - 公共代码只使用一套 `ItoClient` 接口，Android、iOS 和桌面都一样。
@@ -40,4 +51,4 @@
 
 ## 当前状态
 
-未开始。现在只有 Rust 接口，见[接入宿主](../guides/embedding.md)。进度和完成状态沿用现有的[任务状态](task-status.md)。插件名、坐标和版本[先用暂定的](kotlin-sdk/packaging.md#应用怎样写)。
+暂不开始。现在只有 Rust 接口，见[接入宿主](../guides/embedding.md)。进度和完成状态沿用现有的[任务状态](task-status.md)。插件名、坐标和版本[先用暂定的](kotlin-sdk/packaging.md#应用怎样写)。

@@ -35,7 +35,7 @@
 4. 会话、排队和做种：小实验、做种会话、上传和做种的接口。
 5. 宿主接口的 PEX、DHT 和纯 v2，再做[监听、uTP 和 IPv6](listening-and-ipv6.md)。没有监听时做种的效果有限。
 6. 会话、排队和做种剩下的几步：单个任务的连接数、私有种子做种、取消 256 个文件的限制。
-7. [导出和删除文件](export-and-delete.md)，宿主接口的跨语言导出，[移动端引擎](mobile-engine.md)，[Kotlin SDK](kotlin-sdk.md)。
+7. [导出和删除文件](export-and-delete.md)，宿主接口的跨语言导出，[移动端引擎](mobile-engine.md)。
 8. [任务管理](task-management.md)，然后是下面的其他计划。
 
 ### 有详细计划的
@@ -52,7 +52,7 @@
 - [ ] [各平台待验收项目](mobile-and-desktop-checks.md)
 - [ ] [磁盘支持](volume-support.md)：exFAT、FAT32 和网络共享
 - [ ] [导出和删除文件](export-and-delete.md)
-- [ ] [Kotlin SDK](kotlin-sdk.md)：Android、iOS 和桌面应用接入
+- [ ] [Kotlin SDK](kotlin-sdk.md)：Android、iOS 和桌面应用接入。放在单独的仓库里，暂不开始
 - [ ] [HTTP 下载和更多后端](http-downloads.md)：aria2、Gopeed，以及更换后端
 - [ ] [后台程序和远程管理](background-and-remote.md)：桌面后台程序、手机管理、多台设备
 - [ ] [发布](release.md)：许可、升级、诊断和正式测量
