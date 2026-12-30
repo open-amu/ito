@@ -2,6 +2,7 @@
 //! The observer supplies every byte from a separate process on loopback.
 
 mod manual;
+mod playback;
 
 use super::*;
 use ito_domain::{
@@ -100,12 +101,12 @@ pub(crate) fn run(mode: &str) {
     };
     match mode {
         "manual" => manual::run(workload),
-        "managed" => managed(workload),
+        "managed" | "control" | "linear" | "seek" => managed(workload, mode),
         _ => panic!("unknown candidate"),
     }
 }
 
-fn managed(work: Workload) {
+fn managed(work: Workload, mode: &str) {
     let db = tempfile::tempdir().expect("database");
     let options = ProfileOptions::new(db.path().join("state.db"), work.root)
         .keys(work.keys, work.key_version);
@@ -116,6 +117,15 @@ fn managed(work: Workload) {
     profile
         .configure_network(work.settings, Default::default())
         .expect("grant");
+    if mode == "managed" {
+        download(&owner, task_id);
+    } else {
+        playback::measure(&owner, task_id, mode);
+    }
+    assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
+}
+
+fn download(owner: &ProfileClient, task_id: TaskId) {
     let deadline = Instant::now() + WAIT;
     while !owner
         .task_view(task_id)
@@ -128,5 +138,4 @@ fn managed(work: Workload) {
         std::thread::park_timeout(Duration::from_millis(100));
     }
     sample("verified", Duration::ZERO);
-    assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
 }

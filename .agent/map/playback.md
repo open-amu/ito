@@ -96,3 +96,6 @@ profile, 8 native requests and 8 MiB per session, 30 idle seconds per reader lea
 - [Single read across successive cancellations](../../tests/contracts/libtorrent_peer/resume/controlled.rs) and
   [duplicate payload by window size](../evidence/playback-cancels.md)
 - Numbers: [playback-latency](../evidence/playback-latency.md)
+- [Managed playback diagnostic](../../bench/network/capacity/profile/download/playback.rs) times the public
+  call through the final copy. A fresh writer's payload sample must match all replies from the
+  [paced sender](../../bench/network/capacity/paced.py), including late copies.

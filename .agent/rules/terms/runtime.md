@@ -91,3 +91,6 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 环回吞吐 | loopback throughput | Verified payload per second of a fixed sample over loopback | Diagnostic until collected under the formal procedure |
 | 基线系列、测量会话、轮组 | baseline series, measurement session, round group | Runs on one system and toolchain, one interleaved batch, and the inseparable pairing of all paths in a scenario | Not a driver session |
 | 配对比值、相对中位绝对偏差 | paired ratio, relative MAD | Ratio of two paths within a group, and spread divided by the median | The median of ratios is not the ratio of medians |
+| 平滑发送、最短发送间隔 | paced, `min_gap_ns` | A fresh block interval after each completed send, even after a stall | No accumulated credit |
+| 发送载荷、重复载荷 | `payload_bytes`, `duplicate_bytes` | Sent block bytes, and received bytes above the complete file after both counters agree | A cancelled request need not deliver any bytes |
+| 首次读取、拖动、后续顺序读 | first read, seek, sequential read | Time each call through delivery of verified bytes at the requested offset | Buffer consumption and reader opening have separate clocks |

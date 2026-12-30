@@ -27,7 +27,7 @@
 |---|---|
 | 热缓存播放，正式 | `./tools/check.sh network playback --hot-v1 prepare`，再 `preflight`，最后 `run` |
 | 播放，快速诊断 | `./tools/check.sh network playback --rounds 5` |
-| 边下边播时重复下载多少 | `./tools/check.sh network playback --cancels`，在 macOS 或 Linux 上单独运行 |
+| 边下边播时的等待和重复载荷 | [受管配置](profile-measurements.md#首次读取和拖动)在隔离的 Linux 上运行。直接用 libtorrent 对照读法时，在 macOS 或 Linux 上运行 `./tools/check.sh network playback --cancels` |
 | 下载速度 | `./tools/check.sh network throughput` |
 | 下载排队情况 | `./tools/check.sh network throughput --pressure owner --reuse-slots` |
 | 上传速度 | `./tools/check.sh network throughput --seeding paired`，多个接收者用 `receivers` |
