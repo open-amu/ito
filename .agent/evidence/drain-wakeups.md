@@ -24,3 +24,26 @@ were in CI. See the [decision](../decisions/drain-wakeups.md).
 - The isolated [ninth task](../../tests/contracts/libtorrent/profile/capacity.rs)
   still used the original ten-second close deadlines. Earlier [Windows measurements](windows-exit-proof.md)
   motivated the change. Local tests do not establish a Windows timing result.
+
+## Idle close diagnostic
+
+Both macOS arm64 release runs used `./tools/check.sh network capacity --profile idle`
+alone with no peer or logical payload writes. One creation and ten reopens per group,
+two idle seconds each. Elapsed milliseconds include dropping client and profile after
+clean shutdown. CPU is a percentage of one core during idle. Interpolated p95.
+
+| Commit | Tasks | Close p50 | Close p95 | Close max | Idle CPU p50 | Idle CPU p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| `8e6bb4d1` | 1 | 107.780 | 116.788 | 119.033 | 0.355% | 0.383% |
+| `8e6bb4d1` | 8 | 600.689 | 1652.162 | 2136.485 | 1.816% | 2.045% |
+| `eaaf5cf6` | 1 | 108.124 | 112.619 | 113.206 | 0.350% | 0.363% |
+| `eaaf5cf6` | 8 | 571.243 | 608.438 | 608.616 | 1.871% | 2.031% |
+
+Both runs use wakeups. The second also refreshes the execution number. All 44 closes
+returned to one thread, three descriptors and zero sockets. Each idle sample used less
+than 5% of a core. The runs were unpaired and cannot establish a speedup.
+
+SHA-256 of the two JSON lines in each run, including line endings, in commit order:
+
+- `749831b67cd38aec0925b6974c7fea3d4b042d4eafadc75aadd4419130633c4c`
+- `b51cad13e317e6035ab2e6dccf8991eab5800d61d937f37affd499f3da638d9a`
