@@ -3,13 +3,15 @@
 
 #[cfg(unix)]
 mod identity;
-#[cfg(unix)]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as identity;
 mod record;
-#[cfg(unix)]
 mod stamp;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) use tests::cut;
 
 use super::{Authority, Owner, ProcessLock, Store, survey::Prior};
@@ -33,11 +35,8 @@ const SUFFIX: &str = ".ito-life";
 pub(crate) struct Reservation {
     file: Option<File>,
     retain: AtomicBool,
-    #[cfg(unix)]
     sidecar: std::path::PathBuf,
-    #[cfg(unix)]
     previous: Option<record::Record>,
-    #[cfg(unix)]
     stamp: Option<stamp::Stamp>,
     #[cfg(windows)]
     directory: Option<crate::open::Directory>,
@@ -76,20 +75,15 @@ pub(crate) fn reserve(path: &Path, managed: bool) -> Result<Option<Reservation>>
         TryLockError::WouldBlock => StoreError::Busy,
         TryLockError::Error(error) => StoreError::Io(error),
     })?;
-    #[cfg(unix)]
     identity::check_file(name, &file)?;
     // Inspect even for restore and ordinary opens. Neither may mutate
     // the current profile or erase evidence while its owner is alive.
-    #[cfg(unix)]
     let previous = record::Record::previous(&file)?;
     Ok(Some(Reservation {
         file: Some(file),
         retain: AtomicBool::new(false),
-        #[cfg(unix)]
         sidecar: name.into(),
-        #[cfg(unix)]
         previous,
-        #[cfg(unix)]
         stamp: None,
         #[cfg(windows)]
         directory: Some(directory),
@@ -135,15 +129,14 @@ impl Reservation {
         Ok(Some(lock))
     }
 
-    fn prior(&mut self, _path: &Path, store: &SqliteStore) -> Result<Prior> {
-        #[cfg(unix)]
+    fn prior(&mut self, path: &Path, store: &SqliteStore) -> Result<Prior> {
         if ProcessLock::is_supported()
             && let Some(owner) = ito_process_sys::ProcessIdentity::current()
         {
             identity::check_file(&self.sidecar, self.descriptor()?)?;
             let previous = self.previous.take();
             let (stamp, prior) =
-                stamp::Stamp::install(_path, self.descriptor()?, store, previous, owner)?;
+                stamp::Stamp::install(path, self.descriptor()?, store, previous, owner)?;
             self.stamp = Some(stamp);
             return Ok(prior);
         }
@@ -154,7 +147,6 @@ impl Reservation {
 
     pub(super) fn release(&self) -> Result<()> {
         self.check()?;
-        #[cfg(unix)]
         if let Some(stamp) = &self.stamp {
             return stamp.release(self.descriptor()?);
         }
@@ -162,25 +154,16 @@ impl Reservation {
     }
 
     pub(super) fn conflicts(&self) -> Result<bool> {
-        #[cfg(unix)]
-        {
-            let independent = File::options().read(true).write(true).open(&self.sidecar)?;
-            identity::check_file(&self.sidecar, self.descriptor()?)?;
-            identity::check_file(&self.sidecar, &independent)?;
-            match independent.try_lock() {
-                Ok(()) => Ok(false),
-                Err(TryLockError::WouldBlock) => Ok(true),
-                Err(TryLockError::Error(error)) => Err(error.into()),
-            }
+        let independent = identity::independent(&self.sidecar, self.descriptor()?)?;
+        match independent.try_lock() {
+            Ok(()) => Ok(false),
+            Err(TryLockError::WouldBlock) => Ok(true),
+            Err(TryLockError::Error(error)) => Err(error.into()),
         }
-        #[cfg(not(unix))]
-        Ok(false)
     }
 
     pub(super) fn check(&self) -> Result<()> {
-        #[cfg(unix)]
         identity::check_file(&self.sidecar, self.descriptor()?)?;
-        #[cfg(unix)]
         if let Some(stamp) = &self.stamp {
             stamp.check(self.descriptor()?)?;
         } else if self.descriptor()?.metadata()?.len() != 0 {

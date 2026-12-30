@@ -21,7 +21,7 @@ use std::{
 };
 
 pub(super) use authority::Authority;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) use file::cut;
 pub(crate) use file::reserve;
 

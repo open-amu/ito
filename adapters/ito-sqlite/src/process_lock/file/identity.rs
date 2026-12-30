@@ -12,6 +12,21 @@ use std::{
     path::Path,
 };
 
+pub(super) fn independent(name: &Path, file: &File) -> Result<File> {
+    let probe = File::options().read(true).write(true).open(name)?;
+    check_file(name, file)?;
+    check_file(name, &probe)?;
+    Ok(probe)
+}
+
+pub(super) fn directory(path: &Path) -> Result<File> {
+    Ok(File::open(path.parent().ok_or(StoreError::Configuration)?)?)
+}
+
+pub(super) fn flush_directory(directory: &File) -> io::Result<()> {
+    directory.sync_all()
+}
+
 fn device(metadata: &Metadata) -> u64 {
     #[cfg(test)]
     if std::env::var_os("ITO_TEST_REMOUNT_DEVICE").is_some() {

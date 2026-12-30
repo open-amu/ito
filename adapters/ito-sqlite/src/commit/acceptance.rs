@@ -158,5 +158,5 @@ fn commit(
 
 #[cfg(test)]
 mod tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) use tests::bound_task;

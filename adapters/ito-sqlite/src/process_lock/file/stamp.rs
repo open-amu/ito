@@ -2,7 +2,7 @@
 //! the owner. Only a matching pair can continue an earlier lower bound.
 
 use super::{
-    identity::Pair,
+    identity::{self, Pair},
     record::{Mark, Record},
 };
 use crate::{Result, SqliteStore, StoreError, process_lock::survey::Prior};
@@ -65,7 +65,7 @@ impl Stamp {
         previous: Option<Record>,
         owner: ProcessIdentity,
     ) -> Result<(Self, Prior)> {
-        let directory = File::open(path.parent().ok_or(StoreError::Configuration)?)?;
+        let directory = identity::directory(path)?;
         let pair = Pair::read(path, file)?;
         let (record, prior) = match pair.binding(&directory, store.history())? {
             Some(binding) => {
@@ -105,8 +105,8 @@ impl Stamp {
         #[cfg(test)]
         super::tests::cut("sync");
         #[cfg(test)]
-        let directory = super::tests::sync_target(directory, "directory")?;
-        directory.sync_all()?;
+        let directory = &super::tests::sync_target(directory, "directory")?;
+        identity::flush_directory(directory)?;
         #[cfg(test)]
         super::tests::cut("directory");
         self.check(file)
@@ -121,6 +121,9 @@ impl Stamp {
     }
 
     pub(super) fn release(&self, file: &File) -> Result<()> {
-        self.record.released().write(file)
+        self.record.released().write(file)?;
+        #[cfg(windows)]
+        identity::flush_directory(&identity::directory(&self.database)?)?;
+        Ok(())
     }
 }

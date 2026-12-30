@@ -65,6 +65,10 @@ impl Directory {
         Ok(Self { parent, ancestors })
     }
 
+    pub(crate) fn flush_handle(&self) -> io::Result<File> {
+        open::flush_handle(&self.parent)
+    }
+
     /// Refuse even an abandoned journal. This probe cannot reserve the
     /// name, so the later create or rename must still be exclusive.
     pub(in crate::open) fn check_vacant(&self, path: &Path) -> io::Result<()> {

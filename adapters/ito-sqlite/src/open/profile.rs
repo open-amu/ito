@@ -181,12 +181,12 @@ impl SqliteStore {
         let fresh = replacement || !matches!(mode, OpenMode::Existing { .. });
         let result = super::writer(&path, mode)
             .and_then(|db| {
-                #[cfg(all(test, unix))]
+                #[cfg(test)]
                 process_lock::cut("activation");
                 Self::launch(&path, db, owner, history, managed && !fresh, clock)
             })
             .and_then(|mut store| {
-                #[cfg(all(test, unix))]
+                #[cfg(test)]
                 process_lock::cut("restart");
                 let lock = match reservation {
                     Some(guard) => guard.activate(&path, &mut store, managed)?,
