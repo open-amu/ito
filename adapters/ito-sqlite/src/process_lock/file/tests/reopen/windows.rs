@@ -6,9 +6,10 @@ use std::{fs, os::windows::fs::FileExt};
 
 #[test]
 fn the_pins_protect_both_names_and_a_changed_record_revokes_proof() -> Result<()> {
-    if !ProcessLock::is_supported() {
-        return Ok(());
-    }
+    assert!(
+        ProcessLock::is_supported(),
+        "the Windows handoff suite requires exit proof"
+    );
     let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("live.db");
     let name = path.with_extension("db.ito-life");

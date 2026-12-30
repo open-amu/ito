@@ -35,9 +35,21 @@ pub fn temp_exit_proof() -> bool {
     if !ito_sqlite::ProcessLock::is_supported() {
         return false;
     }
+    #[cfg(windows)]
+    let parent = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        std::fs::File::options()
+            .read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(std::env::temp_dir())
+            .expect("test volume")
+    };
+    #[cfg(not(windows))]
     let parent = std::fs::File::open(std::env::temp_dir()).expect("test volume");
     match ito_volume_sys::volume_id(&parent) {
         Ok(_) => true,
+        #[cfg(not(windows))]
         Err(error) if error.kind() == std::io::ErrorKind::Unsupported => false,
         Err(error) => panic!("volume identity lookup failed: {error}"),
     }

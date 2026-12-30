@@ -5,7 +5,7 @@ mod coverage;
 mod interruptions;
 #[cfg(target_os = "linux")]
 mod remount;
-#[cfg(windows)]
+#[cfg(all(windows, target_arch = "x86_64"))]
 mod windows;
 
 use super::*;
