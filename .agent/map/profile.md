@@ -9,7 +9,7 @@ and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) dist
 [Shared state](../../crates/ito-profile/src/shared.rs) supplies the same store and scheduler
 to every runtime entry. No runtime entry depends on this crate.
 
-The application owns `ManagedProfile`, `ProfileClient`, [`Subscription`](watch.md) and
+Inspect a [torrent](../../crates/ito-profile/src/torrent.rs) before admission. The application owns `ManagedProfile`, `ProfileClient`, [`Subscription`](watch.md) and
 [`PlaybackReader`](playback.md). Their methods take `&self`. The [compile-time checks](../../crates/ito-profile/tests/host.rs)
 require `Send + Sync + 'static` for all four and for each delivered `ListUpdate`. Share a handle
 through `Arc` or clone a client to keep its grant. Calling `client` again for the same

@@ -7,6 +7,10 @@
 - Port implementations: `backend/delivery.rs`, `backend/control.rs`, `backend/transfer/*.rs`
 - [Registration](../../drivers/ito-libtorrent/src/backend/delivery.rs) inspects the actual envelope independently of
   [host extraction](../../drivers/ito-libtorrent/src/sources/metainfo.rs). Both use the [same file mapping](../../drivers/ito-libtorrent/src/sources/layout.rs).
+- [Native order](../../drivers/ito-libtorrent/src/sources/metainfo/paths.rs) binds each
+  non-padding name to its slot. [Decode and number](../../drivers/ito-libtorrent/src/sources/names.rs)
+  by component. [Strip](../../drivers/ito-libtorrent/src/sources.rs) only a canonical
+  encoding label before registration and piece verification.
 - Disk: [disk.rs](../../drivers/ito-libtorrent/src/disk.rs), requests served in [backend/transfer/tickets.rs](../../drivers/ito-libtorrent/src/backend/transfer/tickets.rs)
 
 ## Threads of one registration

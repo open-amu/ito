@@ -35,7 +35,10 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 17. [Migration 040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql)
+The last entry of `SCHEMA` is version 17. [Migration 041](../../adapters/ito-sqlite/migrations/041_torrent_names.sql)
+keeps the [title and payload spellings](../../adapters/ito-sqlite/src/sources/metainfo/names.rs)
+together until release. Then retain the title and digests only.
+ [Migration 040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql)
 starts with no invalidations. For [direct playback](playback.md), resolve the
 [inherited group](../../adapters/ito-sqlite/src/selection/inherited.rs) from the current claims and the predecessor's
 selected files. Its first default can have the same version as an explicit replacement.

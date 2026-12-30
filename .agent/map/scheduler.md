@@ -69,6 +69,11 @@ See [why](../decisions/drain-wakeups.md) and the [race tests](../../crates/ito-r
 - Defaults: 1,024 messages with 64 reserved, 8 MiB with 512 KiB reserved, 32 calls per instance. Hosts may lower them.
 - [Metainfo bytes](../../crates/ito-runtime/src/scheduler/metainfo.rs) have a separate shared 4 MiB limit.
   Return them on every exit from create, supply or load, including failed replay.
+  A named admission or a [listing](../../crates/ito-runtime/src/files/metainfo.rs) takes
+  this whole reservation for exclusivity. Separate display data can reach 8 MiB
+  of strings plus bounded slot indexes and one choice's checkpoint.
+  [Picker charges](../../crates/ito-runtime/src/checkpoint/budget.rs) include both
+  copies of selected counts during conversion to shared storage.
 
 ## Tests
 

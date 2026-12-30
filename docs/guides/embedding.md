@@ -34,7 +34,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 1. 用 `Metainfo::extract` 分出[元信息和来源](../design/sources-and-credentials.md#元信息和内容标识)。如果 `has_required_piece_layers()` 返回假，请用户提供完整的种子文件。
 2. 用 `client.create(key, &info, &sources)` 提交。回执里的 `task` 是任务编号，`control_version` 是这次操作后的控制版本。拿到回执说明操作已存盘，实际执行进度要另查。
-3. 从 `client.layout(task)?.entries()` 里取可选文件标识，跳过填充。用新请求调用 `client.select(key, task, control_version, &files)` 提交完整选集。任务还在排队时就能选择。正常下载时要先确认已暂停再[改选](../design/file-selection.md#改选)。暂停后重开配置或让出会话，只要新执行尚未派发，就能[多次改选](../design/file-selection.md#排队时选择)。每次都用新请求和最新控制版本，写者只会收到最后一次选择。
+3. 用 `client.files(task)?` 查看[文件名、大小和进度](../design/file-selection.md#单个文件的进度)，取出要选的 `file_id`。用新请求调用 `client.select(key, task, control_version, &files)` 提交完整选集。任务还在排队时就能选择。正常下载时要先确认已暂停再[改选](../design/file-selection.md#改选)。暂停后重开配置或让出会话，只要新执行尚未派发，就能[多次改选](../design/file-selection.md#排队时选择)。每次都用新请求和最新控制版本，写者只会收到最后一次选择。
 4. 用 `client.task_view(task)` 读取最新状态。`pause`、`resume` 和 `remove` 都要传入新请求、任务编号和看到的控制版本。移除任务会等写者停止、读者关闭后放开文件，保留磁盘上的内容。
 
 任务正在交接、名额暂时用完、复检中暂停后立刻继续时，Ito 会用同一个请求重试。用 `options.wait_budget(duration)` 设置每次调用的等待预算，默认 10 秒，零表示只试一次。调用有时限时以传入的时限为准。已经排队或在执行的数据库操作、文件操作可能超出时限。操作返回 `Busy` 说明这次没有受理，保留原请求，稍后再试。遇到 `VersionConflict` 时重新读取任务，由用户决定是否提交新操作。
@@ -43,7 +43,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 ## 观察和播放
 
-查看单个任务时，调用 `client.task_view(task)?` 得到 `TaskView`。持续观察时，用 `let list = client.subscribe(Filter::All)?;` 开始[订阅](../design/subscriptions.md#正常的用法)。第一次 `list.next(timeout)?` 给出完整列表。收到 `ListUpdate::Full(rows)` 就替换整个列表，收到 `ListUpdate::Changed(rows)` 就按顺序用 `row.record.task` 覆盖对应的行。处理完再拉取，返回 `None` 时可以继续等。
+单个任务用 `client.task_view(task)?` 查看，`TaskView.title.as_deref()` 读取标题。持续观察时，用 `let list = client.subscribe(Filter::All)?;` 开始[订阅](../design/subscriptions.md#正常的用法)。第一次 `list.next(timeout)?` 给出完整列表。收到 `ListUpdate::Full(rows)` 就替换整个列表，收到 `ListUpdate::Changed(rows)` 就按顺序用 `row.record.task` 覆盖对应的行。处理完再拉取，返回 `None` 时可以继续等。
 
 - `record` 和快照中的任务记录相同。`record.progress` 为 `Some(value)` 时，用 `value.verified_bytes()`、`value.wanted_bytes()` 和 `value.completion()` 读取上次封存的[选集进度](../design/file-selection.md#怎样算下完)。只看完成度可用 `record.completion()`。没有适用记录时，进度和完成度都为 `None`。
 - 显示进度条时，读取 `status.verified` 中的 `bytes` 和 `wanted`。Ito 优先采用当前写者对当前选集的采样，暂停时保留到封存成功。缺少采样时用已记录的进度，等待会话或重开配置后也能显示。只有进度未知时才为 `None`。复检期间仍显示上次封存的进度，`Activity::Checking` 单独统计已经检查的字节，包括缺失的分片。

@@ -37,9 +37,9 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 - Writing needs all of: an authorized root, exclusive ownership across processes, a claim on every output, the
   current generation, and a driver confined to the output. If one is unknown, no new writer is admitted.
-- Names from torrents, servers and backends are untrusted input.
+- Names from torrents, servers and backends are untrusted input. Only cleaned names may be displayed or used as components.
 - Before dispatch or restart, the registered content must match the task, including absence. Refusal consumes
-  no writer attempt. Releasing the files also erases the stored metainfo bytes while retaining the identity.
+  no writer attempt. Release erases the stored envelope and file names while retaining the identity and title.
 - Before the first dispatch, a verified metainfo layout can reserve the initial choice. It remains
   pending through restart and writer creation until the real writer reads back every priority.
 - Once physically paused, an unfrozen writer can accept the pending selection and verify its priorities.
@@ -81,7 +81,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### Playback
 
-- Deliver only verified, readable ranges. Never fill holes with zeros or expose bytes of neighbouring files.
+- Count only verified intersections for individual files. Deliver only verified, readable ranges. Never fill holes with zeros or expose bytes of neighbouring files.
 - Successful copies renew the lease. After 30 idle seconds release the guard. A managed read needs a fresh grant under the same intent.
 - With a writer, require a successful `read_piece_alert`. A finished piece alone never proves readability.
 - Without a writer, require an unsent successor, a sealed complete inherited choice, a live grant and

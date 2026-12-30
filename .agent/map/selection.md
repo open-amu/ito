@@ -13,6 +13,15 @@
 The immutable content layout, the versioned choice of files, its physical reservations, and
 the confirmation by a full priority readback from the live writer.
 
+## File progress
+
+[Managed file entries](../../crates/ito-profile/src/torrent.rs) use the
+[admission names](../decisions/torrent-names.md) and [exact seal](../../adapters/ito-sqlite/src/checkpoint/files.rs).
+The [picker](../../crates/ito-runtime/src/checkpoint/picker.rs) computes the same
+[payload intersections](../../crates/ito-domain/src/selection/progress.rs) on live samples.
+Recheck the binding, choice and seal serial. A stale picker cannot supply old counts.
+A rejected replacement can restore the previous confirmed choice.
+
 ## Piece layout
 
 [Routes](../../crates/ito-ports/src/files/routing.rs) maps pieces intersecting the

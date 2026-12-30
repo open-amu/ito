@@ -59,7 +59,7 @@ profile.shutdown(timeout)?;                             // 没有完成时可以
 - 第一次 `next` 给出完整列表 `ListUpdate::Full`，之后给出变化的行 `Changed`。每行都是完整的 `TaskView`。同一任务可以出现多次，要按交付顺序覆盖。返回 `None` 时可以继续等。
 - 需要重新取快照时，订阅自己完成，再给出一份完整列表。应用不会看到 `CursorExpired`。
 - 再次调用 `next` 就表示上一份已经处理完。应用重新启动后从完整列表开始，不用保存位置。
-- 任务多时分段取快照，用事件补齐到最后一段的位置。完整列表按行宽借用[快照名额](../../design/subscriptions.md#数量限制)，最多 4 MiB。超过时返回 `QuotaExceeded`，可用 `Filter::Range` 缩小范围。加上标题后重新核算，见[决定](../../../.agent/decisions/list-updates.md)。
+- 任务多时分段取快照，用事件补齐到最后一段的位置。完整列表按行宽借用[快照名额](../../design/subscriptions.md#数量限制)，最多 4 MiB。超过时返回 `QuotaExceeded`，可用 `Filter::Range` 缩小范围。标题按 255 字节计入行宽，已重新核算，见[决定](../../../.agent/decisions/list-updates.md)。
 
 远程管理需要在断线后接着读，继续使用运行时已有的游标。
 
@@ -74,7 +74,8 @@ profile.shutdown(timeout)?;                             // 没有完成时可以
 
 - 名字来自种子，不可信。显示和保存用同一套[清理规则](saved-files.md#名字怎样定)，磁盘上只出现清理过的名字。
 - 文件的顺序必须和原生布局一致，包括填充文件、v2 和混合种子。要用测试证明，不能只按清单里的顺序猜。
-- 现在保存元信息时丢掉了外层的 `encoding`，旧编码的名字以后无法还原。这一步要一并保存。
+- 已保存外层 `encoding` 的规范名称。原生库不接触这个字段。清理只适用于结构有效的种子，见[实际规则](../../design/file-selection.md#标题和文件名)。
+- [单个文件的进度](../../design/file-selection.md#单个文件的进度)按文件内的字节统计。没有适用记录时保留选中状态，进度未知。
 
 ## 默认能力
 
