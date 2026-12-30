@@ -72,3 +72,32 @@ fn checksum(bytes: &[u8]) {
         .finalize();
     assert_eq!(&bytes[68..], &digest[..]);
 }
+
+#[test]
+fn an_execution_excluded_by_an_ordinary_open_never_walks_the_directory() -> Result<()> {
+    use crate::open::Directory;
+
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("excluded.db");
+    killed(&path, "", || Ok(()))?;
+    let (store, lock) = ProcessLock::open(&path, None, Fixed)?;
+    let before = Directory::walks();
+    assert!(proof(&store, &lock)?);
+    assert!(
+        Directory::walks() > before,
+        "eligible proof must check the lock"
+    );
+    store.close()?;
+    lock.cancel_startup()?;
+
+    // An unmanaged opener breaks coverage for this same unsettled writer.
+    SqliteStore::open(&path, None, Fixed)?.close()?;
+    let (store, lock) = ProcessLock::open(&path, None, Fixed)?;
+    let before = Directory::walks();
+    for _ in 0..8 {
+        assert!(!proof(&store, &lock)?);
+    }
+    assert_eq!(Directory::walks(), before);
+    store.close()?;
+    lock.cancel_startup()
+}
