@@ -11,8 +11,8 @@ let client = profile.client(principal)?;
 
 let torrent = Torrent::parse(&bytes)?;                  // 标题、文件名和来源一次取出
 let film = torrent.files().iter().find(|file| is_video(file)).ok_or("no video")?;
-let choice = FileChoice::Only(vec![film.file_id]);
-let task = client.add(host_task_id, &torrent, choice)?.task;   // 返回时已经存盘
+let options = AddOptions::new(FileChoice::Only(vec![film.file_id]));
+let task = client.add(host_task_id, &torrent, options)?.task;  // 返回时已经存盘
 
 let list = client.subscribe(Filter::All)?;
 while let Some(update) = list.next(timeout)? { show(update); }
@@ -37,12 +37,13 @@ profile.shutdown(timeout)?;                             // 没有完成时可以
 - `FileChoice::All` 超过 256 个文件时，在写入任何东西之前拒绝。这个上限[以后取消](../sessions-and-seeding/many-files.md)。
 - 种子缺少必需的分片层时，`Torrent::parse` 直接报错，不用应用另外检查。
 - 密钥不可用时整个 `add` 失败，不会丢掉来源再添加。
+- `AddOptions` 装下全部选项：选哪些文件，添加后是运行还是暂停，以后还有做种策略和保存目录。增加选项时不改 `add`。默认添加后就运行。选项也算在“最初的输入”里。
 
 内部仍然使用请求编号和请求窗口，但不再交给应用。“一个编号最多对应一个意图”这条规则不变，只是编号换成由应用起。
 
 数据库不只是加一次迁移。[现有的触发器](../../../adapters/ito-sqlite/migrations/035_preselection.sql)、[启动时的检查](../../../adapters/ito-sqlite/src/selection/validate.rs)和[重建](../../../adapters/ito-sqlite/src/selection/preselection.rs)都认定选集只能来自 `select` 操作，否则当作损坏。三处要一起改。
 
-写迁移之前先定下：标题最多保留多少字节，以及添加时能否直接指定为暂停。
+标题就是清理过的种子名字，和磁盘上的名字一样最多 255 字节。
 
 ## 改变任务
 

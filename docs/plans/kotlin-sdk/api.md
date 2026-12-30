@@ -7,7 +7,7 @@
 ```kotlin
 interface ItoClient {
     suspend fun info(): EngineInfo
-    suspend fun add(id: HostTaskId, torrent: Torrent, files: FileChoice): Receipt
+    suspend fun add(id: HostTaskId, torrent: Torrent, options: AddOptions): Receipt
     suspend fun select(task: TaskId, files: FileChoice, expected: ControlVersion? = null): Receipt
     suspend fun pause(task: TaskId, expected: ControlVersion? = null): Receipt
     suspend fun resume(task: TaskId, expected: ControlVersion? = null): Receipt
@@ -41,7 +41,8 @@ interface PlaybackReader {
 ```kotlin
 val torrent = Torrent.parse(bytes)
 val film = torrent.files.first { it.path.last().endsWith(".mkv") }
-val task = client.add(HostTaskId(row.uuid), torrent, FileChoice.Only(listOf(film.id))).task
+val options = AddOptions(files = FileChoice.Only(listOf(film.id)))
+val task = client.add(HostTaskId(row.uuid), torrent, options).task
 client.watch().collect { update -> show(update) }
 ```
 
@@ -63,7 +64,7 @@ client.watch().collect { update -> show(update) }
 - 要主动释放，重复释放没有副作用，不依赖垃圾回收。
 - 释放顺序：不接受新会话 → 取消等待 → 等正在返回的调用和读取结束 → 释放订阅、会话和原生对象。
 - 位置和长度用非负的 64 位整数，检查溢出、越界和空范围。
-- 播放数据写进应用提供的缓冲区，最多复制一次。UniFFI 0.33.0 为这种参数生成的 Swift 代码不能编译，iOS 的播放要等修复后的版本，或另选做法。
+- 播放数据写进应用提供的缓冲区，最多复制一次。UniFFI 0.33.0 为这种参数生成的 Swift 代码不能编译，动手时先试最新版本。仍不能编译时，iOS 改为由 Rust 返回一段自有数据，同样只复制一次。
 
 ## 兼容
 
