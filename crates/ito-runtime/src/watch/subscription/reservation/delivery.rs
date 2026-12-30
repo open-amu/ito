@@ -45,11 +45,7 @@ impl<T> ListRows<T> {
         {
             return Err(StoreFailure::StalePlan.into());
         }
-        stream.check_scope(scope)?;
-        let now = stream
-            .store
-            .validate_cursor(scope, self.cursor.scanned())
-            .map_err(|error| stream.read_failure(error.into()))?;
+        let now = stream.validate(scope)?;
         if stream.is_cancelled() {
             stream.close();
             return Err(closed());

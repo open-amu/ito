@@ -153,10 +153,9 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
         Ok(self.applied.authorize(scope)?)
     }
 
-    fn authorize(&self, scope: Scope) -> Result<(), ServiceError> {
+    fn authorize(&self, scope: Scope) -> Result<u64, ServiceError> {
         self.check_scope(scope)?;
-        self.store.validate_cursor(scope, self.applied.scanned())?;
-        Ok(())
+        Ok(self.store.validate_cursor(scope, self.applied.scanned())?)
     }
 
     // Managed callers can repeat a refused read before its deadline.
@@ -173,7 +172,7 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
         error
     }
 
-    fn validate(&mut self, scope: Scope) -> Result<(), ServiceError> {
+    fn validate(&mut self, scope: Scope) -> Result<u64, ServiceError> {
         self.authorize(scope)
             .map_err(|error| self.read_failure(error))
     }

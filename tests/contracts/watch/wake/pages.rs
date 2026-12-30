@@ -271,3 +271,38 @@ fn cancellation_shutdown_or_revocation_during_the_final_page_withholds_the_entir
         assert_eq!(db.totals(), before);
     }
 }
+
+#[test]
+fn cancellation_between_build_and_delivery_returns_the_last_slot_before_drop() {
+    for shutdown in [false, true] {
+        let (_db, host, client) = setup();
+        let scope = client.scope;
+        create(&host, client, 1);
+        let (probe, _) = paged(host, client);
+        let capacity = probe.watch_capacity();
+        let _held = (0..15)
+            .map(|_| capacity.subscription().expect("hold"))
+            .collect::<Vec<_>>();
+        let closing = Arc::new(AtomicBool::new(false));
+        let mut start = Watch::reserve_shared(probe.clone(), closing.clone(), scope, Filter::All)
+            .expect("reserve last");
+        let (rows, mut stream) = start.snapshot(scope, |row| row, |row| row).expect("built");
+        let before = stream.last_applied();
+        assert_eq!(capacity.subscription().err(), Some(StoreFailure::Busy));
+        if shutdown {
+            closing.store(true, Ordering::Release);
+        } else {
+            start.cancellation().cancel();
+            start.cancellation().cancel();
+        }
+        assert_eq!(
+            rows.finish(scope, &mut stream).err(),
+            Some(Storage(StoreFailure::Closed))
+        );
+        all_credits_returned(&probe);
+        let _last = capacity.subscription().expect("return on failed delivery");
+        assert_eq!(stream.last_applied(), before);
+        assert_eq!(stream.rebuild().err(), Some(Storage(StoreFailure::Closed)));
+        assert_eq!(capacity.subscription().err(), Some(StoreFailure::Busy));
+    }
+}
