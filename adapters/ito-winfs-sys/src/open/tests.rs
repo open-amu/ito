@@ -47,6 +47,29 @@ fn the_drive_letter_opens_its_volume_root() -> io::Result<()> {
 }
 
 #[test]
+fn repeated_directory_walks_only_query_the_sync_root_at_admission() -> io::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let Some(Component::Prefix(prefix)) = scratch.path().components().next() else {
+        panic!("missing drive prefix");
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        panic!("local drive expected");
+    };
+    let parent = pin(scratch.path())?;
+    let name = OsStr::new("nested");
+    // Count actual calls even on systems where the OS releases its handles.
+    let before = cloud::PROBES.get();
+    check_local_directory(&parent)?;
+    let _admitted = child(&parent, name, Kind::CreateDirectory)?;
+    for _ in 0..8 {
+        drop(volume_root(letter)?);
+        drop(child(&parent, name, Kind::Directory)?);
+    }
+    assert_eq!(cloud::PROBES.get() - before, 1);
+    Ok(())
+}
+
+#[test]
 fn an_empty_directory_is_rechecked_and_flushed_through_independent_handles() -> io::Result<()> {
     let scratch = tempfile::tempdir()?;
     let parent = pin(scratch.path())?;

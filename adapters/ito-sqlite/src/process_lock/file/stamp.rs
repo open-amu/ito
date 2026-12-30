@@ -106,9 +106,7 @@ impl Stamp {
         self.record.write(lock.descriptor()?)?;
         #[cfg(test)]
         super::tests::cut("sync");
-        #[cfg(test)]
-        let directory = &super::tests::sync_target(directory, "directory")?;
-        identity::flush_directory(directory)?;
+        flush_directory(directory)?;
         #[cfg(test)]
         super::tests::cut("directory");
         self.check(lock)
@@ -122,10 +120,20 @@ impl Stamp {
         Ok(())
     }
 
-    pub(super) fn release(&self, file: &File) -> Result<()> {
-        self.record.released().write(file)?;
+    pub(super) fn release(&self, lock: &Reservation) -> Result<()> {
+        // Obtain flush rights before replacing the live owner. Never resolve
+        // the drive letter again after publishing the release.
         #[cfg(windows)]
-        identity::flush_directory(&identity::directory(&self.database)?)?;
+        let directory = identity::parent(lock)?.flush_handle()?;
+        self.record.released().write(lock.descriptor()?)?;
+        #[cfg(windows)]
+        flush_directory(&directory)?;
         Ok(())
     }
+}
+
+fn flush_directory(directory: &File) -> Result<()> {
+    #[cfg(test)]
+    let directory = &super::tests::sync_target(directory, "directory")?;
+    Ok(identity::flush_directory(directory)?)
 }

@@ -63,7 +63,7 @@
 ## 重解析点与云同步目录
 
 - **一律拒绝**　每一级都带 `FILE_OPEN_REPARSE_POINT` 打开，再查询 `FileAttributeTagInformation`。只要带 `FILE_ATTRIBUTE_REPARSE_POINT` 就返回 `Unauthorized`，不区分标签：符号链接、联接点、卷挂载文件夹、云同步目录（`IO_REPARSE_TAG_CLOUD_*`）、应用执行别名都会被拒绝。
-- **云同步目录**　同步引擎会移动文件或把文件转为占位文件，与独占所有权冲突。新建的本地目录在被转为占位之前没有云标签，所以注册与打开时另外调用 `CfGetSyncRootInfoByHandle` 查询根句柄。能查到同步根信息就返回 `Unauthorized`。
+- **云同步目录**　同步引擎会移动文件或把文件转为占位文件，与独占所有权冲突。目录在转为占位文件之前可能没有云标签。Ito 用 `CfGetSyncRootInfoByHandle` 查询一次所属同步根。新建前查父目录，登记或打开已有目录时查目标目录，详见[文件所有权](../../design/file-ownership.md)。查到同步根就返回 `Unauthorized`。
 - **使用习惯的影响**　OneDrive 的文件夹备份会把桌面、文档、图片等目录移进同步目录，"下载"不在其中。
 - **宿主提示**　宿主可以根据 `Unauthorized` 提示用户改选不在同步目录、链接或挂载文件夹下的位置。
 

@@ -18,7 +18,10 @@ pub(super) fn publish(
     preserve: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let directory = Directory::open(path)?;
+    // Restore already holds the destination profile lock. A standalone
+    // backup chooses its own parent and must admit it before staging.
     if restore.is_none() {
+        open::check_local_directory(&directory.parent).map_err(storage_error)?;
         directory.check_vacant(path).map_err(storage_error)?;
     }
     let flush = open::flush_handle(&directory.parent).map_err(storage_error)?;

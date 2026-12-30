@@ -1,7 +1,7 @@
 //! Freeze eligibility at startup. A Ready task may reuse its old session
 //! on a later dispatch, so a range of execution numbers alone is insufficient.
 
-use super::{ProcessLock, Store};
+use super::{Owner, ProcessLock, Store};
 use crate::StoreError;
 use ito_domain::{Execution, Session};
 use ito_ports::{
@@ -69,19 +69,28 @@ impl RecoverySurvey for ProcessLock {
         if !Self::is_supported() || history != self.history {
             return None;
         }
+        // Coverage can only shrink. Reject misses before any I/O and
+        // check again in case a registration raced the independent open.
+        let eligible = |owner: &Owner| {
+            if !matches!(owner.store, Store::Open)
+                || owner.prior.0.get(&key(execution.session)) != Some(&Some(execution))
+            {
+                return Err(StoreError::Unauthorized);
+            }
+            Ok(())
+        };
         let file = self
-            .with_owner(|owner| Ok(std::sync::Arc::clone(&owner.file)))
+            .with_owner(|owner| {
+                eligible(owner)?;
+                Ok(std::sync::Arc::clone(&owner.file))
+            })
             .ok()?;
         file.check().ok()?;
         if !file.conflicts().ok()? {
             return None;
         }
         self.with_owner(|owner| {
-            if !matches!(owner.store, Store::Open)
-                || owner.prior.0.get(&key(execution.session)) != Some(&Some(execution))
-            {
-                return Err(StoreError::Unauthorized);
-            }
+            eligible(owner)?;
             Ok(ProfileInventory {
                 history,
                 sessions: vec![execution.session],

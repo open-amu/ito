@@ -20,7 +20,7 @@ Ito 在 Windows 11 x64 上可下载、选择文件、边下边播和做种，仅
 
 在本地 NTFS 上为每个配置选用当前用户所有的私有目录。其他普通用户不能写这个目录，也不能通过继承权限写进 SQLite 新建的日志和共享内存文件。权限不合格时，Ito 在创建锁文件前就会拒绝打开。新建的主库和备份使用受保护的访问控制列表。
 
-目录路径不能经过联接点、符号链接或云同步目录。主库、锁文件和日志文件都只能有一个硬链接。
+目录路径不能经过联接点、符号链接或云同步目录。打开配置和发布独立备份时，Ito 各在最终目录上查询一次所属同步根，即使子目录还没有云标记也会拒绝。主库、锁文件和日志文件都只能有一个硬链接。
 
 配置的数据库完整路径最多 231 个 UTF-16 代码单元，其中文件名最多 227 个。这样可为升级备份后缀 `.before-v999-99.bak` 和锁文件后缀 `.ito-lock` 预留 28 个代码单元。还原时也受这两个上限约束。如果备份路径或文件名过长，先把备份复制到符合上限的较短路径，再还原副本。
 
@@ -71,7 +71,7 @@ TCP 监听、uTP 和 DHT 使用独占端口。子进程不会继承桥创建的�
 
 Ito 用同一个进程句柄查询创建时间，并以零等待时间调用 `WaitForSingleObject`。即使退出码是 259、进程对象仍被引用，也以等待结果为准。创建时间相同且进程仍在运行时，打开和还原都返回 `Busy`，锁记录不变。编号不存在、创建时间不同或进程已退出时，继续核对数据库、锁和文件占用。无权查询或调用出错时不给证明，也不靠磁盘序号或进程序号推断，见[长期受阻的处理办法](../guides/troubleshooting.md#停不下来放不开文件)。
 
-日常检查从打开配置时固定的父目录出发，复查目录权限和两个文件的身份。给出退出证明前，Ito 还会从盘符根目录重新逐级检查路径，独立打开锁文件并确认加锁冲突。见[句柄用量实测](../../.agent/evidence/windows-exit-proof.md#repeated-checks-and-shutdown)。
+日常检查用固定的父目录复查权限和两个文件的身份。未被上次记录覆盖的执行不会触发查盘。对符合条件的执行，Ito 从盘符根目录逐级检查路径，独立打开锁文件并确认加锁冲突，最后再核对一次资格。释放时用原先固定的目录刷新。见[句柄用量实测](../../.agent/evidence/windows-directory-checks.md)。
 
 旧进程退出后，即使子进程仍拿着继承的句柄，另一个进程也可能已经能加锁。Ito 打开的数据库、锁和载荷文件句柄均不可继承。[继承测试](../../tests/platform/windows/locks/inheritance.rs)在子进程仍存活时逐个核对这些文件，并用一个允许继承的文件做对照。
 
@@ -108,7 +108,7 @@ python -X utf8 -B tools/check.py windows-volume NTFS (Read-Host 'NTFS 目录的�
 
 ### 文件测试
 
-在普通用户的开发者终端执行 `python -X utf8 -B tools/check.py windows-files local`。需要本地 NTFS 临时目录、一个空闲盘符和设置[目录大小写敏感](https://learn.microsoft.com/zh-cn/windows/wsl/case-sensitivity)的能力。检查仅改变临时夹具的权限和标志，为临时目录建立 `subst` 别名，结束时按目标精确删除别名。
+在普通用户的开发者终端执行 `python -X utf8 -B tools/check.py windows-files local`。需要本地 NTFS 临时目录、一个空闲盘符和设置[目录大小写敏感](https://learn.microsoft.com/zh-cn/windows/wsl/case-sensitivity)的能力。检查只改动临时夹具，建立的 `subst` 别名按目标精确删除。还会在新建的临时目录中登记 Cloud Files 同步根，不连接云服务。测试会确认创建被拒绝后没有留下空目录，注销同步根后能用原名重试，最后清理临时目录。
 
 文件测试使用发布版构建。以下命令共用前缀 `python -X utf8 -B tools/check.py windows-files`。每项都要成功退出，并为组内每条用例各输出一次 `ITO_WINDOWS_FILE_OK` 和完整测试名。缺少环境会失败。本地组也逐条核对进程观察、未封存任务恢复和旧进程丢锁等用例。覆盖范围见[文件实测记录](../../.agent/evidence/windows-contracts.md)和[退出证明实测记录](../../.agent/evidence/windows-exit-proof.md)。
 

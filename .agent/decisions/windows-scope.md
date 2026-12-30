@@ -53,6 +53,14 @@ empty NT name and verifies the full identity. ReOpenFile denied access on the te
 Only the NTFS backend emits Windows v1 records. Rollback requires closing the leases and
 retaining those roots for a compatible build. Never convert their seals to Unix v1.
 
+A [Cloud Files query](../../adapters/ito-winfs-sys/src/open/cloud.rs) detects an enclosing sync
+root even without reparse attributes. Check the pinned parent before creating a directory
+so refusal leaves the name free. For an existing directory, check its own handle at
+registration or initial open. Lock setup checks `LocalAppData` before creating either
+private component. Query once per path. Repeating the query during audits
+[accumulated process handles](../evidence/windows-directory-checks.md). Keep reparse
+checks on every component and identity and permission checks on routine reopens.
+
 The maintainer chose a common collision rule for new targets. Changing stored keys or
 rejecting existing receipts would break replay. Keep the old key construction and check
 the full original request before returning a matched receipt.

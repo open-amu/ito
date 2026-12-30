@@ -62,6 +62,8 @@ fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
     for (index, &name) in path.names().iter().enumerate() {
         let last = index + 1 == path.names().len();
         let child = if last && create {
+            // A refusal must leave the requested name available for retry.
+            open::check_local_directory(&parent).map_err(failure)?;
             create_child(&parent, name)?
         } else {
             directory(&parent, name)?
@@ -83,6 +85,9 @@ fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
             _ancestor: ancestor,
         });
         parent = child;
+    }
+    if !create {
+        open::check_local_directory(&parent).map_err(failure)?;
     }
     let sensitive = handles::case_sensitive(&parent).map_err(failure)?;
     Ok(Lineage {

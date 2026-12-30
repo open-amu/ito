@@ -147,7 +147,7 @@ impl Reservation {
     pub(super) fn release(&self) -> Result<()> {
         self.check()?;
         if let Some(stamp) = &self.stamp {
-            return stamp.release(self.descriptor()?);
+            return stamp.release(self);
         }
         Ok(())
     }

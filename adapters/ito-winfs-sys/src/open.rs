@@ -17,6 +17,7 @@ use windows_sys::Win32::{
 
 use crate::handles::attributes;
 
+pub use cloud::check_local_directory;
 pub use scan::{flush_handle, is_empty};
 pub use sparse::create_sparse_child;
 pub use stream::{Stream, check_stream_support, create_stream, read_stream};
@@ -47,6 +48,8 @@ pub enum Kind {
 
 /// Open one child of a pinned directory. Reparse points are refused even
 /// when they name a local target. No open requests delete sharing.
+/// At admission, call [`check_local_directory`] once on the existing
+/// directory or on its parent before creating a new directory.
 pub fn child(parent: &File, name: &OsStr, kind: Kind) -> io::Result<File> {
     let mut component = component(name)?;
     require_directory(parent)?;
@@ -54,10 +57,7 @@ pub fn child(parent: &File, name: &OsStr, kind: Kind) -> io::Result<File> {
     // The borrow pins the parent through completion of the operation.
     let file = native::open(Some(parent), &mut component, native::Request::Child(kind))?;
     match kind {
-        Kind::Directory | Kind::CreateDirectory => {
-            require_directory(&file)?;
-            cloud::check_local(&file)?;
-        }
+        Kind::Directory | Kind::CreateDirectory => require_directory(&file)?,
         Kind::Read
         | Kind::Audit
         | Kind::Append

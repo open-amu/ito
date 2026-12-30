@@ -116,9 +116,10 @@ At `97b4125`, 500 ordinary lock checks took 348 ms and added 8,000 process handl
 In isolation, 500 calls to `CfGetSyncRootInfoByHandle` on local NTFS returned
 `0x80070001` and added 500 handles, with or without a length output. At `9f61f52`,
 [member checks](../../adapters/ito-sqlite/src/process_lock/file/windows.rs) through the
-pinned directory took 47.7 ms for 500 calls and added zero handles. The initial open
-and independent conflict check still walk the path and can incur this cost. Changes to
-sync root configuration during a session were outside this test.
+pinned directory took 47.7 ms for 500 calls and added zero handles. At `0280417`,
+root checks, payload audits and independent lock probes still queried each directory.
+[Handle counts and sync root checks](windows-directory-checks.md) cover those paths
+and the remaining cost at initial admission.
 
 The [capacity test](../../tests/contracts/libtorrent/profile/capacity.rs) timed out
 on the first 10 s close at both revisions. Eight workers entered retirement within
@@ -137,6 +138,9 @@ passed 613 Rust tests and 19 CTests. Both ran all three
 WSL run of `./tools/check.sh` passed 1,530 Rust tests, including the shared reopen
 cases. Neither platform ignored any Rust tests. The VHDX test ran once on the earlier
 qualification binary described above.
+
+[Windows Release on CI](https://github.com/open-amu/ito/actions/runs/52698434816/job/163091808814)
+at `fff8d73` reported the same 33 distinct receipts plus the three elevated file cases.
 
 ## Limits
 

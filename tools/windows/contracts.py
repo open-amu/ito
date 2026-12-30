@@ -5,8 +5,10 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 from fixtures import require_admin, substituted, verified_fixture
+from sync_root import sync_root
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "x86_64-pc-windows-msvc"
@@ -55,6 +57,8 @@ LOCAL = (
 )
 JUNCTION = "registration::symlinks_and_untrusted_roots_cannot_be_adopted"
 SUBST = "volumes::a_substituted_drive_cannot_replace_the_volume_root"
+SYNC = "sync::an_unmarked_sync_parent_refuses_creation_without_leaving_either_directory"
+RETRY = "sync::unregistering_the_sync_root_allows_both_original_names"
 LINKS = (
     "admin::a_directory_symlink_cannot_register_a_private_root",
     "admin::a_file_symlink_to_the_original_member_cannot_grant_a_lease",
@@ -93,9 +97,13 @@ def check(kind, *args):
         run(WINDOWS, LOCAL)
         with substituted() as environment:
             run(WINDOWS, [SUBST], **environment)
+        with tempfile.TemporaryDirectory() as scratch:
+            with sync_root(scratch) as environment:
+                run(WINDOWS, [SYNC], **environment)
+            run(WINDOWS, [RETRY], **environment)
         run(PROCESS, OBSERVATIONS)
         run(SQLITE, HANDOFF)
-        return (JUNCTION, *LOCAL, SUBST, *OBSERVATIONS, *HANDOFF)
+        return (JUNCTION, *LOCAL, SUBST, SYNC, RETRY, *OBSERVATIONS, *HANDOFF)
     case = EXTERNAL[kind]
     with verified_fixture(kind, *args) as environment:
         run(WINDOWS, [case], **environment)

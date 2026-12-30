@@ -9,6 +9,12 @@
 - [`create_private_directory`](../../adapters/ito-fs/src/root.rs) creates the last component for application state or a future root. It uses the same pinned ancestors as registration and leaves the child unsealed. The [fixture](../../tests/src/directory.rs) delegates to this entry on both platforms.
 - [os.rs](../../adapters/ito-fs/src/os.rs) selects the backend at compile time. Both backends pin ancestors and recheck names. The [Unix backend](../../adapters/ito-fs/src/os/unix.rs) uses [extended attributes](../../adapters/ito-fs/src/os/unix/attributes.rs).
 - The [Windows backend](../../adapters/ito-fs/src/os/windows.rs) uses [relative opens](../../adapters/ito-winfs-sys/src/open.rs), [protected ACLs](../../adapters/ito-winfs-sys/src/privacy.rs), [identity locks](../../adapters/ito-fs/src/os/windows/locks.rs) and [named streams](../../adapters/ito-winfs-sys/src/open/stream.rs). `Root::create_and_register` creates only the last component.
+- [Managed paths](../../adapters/ito-fs/src/os/windows/lineage.rs) check [cloud membership](../../adapters/ito-winfs-sys/src/open/cloud.rs)
+  once on the pinned parent before creation or on the final directory when opening it.
+  [Lock setup](../../adapters/ito-fs/src/os/windows/locks.rs) checks `LocalAppData` before opening
+  or creating `Ito\fs-locks`. SQLite checks the [profile parent](../../adapters/ito-sqlite/src/open/file/windows.rs)
+  or the [backup destination](../../adapters/ito-sqlite/src/open/backup/windows.rs).
+  [Routine audits](../evidence/windows-directory-checks.md) still check each component for reparse points.
 - [New Windows artifacts](../../adapters/ito-fs/src/os/windows.rs) use [sparse creation](../../adapters/ito-winfs-sys/src/open/sparse.rs) for payloads and boundaries, before the stamp. The [synchronous call](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-deviceiocontrol) borrows only the newly created file. Refusal stops preparation. Never convert existing files on open.
 - [Path audits](../../adapters/ito-fs/src/pin.rs) retain the original data pin. Only the temporary Windows member [reopen](../../adapters/ito-fs/src/container.rs) uses [metadata access](../evidence/windows-audit-open.md). The stamp still needs its own data read. Keep initial opens and lock files on their original rights.
 - Before [retained reads](selection.md), discard the cached path check
@@ -90,3 +96,4 @@ independent of gateway cleanup. Its consuming close reports the failure if the r
 - [Sparse file checks](../../tests/platform/windows/sparse.rs) cover both creation paths. A [running checkpoint](../../tests/contracts/libtorrent/checkpoint/running.rs) keeps a hole out of playback until verified.
 - [Worker lifecycle](../../adapters/ito-fs/src/write_handle/writeback/tests.rs), [injected sync errors](../../adapters/ito-fs/src/write_handle/tests/writeback.rs) and [exclusive reopen on NTFS](../../tests/platform/windows/writeback.rs)
 - Windows: [platform contracts](../../tests/platform/windows.rs), [directory tests](../../adapters/ito-winfs-sys/src/directory/tests.rs) and [relative opens](../../adapters/ito-winfs-sys/src/open/tests.rs)
+- [Creation under an unmarked sync parent and retry](../../tests/platform/windows/sync.rs) use a [temporary sync root](../../tools/windows/sync_root.py).
