@@ -28,26 +28,39 @@ a living owner. An inherited descriptor can also keep the lock after the owner d
 PID and process start time. On macOS use `KERN_PROC_PID` for both processes so a new owner of
 the PID can be identified even when it belongs to another user. A living owner, including the
 caller, means `Busy`. Leave the record untouched. A released record or a confirmed exit allows
-the next check. An inconclusive observation excludes all previous executions.
+the next check. An inconclusive observation ends prior coverage unless the Linux check below succeeds.
 
-**Linux containers.** Within one boot the PID namespace must match. Start ticks are comparable
+**Linux containers.** Within one boot, looking up a PID requires the same PID namespace. Start ticks are comparable
 across time namespaces when both observers have the same `boottime` offset. A different or
 unreadable offset gives `Unknown`. The offset reported for children is usable only when they
 share the observer's time namespace.
 
-Restarting a container can change its PID namespace. The new host cannot determine whether the
-previous owner exited. Opening then ends prior coverage and can permanently block an unsealed
-task. Further opens cannot recover that evidence. A supervisor restarting only the host inside
-the same container preserves the PID namespace. Deployments already using `--pid=host` share the
-host PID namespace. Both still require comparable clocks and an observable process.
+After a container restart the new namespace can hide the owner. A registered in-process writer
+retains the open file description until handoff or exit. This argument requires the lock to keep
+excluding a second opener across lazy unmount and remount of the same attached filesystem.
+The [Linux harness](../../tools/ci/remount.sh) checks that condition on local XFS, ext4 and Btrfs.
+Detaching the disk can break that connection. The filesystem UUID survives a detach and a device number
+can be reused. Check [the kernel's disk sequence](https://docs.kernel.org/admin-guide/abi-stable.html)
+as well. It belongs to the whole disk, so distinguish partitions by their device numbers.
+
+Only for `Unknown` with a complete owner from this boot may the acquired lock and an identical
+[disk identity](../../adapters/ito-sqlite/src/process_lock/file/record/linux.rs) stand in for the
+process observation. Require a complete set at both opens, including every Btrfs member. A missing
+sequence, unreadable sysfs, inconsistent device count or any difference ends prior coverage.
+A later open cannot restore it. A task killed before its first seal may then remain blocked.
+A visible live owner still means `Busy`. A confirmed exit needs no disk match, even after a remount.
+Keep all file and custody checks in either case. See [Linux checks](../evidence/linux-exit-proof.md).
 
 **Files.** Match the storage history, volume UUID, Btrfs subvolume, both inodes and a shared random
-mark. An inode can be reused. The device number can change on remount, so compare it only between
-the pinned parent directory and both files at open. An unavailable stable identity ends coverage.
+mark. An inode can be reused. Compare the pinned directory's device number with both files at open.
+This mount check is separate from the Linux disk set. An unavailable stable identity ends coverage.
 Other I/O errors fail the open. Before issuing proof, recheck both names and the record and require
 an independent open of the lock file to conflict.
 
-**Coverage.** Start after the highest existing execution ID on upgrade or a break in coverage.
+**Coverage.** Linux lock format v3 adds a checksum-covered digest of the ordered device and sequence
+pairs. Fixed size keeps in-place publication possible as membership changes. A zero digest means
+unavailable. Older records grant no proof. The database stays at v16 and macOS keeps lock format v2.
+Start after the highest existing execution ID on upgrade or a break in coverage.
 Commit the new database mark first. Overwrite a full-sized record in place to keep its evidence
 until the first write. Sync the record and parent directory before registration.
 A torn record or a mismatch loses coverage. An ordinary open or restore clears it.

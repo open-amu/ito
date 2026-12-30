@@ -152,7 +152,7 @@ finally:
                 run.assert_any_call("cargo", "test", *manifest, "--workspace", "--locked")
                 run.assert_any_call("cargo", "clippy", *manifest, "--workspace", "--locked",
                                     "--all-targets", "--", "-D", "warnings")
-            for suite in ("tools/native", "tools/network", "bench/baseline", "bench/network/playback"):
+            for suite in ("tools/ci", "tools/native", "tools/network", "bench/baseline", "bench/network/playback"):
                 run.assert_any_call(sys.executable, "-B", "-m", "unittest", "discover", "-s", suite)
 
     def test_failed_subprocess_stops_the_sequence(self):

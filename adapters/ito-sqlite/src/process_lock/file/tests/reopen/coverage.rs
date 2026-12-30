@@ -74,7 +74,7 @@ fn a_pid_now_owned_by_launchd_preserves_exit_proof_across_reopens() -> Result<()
 }
 
 #[test]
-fn an_unknown_owner_cannot_pass_coverage_to_a_later_open() -> Result<()> {
+fn an_unknown_owner_without_disk_identity_cannot_pass_coverage_to_a_later_open() -> Result<()> {
     if !ProcessLock::is_supported() {
         return Ok(());
     }
@@ -112,7 +112,7 @@ fn bound_with_owner(path: &Path, owner: ito_process_sys::ProcessIdentity) -> Res
     let binding = identity::Pair::read(path, &file)?
         .binding(&File::open(path.parent().expect("directory"))?, history)?
         .expect("known volume");
-    let record = record::Record::new(0, saved, binding, owner);
+    let record = record::Record::new(0, saved, binding, owner, None);
     record.write(&file)?;
     Ok(saved)
 }
@@ -280,7 +280,7 @@ fn a_record_ahead_of_the_database_cannot_extend_coverage() {
         pid_namespace: 1,
         boottime_offset_ns: 1,
     };
-    let record = record::Record::new(10, [1; 16], [2; 32], owner);
+    let record = record::Record::new(10, [1; 16], [2; 32], owner, None);
     assert_eq!(record.continued([1; 16], [2; 32], 9), None);
     assert_eq!(record.continued([1; 16], [2; 32], 10), Some(10));
 }

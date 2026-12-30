@@ -98,11 +98,12 @@ fn a_busy_root_returns_both_locks_before_retrying() {
     });
 }
 
-#[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
 #[test]
 fn a_live_owner_without_its_descriptor_is_retried_without_replacing_its_record() {
     use std::fs;
-    assert!(ProcessLock::is_supported());
+    if !ProcessLock::is_supported() {
+        return;
+    }
     let (_temp, options) = closed();
     let life = options.database.with_extension("db.ito-life");
     let (db, owner) =

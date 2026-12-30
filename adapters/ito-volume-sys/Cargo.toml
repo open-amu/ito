@@ -14,7 +14,7 @@ rustix.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
 
-[target.'cfg(windows)'.dev-dependencies]
+[target.'cfg(any(windows, target_os = "linux"))'.dev-dependencies]
 tempfile.workspace = true
 
 # Match the workspace lints except for documented system calls.

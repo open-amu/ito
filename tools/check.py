@@ -33,7 +33,7 @@ def tool_tests():
     python("tools/style/test_style.py")
     python("tools/documents/test_documents.py")
     # Several fixtures import their own check.py. Keep each import cache private.
-    suites = ["tools/native", "tools/network", "bench/baseline"]
+    suites = ["tools/ci", "tools/native", "tools/network", "bench/baseline"]
     suites.extend(path.relative_to(ROOT).as_posix()
                   for path in sorted((ROOT / "bench/network").iterdir())
                   if path.is_dir() and not path.name.startswith(".") and path.name != "__pycache__")

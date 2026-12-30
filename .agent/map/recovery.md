@@ -15,9 +15,9 @@ whole profile, and a removed task gives up its claim once everything drained.
 
 ## Process lifetime lock
 
-Only [qualified hosts](../evidence/capabilities.md#process-lifetime-lock) on macOS arm64 and Linux arm64
-can use [ProcessLock](../../adapters/ito-sqlite/src/process_lock.rs) to attest exit of in-process drivers.
-See the [decision and limits on copies](../decisions/exit-needs-independent-proof.md).
+[ProcessLock](../../adapters/ito-sqlite/src/process_lock.rs) supports in-process drivers on macOS
+arm64 and Linux arm64 and x64. See the [tested scope](../evidence/capabilities.md#process-lifetime-lock)
+and [decision and limits on copies](../decisions/exit-needs-independent-proof.md).
 
 1. Under the database lock, [reserve](../../adapters/ito-sqlite/src/process_lock/file.rs) `.ito-life`
    and inspect the [owner record](../../adapters/ito-sqlite/src/process_lock/file/record.rs) before
@@ -27,10 +27,13 @@ See the [decision and limits on copies](../decisions/exit-needs-independent-proo
    [Linux](../../adapters/ito-process-sys/src/linux.rs) checks the PID namespace and the observer's
    `boottime` offset. It uses a process descriptor to distinguish exit from a hidden process.
    [Darwin](../../adapters/ito-process-sys/src/darwin.rs) reads the boot session and uses
-   `KERN_PROC_PID` for both start times. An inconclusive lookup drops prior coverage.
+   `KERN_PROC_PID` for both start times. Neither adapter decides coverage.
+   Only the [Linux record](../../adapters/ito-sqlite/src/process_lock/file/record/linux.rs) can
+   accept `Unknown`, with a valid owner from this boot and matching complete [disk observations](../../adapters/ito-volume-sys/src/linux/disk.rs)
+   from the locked file. `Alive` always blocks and `Gone` needs no disk observation.
 3. After release or process exit, [match the files](../../adapters/ito-sqlite/src/process_lock/file/identity.rs)
    by storage history, parent volume UUID, Btrfs subvolume and both inodes. Compare each file's device
-   number with the pinned parent's at open. Never persist that number. A mismatch or unsupported
+   number with the pinned parent's at open. Keep it out of the stable binding. A mismatch or unsupported
    volume allows open without proof. An I/O failure reading the volume fails the open.
 4. [Install the stamp](../../adapters/ito-sqlite/src/process_lock/file/stamp.rs) using the
    [database mark](store.md). A missing or mismatched record starts coverage after the highest existing execution.
@@ -72,4 +75,6 @@ See the [decision and limits on copies](../decisions/exit-needs-independent-proo
 - [Copies and lost coverage](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/coverage.rs),
   [kills during open](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/interruptions.rs),
   [remount probes](tests-and-tools.md#remount-probes)
+- [Linux disk fixtures](../../adapters/ito-volume-sys/src/linux/disk/tests.rs),
+  [disk and process decisions](../../adapters/ito-sqlite/src/process_lock/file/record/linux/tests.rs)
 - [Killed successor after clean shutdown](../../tests/faults/managed/process_lock/successor.rs), [legacy and drained exclusions](../../tests/faults/managed/process_lock/handoff.rs)

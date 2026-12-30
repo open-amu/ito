@@ -19,7 +19,7 @@ use std::{
 };
 
 pub(super) fn check(step: &OsStr, dir: &Path) {
-    assert!(ProcessLock::is_supported(), "use a qualified Mac");
+    assert!(ProcessLock::is_supported(), "use a qualified host");
     let database = dir.join("tasks.db");
     let files = dir.join("files");
     if step == "owner" {
@@ -48,10 +48,17 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
         let record = dir.join("tasks.db.ito-life");
         let before = fs::read(&record).expect("previous owner record");
         assert!(!before.is_empty());
-        File::open(&record)
-            .expect("new mount")
+        let probe = File::open(&record).expect("independent open");
+        #[cfg(target_os = "macos")]
+        probe
             .try_lock()
             .expect("old descriptor no longer excludes us");
+        #[cfg(target_os = "linux")]
+        assert!(matches!(
+            probe.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(probe);
         assert!(matches!(
             ProcessLock::open(&database, None, SystemClock),
             Err(StoreError::Busy)
@@ -78,7 +85,7 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
     assert!(
         lock.after_execution_exit(host.history, prior.execution())
             .is_some(),
-        "exit proof lost after remount"
+        "exit proof lost after owner death"
     );
     let group = host.store.manifest(host.history, id).expect("claim");
     let root = Root::register(&files, host.history.profile).expect("original root");
@@ -100,7 +107,7 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
         retired.generation.get(),
         prior.execution().generation.get() + 1
     );
-    assert!(host.store.manifest(host.history, id) == Ok(group));
+    assert!(host.store.manifest(host.history, id).as_ref() == Ok(&group));
     lock.retire(session).expect("joined");
     assert_eq!(
         host.store
@@ -108,9 +115,12 @@ pub(super) fn check(step: &OsStr, dir: &Path) {
         Ok(true)
     );
     lock.close().expect("clean handoff");
-    let again = Host::from_store(SqliteStore::open(&database, None, SystemClock).expect("reopen"));
+    let (store, next) = ProcessLock::open(&database, None, SystemClock).expect("reopen");
+    let again = Host::from_store(store);
     assert_eq!(again.snapshot(again.client(1).scope, id), ready);
+    assert!(again.store.manifest(again.history, id) == Ok(group));
     again.close();
+    next.cancel_startup().expect("return unused reservation");
 }
 
 struct Replacement(Session, History, Download);

@@ -67,7 +67,7 @@ impl RecoverySurvey for ProcessLock {
         history: History,
         execution: Execution,
     ) -> Option<ProfileInventory> {
-        if !super::qualified() || history != self.history {
+        if !Self::is_supported() || history != self.history {
             return None;
         }
         let file = self

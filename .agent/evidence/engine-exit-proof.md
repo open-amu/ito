@@ -88,11 +88,10 @@ a reused PID and an absent PID. A 1 ns difference, a different PID namespace or 
 offsets withheld proof. Tests for a kernel without time namespaces used injected observations.
 Removing each of 12 checks independently triggered its expected failure.
 
-**Container limit.** A restart within one boot can change the PID namespace. An open then
-ends earlier coverage and may leave a task killed before its first seal permanently blocked.
-The [decision](../decisions/exit-needs-independent-proof.md) explains the deployment choices.
-No killed profile was recovered across an actual container restart. Neither a system with
-hidden processes nor a sandboxed macOS app was exercised.
+**Container restart.** At `868e85a8` a different PID namespace ended earlier coverage.
+The [Linux container checks](linux-exit-proof.md) cover the subsequent disk comparison,
+recovery after SIGKILL on arm64 and the [production x64 checks](linux-exit-proof.md#linux-x64-ci). Hidden processes and a
+sandboxed macOS app were outside the original run.
 
 On a temporary Btrfs volume the SQLite filters `process_lock v15` passed 33 cases at
 `868e85a8` (27 lock and six upgrade cases). Two are environment-driven entry points.
@@ -122,7 +121,7 @@ In each job the writable Btrfs snapshot matched the source UUID and both files' 
 numbers and bytes. Subvolume IDs differed. The snapshot received no proof and the source did.
 
 The private test binary checked exit proof only. Forced detach with open descriptors and
-full task retirement were outside this probe. Linux x64, Windows and mobile remain unqualified.
+full task retirement were outside this probe. See [current enablement](capabilities.md#process-lifetime-lock).
 
 ## Independent guard checks
 

@@ -14,8 +14,7 @@ case "$2" in
 esac
 owner=$(id -u)
 group=$(id -g)
-# Use only the private unit-test executable for the proof experiment.
-# The production adapter remains unqualified on Linux x64.
+# The fixture needs a private test hook to drop a registered writer's lock.
 proof=$(cargo test --locked --offline -p ito-sqlite --lib --no-run --message-format=json-render-diagnostics |
     python3 -I -c '
 import json, sys
@@ -39,7 +38,15 @@ disconnect() {
     fi
     if [ -n "$device" ]; then
         admin losetup --detach "$device" || return 1
+        detached=$device
         device=
+        # A udev reader can delay destruction. Never detach a slot again
+        # once it might belong to someone else.
+        admin udevadm settle --timeout=10 || return 1
+        if [ -e "/sys/class/block/${detached##*/}/loop/backing_file" ]; then
+            echo "$detached is still attached" >&2
+            return 1
+        fi
     fi
 }
 
@@ -47,6 +54,8 @@ cleanup() {
     status=$?
     trap - EXIT
     trap '' HUP INT TERM
+    # Release the lazy mount even if a lock assertion failed.
+    exec 5>&-
     if [ -n "$check_pid" ]; then
         exec 3>&- 4<&-
         wait "$check_pid" || :
@@ -57,7 +66,7 @@ cleanup() {
     fi
     # Never recurse into a mount, including after a failed probe.
     rm -f -- "$work"/*.img "$work"/*.manifest
-    rm -f -- "$work/resume" "$work/ready"
+    rm -f -- "$work/resume" "$work/ready" "$work/hidden" "$work/late-writes"
     rmdir -- "$volume" "$work"
     exit "$status"
 }
@@ -73,7 +82,7 @@ start_proof() {
         if [ "$fs" = btrfs ]; then
             export ITO_REMOUNT_SNAPSHOT=$volume/copy/profiles
         fi
-        export ITO_REMOUNT_PROOF=1 ITO_REMOUNT_PROFILES="$profiles"
+        export ITO_REMOUNT_PROFILES="$profiles"
         exec timeout 120 "$proof" --exact --nocapture \
             process_lock::file::tests::reopen::remount::only_the_original_volume_can_recover_a_killed_owner_after_remount
     ) <"$work/resume" >"$work/ready" &
@@ -84,6 +93,15 @@ start_proof() {
 }
 
 finish_proof() {
+    # The hidden owner stays at its barrier while an observer in a fresh
+    # PID namespace tries the now free lock. Drop privileges before the test.
+    admin unshare --pid --fork --mount-proc setpriv --reuid="$owner" --regid="$group" \
+        --clear-groups --no-new-privs env ITO_HIDDEN_OWNER="$profiles" \
+        timeout 45 "$proof" --exact --nocapture \
+        process_lock::file::tests::reopen::remount::a_live_owner_hidden_after_a_disk_change_cannot_pass_coverage \
+        > "$work/hidden"
+    grep -qx 'HIDDEN OWNER EXCLUDED' "$work/hidden"
+    cat "$work/hidden"
     printf '\001' >&3
     exec 3>&-
     cat <&4
@@ -92,15 +110,61 @@ finish_proof() {
     check_pid=
 }
 
+mount_loop() {
+    admin mount -t "$fs" -o nodev,nosuid,noexec "$device" "$volume"
+    mounted=yes
+    number=$(stat -c %d "$volume")
+    # Btrfs reports a synthetic st_dev. Query the loop block device itself.
+    block=$(stat -c '%Hr:%Lr' "$device")
+    diskseq=$(cat "/sys/dev/block/$block/diskseq")
+    case "$diskseq" in
+        ''|0*|*[!0-9]*) echo "$fs invalid diskseq for $device" >&2; return 1 ;;
+    esac
+    printf '%s UUID=%s loop=%s st_dev=%s diskseq=%s\n' "$fs" "$uuid" "$device" "$number" "$diskseq"
+}
+
 attach() {
     # Do not claim the slot for cleanup until losetup succeeds. A competing
     # process may have taken it since --find, in which case the job fails.
     admin losetup "$1" "$image"
     device=$1
-    admin mount -t "$fs" -o nodev,nosuid,noexec "$device" "$volume"
-    mounted=yes
-    number=$(stat -c %d "$volume")
-    printf '%s UUID=%s loop=%s st_dev=%s\n' "$fs" "$uuid" "$device" "$number"
+    mount_loop
+}
+
+require_conflict() {
+    # The contender must open the name independently. Only flock's explicit
+    # conflict status counts, never a missing file or another I/O error.
+    result=0
+    flock -x -n -E 42 6 5>&- 6<"$1" || result=$?
+    if [ "$result" -ne 42 ]; then
+        echo "$fs expected a lock conflict, got status $result" >&2
+        return 1
+    fi
+}
+
+check_lazy_unmount() {
+    lock=$volume/lifetime.lock
+    admin install -m 0600 -o "$owner" -g "$group" /dev/null "$lock"
+    # The supervisor keeps this open file description after flock exits.
+    exec 5<>"$lock"
+    flock -x -n 5
+    require_conflict "$lock"
+    before_lazy=$diskseq
+    mounted=no
+    admin umount --lazy -- "$volume"
+    if mountpoint -q -- "$volume"; then
+        echo "$fs mount still visible after lazy unmount" >&2
+        return 1
+    fi
+    mount_loop
+    if [ "$diskseq" != "$before_lazy" ]; then
+        echo "$fs diskseq changed across a lazy unmount" >&2
+        return 1
+    fi
+    require_conflict "$lock"
+    exec 5>&-
+    flock -x -n 6 6<"$lock"
+    echo "$fs lock survived lazy unmount and became available after close"
 }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/ito-remount.XXXXXXXX")
@@ -115,6 +179,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$volume"
 mkfifo "$work/resume" "$work/ready"
+if [ "$lane" = core ]; then
+    cc -std=c11 -Wall -Wextra -Werror -O2 -pthread adapters/ito-volume-sys/tests/late-writes.c \
+        -o "$work/late-writes"
+fi
 for fs in xfs ext4 btrfs; do
     image=$work/$fs.img
     manifest=$work/$fs.manifest
@@ -127,11 +195,20 @@ for fs in xfs ext4 btrfs; do
     uuid=$(blkid -p -s UUID -o value "$image")
     test -n "$uuid"
     attach "$(admin losetup --find)"
+    first_device=$device
+    check_lazy_unmount
+    original_diskseq=$diskseq
+    disconnect
+    attach "$first_device"
+    if [ "$diskseq" = "$original_diskseq" ]; then
+        echo "$fs retained diskseq after reattaching $first_device" >&2
+        exit 1
+    fi
+    first_diskseq=$diskseq
     if [ "$fs" = btrfs ]; then
         admin btrfs subvolume create "$volume/source"
         root=$volume/source/downloads
     fi
-    first_device=$device
     first_number=$number
     admin install -d -m 0700 -o "$owner" -g "$group" "$root"
     "$probe" first "$root" "$manifest" "$uuid"
@@ -145,6 +222,10 @@ for fs in xfs ext4 btrfs; do
     fi
     disconnect
     attach "$second_device"
+    if [ "$diskseq" = "$first_diskseq" ] || [ "$diskseq" = "$original_diskseq" ]; then
+        echo "$fs reused diskseq after switching loop devices" >&2
+        exit 1
+    fi
     # Btrfs assigns a synthetic st_dev per subvolume, independent of the loop.
     if [ "$fs" != btrfs ] && [ "$number" = "$first_number" ]; then
         echo "$fs retained st_dev $number across different loop devices" >&2
@@ -161,7 +242,11 @@ for fs in xfs ext4 btrfs; do
     scratch=$volume/contracts
     admin install -d -m 0700 -o "$owner" -g "$group" "$scratch"
     if [ "$lane" = core ]; then
-        TMPDIR="$scratch" cargo test --locked --workspace --lib --tests
+        # The payload is on the selected filesystem, the executable is not.
+        (cd "$scratch" && timeout 120 "$work/late-writes" 200 && timeout 15 "$work/late-writes" 1 control)
+        python3 -I tools/ci/container_restart.py "$probe" --image ubuntu:26.04 --bind "$scratch"
+        ITO_TEST_DISK_FILE="$volume/lifetime.lock" ITO_TEST_DISKSEQ="$diskseq" \
+            TMPDIR="$scratch" cargo test --locked --workspace --lib --tests
         TMPDIR="$scratch" cargo test --locked --workspace --manifest-path tests/Cargo.toml --lib --tests
     else
         TMPDIR="$scratch" ./tools/check.sh native --mounted-data

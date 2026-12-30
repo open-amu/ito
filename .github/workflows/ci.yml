@@ -71,12 +71,13 @@ jobs:
   core:
     name: Core (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/check-core
       - name: Verify file ownership after Linux loop device changes
         run: |
+          docker pull ubuntu:26.04
           sudo -n apt-get update -qq
           sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
           cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe

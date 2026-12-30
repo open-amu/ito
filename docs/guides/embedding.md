@@ -62,7 +62,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 退出前调用 `profile.close(timeout)`。只有 `ShutdownState::Clean` 表示已正常关闭。若返回 `TimedOut`，保留同一个对象，稍后再次调用 `close`。直接丢弃对象会留下未正常关闭的配置，下一次打开时需要[核对上次的状态](../design/crash-recovery.md)。
 
-arm64 的 macOS 和 Linux 支持用进程寿命锁证明上次的进程已经退出。其他目标保留占用，缺少独立证明的旧写者可能阻止放宽联网限制和正常关闭。详见[旧写者和宿主一起消失时](../design/crash-recovery.md#旧写者和宿主一起消失时)。
+依靠进程寿命锁自动恢复前，先核对[平台和验收范围](../platforms/README.md#进程退出证明)。使用 Linux 容器时，检查[更换容器的条件](troubleshooting.md#停不下来放不开文件)。缺少[退出证明](../design/crash-recovery.md#旧写者和宿主一起消失时)时，Ito 保留文件占用，旧写者可能阻止放宽联网限制和正常关闭。
 
 ## 自行装配
 
