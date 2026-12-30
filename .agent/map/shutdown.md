@@ -49,6 +49,9 @@ marker that commits last.
 
 ## Tests
 
+- [Concurrent retirements](../../crates/ito-profile/src/session/retirement/tests.rs)
+  keep eight claims through two caller timeouts and check one successor each after reopen.
+  Returning the [file workspace](scheduler.md) only changes when a worker tries again.
 - [Overlapping shutdown calls](../../crates/ito-profile/src/profile/tests.rs) hold certification
   until a short wait times out, then check the longer wait and a retry.
 - [Reopening with live handles](../../tests/contracts/libtorrent/profile/reader.rs) checks

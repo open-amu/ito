@@ -30,7 +30,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let profile = ManagedProfile::create(options)?;
     let operation = add_download(&profile, &database);
 
-    // Even an uncertain command must leave the profile time to close.
+    // One shutdown drains every active writer, even after an uncertain
+    // command. A timeout leaves ownership with this same profile.
     let shutdown = profile.shutdown(Duration::from_secs(20));
     if shutdown == Ok(ShutdownState::Clean) && operation.is_ok() {
         drop(profile);

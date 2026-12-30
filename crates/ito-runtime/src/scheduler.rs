@@ -36,7 +36,7 @@ pub use crate::service::{Queued, Reply};
 use control::{CONTROL_BYTES, MAX_CONTROL_BYTES};
 use ledger::{Lane, Ledger};
 pub use limits::{Capacity, Limits};
-pub(crate) use permit::Permit;
+pub(crate) use permit::{DrainSlot, Permit};
 
 const REQUEST_BYTES: usize = size_of::<Request>() + size_of::<Result<Receipt, ServiceError>>();
 /// Shared by every endpoint and worker for one open profile. Acquisition
@@ -51,7 +51,6 @@ struct Shared {
     ledger: Mutex<Ledger>,
     drained: Condvar,
     metainfo: std::sync::atomic::AtomicUsize,
-    file_drain: AtomicBool,
     retiring: AtomicBool,
     media: Mutex<playback::Media>,
     cadence: Mutex<cadence::Cadence>,
@@ -130,6 +129,29 @@ impl Scheduler {
 
     pub(crate) fn seal(&self) -> Result<(), StoreFailure> {
         self.ledger()?.sealed = true;
+        self.0.drained.notify_all();
+        Ok(())
+    }
+
+    // No permit or admission crosses this wait. The ledger protects both
+    // the first check and arming the wake, even if a return won the race.
+    pub(crate) fn wait_for_file_drain(&self, delay: Duration) -> Result<(), StoreFailure> {
+        self.wait_for_workspace(self.ledger()?, delay)
+    }
+
+    fn wait_for_workspace(
+        &self,
+        ledger: MutexGuard<'_, Ledger>,
+        delay: Duration,
+    ) -> Result<(), StoreFailure> {
+        let (ledger, _) = self
+            .0
+            .drained
+            .wait_timeout_while(ledger, delay, |ledger| ledger.file_drain && !ledger.sealed)
+            .map_err(|_| StoreFailure::Closed)?;
+        if ledger.sealed {
+            return Err(StoreFailure::Closed);
+        }
         Ok(())
     }
 

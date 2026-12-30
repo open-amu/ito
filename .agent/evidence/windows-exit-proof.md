@@ -124,7 +124,7 @@ and the remaining cost at initial admission.
 The [capacity test](../../tests/contracts/libtorrent/profile/capacity.rs) timed out
 on the first 10 s close at both revisions. Eight workers entered retirement within
 4 ms. Of 110 busy results, 91 came from competing for the first file drain permit.
-At `46a3a1f` [Windows shutdown](../../crates/ito-profile/src/session/retirement/windows.rs)
+At `46a3a1f`, before [drain wakeups](drain-wakeups.md), Windows shutdown
 spread retries between half and all of the original delay. The unchanged release child
 passed five consecutive trials, including both closes. The single permit and deadlines
 were unchanged.

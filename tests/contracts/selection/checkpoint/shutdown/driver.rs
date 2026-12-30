@@ -18,6 +18,7 @@ pub(super) struct Sessions<'a> {
     pub(super) pending: Cell<bool>,
     pub(super) pause_error: Cell<Option<StoreFailure>>,
     pub(super) closing: Cell<bool>,
+    pub(super) before_close: Option<&'a dyn Fn()>,
     pub(super) held: Cell<bool>,
     pub(super) mismatch: Cell<bool>,
     pub(super) changed_paths: Cell<bool>,
@@ -34,6 +35,7 @@ impl<'a> Sessions<'a> {
             pending: Cell::default(),
             pause_error: Cell::default(),
             closing: Cell::default(),
+            before_close: None,
             held: Cell::default(),
             mismatch: Cell::default(),
             changed_paths: Cell::default(),
@@ -75,6 +77,9 @@ impl ShutdownDriver for Sessions<'_> {
         binding: Binding,
     ) -> Result<StoppedWriter, StoreFailure> {
         let driver = self.record(history, binding, "close");
+        if let Some(enter) = self.before_close {
+            enter();
+        }
         if self.closing.take() {
             return Err(StoreFailure::Busy);
         }

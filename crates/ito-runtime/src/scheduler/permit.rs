@@ -4,10 +4,7 @@
 use super::{Lane, Scheduler, control::selection_dispatch_bytes};
 use ito_domain::{Binding, InstanceId};
 use ito_ports::{files::SelectionAdmission, store::StoreFailure};
-use std::sync::{
-    PoisonError,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::PoisonError;
 
 /// The sole owner of these charges. A driver cannot release its own permit.
 pub(crate) struct Permit {
@@ -39,11 +36,12 @@ impl Permit {
     // workspace holds the pinned manifest until the release transaction
     // finishes, even when ordinary requests occupy their full byte budget.
     pub(crate) fn file_drain(&self) -> Result<DrainSlot<'_>, StoreFailure> {
-        let active = &self.scheduler.0.file_drain;
-        active
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .map_err(|_| StoreFailure::Busy)?;
-        Ok(DrainSlot(active))
+        let mut ledger = self.scheduler.ledger()?;
+        if ledger.file_drain {
+            return Err(StoreFailure::Busy);
+        }
+        ledger.file_drain = true;
+        Ok(DrainSlot(&self.scheduler.0))
     }
 
     // Share, control and checkpoint changes must not overtake each
@@ -185,10 +183,14 @@ impl Drop for DriverTurn<'_> {
     }
 }
 
-pub(crate) struct DrainSlot<'a>(&'a AtomicBool);
+/// The one file workspace belongs to a live request. Dropping it
+/// releases no file lease and wakes all contenders, even on unwind.
+pub(crate) struct DrainSlot<'a>(&'a super::Shared);
 
 impl Drop for DrainSlot<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        let mut ledger = self.0.ledger.lock().unwrap_or_else(PoisonError::into_inner);
+        ledger.file_drain = false;
+        self.0.drained.notify_all();
     }
 }

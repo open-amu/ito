@@ -31,7 +31,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Trackers, magnets, credentials, DHT, PEX | [sources-and-trackers](map/sources-and-trackers.md) |
 | Snapshots and subscriptions | [watch](map/watch.md) |
 | Budgets, `Busy` and `OutOfRange` | [scheduler](map/scheduler.md) |
-| Clean shutdown | [shutdown](map/shutdown.md) |
+| Clean shutdown | [shutdown](map/shutdown.md), [drain checks](evidence/drain-wakeups.md) |
 | SQLite, threads, schema | [store](map/store.md) |
 | libtorrent driver and its threads | [driver](map/driver.md) |
 | C++ bridge, disk interface, native build | [native-bridge](map/native-bridge.md) |

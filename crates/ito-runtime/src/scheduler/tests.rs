@@ -1,6 +1,7 @@
 //! A smaller profile may replay a choice without admitting work that its
 //! driver can never send. Only competing reservations justify a retry.
 
+mod drain;
 mod sending;
 
 use super::{Capacity, Limits, REQUEST_BYTES, Scheduler};

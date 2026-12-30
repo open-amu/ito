@@ -14,7 +14,13 @@ One schedule per live session decides the next call or wait. The host supplies e
 actions and monotonic time, performs the call, records the outcome and reads again.
 
 One budget per open profile for messages, bytes and concurrent calls per instance, shared by
-every entry. It has no threads and never waits for capacity.
+every entry. It has no threads. All capacity requests return without waiting.
+Live [retirements](../../crates/ito-runtime/src/checkpoint/retirement.rs) can wait separately
+after a refusal of the single file workspace at root check or final drain. The
+[permit](../../crates/ito-runtime/src/scheduler/permit.rs) returns it under the ledger
+mutex and signals the same condition used for shutdown. Always retest the relevant
+predicate. A slot return cannot complete a profile drain with messages outstanding.
+See [why](../decisions/drain-wakeups.md) and the [race tests](../../crates/ito-runtime/src/scheduler/tests/drain.rs).
 
 ## Must not break
 

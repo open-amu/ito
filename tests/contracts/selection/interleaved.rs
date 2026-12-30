@@ -14,6 +14,7 @@ pub(super) enum SyncPoint {
     AfterGuard,
     BeforeAllocation,
     BeforePin,
+    BeforeDrain,
 }
 
 pub(super) struct Interleaved<'a> {
@@ -45,6 +46,7 @@ impl FileRoot for Interleaved<'_> {
         self.root.reader(manifest, index)
     }
     fn drain(&self, manifest: &Manifest) -> Result<Drain, StoreFailure> {
+        (self.interrupt)(SyncPoint::BeforeDrain)?;
         self.root.drain(manifest)
     }
 }

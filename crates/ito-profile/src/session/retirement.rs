@@ -1,8 +1,8 @@
 //! Keep the original registration until verified closure and an exclusive
 //! drain. A failed transfer can need retirement even without slot pressure.
 
-#[cfg(windows)]
-mod windows;
+#[cfg(test)]
+mod tests;
 
 use super::*;
 
@@ -62,6 +62,8 @@ impl SessionWorker<'_> {
             Some(self.driver.session().epoch),
         )?;
         let mut worker = Retirements::from_checkpoints(self.checkpoints);
+        #[cfg(test)]
+        tests::before_retire(shared, self.task_id);
         let mut delay = Duration::from_millis(10);
         loop {
             if shared.abandoned.load(Ordering::Acquire) {
@@ -79,14 +81,7 @@ impl SessionWorker<'_> {
                 }
                 Err(error) => return Err(error.into()),
             }
-            let pause = delay;
-            #[cfg(windows)]
-            let pause = if shared.closing.load(Ordering::Acquire) {
-                windows::close_delay(self.task_id, delay)
-            } else {
-                pause
-            };
-            std::thread::park_timeout(pause);
+            worker.wait_to_retry(delay)?;
             delay = delay.saturating_mul(2).min(Duration::from_secs(1));
         }
         // Busy and lost replies count only once, after the successor is

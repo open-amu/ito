@@ -112,8 +112,8 @@ during recheck or without a live sample. Rates require the same intent too.
    verified closure and an exclusive drain for either handoff.
    [Retirement](../../crates/ito-profile/src/session/retirement.rs) can then proceed
    without waiting for slot pressure. A shutdown deadline cannot replace the writer.
-   During shutdown [Windows workers](../../crates/ito-profile/src/session/retirement/windows.rs)
-   stagger retries for the single drain slot within their existing backoff.
+   The [single drain slot](scheduler.md) can wake a retiring writer after a refusal.
+   Keep the same closing evidence and reread the successor after an uncertain commit.
    On [output space exhaustion](../decisions/output-space.md), keep a failed
    [transfer](../../crates/ito-profile/src/session/transfer.rs) until a command
    or shutdown. An issued pause can keep inspecting the same pending sync.
