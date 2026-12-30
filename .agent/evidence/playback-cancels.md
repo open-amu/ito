@@ -76,12 +76,10 @@ all three sender totals against their individual receiver counts and verifies th
 ## Duplicate payload by read pattern
 
 **Single pieces overstated the median extra traffic for 256 KiB and 1 MiB.** With 4 MiB
-pieces the two-slot window received more duplicates in each group. No window size is
-uniformly preferable. Only S at 256 KiB and 1 MiB crossed the median traffic threshold.
-Only S at 1 MiB exceeded 1.10× time in all four groups.
+pieces the two-slot window received more duplicates in each group. Only S at 256 KiB
+and 1 MiB crossed the median traffic threshold.
 
-Subtract each group's D duplicate bytes, then take the median and divide by 64 MiB.
-Time is the median of per-group completion time ratios. Brackets give the observed range.
+Medians of paired differences (MiB and % of 64 MiB) and time ratios, with observed ranges.
 
 | Piece | Read | Added MiB [range] | Added / useful | Time / D [range] |
 |---|---|---|---|---|
@@ -92,8 +90,13 @@ Time is the median of per-group completion time ratios. Brackets give the observ
 | 1 MiB | W | 1.27 [1.05–3.89] | 1.98% | 1.068 [1.002–1.197] |
 | 4 MiB | W | 2.50 [0.39–3.42] | 3.91% | 1.109 [1.001–1.165] |
 
-W did not trigger either flag. Individual W trials at 1 and 4 MiB did exceed 5%.
-Every time range except S at 1 MiB spans 1.10×. These comparisons remain uncertain.
+W stayed below 5% at the median. Individual W trials at 1 and 4 MiB exceeded 5%.
+
+**The time ratios cannot establish a slowdown**, even for S at 1 MiB, where all four exceeded 1.10×.
+The seeds receive upload quota every 500 ms (`session_impl::on_tick`, default `tick_interval`).
+This cycle affects both completion times and read waits. Of 36 transfers, 21 finished within
+60 ms of a half-second mark. One tick is about 8% of a 6 s download, close to the 10% threshold.
+The receiver counts duplicate bytes directly, independently of the timing measurements.
 
 ### Wire counts
 
@@ -140,8 +143,8 @@ total to 4,736 MiB of the 6 GiB budget. Physical disk traffic was not measured.
 | 4 MiB | S | 6.52 / 7.46 | 9.52 | 24.31 | 3.38 / 1984.93 |
 | 4 MiB | W | 6.52 / 7.02 | 9.53 | 25.68 | 7.33 / 3512.56 |
 
-S and W wait for different byte counts. At 256 KiB the median first read took 440 ms
-for S and 5,019 ms for W. Later windows often found the data already present.
+S and W wait for different byte counts. At 256 KiB the median first read took 440 ms for S
+and 5,019 ms for W (3.52–5.51 s). A single 4 MiB piece took 1.98–3.94 s on the first read.
 
 The SHA-256 of the 36 JSON lines in execution order, including LF and excluding build output, is
 `807d3577d11031ac165e12f14ec2061bb7f1350ff0824575fe60764e3894217f`.

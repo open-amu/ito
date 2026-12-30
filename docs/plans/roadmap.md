@@ -20,6 +20,7 @@
 - [x] [受管配置](managed-profile.md)已能自行推动任务，公开种子断开后可以重新连接已知对端。
 - [x] [任务状态](task-status.md)保留上次存盘的选集进度，也能显示实时进度、速度和等待原因。
 - [ ] [宿主接口](host-interface.md)：一次添加、自动重试和续期、文件名、DHT 和 PEX，以及更快的重新打开
+- [ ] [边下边播时的重复下载](playback-cancels.md)，测量受管宿主首次读取和拖动后的等待时间，以及多收的字节数。
 - [ ] [监听、uTP 和 IPv6](listening-and-ipv6.md)：让别人能连进来，在只有 IPv6 的网络里也能下载
 - [ ] [移动端引擎](mobile-engine.md)：在 Android 和 iOS 上编译、保存和恢复
 - [ ] [各平台待验收项目](mobile-and-desktop-checks.md)
