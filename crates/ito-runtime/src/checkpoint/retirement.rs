@@ -5,7 +5,10 @@ use super::{
     CheckpointDriver, Checkpoints, DriverResolver, History, Scheduler, StoreFailure, Task,
     WorkerError,
 };
-use crate::shutdown::Closing;
+use crate::{
+    scheduler::{DrainSlot, Permit},
+    shutdown::Closing,
+};
 use ito_domain::{
     Binding, CreateAttempt, Creation, DomainError, Execution, Generation, RetirementCompletion,
     SelectionStatus, Session, TaskId,
@@ -19,6 +22,7 @@ use ito_ports::{
     shutdown::ShutdownDriver,
     store::CommitPlan,
 };
+use std::time::Duration;
 
 /// End one execution at a time. Serialize selection, removal and driver
 /// work with retirement. A pause or resume during the final drain follows
@@ -31,6 +35,7 @@ pub struct Retirements<'a, S, R: ?Sized> {
     checkpoints: Checkpoints<'a, S, R>,
     closing: Option<Closing>,
     damaged: Option<Execution>,
+    drain_refused: bool,
 }
 
 impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
@@ -46,6 +51,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
             checkpoints: Checkpoints::new(store, history, drivers, scheduler, clock),
             closing: None,
             damaged: None,
+            drain_refused: false,
         }
     }
 
@@ -58,6 +64,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
             checkpoints,
             closing: None,
             damaged: None,
+            drain_refused: false,
         }
     }
 
@@ -66,6 +73,18 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
     /// reply. Count it only after verifying the committed successor.
     pub fn damaged_at_close(&self, execution: Execution) -> bool {
         self.damaged == Some(execution)
+    }
+
+    /// Apply the caller's backoff after a refused live retirement. If the
+    /// shared file workspace was occupied, its return can end the wait early.
+    /// This never reserves capacity. Check abandonment before retrying.
+    pub fn wait_to_retry(&mut self, delay: Duration) -> Result<(), WorkerError> {
+        if std::mem::take(&mut self.drain_refused) {
+            self.checkpoints.scheduler.wait_for_file_drain(delay)?;
+        } else {
+            std::thread::park_timeout(delay);
+        }
+        Ok(())
     }
 
     /// Pause and flush the installed picker. Discard partial scans and
@@ -83,6 +102,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
     where
         R::Driver: ShutdownDriver + CheckpointDriver,
     {
+        self.drain_refused = false;
         let worker = &self.checkpoints;
         let history = worker.history;
         if root.profile() != history.profile {
@@ -110,7 +130,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
             });
         let proposal = plan(worker.store, history, &task, successor, completion)?;
         {
-            let _slot = permit.file_drain()?;
+            let _slot = workspace(&permit, &mut self.drain_refused)?;
             let expected = worker.store.manifest(history, task_id)?.root;
             crate::files::verify_root(root, expected).map_err(custody)?;
         }
@@ -166,7 +186,7 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
         } else {
             plan(worker.store, history, &sealed, successor, completion)?
         };
-        let _slot = turn.permit().file_drain()?;
+        let _slot = workspace(turn.permit(), &mut self.drain_refused)?;
         let group = worker.store.manifest(history, task_id)?;
         let lease = DrainLease::acquire(root, group).map_err(custody)?;
         worker.store.retire(history, commit, proof, &lease)?;
@@ -215,6 +235,14 @@ impl<'a, S: RetirementStore, R: DriverResolver + ?Sized> Retirements<'a, S, R> {
             .retire(history, commit, RetirementProof::Exited(exit), &lease)?;
         Ok(next)
     }
+}
+
+// A busy root, driver or file lease needs its full backoff. The earlier
+// root check already returned a workspace of its own in this same attempt.
+fn workspace<'a>(permit: &'a Permit, refused: &mut bool) -> Result<DrainSlot<'a>, StoreFailure> {
+    permit
+        .file_drain()
+        .inspect_err(|error| *refused = *error == StoreFailure::Busy)
 }
 
 // The root can return before a second lookup. Only these two file

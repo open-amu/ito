@@ -32,6 +32,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 共享订阅、订阅句柄、名额 | `Watch::subscribe_shared`, `Handle`, `Slot` | One reservation on the same store with a borrowed or shared handle | No second capacity pool |
 | 订阅调用 | `Access`, `Stream`, `StreamCall` | One poll or acknowledgment at a time on the managed stream | A busy stream holds no queue of waiting callers |
 | 调度、预算、关停 | `Scheduler`, `Limits`, `Shutdown` | Resource limits from admission to release, and a timed exit | |
+| 文件排空名额 | `DrainSlot`, `file_drain`, `wait_to_retry` | One profile workspace for manifest checks and drain. Its return can wake a retiring writer that failed to borrow it | No file custody or reservation for the awakened caller |
 | 元信息字节预留 | `MetainfoReservation` | Per-profile share of the metainfo byte limit until admission or read completes | Never consumes the stop reserve |
 | 绑定发送时段 | `BindingTurn` | Sharing grant, control send and checkpoint capture of one writer exclude each other | No scheduler lock while waiting outside |
 | 驱动调用时段 | `DriverTurn` | One instance slot for one call, returned between polls | |

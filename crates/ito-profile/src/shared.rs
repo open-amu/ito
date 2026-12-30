@@ -28,6 +28,8 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+#[cfg(test)]
+use std::sync::{OnceLock, mpsc::Sender};
 
 pub(crate) struct Shared {
     #[cfg(all(test, unix))]
@@ -36,6 +38,8 @@ pub(crate) struct Shared {
     pub(crate) before_yield: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
     #[cfg(test)]
     pub(crate) before_selection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    pub(crate) before_retire: OnceLock<Sender<(TaskId, Sender<()>)>>,
     #[cfg(test)]
     pub(crate) after_admission: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
@@ -80,6 +84,8 @@ impl Shared {
             before_yield: Mutex::default(),
             #[cfg(test)]
             before_selection: Mutex::default(),
+            #[cfg(test)]
+            before_retire: OnceLock::new(),
             #[cfg(test)]
             after_admission: Mutex::default(),
             #[cfg(test)]
