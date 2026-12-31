@@ -53,7 +53,7 @@ fn with_routes(
         action,
         actual,
         listening: features.contains(Listen),
-        dht_running: features.contains(Dht),
+        dht_authorized: features.contains(Dht),
         port_mapping: features.contains(PortMapping),
         connections: NetworkConnections::default(),
     }
@@ -117,7 +117,7 @@ fn a_contradiction_in_any_dimension_denies_the_entire_observation() {
     let changes: [fn(&mut NetworkReadback); 11] = [
         |r| r.listening = false,
         |r| r.port_mapping = false,
-        |r| r.dht_running = false,
+        |r| r.dht_authorized = false,
         |r| r.connections.ipv4 += 1,
         |r| r.connections.inbound += 1,
         |r| r.connections.direct = 0,

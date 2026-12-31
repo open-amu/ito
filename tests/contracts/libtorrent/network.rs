@@ -83,7 +83,7 @@ fn observed(driver: &Driver, action: &NetworkAction, expected: NetworkSettings) 
     assert!(reply.matches(action));
     assert_eq!(reply.actual, expected);
     assert_eq!(reply.connections, Default::default());
-    assert!(!reply.listening && !reply.port_mapping && !reply.dht_running);
+    assert!(!reply.listening && !reply.port_mapping && !reply.dht_authorized);
     reply
 }
 

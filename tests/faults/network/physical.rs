@@ -29,7 +29,7 @@ fn inspect(driver: &Driver, sent: &NetworkAction, wire: &str) {
             action: sent.clone(),
             actual: sent.settings(),
             listening: false,
-            dht_running: false,
+            dht_authorized: false,
             port_mapping: false,
             connections: Default::default(),
         }

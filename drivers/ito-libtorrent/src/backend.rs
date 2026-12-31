@@ -43,7 +43,7 @@ pub use transfer::{Observation, OwnerTurns, PieceState, TransferSnapshot, Transf
 type Job<W> = Box<dyn FnOnce(&mut Owner<W>) + Send>;
 type Result<T> = std::result::Result<T, DriverError>;
 
-pub use discovery::DiscoveryConfig;
+pub use discovery::{DhtStatus, DiscoveryConfig};
 pub use error::DriverError;
 use error::failure;
 

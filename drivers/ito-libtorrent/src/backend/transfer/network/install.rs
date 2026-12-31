@@ -51,7 +51,10 @@ impl<W: ManagedWrite> Live<W> {
         action: NetworkAction,
         can_open: bool,
         mode: Mode,
-        discovery: Option<&crate::backend::DiscoveryConfig>,
+        discovery: Option<(
+            &crate::backend::DiscoveryConfig,
+            ito_ports::sources::ContentId,
+        )>,
         proxy: Option<ito_ports::network::ProxyEndpoint>,
         listener: Option<&ListenerConfig>,
     ) {
@@ -86,7 +89,7 @@ impl<W: ManagedWrite> Live<W> {
         self.route.fence(action.sequence);
         self.proxy = proxy.filter(|_| settings != NetworkSettings::CLOSED);
         if let Some(transport) = grant
-            && self.discovery.stop().is_ok()
+            && self.restrict_discovery(settings.capabilities()).is_ok()
             && self.ingress.revoke().is_ok()
             && self.configure(mode, transport, &action, listener).is_ok()
             && self
@@ -113,7 +116,9 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(in crate::backend::transfer) fn withdraw_local(&mut self) -> Result<GatewayReceipt> {
-        let stopped = self.discovery.stop().and(self.ingress.retire());
+        let stopped = self
+            .restrict_discovery(ito_domain::NetworkCapabilities::NONE)
+            .and(self.ingress.retire());
         self.proxy = None;
         if self.route.inhibit() {
             self.native.configure_transport(Transport::CLOSED)?;

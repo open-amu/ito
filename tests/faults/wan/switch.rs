@@ -69,7 +69,7 @@ fn withdraw(t: &Trial<()>, conditions: NetworkConditions) {
     let closed = read(t, &action(t));
     assert_eq!(closed.actual, NetworkSettings::CLOSED);
     assert_eq!(closed.connections, Default::default());
-    assert!(!closed.listening && !closed.dht_running && !closed.port_mapping);
+    assert!(!closed.listening && !closed.dht_authorized && !closed.port_mapping);
 }
 
 pub(super) fn interrupt(cut: &Cut, scenario: &str) -> ! {

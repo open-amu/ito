@@ -39,7 +39,7 @@ pub(super) fn interrupt(cut: &cut::Cut) -> ! {
     poll("first PEX introduction", || {
         trial.driver.pump(trial.binding).expect("connect");
         let live = cut::read(&trial, &grant);
-        assert!(!live.dht_running);
+        assert!(!live.dht_authorized);
         (live.connections.pex == 1 && live.connections.ipv6 == 1).then_some(())
     });
     cut.hold()
@@ -99,7 +99,7 @@ fn isolated_wan_peer_exchange_requires_no_bootstrap_or_public_ipv4_assignment() 
             panic!("missing PEX proof")
         };
         assert!(live.matches(&grant));
-        assert!(live.listening && !live.dht_running);
+        assert!(live.listening && !live.dht_authorized);
         if live.connections.pex == 0 {
             assert!(
                 !hint.disconnected(),

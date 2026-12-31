@@ -21,6 +21,8 @@ pub struct Observation {
     pub network_bytes: u64,
     /// The peer is permitted to send selected payload bytes.
     pub transferring: bool,
+    /// Latest shared service health, only while this writer holds a permit.
+    pub dht: Option<crate::DhtStatus>,
     /// Disk and control work settled.
     pub idle: bool,
     /// Paused with all earlier disk operations fenced.
@@ -52,6 +54,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
                 loss_epoch: snapshot.loss_epoch,
                 network_bytes: snapshot.payload_bytes,
                 transferring: snapshot.transferring,
+                dht: live.discovery.health(),
                 idle: owner.control.settled()? && snapshot.idle,
                 paused: snapshot.paused,
                 piece: PieceState::observed(snapshot.ingest),

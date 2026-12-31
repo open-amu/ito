@@ -29,7 +29,7 @@ fn a_driver_that_opened_before_activation_loses_its_preparation() {
         reply.actual = action.effective().settings();
         reply.listening = true;
         reply.port_mapping = true;
-        reply.dht_running = true;
+        reply.dht_authorized = true;
         NetworkInspection::Observed(reply)
     });
     assert_eq!(

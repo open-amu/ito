@@ -87,7 +87,7 @@ impl NetworkDriver for HeldSender {
             action: action.clone(),
             actual: NetworkSettings::CLOSED,
             listening: false,
-            dht_running: false,
+            dht_authorized: false,
             port_mapping: false,
             connections: Default::default(),
         })

@@ -140,3 +140,35 @@ fn busy_retries_only_the_undelivered_batch() {
         [peer(2049)]
     );
 }
+
+#[test]
+fn losing_a_dht_route_preserves_other_sources_for_the_same_address() {
+    use NetworkCapability::*;
+    for first in [true, false] {
+        let mut list = PublicCandidates::default();
+        list.install(PUBLIC, None);
+        for is_dht in [first, !first] {
+            if is_dht {
+                list.remember(sequence(1), PeerOrigin::Dht, &[peer(2048), peer(2050)]);
+            } else {
+                list.remember(sequence(1), PeerOrigin::Https, &[peer(2048)]);
+            }
+        }
+        assert_eq!(
+            offered(&mut list, 2, [HttpsTracker].into(), PeerFamilies::Ipv4),
+            [peer(2048)]
+        );
+        let both = offered(&mut list, 3, [Dht, HttpsTracker].into(), PeerFamilies::Ipv4);
+        assert_eq!(both, [peer(2048), peer(2050)]);
+        assert_eq!(
+            offered(&mut list, 4, [Dht].into(), PeerFamilies::Ipv4).len(),
+            2
+        );
+        list.forget_dht();
+        assert_eq!(
+            offered(&mut list, 5, NetworkCapabilities::ALL, PeerFamilies::Ipv4),
+            [peer(2048)]
+        );
+        assert!(offered(&mut list, 6, [Dht].into(), PeerFamilies::Ipv4).is_empty());
+    }
+}

@@ -72,8 +72,9 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 对等协议加密、跟踪器 TLS | peer protocol encryption, HTTPS tracker | Protect peer connections and tracker connections | Verified separately |
 | 发现会话、发现端口 | `DiscoverySession`, `discovery_port` | DHT sessions per address family in one profile and driver instance, and their UDP ports | Hold no task files and no transfer slots |
 | 查询许可 | `LookupGrant` | Lifetime of one public topic on a read-only DHT worker. Releasing it revokes further queries and buffered or late results | A fresh grant for the same topic has a distinct lifetime |
-| 共用发现服务 | `DiscoveryService` | One profile's bounded DHT workers, one per enabled family, held only while a grant needs them | Never connects a peer or owns a torrent |
-| 引导节点、出站过滤 | bootstrap node, egress filter | First DHT contacts, and the address check before every send | An empty bootstrap list is not an egress limit |
+| 共用发现服务 | `DiscoveryConfig`, `discovery::service::Service`, `Permit`, `DhtStatus`, `dht_authorized` | One profile's bounded DHT workers, one per enabled family, held only while a grant needs them | Never connects a peer or owns a torrent |
+| 引导探测 | `bootstrap::Probe`, `BootstrapRoute` | Resolve a bounded list and sample the local address once for a network generation | Address evidence expires independently of task authority |
+| 引导节点、出站过滤 | `bootstrap::Bootstrap`, `dht_bootstrap`, bootstrap node, egress filter | First DHT contacts, and the address check before every send | An empty bootstrap list is not an egress limit |
 | 传输会话、传输端口 | transfer session, `transfer_port` | The managed torrent session of an active task and its verified listen port | Not the discovery port |
 | 环回种源、传输授权 | `LoopbackPeer`, `start_transfer` | Only an explicit local seed, started by the host after the selection is confirmed | A magnet cannot authorize addresses or files |
 | 受控环回群组、群组观测 | `LoopbackSwarm`, `SwarmStatus` | Host-authorized local peers with their own rates and observed connections | Never addresses or trackers named by a magnet |

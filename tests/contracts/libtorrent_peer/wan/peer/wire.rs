@@ -54,10 +54,10 @@ impl Wire<'_> {
         let mut buffer = [0u8; 68];
         assert!(self.take(&mut buffer)?, "missing handshake");
         assert_eq!(&buffer[..20], b"\x13BitTorrent protocol");
-        let expected = if matches!(role, Role::Site(_)) {
-            SITE_HASH
-        } else {
-            HASH
+        let expected = match role {
+            Role::Site(_) => SITE_HASH,
+            Role::Topic(topic, ..) => topic,
+            Role::Supply(_) | Role::Resume(_) | Role::Receive | Role::Introduce6(_) => HASH,
         };
         assert_eq!(&buffer[28..48], expected);
         assert!(
@@ -73,7 +73,9 @@ impl Wire<'_> {
             buffer[25] = 16;
         }
         buffer[48..].copy_from_slice(match role {
-            Role::Supply(_) | Role::Site(_) | Role::Resume(_) => b"-ITEST0-abcdefghijkl",
+            Role::Supply(_) | Role::Site(_) | Role::Resume(_) | Role::Topic(..) => {
+                b"-ITEST0-abcdefghijkl"
+            }
             Role::Receive => b"-ITEST0-mnopqrstuvwx",
             Role::Introduce6(_) => b"-ITEST0-pex-only-001",
         });
@@ -85,7 +87,7 @@ impl Wire<'_> {
                 self.send(&[5, first, last])?;
                 self.send(&[1])
             }
-            Role::Resume(_) => {
+            Role::Resume(_) | Role::Topic(..) => {
                 self.send(&[5, 255, 255])?;
                 self.send(&[1])
             }
@@ -204,6 +206,15 @@ pub(super) fn run(
                     wire.serve(&body, COUNT)?;
                     frames.record(7, index);
                 }
+            }
+            (Role::Topic(_, requested, release), 6) => {
+                if state.bytes.load(Ordering::Acquire) == 0 {
+                    requested.send(()).expect("first request");
+                    release
+                        .recv_timeout(Duration::from_secs(15))
+                        .expect("release");
+                }
+                wire.serve(&body, COUNT)?;
             }
             (Role::Supply(count) | Role::Site(count), 6) => wire.serve(&body, *count)?,
             (Role::Introduce6(port), 20) if body.get(1) == Some(&0) => {

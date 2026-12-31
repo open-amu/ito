@@ -114,6 +114,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         let mode = self.mode;
         let action = action.clone();
         let discovery = self.discovery.clone();
+        let identity = self.content_id;
         let proxy = self.proxy;
         let listener = self.listener.clone();
         let _ = self.call(move |owner| {
@@ -123,7 +124,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
                     action,
                     can_open,
                     mode,
-                    discovery.as_deref(),
+                    discovery.as_deref().zip(identity),
                     proxy,
                     listener.as_ref(),
                 );

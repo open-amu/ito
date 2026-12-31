@@ -70,7 +70,7 @@ pub(super) fn observed(action: &NetworkAction) -> NetworkReadback {
         action: action.clone(),
         actual,
         listening: features.contains(Listen),
-        dht_running: features.contains(Dht),
+        dht_authorized: features.contains(Dht),
         port_mapping: features.contains(PortMapping),
         connections: Default::default(),
     }

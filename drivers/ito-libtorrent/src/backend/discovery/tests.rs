@@ -17,7 +17,7 @@ fn peer_exchange_alone_has_no_dht_or_interface_requirement() {
     assert!(!config.capabilities().contains(Dht));
     assert!(!config.supports(None, false));
     assert!(matches!(
-        config.open(None, false),
+        config.open(None, false, [1; 20]),
         Err(DriverError::Unauthorized)
     ));
 }
@@ -106,5 +106,31 @@ fn local_nat_binding_never_makes_a_private_bootstrap_eligible() {
             SocketAddr::new(V6.into(), 6881)
         };
         assert!(DiscoveryConfig::new(local, &[node]).is_err());
+    }
+}
+
+#[test]
+fn pending_ipv4_is_a_live_permission_without_a_udp_observation() {
+    let config = DiscoveryConfig::pending_ipv4();
+    assert!(config.supports(None, false));
+    let admission = config.open(None, false, [1; 20]).expect("admit");
+    assert_eq!(admission.len(), 1);
+    assert_eq!(admission[0].health(), DhtStatus::Waiting);
+    let early = config.clone();
+    let local = Ipv4Addr::new(100, 64, 0, 1);
+    let bad = std::net::SocketAddrV4::new(local, 6881);
+    assert_eq!(
+        early.update_ipv4(Some((local, &[bad]))),
+        Err(DriverError::Invalid)
+    );
+    assert_eq!(
+        early.update_ipv4(Some((local, &[]))),
+        Err(DriverError::Invalid)
+    );
+    assert_eq!(admission[0].health(), DhtStatus::Waiting);
+    assert_eq!(early.update_ipv4(None), Ok(()));
+    assert!(admission[0].poll().expect("no addresses").is_empty());
+    for permit in admission {
+        permit.close().expect("withdraw pending");
     }
 }

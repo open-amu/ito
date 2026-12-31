@@ -158,7 +158,7 @@ impl Route {
             listening: actual
                 .capabilities()
                 .contains(ito_domain::NetworkCapability::Listen),
-            dht_running: actual
+            dht_authorized: actual
                 .capabilities()
                 .contains(ito_domain::NetworkCapability::Dht),
             port_mapping: actual

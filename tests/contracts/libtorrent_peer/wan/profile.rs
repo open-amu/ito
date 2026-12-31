@@ -126,7 +126,7 @@ pub(super) fn attach_registered(
     database: &std::path::Path,
     path: &std::path::Path,
     task_id: ito_domain::TaskId,
-    register: Registration,
+    register: impl FnOnce(&Host, Session, &Task) -> Driver,
     configure: impl FnOnce(Driver) -> Driver,
 ) -> Trial<()> {
     let host = Host::attach(database);

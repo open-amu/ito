@@ -1,12 +1,39 @@
 //! A real KRPC response is the only source of each sixteen-piece transfer.
 //! In dual mode the IPv4 table has no suggestions and IPv6 supplies the seed.
 
+#[path = "discovery/shared.rs"]
+mod shared;
+
 use super::*;
 use ito_domain::NetworkCapability::{Dht, Ipv6, Listen, OutboundTcp};
 use ito_libtorrent::{DiscoveryConfig, ListenerConfig};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 
 const LOCAL: Ipv4Addr = Ipv4Addr::new(12, 0, 0, 1);
+
+struct Lookup {
+    node: [u8; 20],
+    topic: [u8; 20],
+    transaction: [u8; 8],
+}
+
+// These are the pinned get_peers and bootstrap layouts. Every binary
+// field can contain what looks like a key, including the transaction.
+fn get_peers(packet: &[u8]) -> Option<Lookup> {
+    let args = packet.strip_prefix(b"d1:ad")?;
+    let args = args.strip_prefix(b"2:bsi1e").unwrap_or(args);
+    let (node, args) = args.strip_prefix(b"2:id20:")?.split_first_chunk()?;
+    let (topic, query) = args.strip_prefix(b"9:info_hash20:")?.split_first_chunk()?;
+    let (transaction, tail) = query
+        .strip_prefix(b"e1:q9:get_peers2:roi1e1:t8:")?
+        .split_first_chunk()?;
+    let (_, end) = tail.strip_prefix(b"1:v4:LT")?.split_first_chunk::<2>()?;
+    (end == b"1:y1:qe").then_some(Lookup {
+        node: *node,
+        topic: *topic,
+        transaction: *transaction,
+    })
+}
 
 struct Router {
     socket: UdpSocket,
@@ -32,14 +59,7 @@ impl Router {
         let mut packet = [0; 1501];
         let (n, origin) = self.socket.recv_from(&mut packet).expect("lookup");
         assert_eq!(origin.ip(), self.source);
-        let message = &packet[..n];
-        assert!(message.windows(7).any(|key| key == b"2:roi1e"));
-        assert!(message.windows(9).any(|key| key == b"get_peers"));
-        let tx = message
-            .windows(5)
-            .position(|v| v == b"1:t8:")
-            .expect("transaction")
-            + 5;
+        let lookup = get_peers(&packet[..n]).expect("read-only query");
         let mut response = b"d1:rd2:id20:NNNNNNNNNNNNNNNNNNNN".to_vec();
         if origin.is_ipv6() {
             response.extend_from_slice(b"6:nodes60:");
@@ -48,7 +68,7 @@ impl Router {
         }
         response.extend_from_slice(b"5:token6:issued");
         if let Some(peer) = seed {
-            assert!(message.windows(20).any(|v| v == peer::HASH));
+            assert_eq!(&lookup.topic, peer::HASH);
             if origin.is_ipv6() {
                 response.extend_from_slice(b"6:valuesl18:");
                 response.extend(peer::NEAR6.octets());
@@ -59,7 +79,7 @@ impl Router {
             response.push(b'e');
         }
         response.extend_from_slice(b"e1:t8:");
-        response.extend_from_slice(&message[tx..tx + 8]);
+        response.extend_from_slice(&lookup.transaction);
         response.extend_from_slice(b"1:y1:re");
         self.socket.send_to(&response, origin).expect("response");
         origin
@@ -83,7 +103,7 @@ pub(super) fn interrupt(cut: &cut::Cut) -> ! {
     });
     assert_eq!(query.join().expect("peer query"), lookup);
     let physical = cut::read(&trial, &grant);
-    assert!(physical.dht_running);
+    assert!(physical.dht_authorized);
     assert_eq!(physical.connections, Default::default());
     cut.hold()
 }

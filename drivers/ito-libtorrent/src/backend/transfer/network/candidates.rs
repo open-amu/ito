@@ -23,7 +23,7 @@ struct Remembered {
 
 struct Candidate {
     peer: SocketAddr,
-    origin: NetworkCapability,
+    origins: NetworkCapabilities,
     offered: NetworkSequence,
 }
 
@@ -61,14 +61,37 @@ impl PublicCandidates {
             return;
         };
         for &peer in peers {
-            list.peers.retain(|entry| entry.peer != peer);
+            // The same address can be independently supplied by a
+            // tracker and by discovery. Keep one dial per sequence.
+            let origins = list
+                .peers
+                .iter()
+                .position(|entry| entry.peer == peer)
+                .and_then(|index| list.peers.remove(index))
+                .map_or(NetworkCapabilities::NONE, |entry| entry.origins);
             if list.peers.len() == MAX_TRACKER_PEERS {
                 list.peers.pop_front();
             }
             list.peers.push_back(Candidate {
                 peer,
-                origin,
+                origins: NetworkCapability::ALL
+                    .into_iter()
+                    .filter(|&source| source == origin || origins.contains(source))
+                    .collect(),
                 offered,
+            });
+        }
+    }
+
+    pub(super) fn forget_dht(&mut self) {
+        if let Some(list) = &mut self.0 {
+            let remaining: NetworkCapabilities = NetworkCapability::ALL
+                .into_iter()
+                .filter(|&source| source != NetworkCapability::Dht)
+                .collect();
+            list.peers.retain_mut(|entry| {
+                entry.origins = entry.origins.intersect(remaining);
+                entry.origins != NetworkCapabilities::NONE
             });
         }
     }
@@ -93,7 +116,7 @@ impl PublicCandidates {
                 .iter()
                 .rev()
                 .filter(|entry| {
-                    entry.origin == origin
+                    entry.origins.contains(origin)
                         && entry.offered != sequence
                         && families.allows(entry.peer)
                         && AddressScope::public_peer(entry.peer)
@@ -111,7 +134,7 @@ impl PublicCandidates {
                 PeerAdmission::Accepted | PeerAdmission::Full => {
                     // A busy later batch must not repeat this one.
                     for entry in &mut list.peers {
-                        if entry.origin == origin {
+                        if peers.contains(&entry.peer) {
                             entry.offered = sequence;
                         }
                     }
@@ -126,6 +149,7 @@ impl<W: ManagedWrite> Live<W> {
     // Only start_transfer serializes the latest intent with a new dial.
     // Never replay from an idle disk turn, which could race a committed pause.
     pub(in crate::backend::transfer) fn reoffer(&mut self, mode: Mode) -> Result<()> {
+        self.refresh_candidates();
         if self
             .candidates
             .0
