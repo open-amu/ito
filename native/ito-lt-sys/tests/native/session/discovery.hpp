@@ -99,17 +99,23 @@ inline void discovery_contract(uint64_t offline)
     }
     verify(handle == 777, "invalid open issued a handle");
 
+    uint64_t grant = 5;
     uint8_t topic[20]{};
-    verify(ito_lt_dht_query(offline, topic, 20, 0) == ITO_LT_INVALID
-           && ito_lt_dht_query(offline, nullptr, 20, 0) == ITO_LT_INVALID,
+    verify(ito_lt_dht_query(offline, topic, 20, 0, &grant) == ITO_LT_INVALID
+           && ito_lt_dht_query(offline, nullptr, 20, 0, &grant) == ITO_LT_INVALID,
            "missing topic");
     topic[0] = 1;
+    verify(ito_lt_dht_query(offline, topic, 20, 0, nullptr) == ITO_LT_INVALID
+           && ito_lt_dht_query(offline, topic, 20, 0, reinterpret_cast<uint64_t*>(topic)) == ITO_LT_INVALID
+           && ito_lt_dht_release(offline, 0) == ITO_LT_INVALID
+           && ito_lt_dht_release(offline, 5) == ITO_LT_STALE, "invalid lookup grant");
     for (auto size : {0u, 19u, 21u, UINT32_MAX})
-        verify(ito_lt_dht_query(offline, topic, size, 0) == ITO_LT_INVALID, "bad topic size");
+        verify(ito_lt_dht_query(offline, topic, size, 0, &grant) == ITO_LT_INVALID, "bad topic size");
     for (auto port : {1023u, 65536u, UINT32_MAX})
-        verify(ito_lt_dht_query(offline, topic, 20, port) == ITO_LT_INVALID, "bad announce port");
+        verify(ito_lt_dht_query(offline, topic, 20, port, &grant) == ITO_LT_INVALID, "bad announce port");
     for (auto port : {0u, 1024u, 65535u})
-        verify(ito_lt_dht_query(offline, topic, 20, port) == ITO_LT_STALE, "wrong discovery slot");
+        verify(ito_lt_dht_query(offline, topic, 20, port, &grant) == ITO_LT_STALE, "wrong discovery slot");
+    verify(grant == 5, "failed query changed the grant");
     ito_dht_reply reply{};
     ito_dht_status status{};
     reply.count = status.running = 77;

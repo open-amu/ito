@@ -11,9 +11,29 @@ LISTENER = SOURCE / "session_impl.cpp"
 GUARDED = "ito_dht_tracker.cpp"
 SOCKETS = "ito_session_impl.cpp"
 UDP = "ito_udp_socket.cpp"
-ORIGINALS = {GUARDED: TRACKER, SOCKETS: LISTENER}
+LOOKUPS = "ito_get_peers.cpp"
+TRANSACTIONS = "ito_rpc_manager.cpp"
+ORIGINALS = {GUARDED: TRACKER, SOCKETS: LISTENER, LOOKUPS: SOURCE / "kademlia/get_peers.cpp",
+             TRANSACTIONS: SOURCE / "kademlia/rpc_manager.cpp"}
 if sys.platform == "win32":
     ORIGINALS[UDP] = SOURCE / "udp_socket.cpp"
+
+
+def lookups(source: bytes) -> bytes:
+    # Only the regular traversal receives a revocable callback. Refuse
+    # obfuscation separately during readback, before the first query.
+    header = b"#include <libtorrent/kademlia/get_peers.hpp>"
+    invoke = b"bool get_peers::invoke(observer_ptr o)\n{\n\tif (m_done) return false;"
+    send = b"return m_node.m_rpc.invoke(e, o->target_ep(), o);"
+    regular = source.partition(b"bool obfuscated_get_peers::invoke(")[0]
+    require(source.count(header) == source.count(invoke) == regular.count(send) == 1
+            and regular.count(b"m_rpc.invoke(") == 1 and regular.index(invoke) < regular.index(send),
+            "unexpected DHT lookup dispatch")
+    gate = b"""
+    auto const* grant = m_data_callback.target<::ito::native::discovery::LookupGrant>();
+    if (grant && grant->expired()) return false;"""
+    return (source.replace(header, header + b'\n#include "ito_lookup.hpp"')
+            .replace(invoke, invoke + gate))
 
 
 def filtered(source: bytes) -> bytes:
@@ -111,6 +131,11 @@ def system_protection(name: str, source: bytes) -> bytes:
 
 def expected(name: str) -> bytes:
     source = ORIGINALS[name].read_bytes()
+    if name == LOOKUPS:
+        return lookups(source)
+    if name == TRANSACTIONS:
+        import dht_transactions
+        return dht_transactions.rpc(source)
     if name == GUARDED:
         return filtered(source)
     if name == SOCKETS:

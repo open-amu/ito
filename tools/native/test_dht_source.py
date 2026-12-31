@@ -28,6 +28,20 @@ SITE = b"interface_to_endpoints(iface, listen_socket_t::accept_incoming, ifs, ep
 
 
 class DiscoveryAuditTests(unittest.TestCase):
+    def test_a_cancelled_lookup_must_be_stopped_before_the_next_send(self):
+        header = b"#include <libtorrent/kademlia/get_peers.hpp>"
+        invoke = b"bool get_peers::invoke(observer_ptr o)\n{\n\tif (m_done) return false;"
+        send = b"return m_node.m_rpc.invoke(e, o->target_ep(), o);"
+        body = b"\n".join([header, invoke, send, b"}"])
+        guarded = dht_source.lookups(body)
+        self.assertIn(b'#include "ito_lookup.hpp"', guarded)
+        self.assertLess(guarded.index(b"m_data_callback.target<"), guarded.index(send))
+        self.assertLess(guarded.index(b"expired()"), guarded.index(send))
+        for drift in (body * 2, body.replace(invoke, b""), body.replace(header, b""),
+                      body.replace(send, b""), body.replace(invoke, send + invoke)):
+            with self.assertRaisesRegex(ValueError, "DHT lookup"):
+                dht_source.lookups(drift)
+
     def test_incoming_packets_are_filtered_before_they_reach_dht_state(self):
         patched = dht_source.filtered(TRACKER)
         self.assertEqual(patched.count(b"discovery::allowed(m_log, s, ep)"), 1)
@@ -110,10 +124,11 @@ class DiscoveryAuditTests(unittest.TestCase):
 
     def test_discovery_requires_the_complete_bridge_and_a_single_sender(self):
         symbols = ELF_SYMBOLS + "".join(f"0000000000125590 T ito_lt_dht_{name}\n"
-                                       for name in ("open", "close", "inspect", "query", "poll"))
+                                       for name in ("open", "close", "inspect", "query", "poll", "release"))
         sender = "0000000000125600 t libtorrent::dht::dht_tracker::send_packet(...)"
         check_linkage("linux", linux(), symbols + sender + " [clone .cold]", discovery=True)
         for altered in (symbols + sender, symbols.replace("send_packet", "missing"),
-                        symbols.replace("ito_lt_dht_query", "missing")):
+                        symbols.replace("ito_lt_dht_query", "missing"),
+                        symbols.replace("ito_lt_dht_release", "missing")):
             with self.assertRaises(ValueError):
                 check_linkage("linux", linux(), altered, discovery=True)

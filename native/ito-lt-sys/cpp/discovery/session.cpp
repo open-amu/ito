@@ -42,6 +42,7 @@ lt::session_params settings(lt::address const& local, Nodes const& nodes, bool r
     cfg.set_int(sp::alert_mask, lt::alert_category::dht | lt::alert_category::dht_operation | lt::alert_category::error
                 | lt::alert_category::status);
     cfg.set_bool(sp::dht_read_only, read_only);
+    cfg.set_bool(sp::dht_privacy_lookups, false);
     cfg.set_int(sp::dht_upload_rate_limit, 8192);
     cfg.set_int(sp::dht_search_branching, 3);
     cfg.set_int(sp::dht_max_peers_reply, ITO_DHT_PEERS);
@@ -76,6 +77,7 @@ void Session::inspect(bool active)
     settings.set_bool(sp::enable_dht, false);
     if (!assigned(*backend_, local_) || !network::isolated(settings)
         || enabled != active || backend_->is_dht_running() != active
+        || settings.get_bool(sp::dht_privacy_lookups)
         || settings.get_bool(sp::dht_read_only) != read_only_ || settings.get_bool(sp::enable_incoming_tcp)
         || settings.get_bool(sp::enable_outgoing_tcp) || backend_->listen_port() || backend_->ssl_listen_port()
         || settings.get_str(sp::listen_interfaces) != interface_spec(local_)

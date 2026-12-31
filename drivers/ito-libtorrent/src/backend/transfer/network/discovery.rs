@@ -59,7 +59,7 @@ impl Discovery {
             return Ok(None);
         }
         match worker.lookup(topic) {
-            Ok(()) | Err(NativeError::Busy) => {}
+            Ok(_) | Err(NativeError::Busy) => {}
             Err(error) => return Err(error.into()),
         }
         let Some(reply) = worker.poll()? else {

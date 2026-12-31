@@ -1,6 +1,7 @@
 //! Profile-local discovery, independent of the transfer socket and its
 //! binding. No topic, routing table or candidate survives revocation.
 
+pub use crate::ffi::discovery::LookupGrant;
 use crate::{NativeError, ffi::discovery::Handle};
 use core::net::{IpAddr, SocketAddr};
 
@@ -8,7 +9,7 @@ use core::net::{IpAddr, SocketAddr};
 pub const MAX_DHT_BOOTSTRAP: usize = 16;
 /// Maximum raw peers in one copied candidate page.
 pub const MAX_DHT_PEERS: usize = 128;
-/// Distinct topics authorized over one discovery worker's lifetime.
+/// Maximum live topics on one discovery worker.
 pub const MAX_DHT_TOPICS: usize = 8;
 
 /// Observations of the native UDP owner. A lost batch closes discovery
@@ -40,8 +41,9 @@ pub struct DiscoveryReply {
     pub peers: Vec<SocketAddr>,
 }
 
-/// One worker for one immutable grant. The host owns authorization and
-/// must synchronously close it on any restriction, including topic removal.
+/// One UDP worker per local address and family. The host must release
+/// each withdrawn read-only topic and close the worker at the last
+/// withdrawal. Announcing workers always require complete closure.
 /// No public bootstrap defaults, names, file handles or implicit announces.
 ///
 /// ```
@@ -81,11 +83,19 @@ impl DiscoverySession {
         self.owner.inspect()
     }
 
-    /// Queue a public lookup without waiting for replies. Busy means
-    /// bootstrap is pending or this topic was queried in the last 30s.
-    /// A ninth distinct topic requires a new grant and worker.
-    pub fn lookup(&mut self, topic: [u8; 20]) -> Result<(), NativeError> {
+    /// Queue a lookup and return the topic's grant. A repeat uses the
+    /// same grant until release. Busy means bootstrap, the 30 second
+    /// interval or the traversal budget still blocks submission. Retry
+    /// only while authorized. A ninth simultaneous topic is invalid.
+    pub fn lookup(&mut self, topic: [u8; 20]) -> Result<LookupGrant, NativeError> {
         self.owner.query(topic, 0)
+    }
+
+    /// Stop a read-only topic synchronously and discard its queued
+    /// replies. An old or foreign grant returns Stale. Announcing workers
+    /// return Invalid. On failure close the session before replacing it.
+    pub fn release(&mut self, grant: LookupGrant) -> Result<(), NativeError> {
+        self.owner.release(grant)
     }
 
     /// Advertise the authorized transfer listener, never an implicit
@@ -95,7 +105,7 @@ impl DiscoverySession {
         if port < 1024 {
             return Err(NativeError::Invalid);
         }
-        self.owner.query(topic, port)
+        self.owner.query(topic, port).map(|_| ())
     }
 
     /// Consume one available page. None is not proof of no peers. Failed

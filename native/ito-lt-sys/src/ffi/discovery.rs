@@ -43,9 +43,31 @@ unsafe extern "C" {
         session: *mut u64,
     ) -> u32;
     fn ito_lt_dht_inspect(session: u64, output: *mut Status) -> u32;
-    fn ito_lt_dht_query(session: u64, topic: *const u8, length: u32, port: u32) -> u32;
+    fn ito_lt_dht_query(
+        session: u64,
+        topic: *const u8,
+        length: u32,
+        port: u32,
+        grant: *mut u64,
+    ) -> u32;
+    fn ito_lt_dht_release(session: u64, grant: u64) -> u32;
     fn ito_lt_dht_poll(session: u64, output: *mut Reply) -> u32;
     fn ito_lt_dht_close(session: u64) -> u32;
+}
+
+/// One live public topic on its original DHT session. Copies address
+/// the same permission. Releasing it once invalidates every copy. A
+/// session close invalidates all its grants, even on a reused slot.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct LookupGrant {
+    session: NonZeroU64,
+    serial: NonZeroU64,
+}
+
+impl core::fmt::Debug for LookupGrant {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("LookupGrant")
+    }
 }
 
 pub(crate) struct Handle {
@@ -107,9 +129,27 @@ impl Handle {
         })
     }
 
-    pub(crate) fn query(&mut self, topic: [u8; 20], port: u16) -> Result<(), NativeError> {
-        // SAFETY: The fixed array remains live until the synchronous copy.
-        status(unsafe { ito_lt_dht_query(self.token()?, topic.as_ptr(), 20, port.into()) })
+    pub(crate) fn query(&mut self, topic: [u8; 20], port: u16) -> Result<LookupGrant, NativeError> {
+        let session = self.token.ok_or(NativeError::Stale)?;
+        let mut grant = 0;
+        // SAFETY: The fixed array and disjoint scalar output remain live
+        // through the call. Native retains neither pointer.
+        status(unsafe {
+            ito_lt_dht_query(session.get(), topic.as_ptr(), 20, port.into(), &mut grant)
+        })?;
+        Ok(LookupGrant {
+            session,
+            serial: NonZeroU64::new(grant).ok_or(NativeError::Protocol)?,
+        })
+    }
+
+    pub(crate) fn release(&mut self, grant: LookupGrant) -> Result<(), NativeError> {
+        if self.token != Some(grant.session) {
+            return Err(NativeError::Stale);
+        }
+        // SAFETY: This session issued the token. Native also checks
+        // session generation and the still-current grant serial.
+        status(unsafe { ito_lt_dht_release(grant.session.get(), grant.serial.get()) })
     }
 
     pub(crate) fn poll(&mut self) -> Result<Option<DiscoveryReply>, NativeError> {

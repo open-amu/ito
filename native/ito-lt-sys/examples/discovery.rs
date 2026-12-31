@@ -90,11 +90,13 @@ fn independent_tables() {
         let port = owner.status().expect("inspect").port;
         node.reply(port, "get_peers", None);
         wait(|| owner.status().expect("bootstrap").bootstrapped);
-        owner.lookup(TOPIC).expect("independent cooldown");
-        (node, owner, port)
+        let grant = owner.lookup(TOPIC).expect("independent cooldown");
+        (node, owner, port, grant)
     };
-    let (_node4, v4, port4) = lookup(LOCAL.into());
-    let (node6, mut v6, port6) = lookup(LOCAL6.into());
+    let (_node4, v4, port4, grant4) = lookup(LOCAL.into());
+    let (node6, mut v6, port6, grant6) = lookup(LOCAL6.into());
+    assert_ne!(grant4, grant6);
+    assert_eq!(v6.release(grant4), Err(NativeError::Stale));
     // Revoke the first worker while both lookups are outstanding.
     v4.close().expect("revoke IPv4");
     let _released4 = UdpSocket::bind((LOCAL, port4)).expect("released IPv4");
@@ -123,7 +125,7 @@ fn budgets() {
         let port = owner.status().expect("inspect").port;
         node.reply(port, "get_peers", None);
         wait(|| owner.status().expect("bootstrap").bootstrapped);
-        owner.lookup(TOPIC).expect("lookup");
+        let first = owner.lookup(TOPIC).expect("lookup");
         node.candidates(port, count);
         if count == MAX_DHT_PEERS {
             wait(|| {
@@ -138,6 +140,16 @@ fn budgets() {
                     .expect("within grant");
             }
             assert_eq!(owner.lookup([255; 20]), Err(NativeError::Invalid));
+            owner.release(first).expect("return one topic");
+            let ninth = owner.lookup([255; 20]).expect("same socket, ninth topic");
+            assert_eq!(owner.release(first), Err(NativeError::Stale));
+            assert_eq!(owner.lookup(TOPIC), Err(NativeError::Invalid));
+            assert_eq!(owner.status().expect("same table").port, port);
+            owner.release(ninth).expect("return ninth");
+            let fresh = owner.lookup(TOPIC).expect("new grant");
+            assert_ne!(fresh, first);
+            assert_eq!(owner.release(first), Err(NativeError::Stale));
+            assert_eq!(owner.lookup(TOPIC), Err(NativeError::Busy));
         } else {
             wait(|| owner.status().expect("loss").lost);
             let retired = owner.status().expect("retired");
@@ -159,6 +171,7 @@ fn main() {
     independent_tables();
     println!("PASS: isolated IPv4 and IPv6 DHT routing tables");
     budgets();
+    node::revocation::exercise();
     for enabled in [false, true] {
         pex::exercise(enabled);
     }

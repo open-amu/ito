@@ -37,7 +37,7 @@ impl Router {
         assert!(message.windows(9).any(|key| key == b"get_peers"));
         let tx = message
             .windows(5)
-            .position(|v| v == b"1:t2:")
+            .position(|v| v == b"1:t8:")
             .expect("transaction")
             + 5;
         let mut response = b"d1:rd2:id20:NNNNNNNNNNNNNNNNNNNN".to_vec();
@@ -58,8 +58,8 @@ impl Router {
             response.extend_from_slice(&peer.port().to_be_bytes());
             response.push(b'e');
         }
-        response.extend_from_slice(b"e1:t2:");
-        response.extend_from_slice(&message[tx..tx + 2]);
+        response.extend_from_slice(b"e1:t8:");
+        response.extend_from_slice(&message[tx..tx + 8]);
         response.extend_from_slice(b"1:y1:re");
         self.socket.send_to(&response, origin).expect("response");
         origin

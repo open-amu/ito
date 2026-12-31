@@ -41,13 +41,21 @@ try {
 }
 
 extern "C" uint32_t ito_lt_dht_query(uint64_t session, uint8_t const* topic, uint32_t length,
-                                     uint32_t port) noexcept
+                                     uint32_t port, uint64_t* grant) noexcept
 try {
-    if (length != 20 || !topic || (port && port < 1024) || port > UINT16_MAX)
+    if (length != 20 || !ito::native::disjoint(grant, topic, length) || (port && port < 1024) || port > UINT16_MAX)
         return ITO_LT_INVALID;
     lt::sha1_hash const hash(reinterpret_cast<char const*>(topic));
     if (hash.is_all_zeros()) return ITO_LT_INVALID;
-    return sessions().call(session, [&](auto& owner) { return owner.query(hash, port); });
+    return sessions().call(session, [&](auto& owner) { return owner.query(hash, port, *grant); });
+} catch (...) {
+    return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_dht_release(uint64_t session, uint64_t grant) noexcept
+try {
+    if (!grant) return ITO_LT_INVALID;
+    return sessions().call(session, [&](auto& owner) { return owner.release(grant); });
 } catch (...) {
     return ITO_LT_FAILED;
 }

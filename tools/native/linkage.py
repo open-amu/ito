@@ -178,7 +178,7 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         raise ValueError("expected one DHT sender in the shared libtorrent implementation")
     if discovery:
         api = {prefix + "ito_lt_dht_" + method for method in
-               ("open", "close", "inspect", "query", "poll")}
+               ("open", "close", "inspect", "query", "poll", "release")}
     if disk:
         for method in ("Jobs::submit", "Interface::upload"):
             if not any(name.startswith(f"ito::native::disk::{method}(") for name in functions):

@@ -1,8 +1,8 @@
 #ifndef ITO_DISCOVERY_H
 #define ITO_DISCOVERY_H
 
-/* The discovery owner is separate from torrents and offline stats. One
- * immutable grant per worker. Revoke a grant by closing and joining it. */
+/* A separate discovery owner holds one immutable network configuration.
+ * Read-only grants can return individual topics before closing the owner. */
 #include "ito_lt.h"
 #ifdef __cplusplus
 #define ITO_DISCOVERY_NOEXCEPT noexcept
@@ -38,9 +38,14 @@ typedef struct ito_dht_reply {
 uint32_t ito_lt_dht_open(ito_lt_endpoint local, ito_lt_endpoint const* nodes, uint32_t count,
                          uint32_t read_only, uint64_t* session) ITO_DISCOVERY_NOEXCEPT;
 /* Zero port requests a lookup. Nonzero advertises the transfer listener,
- * never the implicit discovery port. Supply exactly 20 topic bytes. */
+ * never the implicit discovery port. Supply exactly 20 topic bytes and
+ * a disjoint scalar output for the topic grant. Keep it with its session.
+ * Repeated queries of the same active topic use the same grant. */
 uint32_t ito_lt_dht_query(uint64_t session, uint8_t const* topic, uint32_t length,
-                          uint32_t port) ITO_DISCOVERY_NOEXCEPT;
+                          uint32_t port, uint64_t* grant) ITO_DISCOVERY_NOEXCEPT;
+/* Return one read-only topic. Stop further sends before returning and
+ * discard old replies. Announcing workers require complete closure. */
+uint32_t ito_lt_dht_release(uint64_t session, uint64_t grant) ITO_DISCOVERY_NOEXCEPT;
 /* Zero count means no available reply. Loss retires the network worker
  * and invalidates all buffered replies. Inspect status before reopening. */
 uint32_t ito_lt_dht_poll(uint64_t session, ito_dht_reply* reply) ITO_DISCOVERY_NOEXCEPT;
