@@ -13,6 +13,8 @@ rustup toolchain install
 
 Rust 版本由 [rust-toolchain.toml](../../rust-toolchain.toml) 固定。这一条命令依次检查代码风格、项目文档、工具自身的测试、数据库升级脚本、包之间的依赖、格式、Clippy、单元测试、文档和测试工程。任何一步失败都会停下。
 
+在仓库里运行时，两个工作区共用[编译设置](../../.cargo/config.toml)。调试构建只对内嵌的 SQLite 库开启二级优化，保留调试断言和溢出检查。第一次编译这个库会多花一点时间。发布构建不受影响。
+
 先运行一次 `cargo fetch --locked` 和 `cargo fetch --locked --manifest-path tests/Cargo.toml`，之后设置 `CARGO_NET_OFFLINE=true` 就可以断网运行。
 
 Linux 和 macOS 上的 `check.sh` 把参数交给 [check.py](../../tools/check.py)。Windows x64 在 MSVC 开发者终端中运行 `python -X utf8 -B tools/check.py`，检查范围见 [Windows](../platforms/windows.md)。
@@ -65,6 +67,10 @@ python3 -B tools/native/fetch.py
 隔离网络测试在没有外网的 Linux 网络空间里，用假的公网地址搭出完整的跟踪器、节点和网关，不会接触真实网络。
 
 Linux 持续集成用 [remount.sh](../../tools/ci/remount.sh) 在 XFS、ext4 和 Btrfs 上检查重新挂载，需要管理员权限。核心检查还会在每种文件系统上[换容器恢复任务](../../tools/ci/container_restart.py)，并检查[交接锁后的写入](../../adapters/ito-volume-sys/tests/late-writes.c)。单独运行 `cargo test` 不会创建回环设备或容器。
+
+三个文件系统各用一台 Linux 虚拟机回放两个工作区的核心测试。在挂载前先编译好，挂载后只把测试数据放到卷上。三组都必须通过。
+
+原生检查只编译一份，在同一台机器上依次挂载三种文件系统。每次重新挂载后先跑桥接层和驱动测试，再并行跑受管配置测试和跨层契约测试。两组各用自己的进程和临时目录，都结束后才卸载。任一组失败或发现被忽略的用例，整轮都不能通过。
 
 ## 持续集成
 

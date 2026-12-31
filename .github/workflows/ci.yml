@@ -75,13 +75,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/check-core
+
+  core_replay:
+    name: Core replay (Linux, ${{ matrix.filesystem }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        filesystem: [xfs, ext4, btrfs]
+    steps:
+      - uses: actions/checkout@v4
       - name: Verify file ownership after Linux loop device changes
+        env:
+          FILESYSTEM: ${{ matrix.filesystem }}
         run: |
+          rustup toolchain install
+          # Build outside the noexec volume, including the offline lifetime-lock probe.
+          cargo fetch --locked
+          cargo test --locked --workspace --lib --tests --no-run
+          cargo test --locked --workspace --manifest-path tests/Cargo.toml --lib --tests --no-run
           docker pull ubuntu:26.04
           sudo -n apt-get update -qq
           sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
           cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
-          ./tools/ci/remount.sh tests/target/debug/remount_probe core
+          ./tools/ci/remount.sh tests/target/debug/remount_probe core "$FILESYSTEM"
 
   windows_core:
     name: Core (Windows)
@@ -369,7 +387,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [plan, core, windows_core, native, network, platforms, windows_release, windows_address, macos]
+    needs: [plan, core, core_replay, windows_core, native, network, platforms, windows_release, windows_address, macos]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

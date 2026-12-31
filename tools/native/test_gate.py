@@ -65,6 +65,11 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(needs["windows_address"]["result"],
                                  "success" if scope["windows"] and address else "skipped")
 
+    def test_linux_volume_replay_is_required_even_on_the_smallest_plan(self):
+        needs = planned(dict.fromkeys(SCOPES, False))
+        needs.pop("core_replay", None)
+        self.assertEqual(problems(needs, *PR), ["core_replay: expected success, got None"])
+
     def test_windows_core_cannot_be_skipped_even_when_all_optional_jobs_are_skipped(self):
         needs = planned(dict.fromkeys(SCOPES, False))
         needs["windows_core"]["result"] = "skipped"

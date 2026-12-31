@@ -1,0 +1,68 @@
+# Linux replay scheduling
+
+2026-12-31 UTC. Diagnostics for [scheduling CI](../decisions/linux-replays.md),
+not a release performance measurement.
+
+## Job limits
+
+At `9cdbeae6` in [52895028264](https://github.com/open-amu/ito/actions/runs/52895028264)
+Linux x64 ran the usual check and then repeated the suites in order on
+XFS, ext4 and Btrfs. [Core](https://github.com/open-amu/ito/actions/runs/52895028264/job/163756099886)
+reached 60 minutes during SQLite tests on Btrfs.
+[Native debug](https://github.com/open-amu/ito/actions/runs/52895028264/job/163756191833)
+reached 45 minutes in the last libtorrent suite. No assertion failure
+preceded either cancellation. Elapsed seconds reported by the harnesses:
+
+| Test binary | Ordinary | XFS | ext4 | Btrfs |
+|---|---:|---:|---:|---:|
+| SQLite, 469 cases | 588.87 | 583.60 | 584.28 | cancelled |
+| Selection, 192 | 129.59 | 129.79 | 127.94 | never reached |
+| Profile, 298 | 364.64 | 347.07 | 320.25 | 339.58 |
+| Contracts and peer, 268 + 70 | 252.02 | 250.07 | 248.14 | cancelled |
+
+## Local checks
+
+Same isolated Linux arm64 Btrfs environment with loopback and no external
+route. Debug builds from `9cdbeae6`, Rust 1.99.1, Python 3.11.16.
+No privileged mount operation here. On the original serial
+`./tools/check.sh native --mounted-data` the three long binaries
+reported 273.45, 170.35 and 38.52 seconds. With only the
+[overlap](../../tools/native/check.py) they reported 207.20, 183.66
+and 37.84 seconds. Both long groups started before either finished.
+Both runs passed 911 Rust cases, 18 CTests, both artifact checks and
+the managed example. Build caches differed. Do not compare total times.
+
+The [harness tests](../../tools/native/test_replay.py) first failed to
+import the runner. After extracting the serial loop, the two starts
+failed to meet at a barrier. The tests now require both completions
+and reject failure or an ignored test on either side.
+The [workflow tests](../../tools/native/test_workflow.py) first found
+no matrix or single-volume selection. The [gate](../../tools/native/test_gate.py)
+accepted a missing replay. It now requires a successful matrix even when
+all optional jobs are skipped. The layout check requires all three
+filesystems, prebuilt tests and an unrestricted native pass.
+
+## Debug builds
+
+On the same private Btrfs, running the full SQLite unit binary and the
+selection contract alone at `9cdbeae6` took 417.04 and 90.74 seconds.
+Changing only the [workspace build setting](../../.cargo/config.toml)
+gave 341.99 and 75.46 seconds. The two recompilations before the tests
+took 21.54 and 21.22 seconds. These are single observations in isolation.
+
+For each workspace inspect the compiler artifacts of
+`cargo test --offline --locked --no-run --message-format=json-render-diagnostics`
+with `-p ito-sqlite --lib` or `--manifest-path tests/Cargo.toml --test selection`.
+The bundled library had optimization level 0 instead of 2 in both.
+With the change, `libsqlite3_sys` had level 2. The adapter and
+`rusqlite` had level 0. All three kept debug assertions, overflow
+checks and full debug information. The writer tests checked WAL,
+FULL synchronous writes, foreign keys and the linked SQLite build.
+
+A macOS arm64 verbose build of the same unit test with
+`CC_ENABLE_DEBUG_OUTPUT=1` showed `-O2`, debug information and
+`SQLITE_ENABLE_API_ARMOR` on the SQLite C source. In the isolated
+Linux build, with this setting alone and the old serial order, the
+three native suites reported 258.39, 138.96 and 33.49 seconds.
+All 911 Rust cases and 18 CTests passed again. Keep the two
+long groups independent during replay.
