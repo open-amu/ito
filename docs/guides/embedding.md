@@ -35,9 +35,9 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 1. 用 `Torrent::parse(&bytes)?` 解析完整种子。用 `torrent.title()` 和 `torrent.files()` 显示[标题和可选文件](../design/file-selection.md#标题和文件名)。缺少必需的分片层时解析失败。
 2. `AddOptions::default()` 表示全选并开始下载。选择部分文件用 `AddOptions::new(FileChoice::Only(files))`，其中 `files` 是完整的文件编号列表。调用 `.paused()` 可让任务先保持暂停。一次最多选择 256 个文件。
 3. 调用 `client.add(key, &torrent, options)?`。返回的 `AddReceipt.task` 是后续调用的任务编号。首次选集和初始意图已经一起存盘。用 `client.task_view(task)?` 查看进展，再用 `client.files(task)?` 查看文件。**添加结果不确定时，原样再调一次**。即使任务已经改选或移除，返回的仍是首次回执。移除后重下要用新的应用任务编号。
-4. 调用 `client.pause(task, None)?`、`client.resume(task, None)?`、`client.remove(task, None)?` 或 `client.select(task, None, &files)?`。参数 `None` 表示按最新状态执行。传入 `Some(view.record.control_version)` 可防止覆盖后来的操作。状态已经符合要求时直接返回当前控制版本。移除后要等写者停止、读者关闭才放开文件，保留磁盘上的内容。
+4. 调用 `client.pause(task, None)?`、`client.resume(task, None)?`、`client.remove(task, None)?` 或 `client.select(task, None, &files)?`。参数 `None` 表示按最新状态执行。传入 `Some(view.record.control_version)` 可防止覆盖后来的操作。状态已符合要求时返回当前控制版本。暂停还会取消待处理的主动复检，即便任务已暂停，这次取消也会推进控制版本。移除后要等写者停止、读者关闭才放开文件，保留磁盘上的内容。
 
-正常下载时要先确认暂停再[改选](../design/file-selection.md#改选)。新执行尚未派发时，可在暂停中[多次改选](../design/file-selection.md#排队时选择)，写者只会收到最后一组文件。
+怀疑文件损坏或确定要补回缺失文件时，调用 [`client.recheck(task)?`](../design/task-lifecycle.md#主动复检)，看 `record.recheck_requested` 和 `Activity::Checking`。要中断可再点暂停。正常下载时要先确认暂停再[改选](../design/file-selection.md#改选)。新执行尚未派发时，可在暂停中[多次改选](../design/file-selection.md#排队时选择)，写者只会收到最后一组文件。
 
 调用失败后用 `error.action()` 查看[下一步](../reference/errors-and-limits.md#受管配置出错时)。任务交接或名额暂时用完时，Ito 会等候。用 `options.wait_budget(duration)` 设置等待预算，默认 10 秒，零表示只试一次。调用自己的时限优先。已经排队或在执行的数据库和文件操作可能超出时限。`Busy` 表示这次没有受理，稍后再试。遇到 `VersionConflict` 时重新读取任务，再决定是否改变它。
 
@@ -47,7 +47,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 - `record` 和快照中的任务记录相同。`record.progress` 为 `Some(value)` 时，用 `value.verified_bytes()`、`value.wanted_bytes()` 和 `value.completion()` 读取上次封存的[选集进度](../design/file-selection.md#怎样算下完)。只看完成度可用 `record.completion()`。没有适用记录时，进度和完成度都为 `None`。
 - 显示进度条时，读取 `status.verified` 中的 `bytes` 和 `wanted`。Ito 优先采用当前写者对当前选集的采样，暂停时保留到封存成功。缺少采样时用已记录的进度，等待会话或重开配置后也能显示。只有进度未知时才为 `None`。复检期间仍显示上次封存的进度，`Activity::Checking` 单独统计已经检查的字节，包括缺失的分片。
-- `status.activity` 表示当前活动。联网条件允许时，新建或继续任务会先显示 `Starting`。等写者确认选集或解除暂停，再等联网生效即可，无需改动网络设置。`Waiting` 会自动重试，`Blocked(reason)` 可以通过 `reason.action()` 取得建议操作。
+- `status.activity` 表示当前活动。联网条件允许时，新建或继续任务会先显示 `Starting`。等写者确认选集或解除暂停，再等联网生效即可，无需改动网络设置。`Waiting` 会自动重试，`Blocked(reason)` 可以通过 `reason.action()` 取得建议操作。遇到 `ExitProof` 用 [`client.exit_review(task)?`](../design/crash-recovery.md#旧写者和宿主一起消失时) 取得待确认的说明。用户确认后调用 `client.verify_exit(&review)?`，仍须独立核实进程已退出。
 - 暂停后，先确认 `record.control_version` 与调用返回的版本一致，且意图是 `Paused`。`Idle` 表示暂停已生效，排队中的任务可能跳过 `Stopping`。需要单独核实当前活动时，可调用 `task_view`。
 - `status.network` 有值时可用 `denial(feature)` 查看某项联网能力的拒绝原因。`status.discovery` 单独反映发现对端的情况。没有可用路由时为 `Off`，复检期间也是如此。跟踪器失败时，已有连接仍能传输。`Waiting` 给出[最短公告间隔](../design/sources-and-credentials.md#最短公告间隔)的剩余时间。
 - `status.traffic` 只在当前会话有采样时给出累计收发字节、两次采样间的每秒速率和连接数。首次采样的速率为零。查询或接收状态时，若文件缺失、磁盘已满或样本已满 3 秒，速率归零，连接数为 `None`，保留累计值。异常退出后的累计值可能偏低。
@@ -58,7 +58,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 ## 备份和关闭
 
-`profile.backup(destination)` 使用打开配置时预留的[备份连接](../design/storage.md#备份和还原)。多个备份依次进行，查询、订阅和播放可继续。从备份还原调用 `ManagedProfile::restore(options, backup)`。还原时联网重置为全部关闭，任务上限取备份时的值。要沿用后来的上限，在重新授权前设置。旧授权和内部请求失效，须重新授权并订阅。备份里的应用任务编号仍然有效，备份之后添加的编号可重新使用。用 `verify_restore` 提交独立盘点结果，核对通过后才会派发。
+`profile.backup(destination)` 使用打开配置时预留的[备份连接](../design/storage.md#备份和还原)。多个备份依次进行，查询、订阅和播放可继续。从备份还原调用 `ManagedProfile::restore(options, backup)`。还原时联网重置为全部关闭，任务上限取备份时的值。要沿用后来的上限，在重新授权前设置。旧授权和内部请求失效，须重新授权并订阅。备份里的应用任务编号仍然有效，备份之后添加的编号可重新使用。本次还原中用 [`profile.restore_review()?`](../design/crash-recovery.md#从备份还原) 取得清点结果，用户核实后交给 `profile.verify_restore(&review)?`。证据不全时保持冻结。
 
 退出前调用 [`profile.shutdown(timeout)`](../design/running-and-shutdown.md#正常关闭)。多线程可同时等待，各用自己的时限。关停也要等备份完成。多个会话一起退役时，Ito 在排空名额归还后唤醒等待的写者，应用无需逐个暂停任务。到期仍未关停时，Ito 返回 `TimedOut` 并保留配置锁。请保留原对象，稍后再次调用。只有 `ShutdownState::Clean` 表示已正常关闭。无需先丢弃客户端、订阅或读者。关停后，旧对象提交操作、拉取或读取都会得到 `ProfileError::Closed`。直接丢弃未关停的配置，下次打开时需要[核对上次的状态](../design/crash-recovery.md)。
 

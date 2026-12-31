@@ -17,6 +17,8 @@ mod add;
 mod atomic;
 mod damage;
 mod displaced;
+mod recheck;
+mod replacement;
 
 fn attempt(task: &Task) -> CreateAttempt {
     CreateAttempt {
@@ -98,6 +100,8 @@ fn payload(id: u64, path: &str) -> Payload {
         FileIdentity::new(u128::from(id) + 20).expect("token"),
     );
     item.saved = Some(SavedFile {
+        parent: FileIdentity::new(19).expect("album"),
+        identity: item.artifact.identity,
         path: path.into(),
         inode: u128::MAX - u128::from(id),
     });

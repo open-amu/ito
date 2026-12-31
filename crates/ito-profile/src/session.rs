@@ -101,7 +101,7 @@ impl<'a> SessionWorker<'a> {
                 || (!closing && task.creation() == Creation::Superseded)
                 || (task.creation() == Creation::Ready
                     && (closing
-                        || task.desired() == Desired::Paused
+                        || (task.desired() == Desired::Paused && !task.recheck_requested())
                         || (task.selection().is_none()
                             && reread(shared, || shared.delivery_snapshot(self.task_id))?
                                 .displaced
@@ -121,6 +121,12 @@ impl<'a> SessionWorker<'a> {
                 && matches!(task.selection(), Some(SelectionStatus::Pending(_)))
                 && self.root.identity().is_ok();
             let retiring = closing
+                || task.recheck()==ito_domain::Recheck::Retiring
+                // A selected file can disappear between the exclusive
+                // inspection and the next pin or hash. Only a successor
+                // may reconsider the displaced choice or replace it.
+                || (task.recheck()==ito_domain::Recheck::Scanning
+                    && self.hold.files() && !self.hold.full() && !self.waiting_for_root())
                 || changing
                 || self.files_returned(&task, &mut last_probe)?
                 || (task.desired() == Desired::Paused

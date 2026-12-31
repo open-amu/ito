@@ -381,3 +381,70 @@ fn a_damaged_key_start_or_first_receipt_cannot_be_reused_after_pruning() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn an_old_paused_dispatch_cannot_count_for_a_later_check_after_pruning() -> Result<()> {
+    use ito_ports::acceptance::Recheck;
+    let (dir, mode, request, plan) = example();
+    let path = dir.path().join("profile.db");
+    let store = SqliteStore::open(&path, mode, FixedClock)?;
+    let (receipt, original) = add(&store, request, plan, Start::Paused)?;
+    let ask = |task: &Task, serial| {
+        let command = Recheck {
+            task: receipt.task,
+            request: RequestId::new(serial).expect("id"),
+            expected: task.control_version(),
+        };
+        let plan = CommitPlan::recheck(task, command).expect("recheck");
+        store
+            .commit(
+                Request {
+                    command: Command::Recheck(command),
+                    ..request
+                },
+                plan.clone(),
+            )
+            .expect("accepted");
+        plan
+    };
+    let first = ask(&original, 7);
+    let bound = bind(&store, dispatch(&store, first.next())?.next())?;
+    let pause = Pause {
+        task: receipt.task,
+        request: RequestId::new(8).expect("id"),
+        expected: bound.control_version(),
+    };
+    let cancel = CommitPlan::pause(&bound, pause).expect("cancel check");
+    store
+        .commit(
+            Request {
+                command: Command::Pause(pause),
+                ..request
+            },
+            cancel.clone(),
+        )
+        .expect("cancel");
+    let next = ask(cancel.next(), 9);
+    assert_eq!(next.next().recheck(), ito_domain::Recheck::Retiring);
+    assert_eq!(current(&store, next.next())?, *next.next());
+    store.close()?;
+    let db = Connection::open(&path)?;
+    db.execute_batch("DELETE FROM events; UPDATE tasks SET recheck='scanning'")?;
+    assert!(matches!(
+        crate::projection::task(&db, receipt.task),
+        Err(StoreError::Corrupt)
+    ));
+    drop(db);
+    assert!(matches!(
+        SqliteStore::open(
+            &path,
+            crate::OpenMode::Existing {
+                profile: request.scope.profile,
+                epoch: request.scope.epoch
+            },
+            FixedClock
+        ),
+        Err(StoreError::Corrupt)
+    ));
+    Ok(())
+}

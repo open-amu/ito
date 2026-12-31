@@ -16,6 +16,7 @@ fn canonical(command: Command) -> [u8; 17] {
     let (tag, first, second) = match command {
         Command::Create(c) => (1, c.download.source.get(), c.download.output.get()),
         Command::Remove(c) => (2, c.task.get(), c.expected.get()),
+        Command::Recheck(c) => (6, c.task.get(), c.expected.get()),
         Command::Pause(c) => (3, c.task.get(), c.expected.get()),
         Command::Resume(c) => (4, c.task.get(), c.expected.get()),
         Command::Select(c) => (5, c.task.get(), c.expected.get()),
@@ -86,6 +87,7 @@ pub(super) fn save(
     let kind = match input.command {
         Command::Create(_) => "create",
         Command::Remove(_) => "remove",
+        Command::Recheck(_) => "recheck",
         Command::Pause(_) => "pause",
         Command::Resume(_) => "resume",
         Command::Select(_) => "select",

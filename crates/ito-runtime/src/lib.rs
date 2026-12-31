@@ -43,7 +43,9 @@ mod worker_error;
 pub use clock::{ElapsedClock, SystemClock};
 pub use control::Controls;
 pub use delivery::Delivery;
-pub use files::{AddInput, Files, LocatedFiles, SourceAccess, SourceAdmissionError, Sources};
+pub use files::{
+    AddInput, Files, LocatedFiles, Replacement, SourceAccess, SourceAdmissionError, Sources,
+};
 pub use recovery::{Recovered, Recovery, RecoveryState};
 pub use routing::registration_session;
 pub use service::Service;

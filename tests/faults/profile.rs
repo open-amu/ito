@@ -11,6 +11,10 @@ mod network;
 mod owner;
 #[path = "profile/quota.rs"]
 mod quota;
+#[path = "profile/recheck.rs"]
+mod recheck;
+#[path = "profile/restore.rs"]
+mod restore;
 #[path = "profile/saved.rs"]
 mod saved;
 #[path = "profile/steps.rs"]

@@ -11,7 +11,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
                 Ok(()) => continue,
                 Err(StoreFailure::Unauthorized)
                     if match &pin.saved {
-                        Some(path) => container.saved_missing(path)?,
+                        Some(saved) => container.saved_missing(saved)?,
                         None => container.member_missing(&pin.artifact)?,
                     } => {}
                 Err(error) => return Err(error),

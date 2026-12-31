@@ -25,6 +25,9 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
     let projection = Projection::from_task(plan.next(), sequence);
     let kind = match plan.write() {
         Write::Create(..) => "create",
+        Write::Recheck(_) => "recheck",
+        Write::FinishRecheck => "rechecked",
+        Write::ReplaceMissing => "replace_missing",
         Write::Pause(_) => "pause",
         Write::Resume(_) => "resume",
         Write::Select(..) => "select",
@@ -80,8 +83,8 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
     let inserted = db.execute(
         "INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation,frozen,
                             paused,released,manifest_id,selection_version,selection_status,
-                            latest_selection_version,rejected_version,completion,verified_bytes,wanted_bytes)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+                            latest_selection_version,rejected_version,completion,verified_bytes,wanted_bytes,recheck_requested)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
         params![
             seq,
             projection.task.get(),
@@ -103,6 +106,7 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
             progress.map(|(label, ..)| label),
             progress.map(|(_, verified, _)| verified),
             progress.map(|(_, _, wanted)| wanted),
+            projection.recheck_requested,
         ],
     )?;
     if inserted != 1 {

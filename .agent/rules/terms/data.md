@@ -122,3 +122,15 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 分享驱动、分享存储 | `SharingDriver`, `SharingStore` | Carry the grant to the real writer and verify it, and keep policy and grants | Do not infer the end of sharing from a finished download |
 | 分享资格评估 | `SharingAssessment` | Verdict from one completeness, sample and goal | Not an upload grant |
 | 上传请求 | `Upload` | A peer asks for one block of a verified piece | Separate from local playback budgets |
+
+## Missing selected files
+
+| Chinese | Code | Meaning | Not |
+|---|---|---|---|
+| 补建缺失文件 | `ReplacementStore`, `ReplaceMissing`, `replace_missing` | Exclusively create a new object for a missing selected member after an explicit recheck and proof of writer absence | Never adopts an existing file |
+| 补建租约 | `ReplacementLease`, `Replacement`, `prepare_replacement` | Exclusive custody of the old mapping and the pinned result through the replacement commit | Cannot grant transfer |
+| 实物标记 | `SavedFile::identity` | Random token of the current stamped visible file | Separate from the immutable payload claim |
+| 待补建文件组 | `ReplacementFiles`, `replacement_files` | Current named choice, base and reserved spellings eligible for exclusive inspection | No permission to transfer |
+| 主动复检 | `Recheck`, `recheck_requested` | Durable request for a fresh check of the current files, including replacement of missing members after exclusive handoff | Never a resume or a change of selection |
+| 直接复检 | `recheck_direct`, `finish_recheck`, `Report::Checking` | Read every selected piece of a finished task afresh under shared custody | A valid seal is only the starting point |
+| 原父目录标记 | `SavedFile::parent` | The root token or the random token of the original stamped leaf directory | Another stamped sibling cannot take its place |

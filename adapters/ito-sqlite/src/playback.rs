@@ -57,6 +57,21 @@ impl PlaybackStore for SqliteStore {
         .map_err(Into::into)
     }
 
+    fn finish_recheck(
+        &self,
+        scope: Scope,
+        grant: PlaybackGrant,
+        plan: CommitPlan,
+    ) -> std::result::Result<(), StoreFailure> {
+        self.writer
+            .transact(move |db| {
+                let current = authorized(db, scope, grant.execution().task)?;
+                direct::check(db, &current, grant)?;
+                crate::commit::finish_recheck(db, &current, &plan)
+            })
+            .map_err(Into::into)
+    }
+
     fn invalidate_completion(
         &self,
         scope: Scope,

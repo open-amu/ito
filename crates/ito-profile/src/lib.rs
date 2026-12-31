@@ -48,16 +48,16 @@ pub use ito_ports::watch::{CreationStage, Projection, TaskRange};
 pub use ito_ports::{
     acceptance::{HostTaskId, PrincipalId, Scope},
     network::TrackerError,
-    recovery::{LiveWriter, PayloadCustody, ProfileInventory, RecoverySurvey},
     sources::{FileName, SourceError, TaskTitle},
     store::{History, ProfileId, StoreEpoch, StoreFailure},
 };
 pub use ito_runtime::VerifiedBytes;
 pub use ito_runtime::{NetworkSnapshot, ServiceError, shutdown::ShutdownState};
+pub use ito_sqlite::{ExitReview, HolderStart};
 pub use ito_tracker::{MAX_DNS_ANSWERS, Resolver};
 pub use options::ProfileOptions;
 pub use playback::{PlaybackReader, ReadStatus};
-pub use profile::ManagedProfile;
+pub use profile::{ManagedProfile, RestoreReview};
 use shared::Shared;
 pub use status::{
     Activity, Discovery, DiscoveryIssue, TaskAction, TaskBlocker, TaskStatus, TaskView, Traffic,

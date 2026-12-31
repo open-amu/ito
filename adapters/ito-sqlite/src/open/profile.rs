@@ -60,7 +60,12 @@ impl Startup<'_> {
         )
     }
 
-    fn resolve(self, path: &Path, clock: &dyn Clock) -> Result<OpenMode> {
+    fn resolve(
+        self,
+        path: &Path,
+        clock: &dyn Clock,
+        lock: Option<&mut process_lock::Reservation>,
+    ) -> Result<OpenMode> {
         match self {
             Self::Open(ProfileIdentity::Explicit(mode)) => Ok(mode),
             Self::Open(ProfileIdentity::Stored(expected)) => {
@@ -72,7 +77,7 @@ impl Startup<'_> {
                 })
             }
             Self::Restore { backup, expected } => {
-                restore::replace(path, backup, expected, clock.now())
+                restore::replace(path, backup, expected, clock.now(), lock)
             }
         }
     }
@@ -151,7 +156,7 @@ impl SqliteStore {
         #[cfg(windows)]
         let (path, pins) = file::windows::profile_path(path, startup.allows_missing())?;
         let owner = writer::lock(&path)?;
-        let reservation = process_lock::reserve(&path, managed)?;
+        let mut reservation = process_lock::reserve(&path, managed)?;
         // The lock retains the private directory. Replacement also needs
         // the main handle to relinquish its denial of delete sharing.
         #[cfg(windows)]
@@ -159,7 +164,11 @@ impl SqliteStore {
             drop(pins);
         }
         let replacement = matches!(startup, Startup::Restore { .. });
-        let mode = startup.resolve(&path, &clock)?;
+        let mode = startup.resolve(
+            &path,
+            &clock,
+            if managed { reservation.as_mut() } else { None },
+        )?;
         let history = match mode {
             OpenMode::Create {
                 profile,

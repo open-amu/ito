@@ -195,6 +195,7 @@ impl Task {
         Ok(Self {
             selection: Some(Head::request(self, choice.key())?),
             checkpoint: self.checkpoint.after_choice(),
+            recheck: super::Recheck::Idle,
             control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
             ..self.next_revision()?
         })

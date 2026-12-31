@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Owner<'a> = Playback<'a, SqliteStore, Root, Driver>;
+pub(super) type Owner<'a> = Playback<'a, SqliteStore, Root, Driver>;
 
 /// One physical guard and at most one ticket per admitted reader. A
 /// dropped handle, cancelled read, idle deadline or worker exit releases it.

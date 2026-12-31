@@ -3,7 +3,7 @@
 use ito_domain::{DomainError, Task};
 
 use super::{CommitPlan, Write};
-use crate::acceptance::{Assignment, Create, Pause, Remove, Resume};
+use crate::acceptance::{Assignment, Create, Pause, Recheck, Remove, Resume};
 
 impl CommitPlan {
     /// Initial projection, conditional on an unused task ID and free output.
@@ -63,6 +63,15 @@ impl CommitPlan {
             current,
             current.resume(command.task, command.expected)?,
             Write::Resume(command.request),
+        ))
+    }
+
+    /// Request verification of the latest choice without changing it.
+    pub fn recheck(current: &Task, command: Recheck) -> Result<Self, DomainError> {
+        Ok(Self::update(
+            current,
+            current.request_recheck(command.task, command.expected)?,
+            Write::Recheck(command.request),
         ))
     }
 

@@ -60,8 +60,10 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
         .prepare(
             "SELECT 1 FROM saved_files s WHERE NOT EXISTS (
             SELECT 1 FROM task_file_names n JOIN tasks t USING(task_id)
-              JOIN executions x USING(task_id) JOIN payloads p USING(execution_id)
+             JOIN executions x USING(task_id) JOIN file_manifests f USING(execution_id)
+             JOIN payloads p USING(execution_id)
              WHERE n.task_id=s.task_id AND n.file_id=s.file_id AND t.released=0 AND x.active=1
+               AND (instr(s.path,'/')>0)=(s.parent_token!=f.root_token)
                AND p.file_token=s.file_token AND hex(p.file_id)=printf('%016X',s.file_id))",
         )?
         .exists([])?

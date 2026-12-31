@@ -5,6 +5,9 @@ use super::{FileRoot, Manifest};
 use crate::store::{ProfileId, StoreFailure};
 use alloc::sync::Arc;
 
+mod replacement;
+pub use replacement::{ReplaceMissing, ReplacementFiles, ReplacementLease, ReplacementStore};
+
 /// One entire writer group. The caller holds it across the dispatch commit
 /// and transfers ownership to the driver. Dropping it cancels an unused pin.
 ///

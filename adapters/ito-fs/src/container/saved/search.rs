@@ -35,6 +35,7 @@ impl<'a> Wanted<'a> {
             path,
             self.payload.file_id,
             &self.payload.artifact,
+            self.saved,
             OpenMode::Audit,
         )?;
         if identity(&file)?.inode() != self.saved.inode {
@@ -94,26 +95,37 @@ impl Output<'_> {
         let mut path = None;
         let mut member = Wanted::new(payload, &mut path)?;
         match member.original(self) {
-            Err(StoreFailure::Unauthorized) => self.search(std::slice::from_mut(&mut member))?,
+            Err(StoreFailure::Unauthorized) => {
+                self.search(std::slice::from_mut(&mut member), false)?
+            }
             result => return result,
         }
         path.ok_or(StoreFailure::Unauthorized)
     }
 
     pub(super) fn locations(&self, files: &[Payload]) -> Result<Vec<Option<String>>> {
+        self.lookup(files, false)
+    }
+
+    pub(super) fn lookup(
+        &self,
+        files: &[Payload],
+        require_complete: bool,
+    ) -> Result<Vec<Option<String>>> {
         let mut names = vec![None; files.len()];
         let mut pending = Vec::new();
         for (payload, slot) in files.iter().zip(&mut names) {
             let member = Wanted::new(payload, slot)?;
-            #[cfg(windows)]
-            match member.original(self) {
-                Ok(path) => {
-                    let mut resolved = member;
-                    resolved.accept(Ok(path))?;
-                    continue;
+            if cfg!(windows) || require_complete {
+                match member.original(self) {
+                    Ok(path) => {
+                        let mut resolved = member;
+                        resolved.accept(Ok(path))?;
+                        continue;
+                    }
+                    Err(StoreFailure::Unauthorized) => (),
+                    Err(error) => return Err(error),
                 }
-                Err(StoreFailure::Unauthorized) => (),
-                Err(error) => return Err(error),
             }
             pending.push(member);
         }
@@ -125,7 +137,7 @@ impl Output<'_> {
                 .then_with(|| a.saved.inode.cmp(&b.saved.inode))
         });
         for group in pending.chunk_by_mut(|a, b| a.prefix() == b.prefix()) {
-            self.search(group)?;
+            self.search(group, require_complete)?;
             #[cfg(unix)]
             for member in group.iter_mut().filter(|m| m.slot.is_some()) {
                 // A valid original beyond the search budget is still usable.
@@ -135,34 +147,45 @@ impl Output<'_> {
         Ok(names)
     }
 
-    fn search(&self, group: &mut [Wanted<'_>]) -> Result<()> {
+    fn search(&self, group: &mut [Wanted<'_>], require_complete: bool) -> Result<()> {
         let first = group.first().ok_or(StoreFailure::InvalidPlan)?;
         let parent = match self.parent(&first.saved.path) {
-            Ok((parent, _)) => parent,
-            Err(StoreFailure::Unauthorized) => return Ok(()),
+            Ok((parent, _, token)) => {
+                if require_complete && group.iter().any(|member| member.saved.parent != token) {
+                    return Err(StoreFailure::Unauthorized);
+                }
+                parent
+            }
+            Err(StoreFailure::Unauthorized) if !require_complete => return Ok(()),
             Err(error) => return Err(error),
         };
         let mut remaining = group.len();
         #[cfg(test)]
         super::tests::search::scanning();
-        os::entries(&parent, SEARCH, |name, inode| {
-            let start = group.partition_point(|m| m.saved.inode < inode);
-            if group
-                .get(start)
-                .is_none_or(|m| m.saved.inode != inode || m.slot.is_none())
-            {
-                return Ok(false);
-            }
-            // Reuse after unlink can put several claims under this number.
-            // Each is authorized independently, at most once.
-            for member in group[start..]
-                .iter_mut()
-                .take_while(|m| m.saved.inode == inode)
-            {
-                member.accept(member.candidate(self, name))?;
-                remaining = remaining.checked_sub(1).ok_or(StoreFailure::InvalidPlan)?;
-            }
-            Ok(remaining == 0)
-        })
+        let mut left = SEARCH;
+        os::entries(
+            &parent,
+            SEARCH + usize::from(require_complete),
+            |name, inode| {
+                left = left.checked_sub(1).ok_or(StoreFailure::QuotaExceeded)?;
+                let start = group.partition_point(|m| m.saved.inode < inode);
+                if group
+                    .get(start)
+                    .is_none_or(|m| m.saved.inode != inode || m.slot.is_none())
+                {
+                    return Ok(false);
+                }
+                // Reuse after unlink can put several claims under this number.
+                // Each is authorized independently, at most once.
+                for member in group[start..]
+                    .iter_mut()
+                    .take_while(|m| m.saved.inode == inode)
+                {
+                    member.accept(member.candidate(self, name))?;
+                    remaining = remaining.checked_sub(1).ok_or(StoreFailure::InvalidPlan)?;
+                }
+                Ok(remaining == 0)
+            },
+        )
     }
 }

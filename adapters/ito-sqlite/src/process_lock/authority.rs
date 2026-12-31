@@ -1,6 +1,9 @@
 //! Registration precedes every managed writer grant. A weak reference lets
 //! the store observe the owner without taking over the process lock.
 
+mod review;
+pub use review::{ExitReview, HolderStart};
+
 use super::{Owner, ProcessLock, Store};
 use crate::{Result, SqliteStore, StoreError};
 use ito_domain::Session;

@@ -2,6 +2,7 @@
 //! leaf only. The original parent, file object and stamp authorize every pin.
 
 mod allocate;
+mod replacement;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -11,7 +12,7 @@ use super::{
     identity, open_file,
 };
 use crate::{guard::Guard, os, root::Anchor};
-use ito_ports::files::{Artifact, FileId, Manifest, Payload, SavedFile};
+use ito_ports::files::{Artifact, FileId, FileIdentity, FileKind, Manifest, Payload, SavedFile};
 use std::sync::Arc;
 
 struct Output<'a> {
@@ -36,14 +37,18 @@ impl Container {
         path: &str,
         file: FileId,
         artifact: &Artifact,
+        saved: &SavedFile,
         mode: OpenMode,
     ) -> Result<File> {
-        self.output().open(path, file, artifact, mode)
+        self.output().open(path, file, artifact, saved, mode)
     }
 
-    pub(crate) fn saved_missing(&self, path: &str) -> Result<bool> {
+    pub(crate) fn saved_missing(&self, saved: &SavedFile) -> Result<bool> {
         self.check()?;
-        let (parent, leaf) = self.output().parent(path)?;
+        let (parent, leaf, token) = self.output().parent(&saved.path)?;
+        if token != saved.parent {
+            return Err(StoreFailure::Unauthorized);
+        }
         Ok(!entry_exists(&parent, leaf)?)
     }
 
@@ -84,41 +89,112 @@ impl Output<'_> {
         ))
     }
 
-    fn file_stamp(&self, parent: &File, file: FileId, artifact: &Artifact) -> Result<Stamp> {
+    fn file_stamp(
+        &self,
+        parent: &File,
+        file: FileId,
+        artifact: &Artifact,
+        object: FileIdentity,
+    ) -> Result<Stamp> {
         Ok(Stamp::saved(
             self.anchor.token(),
             self.token,
             identity(parent)?.inode(),
             file,
             artifact.identity,
+            object,
         ))
     }
 
     fn folder(&self, parent: &File, name: &str, component: Option<&str>) -> Result<File> {
-        let folder = existing(parent, name, directory(parent, name.as_ref()))?;
-        check_private(&folder, identity(parent)?.device())?;
-        self.folder_stamp(parent)?
-            .verify_folder(&folder, component)?;
-        Ok(folder)
+        self.stamped_folder(parent, name, component)
+            .map(|(file, _)| file)
     }
 
-    fn parent<'a>(&self, path: &'a str) -> Result<(File, &'a str)> {
+    fn stamped_folder(
+        &self,
+        parent: &File,
+        name: &str,
+        component: Option<&str>,
+    ) -> Result<(File, FileIdentity)> {
+        let folder = existing(parent, name, directory(parent, name.as_ref()))?;
+        check_private(&folder, identity(parent)?.device())?;
+        let token = self
+            .folder_stamp(parent)?
+            .verify_folder(&folder, component)?;
+        Ok((folder, token))
+    }
+
+    fn parent<'a>(&self, path: &'a str) -> Result<(File, &'a str, FileIdentity)> {
         if path.encode_utf16().count() > self.anchor.payload_units() {
             return Err(StoreFailure::OutOfRange);
         }
         let mut parent = os::reopen_directory(self.anchor.downloads()?)?;
+        let mut token = self.anchor.token();
         let mut parts = path.split('/');
         let leaf = parts.next_back().ok_or(StoreFailure::InvalidPlan)?;
         for name in parts {
-            parent = self.folder(&parent, name, None)?;
+            (parent, token) = self.stamped_folder(&parent, name, None)?;
         }
-        Ok((parent, leaf))
+        Ok((parent, leaf, token))
     }
 
-    fn open(&self, path: &str, file: FileId, artifact: &Artifact, mode: OpenMode) -> Result<File> {
-        let (parent, leaf) = self.parent(path)?;
+    fn create(
+        &self,
+        parent: &File,
+        path: String,
+        name: &str,
+        payload: &Payload,
+        object: FileIdentity,
+    ) -> Result<SavedFile> {
+        SavedFile::check_path(&path)?;
+        let (current_parent, _, token) = self.parent(&path)?;
+        os::check_identity(&current_parent, identity(parent)?)?;
+        if payload
+            .saved
+            .as_ref()
+            .is_some_and(|prior| prior.parent != token)
+        {
+            return Err(StoreFailure::Unauthorized);
+        }
+        let created = os::create_artifact(parent, name, FileKind::Payload)?;
+        self.file_stamp(parent, payload.file_id, &payload.artifact, object)?
+            .install(&created)?;
+        os::sync_file(&created)?;
+        os::sync_directory(parent)?;
+        let saved = SavedFile {
+            parent: token,
+            identity: object,
+            path,
+            inode: identity(&created)?.inode(),
+        };
+        saved.check()?;
+        let current = self.open(
+            &saved.path,
+            payload.file_id,
+            &payload.artifact,
+            &saved,
+            OpenMode::Audit,
+        )?;
+        os::check_identity(&current, identity(&created)?)?;
+        Ok(saved)
+    }
+
+    fn open(
+        &self,
+        path: &str,
+        file: FileId,
+        artifact: &Artifact,
+        saved: &SavedFile,
+        mode: OpenMode,
+    ) -> Result<File> {
+        let (parent, leaf, token) = self.parent(path)?;
+        if token != saved.parent {
+            return Err(StoreFailure::Unauthorized);
+        }
         let handle = existing(&parent, leaf, open_file(&parent, leaf, mode))?;
-        self.file_stamp(&parent, file, artifact)?.verify(&handle)?;
+        self.file_stamp(&parent, file, artifact, saved.identity)?
+            .verify(&handle)?;
         Ok(handle)
     }
 }

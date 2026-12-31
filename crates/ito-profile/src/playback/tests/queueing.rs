@@ -13,7 +13,7 @@ const PIECE: usize = 16_384;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 // Four independent v2 files. Each holds one full piece of 'A' bytes.
-fn queue(app: &ProfileClient) -> TaskId {
+pub(super) fn four_files() -> crate::Torrent {
     let mut torrent = b"d4:infod9:file treed".to_vec();
     for name in b"abcd" {
         torrent.extend([b'1', b':', *name]);
@@ -24,10 +24,14 @@ fn queue(app: &ProfileClient) -> TaskId {
         );
     }
     torrent.extend(b"e12:meta versioni2e4:name1:x12:piece lengthi16384ee12:piece layersdee");
+    crate::Torrent::parse(&torrent).expect("four files")
+}
+
+fn queue(app: &ProfileClient) -> TaskId {
     let row = app
         .add(
             crate::fixture::host_id(),
-            &crate::Torrent::parse(&torrent).expect("four files"),
+            &four_files(),
             crate::AddOptions::default(),
         )
         .expect("add");

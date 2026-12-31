@@ -4,7 +4,9 @@ use core::num::NonZeroU64;
 
 use ito_domain::{ControlVersion, RequestId, Revision, TaskId};
 
-use super::{Authorization, Create, OperationId, Pause, PrincipalId, Remove, Resume, Select};
+use super::{
+    Authorization, Create, OperationId, Pause, PrincipalId, Recheck, Remove, Resume, Select,
+};
 use crate::store::{History, ProfileId, StoreEpoch};
 
 /// Trusted context attached by the authenticated host, never decoded from a command.
@@ -67,6 +69,8 @@ pub enum Command {
     Pause(Pause),
     /// Request resumption of progress.
     Resume(Resume),
+    /// Request a fresh check of existing files.
+    Recheck(Recheck),
     /// Change the selected files through the selection acceptance port.
     Select(Select),
     /// Remove a task.
@@ -80,6 +84,7 @@ impl Command {
             Self::Create(create) => create.request,
             Self::Pause(pause) => pause.request,
             Self::Resume(resume) => resume.request,
+            Self::Recheck(check) => check.request,
             Self::Select(select) => select.request,
             Self::Remove(remove) => remove.request,
         }

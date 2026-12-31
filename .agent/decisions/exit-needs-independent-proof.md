@@ -41,7 +41,10 @@ File-group leases still require the last close.
 local PID and start time. On Unix also compare the boot session. On macOS use `KERN_PROC_PID`
 for both processes so a new owner of the PID can be identified even when it belongs to another
 user. A living owner, including the caller, means `Busy`. Leave the record untouched.
-A released record or a confirmed exit allows the next check. An inconclusive observation ends prior coverage unless the Linux check below succeeds.
+A released record or a confirmed exit allows the next check. An inconclusive observation
+ends persistent coverage unless the Linux check below succeeds. A [managed review](recovery-reviews.md)
+can obtain a new independent observation for one earlier obligation during this opening.
+No later opening may infer exit from a review.
 
 **Windows.** Use [one process handle](../../adapters/ito-process-sys/src/windows.rs) for creation
 time and a zero-time wait. Matching creation time and an unsignalled process mean `Busy`.

@@ -103,6 +103,14 @@ fn a_missing_replaced_or_damaged_location_blocks_listing_and_reopen() -> Result<
         ("retain_saved_file", "DELETE FROM saved_files"),
         (
             "protect_saved_file",
+            "UPDATE saved_files SET parent_token=x'00000000000000000000000000000001'",
+        ),
+        (
+            "protect_saved_file",
+            "UPDATE saved_files SET object_token=x'00000000000000000000000000000001'",
+        ),
+        (
+            "protect_saved_file",
             "UPDATE saved_files SET inode=x'00000000000000000000000000000001'",
         ),
         (

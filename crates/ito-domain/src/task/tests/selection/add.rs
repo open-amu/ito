@@ -163,3 +163,103 @@ fn bound_initial_history_needs_its_own_origin_and_a_pause_must_precede_dispatch_
         Desired::Run
     );
 }
+
+#[test]
+fn an_explicit_check_of_a_paused_add_is_interruptible_without_changing_the_files() {
+    let original = add(Start::Paused, &choice()).expect("task");
+    let task = original.execution().task;
+    let checking = original
+        .request_recheck(task, original.control_version())
+        .expect("request");
+    assert!(checking.recheck_requested());
+    assert_eq!(checking.desired(), Desired::Paused);
+    assert_eq!(checking.selection(), original.selection());
+    assert_eq!(
+        checking.request_recheck(task, checking.control_version()),
+        Err(DomainError::UnchangedIntent)
+    );
+    let stopped = checking
+        .pause(task, checking.control_version())
+        .expect("cancel");
+    assert!(!stopped.recheck_requested());
+    let writer = binding(&checking);
+    assert_eq!(stopped.dispatch(writer.attempt), Err(DomainError::NotReady));
+    let sent = checking.dispatch(writer.attempt).expect("send");
+    let bound = sent.bind(writer).expect("bind").0;
+    assert!(bound.rechecking());
+    assert_eq!(
+        bound.binding_action(writer),
+        Some(crate::ControlEffect::Pause)
+    );
+    let stopped = bound
+        .pause(task, bound.control_version())
+        .expect("stop scan");
+    assert!(!stopped.recheck_requested());
+    assert!(stopped.rechecking());
+    assert_eq!(
+        stopped.resume(task, stopped.control_version()),
+        Err(DomainError::NotReady)
+    );
+}
+
+#[test]
+fn a_paused_check_can_retry_only_after_non_execution_and_while_still_requested() {
+    use crate::{Attempt, CreateAttempt, NonExecution, NonExecutionProof};
+
+    let original = add(Start::Paused, &choice()).expect("task");
+    let id = original.execution().task;
+    let checking = original
+        .request_recheck(id, original.control_version())
+        .expect("request");
+    let first = binding(&checking);
+    let next = CreateAttempt {
+        number: Attempt::new(2).expect("second attempt"),
+        ..first.attempt
+    };
+    let sent = checking.dispatch(first.attempt).expect("send");
+    let lost = sent.mark_uncertain(first.attempt).expect("lost");
+    assert_eq!(lost.dispatch(next), Err(DomainError::NotReady));
+    let proof = NonExecution {
+        attempt: first.attempt,
+        proof: NonExecutionProof::CompleteInventory,
+    };
+    let ready = lost.confirm_non_execution(proof).expect("no writer");
+    assert_eq!(ready.creation(), Creation::Ready);
+    assert!(ready.recheck_requested());
+    assert_eq!(ready.last_attempt(), Some(first.attempt.number));
+    let retry = ready.dispatch(next).expect("retry paused check");
+    assert_eq!(
+        ready.dispatch(first.attempt),
+        Err(DomainError::UnexpectedAttempt)
+    );
+    assert_eq!(
+        retry.confirm_non_execution(proof),
+        Err(DomainError::UnexpectedAttempt)
+    );
+    assert_eq!(retry.desired(), Desired::Paused);
+    assert_eq!(retry.control_version(), checking.control_version());
+    assert_eq!(retry.revision().get(), ready.revision().get() + 1);
+    assert_eq!(retry.selection(), checking.selection());
+    assert!(retry.needs_full_recheck());
+    let cancelled = ready.pause(id, ready.control_version()).expect("cancel");
+    assert_eq!(cancelled.retry_restart(), Err(DomainError::NotReady));
+    let fresh = cancelled
+        .request_recheck(id, cancelled.control_version())
+        .expect("new check");
+    assert_eq!(
+        fresh.control_version().get(),
+        checking.control_version().get() + 2
+    );
+    assert_eq!(fresh.retry_restart(), Err(DomainError::NotReady));
+    assert!(fresh.dispatch(next).is_ok());
+    let removed = super::super::remove(&ready).expect("remove").0;
+    let held = ready.freeze_after_restore().expect("restore");
+    let conflict = ready
+        .compare_create_outcome(first.attempt, crate::CreateOutcome::Bound(first.id))
+        .expect("same attempt")
+        .expect("contradiction")
+        .0;
+    for blocked in [cancelled, removed, held, conflict] {
+        assert_eq!(blocked.dispatch(next), Err(DomainError::NotReady));
+    }
+}

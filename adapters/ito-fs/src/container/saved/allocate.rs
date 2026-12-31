@@ -3,9 +3,9 @@
 
 mod spelling;
 
-use super::{Container, File, OpenMode, Output, Result, SavedFile, StoreFailure, identity, os};
+use super::{Container, File, Output, Result, SavedFile, StoreFailure, identity, os};
 use ito_ports::{
-    files::{FileKind, Payload, PayloadNames},
+    files::{Payload, PayloadNames},
     sources::TaskTitle,
 };
 use sha2::{Digest, Sha256};
@@ -61,25 +61,8 @@ impl Container {
         for (file, payload) in names.files.iter().zip(payloads) {
             let (parent, path, name) =
                 output.place(folder.as_deref(), &file.path, &names.reserved)?;
-            let created = os::create_artifact(&parent, &name, FileKind::Payload)?;
-            output
-                .file_stamp(&parent, payload.file_id, &payload.artifact)?
-                .install(&created)?;
-            os::sync_file(&created)?;
-            os::sync_directory(&parent)?;
-            let saved = SavedFile {
-                path,
-                inode: identity(&created)?.inode(),
-            };
-            saved.check()?;
-            let current = output.open(
-                &saved.path,
-                payload.file_id,
-                &payload.artifact,
-                OpenMode::Audit,
-            )?;
-            os::check_identity(&current, identity(&created)?)?;
-            payload.saved = Some(saved);
+            payload.saved =
+                Some(output.create(&parent, path, &name, payload, payload.artifact.identity)?);
         }
         Ok(())
     }
@@ -108,22 +91,36 @@ impl Output<'_> {
     ) -> Result<(File, String, String)> {
         let candidate = |minimum| {
             let (parent, prefix, leaf) = self.prepare_parent(top, path, minimum)?;
-            let room = Room::new(&prefix, self.anchor.payload_units(), 0)?;
-            let reserved = |candidate: &str| {
-                let key = Sha256::new()
-                    .chain_update(prefix.as_bytes())
-                    .chain_update(candidate.as_bytes())
-                    .finalize()
-                    .into();
-                prior.binary_search(&key).is_ok()
-            };
-            let (name, _) = choose(&parent, leaf, room, reserved, |_| Ok(None))?;
+            let name = self.leaf(&parent, &prefix, leaf, prior, None)?;
             Ok((parent, format!("{prefix}{name}"), name))
         };
         match candidate(1) {
             Err(StoreFailure::OutOfRange) if top.is_some() => candidate(16),
             other => other,
         }
+    }
+
+    pub(super) fn leaf(
+        &self,
+        parent: &File,
+        prefix: &str,
+        leaf: &str,
+        prior: &[[u8; 32]],
+        own: Option<&str>,
+    ) -> Result<String> {
+        let room = Room::new(prefix, self.anchor.payload_units(), 0)?;
+        let reserved = |candidate: &str| {
+            if own == Some(candidate) {
+                return false;
+            }
+            let key = Sha256::new()
+                .chain_update(prefix.as_bytes())
+                .chain_update(candidate.as_bytes())
+                .finalize()
+                .into();
+            prior.binary_search(&key).is_ok()
+        };
+        choose(parent, leaf, room, reserved, |_| Ok(None)).map(|(name, _)| name)
     }
 
     fn prepare_parent<'a>(

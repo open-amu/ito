@@ -2,13 +2,8 @@
 //! Grants and request windows remain bound to the displaced history.
 
 use super::*;
-use ito_ports::{
-    recovery::{ProfileInventory, RecoverySurvey},
-    store::{History, StoreFailure},
-};
+use ito_ports::store::StoreFailure;
 use ito_profile::{InstanceEpoch, InstanceId, ProfileError, Session};
-
-struct Empty(Option<ito_domain::Session>);
 
 #[test]
 fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() {
@@ -54,19 +49,13 @@ fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() 
         b"old WAL"
     );
     assert_eq!(
+        restored.restore_review().expect("no independent history"),
+        None
+    );
+    assert_eq!(
         restored.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
-}
-
-impl RecoverySurvey for Empty {
-    fn survey(&self, history: History) -> Option<ProfileInventory> {
-        Some(ProfileInventory {
-            history,
-            sessions: self.0.into_iter().collect(),
-            writers: Vec::new(),
-        })
-    }
 }
 
 #[test]
@@ -151,12 +140,58 @@ fn restoring_a_backup_replays_only_the_recorded_host_keys_and_rotates_grants() {
         Err(ProfileError::Storage(StoreFailure::RecoveryRequired))
     );
     assert_eq!(db.totals(), before);
-    assert!(!restored.verify_restore(&Empty(None)).expect("incomplete"));
+    let review = restored.restore_review().expect("independent history");
+    if !ito_contracts::crash::temp_exit_proof() {
+        assert_eq!(review, None);
+        assert_eq!(db.totals(), before);
+        assert!(post.is_file());
+        assert_eq!(
+            restored.shutdown(Duration::from_secs(15)),
+            Ok(ShutdownState::Clean)
+        );
+        return;
+    }
+    let review = review.expect("clean handoff");
+    assert_eq!(review.history, app.scope().history());
+    assert_eq!(review.previous, old_scope.history());
+    assert!(review.sessions.contains(&covered));
+    assert_eq!(review.tasks, [row.task]);
+    assert_eq!(review.additional, [lost.task]);
+    let mut foreign = review.clone();
+    foreign.history = review.previous;
+    assert!(!restored.verify_restore(&foreign).expect("wrong history"));
+    foreign = review.clone();
+    foreign.nonce[0] ^= 1;
+    assert!(!restored.verify_restore(&foreign).expect("wrong opening"));
+    let mut incomplete = review.clone();
+    incomplete.sessions.clear();
+    assert!(!restored.verify_restore(&incomplete).expect("incomplete"));
+    let mut wrong = review.clone();
+    wrong.additional.clear();
+    assert!(!restored.verify_restore(&wrong).expect("omitted container"));
+    let mut stale = review.clone();
+    stale.watermark += 1;
+    assert!(!restored.verify_restore(&stale).expect("wrong watermark"));
+    assert_eq!(db.totals(), before);
+    let extra = root.path().join(".ito").join("unexplained");
+    std::fs::create_dir(&extra).expect("interference");
+    assert!(
+        !restored
+            .verify_restore(&review)
+            .expect("recheck physical inventory")
+    );
+    assert!(extra.is_dir());
+    std::fs::remove_dir(extra).expect("remove the test directory");
+    assert_eq!(db.totals(), before);
     assert!(
         restored
-            .verify_restore(&Empty(Some(covered)))
+            .verify_restore(&review)
             .expect("independent inventory")
     );
+    assert_eq!(restored.restore_review().expect("verified"), None);
+    let verified = db.totals();
+    assert!(!restored.verify_restore(&review).expect("consumed"));
+    assert_eq!(db.totals(), verified);
     assert_eq!(
         app.task_view(row.task).expect("visible").record.desired,
         Desired::Paused

@@ -143,6 +143,16 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     }
     reader.cancel();
 
+    // A voluntary recheck also authorizes replacement of missing files.
+    // Use it only after the user has decided against returning a moved file.
+    let accepted = client.recheck(receipt.task)?;
+    let check = client.task_view(receipt.task)?;
+    assert_eq!(check.record.control_version, accepted);
+    if check.record.recheck_requested {
+        println!("The requested check is still pending");
+    }
+    assert!(client.exit_review(receipt.task)?.is_none());
+
     // Use one observation for the last sealed result and the current
     // activity. A fresh selection may still be waiting for its first seal.
     // Cumulative payload includes duplicate blocks. Use verified bytes

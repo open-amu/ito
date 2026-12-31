@@ -25,7 +25,16 @@ const SIZE: usize = CHECK + 32;
 #[derive(Eq, PartialEq)]
 pub(super) struct Record([u8; SIZE]);
 
+pub(super) enum Previous {
+    Qualified(Record),
+    Pending(Record, ProcessIdentity),
+}
+
 impl Record {
+    pub(super) fn marked(&self) -> bool {
+        self.0[8..24] != [0; 16]
+    }
+
     pub(super) fn disk(_file: &File) -> Option<[u8; 32]> {
         #[cfg(target_os = "linux")]
         return linux::disk(_file);
@@ -78,30 +87,51 @@ impl Record {
         Ok((record.0 == bytes).then_some(record))
     }
 
-    pub(super) fn previous(file: &File) -> Result<Option<Self>> {
+    pub(super) fn previous(file: &File) -> Result<Option<Previous>> {
+        Self::observe(file, ProcessIdentity::observe, || Self::disk(file))
+    }
+
+    pub(super) fn observe(
+        file: &File,
+        inspect: impl FnOnce(&ProcessIdentity) -> OwnerState,
+        _disk: impl FnOnce() -> Option<[u8; 32]>,
+    ) -> Result<Option<Previous>> {
         let Some(record) = Self::read(file)? else {
             return Ok(None);
         };
         let bytes = &record.0;
         if bytes[OWNER..CHECK].iter().all(|&byte| byte == 0) {
-            return Ok(Some(record));
+            return Ok(Some(Previous::Qualified(record)));
         }
         let identity = platform::decode(bytes)?;
-        match identity.observe() {
+        match inspect(&identity) {
             OwnerState::Alive => Err(StoreError::Busy),
-            OwnerState::Gone => Ok(Some(record)),
+            OwnerState::Gone => Ok(Some(Previous::Qualified(record))),
             #[cfg(target_os = "linux")]
             OwnerState::Unknown
                 if linux::continuous(
                     &identity,
                     &bytes[OWNER_END..CHECK],
                     ProcessIdentity::current(),
-                    || Self::disk(file),
+                    _disk,
                 ) =>
             {
-                Ok(Some(record))
+                Ok(Some(Previous::Qualified(record)))
             }
-            OwnerState::Unknown => Ok(None),
+            OwnerState::Unknown => {
+                if identity.pid == 0 || identity.start == 0 {
+                    return Ok(None);
+                }
+                #[cfg(unix)]
+                if identity.boot == [0; 16] || identity.pid > i32::MAX as u32 {
+                    return Ok(None);
+                }
+                #[cfg(target_os = "linux")]
+                if identity.pid_namespace == 0 {
+                    return Ok(None);
+                }
+                Ok(Some(Previous::Pending(record, identity)))
+            }
         }
     }
 

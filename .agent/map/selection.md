@@ -104,6 +104,19 @@ Replacing the default withdraws that authority even if both versions are one.
 - A new mapping drops old block coverage. Retained bytes count again only after native verification.
 - Limits: 8,192 layout slots, padding included. A magnet has no selection until its metadata is verified.
 
+## Missing selected members
+
+[Inspection](../../crates/ito-profile/src/coordinator/admission/recheck.rs)
+requires the owner's current grant and no attempt. A
+[replacement](../../crates/ito-runtime/src/files/replacement.rs) owns
+the ordinary permit and the complete group. Preserve at most one candidate
+while the store refuses a write. Retry the original pins and grant on the
+same snapshot. After a lost reply check the next scan's revision first.
+Release the reservation before removal or shutdown. The
+[physical update](../../adapters/ito-sqlite/src/selection/saved/replacement.rs)
+keeps the logical mapping and unselected spellings. See
+[interruption coverage](../evidence/replacing-missing-files.md).
+
 ## Tests
 
 - [Cross-file reads and boundary repair](../../tests/contracts/libtorrent/playback/direct.rs), [v2 and hybrid layers](../../tests/contracts/libtorrent/playback/direct/layers.rs) and [full recheck by a fresh writer](../../tests/contracts/libtorrent/playback/direct/repair.rs)

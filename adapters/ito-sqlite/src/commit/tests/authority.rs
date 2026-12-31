@@ -171,6 +171,17 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         Some(ito_domain::Completion::AllVerified)
     );
     assert_eq!(discard.next().completion(), None);
+    let check = CommitPlan::recheck(
+        retire.next(),
+        ito_ports::acceptance::Recheck {
+            task: retire.next().execution().task,
+            request: RequestId::new(72).expect("request"),
+            expected: retire.next().control_version(),
+        },
+    )
+    .expect("recheck");
+    let checked = CommitPlan::finish_recheck(check.next()).expect("direct");
+    let changed = CommitPlan::replace_missing(check.next()).expect("drained");
     let damage = CommitPlan::invalidate_completion(retire.next(), 0).expect("complete default");
     let Write::Checkpoint(sample) = checkpoint.write() else {
         panic!("checkpoint fixture")
@@ -187,6 +198,21 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         ..request
     };
     for (plan, allowed, forbidden) in [
+        (
+            &check,
+            WriteAuthority::Acceptance,
+            WriteAuthority::DirectRecheck,
+        ),
+        (
+            &checked,
+            WriteAuthority::DirectRecheck,
+            WriteAuthority::Playback,
+        ),
+        (
+            &changed,
+            WriteAuthority::Replacement,
+            WriteAuthority::DirectRecheck,
+        ),
         (
             &configure,
             WriteAuthority::Sharing,

@@ -20,6 +20,7 @@ use file::local_path;
 pub(crate) use file::windows::{Directory, profile_lock, read_file, sidecar_lock};
 pub use profile::ProfileIdentity;
 pub(crate) use profile::Startup;
+pub use restore::RestoreInventory;
 #[cfg(test)]
 pub(crate) use schema::activate;
 

@@ -15,6 +15,8 @@ impl TaskView {
             Activity::Idle
         } else if record.frozen {
             Activity::Blocked(TaskBlocker::Frozen)
+        } else if record.recheck_requested {
+            Activity::Starting
         } else {
             resting(
                 record.desired,

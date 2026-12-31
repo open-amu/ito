@@ -342,3 +342,5 @@ fn a_stopped_writer_can_release_after_its_lease_returns_without_an_exit_survey()
         Ok(ShutdownState::Clean)
     );
 }
+
+mod recheck;

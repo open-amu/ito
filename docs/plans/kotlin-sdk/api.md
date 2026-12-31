@@ -48,7 +48,7 @@ client.watch().collect { update -> show(update) }
 
 停止收集只结束这一次订阅，不影响下载。
 
-备份、还原和[确认旧程序已退出](../host-interface/unblocking.md)影响整个配置，放在持有配置的对象上，不放进 `ItoClient`。
+备份、还原和整份配置的清点放在持有配置的对象上。[确认旧程序已退出](../host-interface/unblocking.md)和主动复检都按任务和当前授权办理，放在 `ItoClient` 上。
 
 ## Kotlin 这一层做什么
 

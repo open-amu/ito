@@ -5,7 +5,7 @@ use super::*;
 use ito_domain::SelectionStatus;
 use ito_ports::{acceptance::Resume, delivery::DeliveryStore, store::SelectionRejection};
 
-fn pending(store: &SqliteStore, request: Request, plan: CommitPlan) -> Result<Task> {
+pub(super) fn pending(store: &SqliteStore, request: Request, plan: CommitPlan) -> Result<Task> {
     let first = Choice::first(store, request, plan);
     first.submit(store, vec![payload(3, "Album (1)/c")])?;
     let task = first.plan.next();

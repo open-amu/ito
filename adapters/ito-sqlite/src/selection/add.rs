@@ -103,7 +103,7 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
              FROM operations o JOIN receipts r USING(operation_id,task_id,principal_id)
              WHERE o.task_id=h.task_id AND o.kind IN ('pause','resume')
                AND r.control_version<=a.dispatch_control_version
-             ORDER BY o.operation_id DESC LIMIT 1), h.paused=0) IS NOT 1",
+             ORDER BY o.operation_id DESC LIMIT 1), h.paused=0) IS NOT (a.check_intent IS NOT 'paused')",
         "SELECT 1 FROM tasks t LEFT JOIN host_tasks h USING(task_id)
          WHERE h.task_id IS NULL AND ((t.control_version=1 AND t.desired='paused')
            OR t.completion_version=t.control_version)",

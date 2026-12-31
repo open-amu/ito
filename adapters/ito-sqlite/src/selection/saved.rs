@@ -2,7 +2,9 @@
 //! Directory scans cannot alter a checkpoint or create a new reservation.
 
 mod inventory;
+mod replacement;
 pub(crate) use inventory::{locations, retire, validate};
+pub(crate) use replacement::{replace_missing, replacement_files};
 
 use crate::{Result, StoreError, columns, sources::metainfo};
 use ito_domain::{Execution, FileId, Selection, TaskId};
@@ -16,6 +18,8 @@ fn digest(task: TaskId, payload: &Payload, saved: &SavedFile) -> [u8; 32] {
     hash.update(task.get().to_be_bytes());
     hash.update(payload.file_id.get().to_be_bytes());
     hash.update(payload.artifact.identity.get().to_be_bytes());
+    hash.update(saved.parent.get().to_be_bytes());
+    hash.update(saved.identity.get().to_be_bytes());
     hash.update(saved.inode.to_be_bytes());
     hash.update(saved.path.as_bytes());
     hash.finalize().into()
@@ -50,6 +54,10 @@ pub(super) fn payload(row: &Row<'_>) -> Result<Payload> {
     }
     let task = TaskId::new(id).ok_or(StoreError::Corrupt)?;
     let saved = SavedFile {
+        parent: FileIdentity::new(u128::from_be_bytes(columns::fixed(row, "parent_token")?))
+            .ok_or(StoreError::Corrupt)?,
+        identity: FileIdentity::new(u128::from_be_bytes(columns::fixed(row, "object_token")?))
+            .ok_or(StoreError::Corrupt)?,
         path: columns::path(row)?,
         inode: u128::from_be_bytes(columns::fixed(row, "inode")?),
     };
@@ -72,6 +80,15 @@ pub(super) fn names(
     let Some(files) = metainfo::missing_names(db, owner.task, choice, existing)? else {
         return Ok(None);
     };
+    let (folder, reserved) = reservations(db, owner)?;
+    Ok(Some(PayloadNames {
+        files,
+        folder,
+        reserved,
+    }))
+}
+
+fn reservations(db: &Connection, owner: Execution) -> Result<(Option<String>, Vec<[u8; 32]>)> {
     // A later choice can exclude every earlier member. Even then use
     // the directory allocated by the first successful selection.
     let mut reserved = Vec::new();
@@ -81,11 +98,7 @@ pub(super) fn names(
         }
     })?;
     reserved.sort_unstable();
-    Ok(Some(PayloadNames {
-        files,
-        folder: first,
-        reserved,
-    }))
+    Ok((first, reserved))
 }
 
 // Validate every newly pinned member, including the shared top directory.
@@ -102,6 +115,9 @@ pub(super) fn insert(
         _ => return Err(StoreError::InvalidPlan),
     };
     saved.check().map_err(|_| StoreError::InvalidPlan)?;
+    if saved.identity != item.artifact.identity {
+        return Err(StoreError::InvalidPlan);
+    }
     let proposed = names
         .files
         .binary_search_by_key(&item.file_id.get(), |f| f.file_id.get())
@@ -113,15 +129,16 @@ pub(super) fn insert(
         _ => return Err(StoreError::InvalidPlan),
     }
     if db.execute(
-        "INSERT INTO saved_files(task_id,file_id,file_token,path,inode,digest)
-         VALUES(?1,?2,?3,?4,?5,?6)",
+        "INSERT INTO saved_files(task_id,file_id,file_token,object_token,path,inode,digest,parent_token)
+         VALUES(?1,?2,?3,?3,?4,?5,?6,?7)",
         params![
             task.get(),
             item.file_id.get(),
             item.artifact.identity.get().to_be_bytes(),
             saved.path,
             saved.inode.to_be_bytes(),
-            digest(task, item, saved)
+            digest(task, item, saved),
+            saved.parent.get().to_be_bytes(),
         ],
     )? != 1
     {

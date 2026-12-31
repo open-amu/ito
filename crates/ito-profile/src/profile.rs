@@ -3,6 +3,8 @@
 
 mod network;
 mod quota;
+mod restore;
+pub use restore::RestoreReview;
 mod shutdown;
 mod startup;
 #[cfg(test)]
@@ -12,8 +14,6 @@ use crate::{
     PrincipalId, ProfileClient, ProfileError, ProfileId, Shared, ShutdownState,
     coordinator::Coordinator,
 };
-use ito_ports::recovery::RecoverySurvey;
-use ito_runtime::Recovery;
 use std::{
     path::Path,
     sync::{
@@ -125,21 +125,6 @@ impl ManagedProfile {
     pub fn backup(&self, destination: &Path) -> Result<(), ProfileError> {
         self.shared
             .call(|| Ok(self.shared.store.backup(destination)?))
-    }
-
-    /// Supply independent evidence covering every restored session.
-    /// False leaves the restore barrier in place for another survey.
-    pub fn verify_restore(&self, survey: &dyn RecoverySurvey) -> Result<bool, ProfileError> {
-        self.shared.call(|| {
-            let shared = &self.shared;
-            Ok(Recovery::new(
-                &*shared.store,
-                shared.store.history(),
-                survey,
-                &shared.scheduler,
-            )
-            .verify_restore()?)
-        })
     }
 }
 

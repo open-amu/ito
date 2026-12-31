@@ -81,8 +81,9 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 - 打开旧版本的库时自动升级。升级前先在旁边留一份备份，名字以 `.before-v<旧版本>.bak` 结尾，已有同名文件就加序号。
 - 所有步骤在一个事务里完成，失败就回到原样。
 - 升级后旧版程序打不开新库。需要退回时，用升级前的那份备份走还原流程。不能靠修改版本号降级。
-- 当前格式是第 17 版，共有 44 个迁移脚本。已经发布的脚本不再修改，摘要见 [migrations.sha256](../../adapters/ito-sqlite/migrations.sha256)。
-- 从第 16 版升级时，[040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql) 增加空表 `completion_invalidations`，记录[直接播放](playback.md)时发现的损坏。[041](../../adapters/ito-sqlite/migrations/041_torrent_names.sql) 增加任务标题和文件名。[042](../../adapters/ito-sqlite/migrations/042_saved_files.sql) 记录[保存位置](file-ownership.md#文件被改名或移走)。[043](../../adapters/ito-sqlite/migrations/043_host_tasks.sql) 保存应用任务编号，重建任务和事件表，让首次选集与创建共用回执。[044](../../adapters/ito-sqlite/migrations/044_source_keys.sql) 保存[来源密钥版本](sources-and-credentials.md#受管配置的默认能力)，还原只保留生效的版本。旧任务保留原进度，不推测原先的名字或编号。受管配置在打开或还原数据库前先核对保存目录。旧式目录返回 `UnsupportedLayout`，保留原配置和文件，另建配置重新添加。
+- 当前格式是第 17 版，共有 47 个迁移脚本。已经发布的脚本不再修改，摘要见 [migrations.sha256](../../adapters/ito-sqlite/migrations.sha256)。
+- 从第 16 版升级时，[040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql) 增加空表 `completion_invalidations`，记录[直接播放](playback.md)时发现的损坏。[041](../../adapters/ito-sqlite/migrations/041_torrent_names.sql) 增加任务标题和文件名。[042](../../adapters/ito-sqlite/migrations/042_saved_files.sql) 记录[保存位置](file-ownership.md#文件被改名或移走)。[043](../../adapters/ito-sqlite/migrations/043_host_tasks.sql) 保存应用任务编号，重建任务和事件表，让首次选集与创建共用回执。[044](../../adapters/ito-sqlite/migrations/044_source_keys.sql) 保存[来源密钥版本](sources-and-credentials.md#受管配置的默认能力)，还原只保留生效的版本。[045](../../adapters/ito-sqlite/migrations/045_recheck.sql) 保存[主动复检](task-lifecycle.md#主动复检)的回执、派发意图和结束位置。[046](../../adapters/ito-sqlite/migrations/046_replacement.sql) 限制补建文件时能变更的标识。[047](../../adapters/ito-sqlite/migrations/047_exit_reviews.sql) 保存旧进程的确认记录。
+- 旧任务保留原进度，不推测原先的名字或编号。受管配置在打开或还原数据库前先核对保存目录。旧式目录返回 `UnsupportedLayout`，保留原配置和文件，另建配置重新添加。
 - 从第 15 版升级时，[039](../../adapters/ito-sqlite/migrations/039_process_lock.sql) 增加只有一行的 `process_lock` 表。`mark` 保存与 `.ito-life` 配对的 16 字节非全零随机标记，初值为空。旧锁记录不再沿用。升级前的执行保留文件占用，不能从新锁记录取得退出证明。
 - 从第 14 版升级时，[038](../../adapters/ito-sqlite/migrations/038_completion.sql) 给任务和事件加上选集进度。旧任务在下次封存检查点前进度未知。
 - 试用期间创建的第 15 版数据库如果只有完成度、缺少两项字节数，必须重新建库。
@@ -112,7 +113,7 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 1. 取备份的存储世代、现有库的存储世代和从 2026 年 1 月 1 日零时（UTC）起经过的整分钟数，最大的值加一。现有库已丢失或读不出世代时，只比较另外两个值。
 2. 所有用户的授权作废，要重新授权。
 3. 所有未释放的任务冻结，联网策略恢复为关闭。
-4. 宿主对整个配置做一次完整清点，核对通过后才解除冻结，见[崩溃恢复](crash-recovery.md#从备份还原)。
+4. 宿主对整个配置做一次完整清点，受管配置在本次还原中取得说明并独立复核，通过后才解除冻结，见[崩溃恢复](crash-recovery.md#从备份还原)。
 
 现有库损坏或版本过新时，也可以从有效备份还原。Ito 先检查备份，再用一份临时副本读取现有库的配置编号和存储世代，以免 SQLite 改写原日志。遇到不支持的 WAL 格式时，只从主文件核对身份，原日志仍会保留。
 

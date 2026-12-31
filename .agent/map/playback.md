@@ -4,7 +4,7 @@
 
 - Managed host: [ProfileClient::open_reader](../../crates/ito-profile/src/playback/open.rs), [PlaybackReader::read_at](../../crates/ito-profile/src/playback/reader.rs) and the [per-task worker](../../crates/ito-profile/src/playback/worker.rs)
 - Port: [playback.rs](../../crates/ito-ports/src/playback.rs) (`PlaybackDriver`), [playback/store.rs](../../crates/ito-ports/src/playback/store.rs) (`PlaybackStore`)
-- Runtime: `Files::playback` returns [Playback](../../crates/ito-runtime/src/playback.rs). Calls: `open`, `seek`, `poll`, `cancel`, `close_reader`, `close`. Piece sharing is in [playback/demand.rs](../../crates/ito-runtime/src/playback/demand.rs)
+- Runtime: `Files::playback` returns [Playback](../../crates/ito-runtime/src/playback.rs). Calls: `open`, `seek`, `poll`, `cancel`, `close_reader`, `recheck_direct`, `close`. Piece sharing is in [playback/demand.rs](../../crates/ito-runtime/src/playback/demand.rs)
 - Planning: [playback.rs](../../crates/ito-engine/src/playback.rs) (range limits)
 - Storage: [playback.rs](../../adapters/ito-sqlite/src/playback.rs), reuse of the last decision in [playback/decision.rs](../../adapters/ito-sqlite/src/playback/decision.rs)
 - Driver: [backend/transfer/playback.rs](../../drivers/ito-libtorrent/src/backend/transfer/playback.rs)
@@ -43,6 +43,18 @@ contradicted bytes, including a short physical slice of an audited file. The
 A running task can repair after releasing the locks. A paused one reports the damaged piece.
 An unavailable root preserves the result. Keep a missing file visible until a successful audit.
 The [coordinator](../../crates/ito-profile/src/playback/direct.rs) joins direct workers at shutdown.
+
+## Rechecking a sealed selection
+
+[Admission](../../crates/ito-profile/src/playback/worker/admission.rs) uses the same group and registration
+for an active reader or a requested check under the same authority and control version.
+[The worker](../../crates/ito-profile/src/playback/worker/direct/recheck.rs) reports progress and
+services readers between [fresh piece checks](../../crates/ito-runtime/src/playback/direct/recheck.rs).
+Walk the selected spans once. Verify each piece under a grant for a file it covers,
+even when another reader just cached those bytes. A shortened or damaged piece uses the same
+[withdrawal path](../../crates/ito-runtime/src/playback/direct/verify.rs) as playback.
+Check the full grant and pins again immediately before the [success commit](../../adapters/ito-sqlite/src/commit/recheck.rs).
+A missing member requires the group to close before [exclusive replacement](../../crates/ito-profile/src/coordinator/admission/recheck.rs).
 
 ## Cancel a managed reader
 
@@ -112,6 +124,7 @@ profile including proof tables and direct caches, 8 direct workers per profile, 
 ## Tests
 
 [Direct playback checks and release counts](../evidence/direct-playback.md) cover sealed groups and retirement.
+[Direct recheck evidence](../evidence/direct-recheck.md) covers pressure, cancellation and stale results.
 
 - [Sealed tasks](../../crates/ito-profile/src/playback/tests/completion/direct.rs), [resource limits](../../crates/ito-profile/src/playback/tests/completion/direct/limits.rs),
   [formats and repair](../../tests/contracts/libtorrent/playback/direct.rs), [proofs](../../tests/contracts/libtorrent/sources/verification.rs)

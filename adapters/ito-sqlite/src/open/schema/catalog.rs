@@ -5,6 +5,7 @@ mod add_windows;
 mod apply;
 mod exits;
 mod invalidations;
+mod recheck;
 mod retirement;
 
 pub(super) use apply::{reference, upgrade, validate};
@@ -195,6 +196,9 @@ const SCHEMA: &[Migration] = &[
             include_str!("../../../migrations/042_saved_files.sql"),
             include_str!("../../../migrations/043_host_tasks.sql"),
             include_str!("../../../migrations/044_source_keys.sql"),
+            include_str!("../../../migrations/045_recheck.sql"),
+            include_str!("../../../migrations/046_replacement.sql"),
+            include_str!("../../../migrations/047_exit_reviews.sql"),
         ],
         before: None,
         after: Some(|db, _| {
@@ -206,9 +210,11 @@ const SCHEMA: &[Migration] = &[
 ];
 
 fn validate_current(db: &Connection) -> Result<()> {
+    exits::validate_reviews(db)?;
     crate::keys::validate(db)?;
     add_windows::validate(db)?;
     invalidations::validate(db)?;
+    recheck::validate(db)?;
     crate::sources::metainfo::validate_names(db)?;
     crate::selection::validate_add(db)?;
     crate::selection::saved::validate(db)

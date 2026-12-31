@@ -34,6 +34,24 @@ impl CommitPlan {
         ))
     }
 
+    /// The owner must still hold the matching direct read grant.
+    pub fn finish_recheck(task: &Task) -> Result<Self, DomainError> {
+        Ok(Self::update(
+            task,
+            task.finish_recheck()?,
+            Write::FinishRecheck,
+        ))
+    }
+
+    /// Commit only after an exclusive audit of all selected identities.
+    pub fn replace_missing(task: &Task) -> Result<Self, DomainError> {
+        Ok(Self::update(
+            task,
+            task.replace_missing()?,
+            Write::ReplaceMissing,
+        ))
+    }
+
     /// Seal the exact frozen candidate set in this task revision.
     pub fn checkpoint(task: &Task, checkpoint: Checkpoint) -> Result<Self, DomainError> {
         let next = task.checkpoint(

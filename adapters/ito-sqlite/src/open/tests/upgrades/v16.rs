@@ -22,6 +22,8 @@ fn upgrading_a_parked_task_does_not_invalidate_its_inherited_selection() -> Resu
             "task_file_names",
             "saved_files",
             "host_tasks",
+            "recheck_requests",
+            "exit_reviews",
         ] {
             assert!(db.table_exists(Some("main"), table)?);
             assert!(!db.prepare(&format!("SELECT 1 FROM {table}"))?.exists([])?);
@@ -89,8 +91,9 @@ fn failed_upgrade(trigger: &str, table: &str) -> Result<()> {
     let path = file::local_path(&dir.path().join("host.db"))?;
     let events = {
         let db = fixtures::v16_retired(&path)?;
+        // The conflict must survive the task and operation rebuilds.
         db.execute_batch(&format!(
-            "CREATE TRIGGER {trigger} AFTER INSERT ON operations BEGIN SELECT 1; END;",
+            "CREATE TRIGGER {trigger} AFTER INSERT ON principals BEGIN SELECT 1; END;",
         ))?;
         db.query_row("SELECT count(*) FROM events", [], |row| {
             row.get::<_, u64>(0)
@@ -122,9 +125,15 @@ fn failed_upgrade(trigger: &str, table: &str) -> Result<()> {
             events
         );
         assert!(!db.prepare("PRAGMA foreign_key_check")?.exists([])?);
+        assert!(!db.prepare("SELECT 1 FROM exit_reviews")?.exists([])?);
     }
     assert!(path.with_file_name("host.db.before-v16-2.bak").is_file());
     Ok(())
+}
+
+#[test]
+fn a_failed_exit_review_upgrade_preserves_the_original_and_never_backfills_proof() -> Result<()> {
+    failed_upgrade("immutable_exit_review", "exit_reviews")
 }
 
 #[test]
@@ -184,4 +193,9 @@ fn an_interrupted_invalidation_upgrade_keeps_the_original_database_and_backup() 
     drop(writer(&path, existing_mode())?);
     assert!(path.with_file_name("old.db.before-v16-2.bak").is_file());
     Ok(())
+}
+
+#[test]
+fn failed_recheck_upgrade_preserves_operations_and_the_old_backup() -> Result<()> {
+    failed_upgrade("guard_check_intent", "recheck_requests")
 }

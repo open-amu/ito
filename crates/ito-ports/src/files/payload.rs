@@ -1,5 +1,5 @@
 //! A selection can change without rewriting the original group or its drain
-//! lock. Only the first reservation of a file ID may introduce a new object.
+//! lock. A recheck can replace an absent object under the original claim.
 
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 
@@ -12,7 +12,7 @@ use crate::store::{ProfileId, StoreFailure};
 pub struct Payload {
     /// Stable logical identity, independent of the selection order.
     pub file_id: FileId,
-    /// A generated single-component name and the token of its physical object.
+    /// The immutable claim token and its generated single-component name.
     pub artifact: Artifact,
     /// Committed location of a named payload. Independent hosts without
     /// display metadata use the private artifact itself.
@@ -24,7 +24,7 @@ fn name(identity: FileIdentity) -> String {
 }
 
 impl Payload {
-    /// Stable internal claim and checkpoint key derived from the object token.
+    /// Stable internal claim and checkpoint key derived from the first object token.
     /// A display name or a directory entry alone never grants access.
     pub fn new(file_id: FileId, identity: FileIdentity) -> Self {
         let path = name(identity);
@@ -66,6 +66,14 @@ impl Payload {
         for payload in payloads {
             if let Some(saved) = &payload.saved {
                 saved.check()?;
+                if saved.path.contains('/') == (saved.parent == base.root)
+                    || saved.parent == payload.artifact.identity
+                {
+                    return Err(StoreFailure::InvalidPlan);
+                }
+                if saved.identity != payload.artifact.identity && !tokens.insert(saved.identity) {
+                    return Err(StoreFailure::InvalidPlan);
+                }
             }
             let file = &payload.artifact;
             if file.target.kind != FileKind::Payload

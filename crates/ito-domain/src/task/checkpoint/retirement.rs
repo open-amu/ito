@@ -70,6 +70,11 @@ impl Task {
         };
         Ok(Self {
             checkpoint: State::Retired(carried),
+            recheck: if self.recheck_requested() {
+                super::super::Recheck::Queued
+            } else {
+                super::super::Recheck::Idle
+            },
             control_version: self.control_version,
             ..Self::rebuild_retirement(
                 self.download,

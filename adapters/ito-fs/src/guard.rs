@@ -2,6 +2,8 @@
 //! Never recreate it on lookup. Deleting a payload cannot conceal an open
 //! descriptor, and draining never requires opening an untrusted replacement.
 
+mod replacement;
+
 use std::{fs::File, sync::Arc};
 
 use ito_ports::{files::Manifest, store::StoreFailure};
@@ -47,6 +49,16 @@ fn record(file: &File, manifest: &Manifest) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn check_record(lock: &mut File, manifest: &Manifest) -> Result<()> {
+    let expected = record(lock, manifest)?;
+    let mut actual = vec![0; expected.len()];
+    os::read_record(lock, &mut actual)?;
+    if actual != expected || u64::try_from(expected.len()) != Ok(os::record_length(lock)?) {
+        return Err(StoreFailure::Unauthorized);
+    }
+    Ok(())
+}
+
 pub(super) fn create(root: &File, manifest: &Manifest) -> Result<()> {
     let mut file = create_file(root, &name(&manifest.name()))?;
     let bytes = record(&file, manifest)?;
@@ -77,12 +89,7 @@ impl Guard {
         anchor.check_lease(&name)?;
         let mut lock = open_file(lease_root(&anchor)?, &name, OpenMode::Read)?;
         lock_lease(&lock, mode)?;
-        let expected = record(&lock, manifest)?;
-        let mut actual = vec![0; expected.len()];
-        os::read_record(&mut lock, &mut actual)?;
-        if actual != expected || u64::try_from(expected.len()) != Ok(os::record_length(&lock)?) {
-            return Err(StoreFailure::Unauthorized);
-        }
+        check_record(&mut lock, manifest)?;
         let guard = Self {
             object: identity(&lock)?,
             lock,
@@ -117,9 +124,10 @@ impl Guard {
         Ok(root)
     }
 
-    fn check_lock(&self, root: &File) -> Result<()> {
+    fn check_lock(&self, root: &File) -> Result<File> {
         let current = open_file(root, &self.name, OpenMode::Read)?;
-        check_identity(&current, self.object)
+        check_identity(&current, self.object)?;
+        Ok(current)
     }
 }
 
@@ -158,13 +166,13 @@ impl PayloadGuard {
 /// Closing or dropping the proof cancels exclusion without touching data.
 #[must_use]
 pub struct Drain {
-    _guard: Guard,
+    guard: Guard,
 }
 
 impl Drain {
     pub(super) fn open(anchor: Arc<Anchor>, manifest: &Manifest) -> Result<Self> {
         Ok(Self {
-            _guard: Guard::acquire(anchor, manifest, LeaseMode::Exclusive)?,
+            guard: Guard::acquire(anchor, manifest, LeaseMode::Exclusive)?,
         })
     }
 

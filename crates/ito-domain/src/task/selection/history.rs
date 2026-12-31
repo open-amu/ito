@@ -209,6 +209,11 @@ impl Task {
             None => 1 + u64::from(intent != Desired::Run),
             Some(_) if self.execution().generation != Generation::FIRST => return false,
             Some(Start::Run) => u64::from(intent != Desired::Run),
+            // A paused dispatch consumed the check itself. A later
+            // resume or removal needs its own additional command.
+            Some(Start::Paused) if self.needs_full_recheck() && self.last_attempt().is_some() => {
+                1 + u64::from(intent != Desired::Paused)
+            }
             Some(Start::Paused) if self.last_attempt().is_some() => {
                 1 + u64::from(intent != Desired::Run)
             }

@@ -36,6 +36,7 @@ pub(crate) use persist::persist;
 pub(crate) use preselection::{bind, default_source, effective, validate_default};
 pub(crate) use projection::{confirm, invalidate, rebuild, reject};
 pub(crate) use read::{check_replay, files, span};
+pub(crate) use saved::{replace_missing, replacement_files};
 pub(crate) use validate::validate;
 
 fn check_owner(

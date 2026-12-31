@@ -1,6 +1,7 @@
 //! Rebuild through the same transitions as a live task. The stored projection
 //! and first conflict are checked independently of the facts used to rebuild it.
 
+mod recheck;
 mod replay;
 mod retirement;
 use ito_domain::{
@@ -74,6 +75,8 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         .get::<_, Option<u64>>("initial_operation")?
         .map(|operation| crate::selection::start(db, owner.task, operation))
         .transpose()?;
+    let modern = row.as_ref().column_index("recheck").is_ok();
+    let mut check_attempt = None;
     let mut task = match row.get::<_, Option<i64>>("last_attempt")? {
         None => match retirement {
             Some(edge) => edge.ready(db, download, owner)?,
@@ -92,6 +95,9 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
             } else {
                 crate::checkpoint::rebuild(db, download, attempt, revision)?
             };
+            if modern {
+                (task, check_attempt) = recheck::dispatch(db, task)?;
+            }
             if row.get::<_, bool>("was_uncertain")? {
                 task = valid(task.mark_uncertain(attempt))?;
             }
@@ -145,7 +151,13 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         task,
         dispatched,
         row.get("verified_cycles")?,
-        row.get("pause_requests")?,
+        row.get::<_, u64>("pause_requests")?
+            .checked_add(if modern {
+                row.get("check_commands")?
+            } else {
+                0
+            })
+            .ok_or(StoreError::Corrupt)?,
         row.get("resume_requests")?,
         start,
     )?;
@@ -158,6 +170,9 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         ))?;
     }
     task = super::completion::rebuild(row, task)?;
+    if modern {
+        task = recheck::rebuild(db, row, task, check_attempt, dispatched)?;
+    }
     if task.execution() != owner
         || task.revision().get() != row.get::<_, u64>("revision")?
         || task.control_version().get() != row.get::<_, u64>("control_version")?

@@ -2,6 +2,7 @@
 //! delays only the affected task unless the whole profile has lost authority.
 
 mod inherited;
+mod recheck;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +26,14 @@ pub(super) fn assign(
     let task = &snapshot.task;
     let task_id = task.execution().task;
     let history = shared.store.history();
+    // Do not hold exclusive custody across an edit, release or a
+    // successful commit whose reply was lost.
+    if let Some(item) = slots.replacement.as_ref()
+        && item.task().execution().task == task_id
+        && item.task() != task
+    {
+        slots.replacement = None;
+    }
     if task.is_released() {
         slots.forget(shared, task_id);
         return Ok(None);
@@ -57,6 +66,28 @@ pub(super) fn assign(
             // choice or failed scan visible until a command or reopen.
             let report = shared.parking.get(task);
             let displaced = snapshot.displaced.is_some();
+            if slots
+                .replacement
+                .as_ref()
+                .is_some_and(|item| item.task() == task)
+            {
+                let _edit = shared.exclusive(task_id)?;
+                recheck::commit(slots, shared, task)?;
+                return Ok(None);
+            }
+            if task.recheck_requested()
+                && task.creation() == Creation::Ready
+                && task.last_attempt().is_none()
+            {
+                if task.direct_playback().is_some() && !report.files() {
+                    return recheck::direct(shared, task);
+                }
+                if (report.files() || !matches!(pass, Admission::Rank(_)))
+                    && !recheck::ready(slots, shared, task)?
+                {
+                    return Ok(None);
+                }
+            }
             if task.creation() == Creation::Ready
                 && report.refused(task, Instant::now())
                 && !(displaced && report.files())
@@ -82,7 +113,7 @@ pub(super) fn assign(
             ) {
                 return Ok(Some(Parked::NoMetainfo));
             }
-            if task.desired() == Desired::Paused {
+            if task.desired() == Desired::Paused && !task.recheck_requested() {
                 shared.parking.set(task, Report::Idle);
                 return Ok(None);
             }

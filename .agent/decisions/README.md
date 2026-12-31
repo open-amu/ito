@@ -7,6 +7,9 @@ decided, why, and what would justify opening it again.
 |---|---|
 | [exit-needs-independent-proof](exit-needs-independent-proof.md) | Only a qualified process-lifetime lock can replace the independent process survey for an in-process writer |
 | [recorded-completion](recorded-completion.md) | Record the last seal for the effective choice and carry it only across a valid handoff |
+| [requested-recheck](requested-recheck.md) | A receipt requests fresh evidence for the current selection without changing download intent |
+| [replacing-missing-files](replacing-missing-files.md) | Preserve physical custody until a missing member has a fresh durable identity |
+| [recovery-reviews](recovery-reviews.md) | A managed caller may return reviewed facts only with independent verification |
 | [full-recheck-after-restart](full-recheck-after-restart.md) | Every restart hashes all candidate pieces again |
 | [host-feedback](host-feedback.md) | Explain failed calls and network exclusions without changing grants or retrying work |
 | [managed-keys](managed-keys.md) | Publish a profile write version only after a confirmed insertion |

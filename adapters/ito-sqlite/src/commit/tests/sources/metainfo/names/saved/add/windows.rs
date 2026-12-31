@@ -168,6 +168,7 @@ fn a_failed_add_yields_its_slot_without_retiring_an_independent_create_or_anothe
     assert_eq!(bare.task, expected.task);
     let mut sibling_file = payload(1, "Album (1)/a");
     sibling_file.artifact.identity = FileIdentity::new(88).expect("other payload");
+    sibling_file.saved.as_mut().expect("new object").identity = sibling_file.artifact.identity;
     let sibling_receipt = submit(&store, other, other_plan.clone(), sibling_file)?;
     assert_eq!(sibling_receipt.task, other_plan.next().execution().task);
     original(&store, other, Start::Paused, sibling_receipt);

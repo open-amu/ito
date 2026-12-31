@@ -8,7 +8,13 @@ use alloc::{string::String, vec::Vec};
 /// original token, stamp, root and directory are all checked separately.
 #[derive(Clone, Eq, PartialEq)]
 pub struct SavedFile {
-    /// The original allocation under the user's output directory.
+    /// The stamped original parent, including for an absent member.
+    pub parent: super::FileIdentity,
+    /// The current physical stamp. Replacing a missing member preserves
+    /// its logical claim but issues a new physical token.
+    pub identity: super::FileIdentity,
+    /// The allocation spelling of this object under the user's output
+    /// directory. Only an explicit replacement can change the reservation.
     pub path: String,
     /// Inode or full NTFS file ID. A reused number cannot confer authority.
     pub inode: u128,
@@ -30,7 +36,7 @@ impl SavedFile {
 
     /// Reject invalid observations before storage or a directory lookup.
     pub fn check(&self) -> Result<(), StoreFailure> {
-        if self.inode == 0 {
+        if self.inode == 0 || self.parent == self.identity {
             return Err(StoreFailure::InvalidPlan);
         }
         Self::check_path(&self.path)

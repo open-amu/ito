@@ -85,6 +85,16 @@ pub trait PlaybackStore: FileStore {
         plan: CommitPlan,
     ) -> Result<(), StoreFailure>;
 
+    /// Publish a successful whole-group audit under the original direct
+    /// grant, matching request and claim. The caller keeps its pins through
+    /// commit. On conflict or lost reply reread the original request.
+    fn finish_recheck(
+        &self,
+        scope: Scope,
+        grant: PlaybackGrant,
+        plan: CommitPlan,
+    ) -> Result<(), StoreFailure>;
+
     /// Recheck the original caller and all coordinates before delivery.
     /// Discard the pending result on any failure. Never substitute a renewed
     /// scope or silently change the source or file for an existing window.

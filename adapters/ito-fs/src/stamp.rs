@@ -72,29 +72,40 @@ impl Stamp {
     pub(super) fn install_folder(&self, file: &File, component: &str) -> Result<()> {
         let mut bytes = self.bound(file)?;
         bytes.extend(Sha256::digest(component.as_bytes()));
+        let token = issue()?;
+        bytes.extend(token.get().to_be_bytes());
         create_stamp(file, StampKind::Artifact, &bytes)?;
-        self.verify_folder(file, Some(component))
+        if self.verify_folder(file, Some(component))? != token {
+            return Err(StoreFailure::Unauthorized);
+        }
+        Ok(())
     }
 
     // Opening a held member checks its own parent-bound stamp as well.
     // Allocation must also prove which subtree this directory represents.
-    pub(super) fn verify_folder(&self, file: &File, component: Option<&str>) -> Result<()> {
+    pub(super) fn verify_folder(
+        &self,
+        file: &File,
+        component: Option<&str>,
+    ) -> Result<FileIdentity> {
         let prefix = self.bound(file)?;
         let mut bytes = vec![
             0;
             prefix
                 .len()
-                .checked_add(32)
+                .checked_add(32 + 16)
                 .ok_or(StoreFailure::OutOfRange)?
         ];
         read_stamp(file, StampKind::Artifact, &mut bytes)?;
-        let (observed, digest) = bytes.split_at(prefix.len());
+        let (observed, tail) = bytes.split_at(prefix.len());
+        let (digest, token) = tail.split_at(32);
         if observed != prefix
             || component.is_some_and(|name| digest != &Sha256::digest(name.as_bytes())[..])
         {
             return Err(StoreFailure::Unauthorized);
         }
-        Ok(())
+        let raw = token.try_into().map_err(|_| StoreFailure::Unauthorized)?;
+        FileIdentity::new(u128::from_be_bytes(raw)).ok_or(StoreFailure::Unauthorized)
     }
 
     pub(super) fn saved(
@@ -102,12 +113,14 @@ impl Stamp {
         token: &str,
         parent: u128,
         file_id: FileId,
+        claim: FileIdentity,
         object: FileIdentity,
     ) -> Self {
         Self(format!(
-            "saved/{:032x}/{token}/{parent:032x}/{}/{:032x}",
+            "saved/{:032x}/{token}/{parent:032x}/{}/{:032x}/{:032x}",
             root.get(),
             file_id.get(),
+            claim.get(),
             object.get()
         ))
     }

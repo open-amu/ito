@@ -7,6 +7,7 @@ mod handoff;
 mod interruptions;
 #[cfg(target_os = "linux")]
 mod remount;
+mod review;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod windows;
 
@@ -23,6 +24,9 @@ fn hold_until_killed() -> Result<()> {
         return Ok(());
     };
     if let Some(point) = env::var_os("ITO_EXIT_CUT") {
+        if point == "before-review" || point == "after-review" {
+            return review::confirm(Path::new(&path));
+        }
         let (store, lock) = ProcessLock::open(Path::new(&path), None, Fixed)?;
         if point == "before-release" {
             store.close()?;

@@ -16,7 +16,10 @@ use std::{
     time::Instant,
 };
 use std::{
-    sync::{Condvar, Mutex, PoisonError},
+    sync::{
+        Condvar, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -36,6 +39,7 @@ enum Inbox {
 pub(super) struct PlaybackWake {
     inbox: Mutex<Inbox>,
     changed: Condvar,
+    recheck: AtomicBool,
     waiters: Mutex<Vec<Interrupt>>,
     #[cfg(test)]
     pub(super) before_copy: Mutex<Option<Instant>>,
@@ -59,6 +63,15 @@ impl PlaybackWake {
     }
 
     #[cfg(test)]
+    pub(super) fn read_pending(&self) -> bool {
+        self.waiters
+            .lock()
+            .expect("reply slots")
+            .iter()
+            .any(|reply| matches!(reply, Interrupt::Read(_)) && reply.pending())
+    }
+
+    #[cfg(test)]
     pub(super) fn is_closed(&self) -> bool {
         self.termination().is_some()
     }
@@ -78,6 +91,24 @@ impl PlaybackWake {
         if requested.get() > current.get() {
             self.close();
         }
+    }
+
+    // Every new request has a new group control version. A coordinator
+    // rescan cannot schedule the same check twice, even after it commits.
+    pub(super) fn request_recheck(&self) -> Result<(), ProfileError> {
+        let mut inbox = self.inbox.lock().map_err(|_| ProfileError::Thread)?;
+        if matches!(*inbox, Inbox::Closed(_)) {
+            return Err(StoreFailure::Busy.into());
+        }
+        if !self.recheck.swap(true, Ordering::AcqRel) && matches!(*inbox, Inbox::Idle) {
+            *inbox = Inbox::Ready(Vec::new());
+            self.changed.notify_one();
+        }
+        Ok(())
+    }
+
+    pub(super) fn rechecking(&self) -> bool {
+        self.recheck.load(Ordering::Acquire)
     }
 
     pub(super) fn notify(&self) {

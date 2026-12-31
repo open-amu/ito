@@ -3,6 +3,7 @@
 
 use super::*;
 mod limits;
+mod recheck;
 
 #[test]
 fn eight_incomplete_downloads_leave_a_finished_file_playable_without_a_ninth_session() {

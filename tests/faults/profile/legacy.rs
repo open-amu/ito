@@ -141,6 +141,11 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     assert_eq!(TaskBlocker::MissingMetainfo.action(), TaskAction::AddAgain);
     let blocked = client.task_view(old.task).expect("old").record;
     assert_eq!(blocked.creation, CreationStage::Ready);
+    assert_eq!(client.recheck(old.task), Err(ProfileError::Missing));
+    assert_eq!(
+        client.task_view(old.task).expect("unchanged").record,
+        blocked
+    );
     assert_ne!(active_execution(&db.path(), old.task), first.writer);
     assert!(blocked.latest_selection.is_some());
     assert!(!matches!(

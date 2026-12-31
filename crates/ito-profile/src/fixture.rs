@@ -3,7 +3,9 @@
 
 pub(crate) mod backup;
 mod commands;
-pub(crate) use commands::{host_id, next_window, receipt, selection_receipt, unselected, window};
+pub(crate) use commands::{
+    host_id, next_window, receipt, reselect_writer, selection_receipt, unselected, window,
+};
 #[cfg(unix)]
 mod dispatch;
 #[cfg(unix)]

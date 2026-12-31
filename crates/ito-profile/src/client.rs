@@ -38,6 +38,29 @@ impl ProfileClient {
         self.scope
     }
 
+    /// Return a pending exit question or the latest verified diagnostic
+    /// for this task. The previous lock holder can be later than the writer.
+    /// Missing evidence cannot be reconstructed from a task or a free lock.
+    pub fn exit_review(&self, task: TaskId) -> Result<Option<crate::ExitReview>, ProfileError> {
+        self.shared.call(|| {
+            let result = self.shared.store.exit_review(self.scope, task)?;
+            self.shared.ensure_open()?;
+            Ok(result)
+        })
+    }
+
+    /// Request independent observation after confirming the old host has
+    /// stopped and the volume is exclusively attached. Returning a question
+    /// alone never supplies proof. True records the confirmation. The
+    /// coordinator must still settle the execution and obtain file custody.
+    pub fn verify_exit(&self, review: &crate::ExitReview) -> Result<bool, ProfileError> {
+        self.shared.call(|| {
+            self.task(review.execution.task)?;
+            let _edit = self.shared.exclusive(review.execution.task)?;
+            Ok(self.shared.store.verify_exit(self.scope, *review)?)
+        })
+    }
+
     /// Read one visible task. Missing and unauthorized task IDs are indistinguishable.
     pub(crate) fn task(&self, task: TaskId) -> Result<Task, ProfileError> {
         self.shared.ensure_open()?;

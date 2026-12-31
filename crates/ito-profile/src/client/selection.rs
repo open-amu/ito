@@ -57,10 +57,46 @@ impl ProfileClient {
         self.selection(task, expected, Some(&members))
     }
 
-    /// Ask a paused writer to verify the current selection again. The
-    /// writer must first settle earlier actions and confirm its pause.
+    /// Request fresh verification of every selected piece. After exclusive
+    /// handoff this may create new files for missing selected members.
+    /// A paused task stays paused. Repeat while pending to get its version.
     pub fn recheck(&self, task: TaskId) -> Result<ControlVersion, ProfileError> {
         self.selection(task, None, None)
+    }
+
+    fn request_recheck(
+        &self,
+        submission: &mut Submission,
+        task: TaskId,
+        expected: ControlVersion,
+    ) -> Result<ControlVersion, ProfileError> {
+        use ito_ports::{
+            acceptance::{EngineService, Recheck},
+            sources::{MetainfoStatus, MetainfoStore},
+        };
+        let store = &self.shared.store;
+        if matches!(
+            store.metainfo_status(store.history(), task)?,
+            MetainfoStatus::Absent | MetainfoStatus::Legacy
+        ) {
+            return Err(ProfileError::Missing);
+        }
+        let request = submission.request(self, |request| {
+            Command::Recheck(Recheck {
+                request,
+                task,
+                expected,
+            })
+        })?;
+        match self.shared.service.submit(request) {
+            Err(ito_runtime::ServiceError::Planning(ito_engine::PlanError::Domain(
+                ito_domain::DomainError::NotReady | ito_domain::DomainError::UnchangedIntent,
+            )))
+            | Err(ito_runtime::ServiceError::Storage(StoreFailure::StalePlan)) => {
+                Err(StoreFailure::Busy.into())
+            }
+            result => self.accepted(request, None, result),
+        }
     }
 
     fn selection(
@@ -89,54 +125,16 @@ impl ProfileClient {
             if current.is_frozen() {
                 return Err(StoreFailure::RecoveryRequired.into());
             }
-            let members = match members {
-                Some(files) => files,
-                None if current.desired() != ito_domain::Desired::Paused
-                    || requested.is_empty() =>
-                {
+            let Some(members) = members else {
+                if requested.is_empty() {
                     return Err(StoreFailure::InvalidPlan.into());
                 }
-                None if !current.can_select_before_dispatch()
-                    && !current.writers().all_paused() =>
-                {
-                    return Err(StoreFailure::InvalidPlan.into());
+                if current.recheck_requested() {
+                    return Ok(expected);
                 }
-                None if !current.can_select_before_dispatch()
-                    && matches!(
-                        current.selection(),
-                        Some(ito_domain::SelectionStatus::Pending(_))
-                    ) =>
-                {
-                    return Err(StoreFailure::Busy.into());
-                }
-                None => &requested,
+                return self.request_recheck(&mut submission, task, expected);
             };
-            let info = self.metainfo(task)?;
-            let manifest = manifest(&self.shared, &current)?;
-            let input = if current.can_select_before_dispatch() {
-                let queued = SelectionInput::before_dispatch(&info, manifest, members)?;
-                match current.latest_selection() {
-                    Some(latest) if !current.inherited_selection() => {
-                        queued.replace_before_dispatch(latest)?
-                    }
-                    Some(_) | None => queued,
-                }
-            } else {
-                let binding = current
-                    .writers()
-                    .bindings()
-                    .next()
-                    .ok_or(StoreFailure::Busy)?;
-                let layout = info.layout(manifest)?;
-                let mut choice =
-                    Selection::new(&layout, manifest, members).map_err(|_| SourceError::Invalid)?;
-                if let Some(latest) = current.latest_selection() {
-                    choice = choice
-                        .for_recheck(latest)
-                        .map_err(|_| StoreFailure::OutOfRange)?;
-                }
-                SelectionInput::new(binding, choice)?
-            };
+            let input = self.selection_input(&current, members)?;
             let request = submission.request(self, |request| {
                 Command::Select(Select {
                     request,
@@ -160,5 +158,39 @@ impl ProfileClient {
                 result => self.accepted(request, Some(members), result),
             }
         })
+    }
+
+    pub(crate) fn selection_input(
+        &self,
+        current: &Task,
+        members: &[FileId],
+    ) -> Result<SelectionInput, ProfileError> {
+        let info = self.metainfo(current.execution().task)?;
+        let manifest = manifest(&self.shared, current)?;
+        let input = if current.can_select_before_dispatch() {
+            let queued = SelectionInput::before_dispatch(&info, manifest, members)?;
+            match current.latest_selection() {
+                Some(latest) if !current.inherited_selection() => {
+                    queued.replace_before_dispatch(latest)?
+                }
+                Some(_) | None => queued,
+            }
+        } else {
+            let binding = current
+                .writers()
+                .bindings()
+                .next()
+                .ok_or(StoreFailure::Busy)?;
+            let layout = info.layout(manifest)?;
+            let mut choice =
+                Selection::new(&layout, manifest, members).map_err(|_| SourceError::Invalid)?;
+            if let Some(latest) = current.latest_selection() {
+                choice = choice
+                    .for_recheck(latest)
+                    .map_err(|_| StoreFailure::OutOfRange)?;
+            }
+            SelectionInput::new(binding, choice)?
+        };
+        Ok(input)
     }
 }

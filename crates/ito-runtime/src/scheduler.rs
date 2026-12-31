@@ -104,9 +104,11 @@ impl Scheduler {
             .ok_or(StoreFailure::OutOfRange)?;
         match request.command {
             Command::Remove(_) => self.urgent(bytes),
-            Command::Create(_) | Command::Pause(_) | Command::Resume(_) | Command::Select(_) => {
-                self.ordinary(bytes)
-            }
+            Command::Create(_)
+            | Command::Pause(_)
+            | Command::Recheck(_)
+            | Command::Resume(_)
+            | Command::Select(_) => self.ordinary(bytes),
         }
     }
 

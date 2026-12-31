@@ -35,13 +35,22 @@ pub(crate) struct Reservation {
     file: Option<LockedFile>,
     on_drop: Mutex<Disposition>,
     sidecar: std::path::PathBuf,
-    previous: Option<record::Record>,
+    previous: Option<record::Previous>,
     stamp: Option<stamp::Stamp>,
+    inventory: Option<Arc<crate::RestoreInventory>>,
     #[cfg(windows)]
     directory: Option<crate::open::Directory>,
 }
 
 pub(crate) fn reserve(path: &Path, managed: bool) -> Result<Option<Reservation>> {
+    reserve_inspecting(path, managed, record::Record::previous)
+}
+
+fn reserve_inspecting(
+    path: &Path,
+    managed: bool,
+    inspect: impl FnOnce(&File) -> Result<Option<record::Previous>>,
+) -> Result<Option<Reservation>> {
     let mut name = path.as_os_str().to_owned();
     name.push(SUFFIX);
     let name = Path::new(&name);
@@ -80,6 +89,7 @@ pub(crate) fn reserve(path: &Path, managed: bool) -> Result<Option<Reservation>>
         sidecar: name.into(),
         previous: None,
         stamp: None,
+        inventory: None,
         #[cfg(windows)]
         directory: Some(directory),
     };
@@ -87,11 +97,49 @@ pub(crate) fn reserve(path: &Path, managed: bool) -> Result<Option<Reservation>>
     // the current profile or erase evidence while its owner is alive.
     let file = reservation.descriptor()?;
     identity::check_file(name, file)?;
-    reservation.previous = record::Record::previous(file)?;
+    reservation.previous = inspect(file)?;
     Ok(Some(reservation))
 }
 
 impl Reservation {
+    // Match a released record while both original names and the old
+    // history can still be checked. A replacement can never prove this.
+    pub(crate) fn released_original(
+        &self,
+        path: &Path,
+        history: ito_ports::store::History,
+        mark: [u8; 16],
+        last: u64,
+    ) -> Result<bool> {
+        let Some(record::Previous::Qualified(record)) = &self.previous else {
+            return Ok(false);
+        };
+        if !ProcessLock::is_supported() || record.released() != *record || mark == [0; 16] {
+            return Ok(false);
+        }
+        let file = self.descriptor()?;
+        let directory = identity::directory(path)?;
+        let pair = identity::Pair::read(path, file)?;
+        let Some(binding) = pair.binding(&directory, history)? else {
+            return Ok(false);
+        };
+        identity::check_held(self)?;
+        Ok(record.continued(mark, binding, last) == Some(0)
+            && record::Record::read(file)?.as_ref() == Some(record)
+            && self.conflicts()?)
+    }
+
+    pub(crate) fn retain_inventory(&mut self, inventory: crate::RestoreInventory) {
+        self.inventory = Some(Arc::new(inventory));
+    }
+
+    pub(super) fn inventory(&self) -> Option<Arc<crate::RestoreInventory>> {
+        if !self.stamp.as_ref()?.qualified() {
+            return None;
+        }
+        self.inventory.clone()
+    }
+
     fn descriptor(&self) -> Result<&File> {
         let file = self.file.as_ref().ok_or(StoreError::Closed)?;
         #[cfg(unix)]
@@ -116,6 +164,16 @@ impl Reservation {
         if !managed {
             self.invalidate()?;
             return Ok(None);
+        }
+        if let Some(saved) = self.inventory.as_mut() {
+            let original = Arc::get_mut(saved).ok_or(StoreError::Corrupt)?;
+            original.watermark = store.read(|db| {
+                Ok(db.query_row(
+                    "SELECT high_water FROM event_cursor WHERE singleton=1",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })?;
         }
         let prior = self.prior(path, store)?;
         *self

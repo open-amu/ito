@@ -12,7 +12,7 @@ use std::{
 };
 
 use ito_ports::{
-    files::{Artifact, FileId, Payload},
+    files::{Artifact, FileId, Payload, SavedFile},
     store::StoreFailure,
 };
 
@@ -42,7 +42,7 @@ pub(super) struct Pin<K = usize> {
     object: Object,
     artifact: Artifact,
     member: K,
-    saved: Option<String>,
+    saved: Option<SavedFile>,
     audit: Option<(Instant, usize)>,
     #[cfg(windows)]
     since_writeback: usize,
@@ -64,12 +64,12 @@ impl Pin<FileId> {
         // Adoption is possible only on first pin. An installed writer must
         // audit exactly the same spelling through its last close.
         let path = container.locate(payload)?;
-        let file = container.open_saved(&path, payload.file_id, &payload.artifact, mode)?;
+        let file = container.open_saved(&path, payload.file_id, &payload.artifact, saved, mode)?;
         if identity(&file)?.inode() != saved.inode {
             return Err(StoreFailure::Unauthorized);
         }
         let mut pin = Self::hold(file, payload.file_id, &payload.artifact)?;
-        pin.saved = Some(path);
+        pin.saved = Some(SavedFile { path, ..*saved });
         Ok(pin)
     }
 }
@@ -122,8 +122,8 @@ impl<K: Copy + Into<Member>> Pin<K> {
     // An audit reopen must match the stamp and the original pin.
     fn reopen(&self, container: &Container, mode: OpenMode) -> Result<File> {
         let file = match (&self.saved, self.member.into()) {
-            (Some(path), Member::Payload(file_id)) => {
-                container.open_saved(path, file_id, &self.artifact, mode)?
+            (Some(saved), Member::Payload(file_id)) => {
+                container.open_saved(&saved.path, file_id, &self.artifact, saved, mode)?
             }
             (None, member) => container.lookup_mode(member, &self.artifact, mode)?,
             (Some(_), Member::Base(_)) => return Err(StoreFailure::InvalidPlan),

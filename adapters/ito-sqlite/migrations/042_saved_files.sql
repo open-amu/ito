@@ -5,15 +5,20 @@ CREATE TABLE saved_files (
     task_id INTEGER NOT NULL,
     file_id INTEGER NOT NULL CHECK(file_id BETWEEN 1 AND 8192),
     file_token BLOB NOT NULL CHECK(length(file_token)=16 AND file_token!=zeroblob(16)),
+    object_token BLOB NOT NULL CHECK(length(object_token)=16 AND object_token!=zeroblob(16)),
+    parent_token BLOB NOT NULL CHECK(length(parent_token)=16 AND parent_token!=zeroblob(16)),
     path TEXT NOT NULL CHECK(length(CAST(path AS BLOB)) BETWEEN 1 AND 1024
         AND substr(path,1,1) NOT IN ('.','/') AND instr(path,'/.')=0
         AND instr(path,char(0))=0 AND instr(path,'//')=0 AND substr(path,-1)!='/'),
     inode BLOB NOT NULL CHECK(length(inode)=16 AND inode!=zeroblob(16)),
     digest BLOB NOT NULL CHECK(length(digest)=32),
+    CHECK(parent_token NOT IN (file_token,object_token)),
     PRIMARY KEY(task_id,file_id),
     UNIQUE(task_id,file_token),
     UNIQUE(task_id,path),
-    UNIQUE(task_id,inode),
+    -- An absent member can have the same recycled native number as a
+    -- newer object. Only the stamped token identifies a physical file.
+    UNIQUE(task_id,object_token),
     FOREIGN KEY(task_id,file_id) REFERENCES task_file_names(task_id,file_id)
 ) STRICT;
 
@@ -21,7 +26,7 @@ CREATE TABLE saved_files (
 -- Suppress their location only after the *task* releases its claims.
 CREATE VIEW payload_locations AS
 SELECT p.execution_id,p.file_id,p.file_token,n.task_id,n.multi_file,s.file_id AS slot,
-       s.path,s.inode,s.digest
+       s.path,s.inode,s.digest,s.object_token,s.parent_token
   FROM payloads p JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
   LEFT JOIN task_titles n ON n.task_id=x.task_id AND t.released=0
   LEFT JOIN saved_files s ON s.task_id=x.task_id AND s.file_token=p.file_token;
@@ -31,22 +36,23 @@ SELECT p.execution_id,p.file_id,p.file_token,n.task_id,n.multi_file,s.file_id AS
 CREATE TRIGGER guard_saved_file BEFORE INSERT ON saved_files
 WHEN EXISTS (SELECT 1 FROM saved_files WHERE task_id=NEW.task_id AND file_id=NEW.file_id)
   OR EXISTS (SELECT 1 FROM saved_files WHERE task_id=NEW.task_id AND file_token=NEW.file_token)
-  OR EXISTS (SELECT 1 FROM saved_files WHERE task_id=NEW.task_id AND inode=NEW.inode)
+  OR NEW.object_token!=NEW.file_token
+  OR EXISTS (SELECT 1 FROM saved_files WHERE task_id=NEW.task_id AND object_token=NEW.object_token)
   OR EXISTS (SELECT 1 FROM saved_files WHERE task_id=NEW.task_id AND path=NEW.path)
   OR NOT EXISTS (
       SELECT 1 FROM tasks t JOIN task_titles n USING(task_id)
-        JOIN executions x USING(task_id) JOIN payloads p USING(execution_id)
+        JOIN executions x USING(task_id) JOIN file_manifests f USING(execution_id)
+        JOIN payloads p USING(execution_id)
         JOIN payload_claims c USING(execution_id,file_token)
        WHERE t.task_id=NEW.task_id AND x.active=1 AND t.released=0
-         AND n.multi_file=(instr(NEW.path,'/')>0)
+         AND n.multi_file=(instr(NEW.path,'/')>0) AND n.multi_file=(NEW.parent_token!=f.root_token)
          AND p.file_token=NEW.file_token AND hex(p.file_id)=printf('%016X',NEW.file_id))
   OR substr(NEW.path,1,instr(NEW.path,'/'))!=(
       SELECT substr(path,1,instr(path,'/')) FROM saved_files
        WHERE task_id=NEW.task_id ORDER BY file_id LIMIT 1)
 BEGIN SELECT RAISE(ABORT,'invalid saved file'); END;
 
-CREATE TRIGGER protect_saved_file BEFORE UPDATE ON saved_files
-BEGIN SELECT RAISE(ABORT,'immutable saved file'); END;
+-- UPDATE is guarded after the voluntary recheck schema has been installed.
 CREATE TRIGGER retain_saved_file BEFORE DELETE ON saved_files
 WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE task_id=OLD.task_id AND released=1)
 BEGIN SELECT RAISE(ABORT,'file not released'); END;

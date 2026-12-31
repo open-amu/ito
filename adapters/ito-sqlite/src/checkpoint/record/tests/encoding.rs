@@ -95,6 +95,8 @@ fn the_first_format_binds_the_exact_layout_group_and_counters_in_big_endian_orde
 fn visible_paths_are_not_part_of_the_stable_checkpoint_identity() -> Result<()> {
     let mut f = Fixture::new();
     f.payloads[0].saved = Some(ito_ports::files::SavedFile {
+        parent: token(18),
+        identity: token(17),
         path: "folder/a".into(),
         inode: u128::MAX,
     });

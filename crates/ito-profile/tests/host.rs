@@ -5,8 +5,8 @@
 use ito_profile::{
     Completion, ControlVersion, DomainError, History, KeySlot, KeyStore, MAX_DNS_ANSWERS,
     NetworkCapabilities, NetworkCapability, NetworkLimits, NetworkSettings, PlanError,
-    ProfileError, ProfileId, ProfileInventory, RecoverySurvey, Resolver, SecretKey, ServiceError,
-    SourceError, StoreEpoch, StoreFailure, TrackerError,
+    ProfileError, ProfileId, Resolver, RestoreReview, SecretKey, ServiceError, SourceError,
+    StoreEpoch, StoreFailure, TrackerError,
 };
 use std::net::Ipv4Addr;
 
@@ -98,14 +98,8 @@ impl Resolver for Unavailable {
     }
 }
 
-impl RecoverySurvey for Unavailable {
-    fn survey(&self, _: History) -> Option<ProfileInventory> {
-        None
-    }
-}
-
 #[test]
-fn the_host_can_name_provider_errors_and_decline_an_incomplete_restore_survey() {
+fn the_host_can_name_provider_errors_without_a_restore_provider() {
     let mut answers = [Ipv4Addr::UNSPECIFIED; MAX_DNS_ANSWERS];
     assert_eq!(
         Unavailable.lookup("invalid", &mut answers),
@@ -119,7 +113,6 @@ fn the_host_can_name_provider_errors_and_decline_an_incomplete_restore_survey() 
         Unavailable.load(history.profile, KeySlot::Replay),
         Err(SourceError::KeyUnavailable)
     ));
-    assert!(Unavailable.survey(history).is_none());
 }
 
 #[test]
@@ -155,50 +148,34 @@ fn the_host_can_distinguish_missing_data_from_busy_and_conflicting_commands() {
 }
 
 #[test]
-fn the_host_can_report_a_live_writer_from_an_independent_restore_survey() {
-    use ito_profile::{
-        Attempt, Binding, BindingId, CreateAttempt, Execution, ExecutionId, Generation,
-        InstanceEpoch, InstanceId, LiveWriter, OutputId, PayloadCustody, Session, TaskId,
+fn a_host_reviews_plain_data_and_cannot_substitute_a_different_history() {
+    use ito_profile::{ManagedProfile, ProfileOptions, ShutdownState};
+    use std::time::Duration;
+    let temp = tempfile::tempdir().expect("temporary");
+    let directory = temp.path().join("db");
+    ito_profile::create_private_directory(&directory).expect("private");
+    let options = ProfileOptions::new(directory.join("tasks.db"), temp.path().join("files"));
+    let host = ManagedProfile::create(options).expect("create");
+    assert_eq!(host.restore_review(), Ok(None));
+    let history = History {
+        profile: host.profile_id(),
+        epoch: StoreEpoch::new(1).expect("original"),
     };
-
-    let session = Session {
-        instance: InstanceId::new(1).expect("instance"),
-        epoch: InstanceEpoch::new(2).expect("session"),
+    let forged = RestoreReview {
+        history,
+        previous: history,
+        watermark: 0,
+        sessions: Vec::new(),
+        tasks: Vec::new(),
+        additional: Vec::new(),
+        nonce: [0; 16],
     };
-    let execution = Execution {
-        task: TaskId::new(7).expect("task"),
-        id: ExecutionId::new(3).expect("execution"),
-        generation: Generation::new(1).expect("generation"),
-        session,
-    };
-    let binding = Binding {
-        attempt: CreateAttempt {
-            execution,
-            number: Attempt::new(1).expect("first"),
-        },
-        id: BindingId::new(11).expect("binding"),
-    };
-    let inventory = ProfileInventory {
-        history: History {
-            profile: ProfileId::new(1).expect("profile"),
-            epoch: StoreEpoch::new(2).expect("restored"),
-        },
-        sessions: vec![session],
-        writers: vec![LiveWriter {
-            binding,
-            output: OutputId::new(7).expect("output"),
-            paused: true,
-            payloads: PayloadCustody::Retained,
-        }],
-    };
-    let observed = inventory.writers[0];
-    assert!(
-        inventory
-            .sessions
-            .contains(&observed.binding.attempt.execution.session)
+    assert_eq!(host.verify_restore(&forged), Ok(false));
+    assert_eq!(
+        host.shutdown(Duration::from_secs(15)),
+        Ok(ShutdownState::Clean)
     );
-    assert!(observed.paused);
-    assert_eq!(observed.payloads, PayloadCustody::Retained);
+    assert_eq!(host.verify_restore(&forged), Err(ProfileError::Closed));
 }
 
 #[test]

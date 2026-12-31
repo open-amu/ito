@@ -1,6 +1,6 @@
 //! Intent authorizes dispatch. A verified binding can still arrive after removal.
 
-use super::{CreateOutcome, Desired, DomainError, Task};
+use super::{CreateOutcome, Desired, DomainError, Recheck, Task};
 use crate::{Attempt, Binding, BindingId, CreateAttempt, RejectionCode};
 
 /// Public delivery projection. A pending create becomes superseded on removal.
@@ -40,16 +40,35 @@ pub enum BindingAction {
 }
 
 impl Task {
-    /// Advance the projection for dispatch while preserving the control version.
-    pub fn dispatch(&self, attempt: CreateAttempt) -> Result<Self, DomainError> {
-        self.check_execution(attempt.execution)?;
-        if self.desired() != Desired::Run
+    /// A paused check can use the same request again after proven
+    /// non-execution. A lost grant alone never returns creation to Ready.
+    /// Dispatch still requires a fresh attempt and a verified claim.
+    pub fn is_dispatchable(&self) -> bool {
+        if self.creation() != Creation::Ready
             || self.is_frozen()
             || (self.rechecking() && !self.needs_full_recheck())
         {
+            return false;
+        }
+        match self.recheck() {
+            Recheck::Idle => self.desired() == Desired::Run,
+            Recheck::Retiring => false,
+            Recheck::Queued => self.direct_playback().is_none(),
+            Recheck::Scanning => self.needs_full_recheck(),
+        }
+    }
+
+    /// Advance the projection for dispatch while preserving the control version.
+    pub fn dispatch(&self, attempt: CreateAttempt) -> Result<Self, DomainError> {
+        self.check_execution(attempt.execution)?;
+        if !self.is_dispatchable() {
             return Err(DomainError::NotReady);
         }
         let mut next = self.with_writers(self.writers.dispatch(attempt.number)?)?;
+        if self.recheck == Recheck::Queued {
+            next.recheck = Recheck::Scanning;
+            next.checkpoint = super::checkpoint::State::Retired(None);
+        }
         next.selection = self.selection.map(super::selection::Head::dispatched);
         Ok(next)
     }

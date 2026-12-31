@@ -6,6 +6,7 @@
 - Runtime: [recovery.rs](../../crates/ito-runtime/src/recovery.rs) (`verify_restore`, `release`), paging in [recovery/page.rs](../../crates/ito-runtime/src/recovery/page.rs)
 - Planning: [recovery.rs](../../crates/ito-engine/src/recovery.rs)
 - Storage: [recovery.rs](../../adapters/ito-sqlite/src/recovery.rs), [open/backup.rs](../../adapters/ito-sqlite/src/open/backup.rs), [open/activate_backup.rs](../../adapters/ito-sqlite/src/open/activate_backup.rs)
+- Managed [review decisions](../decisions/recovery-reviews.md) and [kill evidence](../evidence/recovery-reviews.md)
 
 ## Owns
 
@@ -58,6 +59,20 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
    successful release or while still unactivated. An acquiring process can unlock
    despite a child waiting to exec. An inherited guard cannot unlock for its parent.
 
+## Managed confirmations
+
+- [Client](../../crates/ito-profile/src/client.rs) → [exit review](../../adapters/ito-sqlite/src/process_lock/authority/review.rs).
+  Only a once-inconclusive observation with an intact prior binding can be checked again.
+  Keep the new floor even on success. Confirm the exact attempt only after observing exit
+  and committing its [diagnostic](../../adapters/ito-sqlite/migrations/047_exit_reviews.sql).
+  The diagnostic alone cannot restore eligibility. Ordinary settlement checks still apply.
+- [Restore](../../adapters/ito-sqlite/src/open/restore.rs) captures an independent
+  [inventory](../../adapters/ito-sqlite/src/open/restore/inventory.rs) before moving either
+  original file. Require the released pair, clean marker and no unsettled writers.
+  The [profile](../../crates/ito-profile/src/profile/restore.rs) checks the new lock,
+  [physical groups](../../adapters/ito-fs/src/root/inventory.rs) and watermark on both
+  calls. Only the existing verification transaction can clear the whole barrier.
+
 ## Must not break
 
 - Recovery never issues a create to replace a missing answer.
@@ -75,6 +90,8 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
 
 ## Tests
 
+- [Unobservable owner and kill boundaries](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/review.rs)
+- [Prior and later tasks](../../tests/contracts/libtorrent/profile/restore.rs), [interrupted confirmation](../../tests/faults/profile/restore.rs)
 - [recovery.rs](../../tests/contracts/recovery.rs), [restore.rs](../../tests/contracts/restore.rs)
 - [Windows backup and restore](../../tests/platform/windows/sqlite/backup.rs), [failure boundaries](../../adapters/ito-sqlite/src/open/backup/windows/tests.rs)
 - Crash: [restart.rs](../../tests/faults/restart.rs), [lost_writer/restore.rs](../../tests/faults/lost_writer/restore.rs), [open/tests/interruption.rs](../../adapters/ito-sqlite/src/open/tests/interruption.rs)

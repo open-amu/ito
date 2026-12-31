@@ -35,7 +35,8 @@ impl SessionWorker<'_> {
     // A live partial picker cannot resume. Drain it and keep the full
     // choice queued, but leave edits available while the root is away.
     pub(super) fn retire_paused_scan(&mut self, task: &Task, binding: Option<Binding>) -> bool {
-        if task.desired() != Desired::Paused
+        if task.recheck_requested()
+            || task.desired() != Desired::Paused
             || !task.rechecking()
             || task.confirmed_selection().is_none()
             || self.hold.local() == Local::Metainfo

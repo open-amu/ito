@@ -30,6 +30,16 @@ fn a_denied_write_after_replacement_keeps_reselection_paused_until_resume() {
     interrupt(Change::Replaced);
 }
 
+#[test]
+fn a_deleted_payload_after_a_failed_write_requires_handoff_before_redownload() {
+    interrupt(Change::Redownload);
+}
+
+#[test]
+fn a_stranger_cannot_be_used_during_an_explicit_paused_check() {
+    interrupt(Change::Preserve);
+}
+
 #[derive(Clone, Copy)]
 enum Change {
     Moved,
@@ -37,6 +47,8 @@ enum Change {
     Folder,
     Deleted,
     Replaced,
+    Redownload,
+    Preserve,
 }
 
 fn interrupt(change: Change) {
@@ -75,8 +87,10 @@ fn interrupt(change: Change) {
         Change::Moved => fs::rename(&target, &away),
         Change::Linked => fs::hard_link(&target, &away),
         Change::Folder => fs::rename(&folder, &away),
-        Change::Deleted => fs::remove_file(&target),
-        Change::Replaced => fs::rename(&target, &away).and_then(|()| fs::write(&target, b"other")),
+        Change::Deleted | Change::Redownload => fs::remove_file(&target),
+        Change::Replaced | Change::Preserve => {
+            fs::rename(&target, &away).and_then(|()| fs::write(&target, b"other"))
+        }
     }
     .expect("interrupt");
     driver(&app, task)
@@ -99,7 +113,7 @@ fn interrupt(change: Change) {
             StoreFailure::Unauthorized
         ))
     );
-    let pause = if matches!(change, Change::Folder | Change::Replaced) {
+    let pause = if matches!(change, Change::Folder | Change::Replaced | Change::Preserve) {
         Some(
             app.pause(task, Some(selection.control_version))
                 .expect("pause"),
@@ -123,6 +137,58 @@ fn interrupt(change: Change) {
         Change::Moved => fs::rename(&away, &target),
         Change::Linked => fs::remove_file(&away),
         Change::Folder => fs::rename(&away, &folder),
+        Change::Redownload | Change::Preserve => {
+            let request = crate::fixture::next_window(&app);
+            let accepted = app.recheck(task).expect("request without reselecting");
+            let receipt = crate::fixture::receipt(&app, request).expect("receipt");
+            assert_eq!(receipt.control_version, accepted);
+            assert_eq!(receipt.revision.get(), held.revision().get() + 1);
+            assert!(durable_change(&changes, &mut latest, timeout));
+            changes.cancel();
+            eventually(|| {
+                let current = app.task(task).expect("handoff");
+                assert_eq!(current.control_version(), accepted);
+                assert_eq!(current.desired(), held.desired());
+                current.execution() != original.execution()
+                    && current.completion() == Some(Completion::Incomplete)
+                    && !current.recheck_requested()
+                    && current.checkpoint_serial().is_some()
+            });
+            assert!(claim == manifest());
+            let checked = app.task(task).expect("sealed");
+            let writer = checked.writers().bindings().next().expect("fresh");
+            assert_eq!(driver(&app, task).have(writer, 0), Ok(true));
+            assert_eq!(driver(&app, task).have(writer, 1), Ok(false));
+            if pause.is_some() {
+                assert_eq!(checked.writers().binding_paused(writer), Some(true));
+                assert_eq!(fs::read(&target).expect("stranger"), b"other");
+                assert_eq!(fs::metadata(&away).expect("previous").len(), 0);
+                app.resume(task, Some(accepted)).expect("continue");
+            }
+            eventually(|| running(&app, task));
+            let current = app.task(task).expect("replacement");
+            let path = app
+                .files(task)
+                .expect("files")
+                .into_iter()
+                .find(|row| row.file_id == second)
+                .expect("second")
+                .saved_path
+                .expect("new file");
+            assert_eq!(fs::metadata(&path).expect("new file").len(), 0);
+            driver(&app, task)
+                .submit_piece(&current, 1, vec![b'B'; PIECE])
+                .expect("redownload");
+            eventually(|| {
+                app.task(task).expect("confirmed").completion() == Some(Completion::AllVerified)
+            });
+            assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
+            assert_eq!(fs::read(path).expect("complete"), vec![b'B'; PIECE]);
+            if pause.is_some() {
+                assert_eq!(fs::read(target).expect("retained"), b"other");
+            }
+            return;
+        }
         Change::Deleted | Change::Replaced => {
             reselect(&app, &held, first, second, changes, latest);
             assert!(claim == manifest());
@@ -201,7 +267,7 @@ fn reselect(
     );
     let same = crate::fixture::next_window(app);
     assert_eq!(
-        app.recheck(task),
+        crate::fixture::reselect_writer(app, held, &[first, second]),
         Err(ProfileError::Storage(StoreFailure::InvalidPlan))
     );
     assert_eq!(crate::fixture::receipt(app, same), None);

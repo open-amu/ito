@@ -1,20 +1,22 @@
 //! The physical group, proof material and one verified piece live and die
 //! together. A change of source always requires a new grant.
 
+mod recheck;
+mod verify;
+
 use super::{Active, Playback, ReadTicket};
 use crate::{
     WorkerError,
     files::selection_bytes,
     scheduler::{Permit, Reservation},
 };
-use ito_domain::DomainError;
 use ito_engine::playback::PIECE_BYTES;
 use ito_ports::{
     files::{FileKind, ManagedRead, PayloadRoot, ReadHandle, routing::Routes},
     playback::{PieceVerifier, PlaybackDriver, PlaybackGrant, PlaybackSource, PlaybackStore},
     session::DriverResolver,
     sources::MAX_METAINFO_BYTES,
-    store::{CommitPlan, StoreFailure},
+    store::StoreFailure,
 };
 
 pub(super) struct Direct<H> {
@@ -22,11 +24,13 @@ pub(super) struct Direct<H> {
     boundary: usize,
     routes: Routes,
     proofs: Box<dyn PieceVerifier>,
+    grant: PlaybackGrant,
+    scan: Option<recheck::Scan>,
     cached: Option<u32>,
     bytes: Vec<u8>,
     _reservation: Reservation,
     // The last reader may be revoked before the final physical audit ends.
-    _permit: Permit,
+    permit: Permit,
 }
 
 impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver> + ?Sized>
@@ -41,6 +45,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             return Err(StoreFailure::StalePlan.into());
         }
         if let Some(Active::Direct { state, .. }) = &self.active {
+            state.check_source(grant)?;
             state.check_pins()?;
             return Ok(None);
         }
@@ -92,10 +97,12 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             boundary,
             routes: Routes::new(layout, &choice)?,
             proofs: build(&input, layout)?,
+            grant,
+            scan: None,
             cached: None,
             bytes: Vec::with_capacity(width),
             _reservation: reservation,
-            _permit: permit,
+            permit,
         }))
     }
 
@@ -131,66 +138,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         if first {
             state.check_pins()?;
         }
-        match state.read(index) {
-            Ok(bytes) => super::demand::accept(&mut self.readers, index, bytes),
-            Err(StoreFailure::PieceRecheckRequired { piece_index }) if piece_index == index => {
-                // Plan without a transaction. A changed intent or execution
-                // must also lose the original grant inside the writer.
-                let task = self
-                    .store
-                    .task(self.scope, self.task)?
-                    .ok_or(StoreFailure::StalePlan)?;
-                let plan =
-                    CommitPlan::invalidate_completion(&task, index).map_err(
-                        |error| match error {
-                            DomainError::InvalidRange | DomainError::VersionExhausted => {
-                                StoreFailure::OutOfRange
-                            }
-                            _ => StoreFailure::StalePlan,
-                        },
-                    )?;
-                state.check_pins()?;
-                self.store.invalidate_completion(self.scope, grant, plan)?;
-                Err(StoreFailure::PieceRecheckRequired { piece_index }.into())
-            }
-            Err(StoreFailure::PieceRecheckRequired { .. }) => Err(WorkerError::UnmatchedReply),
-            Err(error) => Err(error.into()),
-        }
-    }
-}
-
-impl<H: ManagedRead> Direct<H> {
-    pub(super) fn check_pins(&self) -> Result<(), StoreFailure> {
-        self.group.check_pins()
-    }
-
-    fn read(&mut self, index: u32) -> Result<&[u8], StoreFailure> {
-        if self.cached == Some(index) {
-            return Ok(&self.bytes);
-        }
-        self.cached = None;
-        let transfer = self.routes.piece(index)?;
-        self.bytes.resize(transfer.byte_count(), 0);
-        let group = &mut self.group;
-        let read = transfer.read(&mut self.bytes, |file, offset, target| {
-            let length = match file {
-                Some(file) => group.payload_length(file)?,
-                None => group.boundary_length(self.boundary)?,
-            };
-            let end = offset
-                .checked_add(target.len() as u64)
-                .ok_or(StoreFailure::OutOfRange)?;
-            if length < end {
-                return Err(StoreFailure::PieceRecheckRequired { piece_index: index });
-            }
-            match file {
-                Some(file) => group.read_payload_at(file, offset, target),
-                None => group.read_boundary_at(self.boundary, offset, target),
-            }
-        });
-        read?;
-        self.proofs.verify(index, &self.bytes)?;
-        self.cached = Some(index);
-        Ok(&self.bytes)
+        state.verify(self.store, self.scope, grant, index)?;
+        super::demand::accept(&mut self.readers, index, &state.bytes)
     }
 }

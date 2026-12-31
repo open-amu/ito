@@ -82,6 +82,44 @@ pub(crate) fn unselected(app: &ProfileClient, bytes: &[u8]) -> Receipt {
         .expect("unselected task")
 }
 
+// The independent host can request a new readback of unchanged files
+// on a specific live binding. The managed host coalesces equal choices.
+pub(crate) fn reselect_writer(
+    app: &ProfileClient,
+    task: &ito_domain::Task,
+    files: &[crate::FileId],
+) -> Result<Receipt, crate::ProfileError> {
+    let window = window(app);
+    let command = Command::Select(ito_ports::acceptance::Select {
+        task: task.execution().task,
+        request: window.request_id()?,
+        expected: task.control_version(),
+    });
+    let request = Request {
+        command,
+        window,
+        scope: app.scope,
+    };
+    app.shared.call(|| {
+        let task_id = task.execution().task;
+        let _edit = app.shared.exclusive(task_id)?;
+        let current = app.task(task_id)?;
+        assert_eq!(current.execution(), task.execution());
+        assert_eq!(current.control_version(), task.control_version());
+        assert_eq!(current.confirmed_selection(), task.confirmed_selection());
+        let input = app.selection_input(&current, files)?;
+        let root = app.shared.root()?;
+        match app.shared.files(&root).select(request, input) {
+            Err(ito_runtime::ServiceError::Storage(ito_ports::store::StoreFailure::StalePlan))
+                if app.task(task_id)?.revision() != current.revision() =>
+            {
+                Err(ito_ports::store::StoreFailure::Busy.into())
+            }
+            other => Ok(other?),
+        }
+    })
+}
+
 pub(crate) fn selection_receipt(
     app: &ProfileClient,
     window: WindowId,

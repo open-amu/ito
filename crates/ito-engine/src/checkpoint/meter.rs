@@ -55,7 +55,12 @@ pub fn sample_task_capture(
     if previous.is_none() && task.checkpoint_serial().is_some() {
         return Err(DomainError::InvalidSharingHistory.into());
     }
-    if previous.is_some() || !task.needs_full_recheck() {
+    // An explicit first dispatch also uses a full scan. It has no
+    // predecessor whose missing final sample could create a gap.
+    if previous.is_some()
+        || task.execution().generation == ito_domain::Generation::FIRST
+        || !task.needs_full_recheck()
+    {
         return sample_capture(binding, capture, monotonic_ms, previous);
     }
     let gaps = SharingGaps {

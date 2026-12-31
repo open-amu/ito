@@ -36,8 +36,9 @@ pub(super) fn check_version(
 }
 
 impl ProfileClient {
-    /// Request a pause. Repeating the current target leaves its version alone.
-    /// An explicit stale version always conflicts, including on a no-op.
+    /// Pause and cancel any pending explicit recheck, even when paused.
+    /// Otherwise repeating a pause leaves its version alone. An explicit
+    /// stale version always conflicts, including on a no-op.
     pub fn pause(
         &self,
         task: TaskId,
@@ -77,7 +78,9 @@ impl ProfileClient {
             let _edit = self.shared.exclusive(task)?;
             let current = self.task(task)?;
             let expected = check_version(&current, expected)?;
-            if current.desired() == desired {
+            if current.desired() == desired
+                && !(desired == Desired::Paused && current.recheck_requested())
+            {
                 if desired == Desired::Run && self.shared.parking.retry(&current) {
                     self.shared.store.wake();
                 }
@@ -130,12 +133,16 @@ impl ProfileClient {
                     (Command::Select(_), Some(files)) => {
                         store.selection_receipt(request, files).ok().flatten()
                     }
-                    (Command::Pause(_) | Command::Resume(_) | Command::Remove(_), None) => {
-                        match store.prepare(request) {
-                            Ok(Admission::Replay(receipt)) => Some(receipt),
-                            _ => None,
-                        }
-                    }
+                    (
+                        Command::Pause(_)
+                        | Command::Recheck(_)
+                        | Command::Resume(_)
+                        | Command::Remove(_),
+                        None,
+                    ) => match store.prepare(request) {
+                        Ok(Admission::Replay(receipt)) => Some(receipt),
+                        _ => None,
+                    },
                     // A create reservation is a write, never a receipt probe.
                     _ => None,
                 }

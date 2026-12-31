@@ -27,6 +27,8 @@ fn check(plan: &CommitPlan, allowed: &[WriteAuthority], lookup: Option<CreateAtt
         Restart,
         Retirement,
         Playback,
+        DirectRecheck,
+        Replacement,
         BackupActivation,
         RestoreSurvey,
         Release,

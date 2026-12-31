@@ -15,6 +15,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 存储世代、会话世代 | `StoreEpoch`, `InstanceEpoch` | Database history, and lifetime of a backend session | Never a bare "epoch" |
 | 尝试 | `Attempt`, `CreateAttempt` | One delivery of a create action. Numbers only grow | |
 | 派发 | `dispatch` | Commit the right to send, then call create once | |
+| 可派发 | `is_dispatchable` | Task state allows a new create attempt, including a pending full check while paused | A fresh attempt number, claim and commit are still required |
 | 写者 | `Binding`, `BindingId` | One verified writer lifetime | A native ID is not a writer identity |
 | 退役、退役证明 | `retire`, `Retire`, `RetirementProof` | End one execution after verified shutdown or independent exit. Carry the entire claim to an unsent successor | Never implies release or a create grant |
 | 退役时待确认的暂停 | `RetirementPause` | An installed picker was flushed behind the shutdown fence while the user pause was still unobserved | Never proves closure or settles a control grant |
@@ -52,6 +53,11 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 还原 | `restore`, `activate_backup` | Activate a backup and rotate the store epoch | Not 恢复 |
 | 被替换的数据库 | `Displaced` | Current database and its journals kept across restore, even if the old store epoch cannot be read | A readable foreign profile prevents replacement |
 | 核实 | `verify_restore`, `survey` | Prove with an independent survey that the restored writers are complete | |
+| 还原核对 | `restore_review`, `RestoreReview` | Data shown to the host for one restored history and watermark | Returning it requests fresh checks and supplies no authority |
+| 还原盘点 | `RestoreInventory`, `restore_inventory`, `check_containers` | Evidence from the clean displaced store, lifetime reservation and registered root during the restoring open | Never recover it from the restored database alone |
+| 持锁进程退出核对 | `ExitReview`, `exit_review`, `verify_exit` | One task, exact attempt and prior lifetime holder awaiting independent observation on this opening | The holder may be later than the writer |
+| 进程启动时间 | `HolderStart` | Native process start stamp with its platform time base | Linux ticks are relative to boot |
+| 退出核对记录 | `exit_reviews`, `verified_at` | Diagnostic time and scope of the positive reobservation | No grant or proof on a later open |
 | 恢复 | `recovery`, `Recovery` | Paged inventory, control progress and release after a restart | Only recovery |
 | 释放 | `release` | A removed task gives up its claim and keeps a tombstone | |
 | 计划、写入、入口权限 | `CommitPlan`, `Write`, `WriteAuthority` | A change with preconditions, the write that commits with the projection, and the transaction entry allowed to commit it | |

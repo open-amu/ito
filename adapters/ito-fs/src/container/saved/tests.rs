@@ -1,6 +1,7 @@
 //! An existing name can force a different spelling, never a different
 //! owner. A later selection must recognize a directory it already owns.
 
+mod replacement;
 pub(super) mod search;
 
 use super::*;
@@ -172,6 +173,8 @@ fn preflight_rejects_an_unsafe_leaf_before_creating_its_parent() {
     assert_eq!(SavedFile::check_path("Album/b"), Ok(()));
     assert_eq!(
         SavedFile {
+            parent: root.identity().expect("registered root"),
+            identity: crate::stamp::issue().expect("token"),
             path: "Album/b".into(),
             inode: 0
         }

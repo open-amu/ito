@@ -43,7 +43,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - A verified metainfo layout can reserve a choice before dispatch. Keep it pending through restart until priority readback.
 - A paused unfrozen writer can accept and verify priorities without resuming. Removal takes precedence.
   Allow authorized replacement while paused before dispatch. After dispatch wait for the pending result.
-- Nothing existing is overwritten. Removing a task keeps its files.
+- Never overwrite existing files. Removal keeps them. Only an [explicit check](../decisions/requested-recheck.md) permits replacing missing selected files under exclusive custody after writer closure.
 - Create visible files exclusively under the pinned root, separate from internal files. Managed open refuses old layouts.
   A rename requires the original stamped parent, file and native identity. Live pins retain their exact paths.
 - Keep a named choice refused before a send visible without a fallback. After return and retirement only a fresh
@@ -55,7 +55,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 ### Restart
 
 - Opening starts no transfer. Resolve open questions first. Reconfirm managed network settings and conditions on every open. Missing exit proof can block network expansion and clean shutdown.
-- Use durable requests and receipts for managed commands. Blockers are transient. Check an explicit version before any no-op. Matching intent or files change no version. A running retry can lift only its own local suspension.
+- Use durable requests and receipts for managed commands. Blockers are transient. Check an explicit version before any no-op. Coalesce equal intent, files and pending checks. Pause cancels a requested check even while paused. A running retry can lift only its own local suspension.
 - A managed list starts or rebuilds at one position. Each pull confirms the prior update. Live observations cannot precede replay of their revision.
 - A concurrent pull or read on the same managed handle returns `Busy`. Shutdown takes precedence, rejects calls, wakes waiters with `Closed` and stops announcements.
 - `cancel` is repeatable, returns immediately and wakes callers waiting for events or playback replies. A queued or running database read must finish, even on a stalled disk.
@@ -76,7 +76,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
   recheck the whole selection even with the same driver format. If it contains data and no selected piece
   verifies, keep the writer paused and the files claimed. The host must report the failure to the user.
 - Commit bounded checkpoints, counters, serial, selection progress and event together. Seal fresh completion promptly. Publish any external checkpoint durably before referencing it.
-- Restoring a backup rotates the store epoch. Requests and permissions of the old epoch no longer apply.
+- Restore rotates the store epoch and invalidates old grants and requests. [Confirmation](../decisions/recovery-reviews.md) requires independent proof of exit or a complete restore inventory at the same watermark.
 - Leaving the program never changes the user's long-term intent.
 
 ### Playback

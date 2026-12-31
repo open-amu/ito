@@ -8,6 +8,7 @@ mod outcome;
 mod phase;
 mod quarantine;
 mod rebuild;
+mod recheck;
 mod remove;
 mod selection;
 mod writers;
@@ -23,6 +24,7 @@ pub use create::{BindingAction, Creation};
 pub use outcome::{CreateOutcome, CreateRejection, NonExecution, NonExecutionProof};
 use phase::Phase;
 pub use quarantine::QuarantineAction;
+pub use recheck::Recheck;
 pub use remove::Removal;
 pub use selection::{SelectionHistory, SelectionStatus};
 pub use writers::Writers;
@@ -90,6 +92,7 @@ pub struct Task {
     control_version: ControlVersion,
     revision: Revision,
     phase: Phase,
+    recheck: Recheck,
     checkpoint: checkpoint::State,
     writers: Writers,
     selection: Option<selection::Head>,
@@ -111,6 +114,7 @@ impl Task {
             phase: Phase::Claimed(Desired::Run),
             writers: Writers::new(execution),
             selection: None,
+            recheck: Recheck::Idle,
             checkpoint: checkpoint::State::Empty,
         }
     }

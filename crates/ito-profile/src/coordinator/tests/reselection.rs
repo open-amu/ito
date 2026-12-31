@@ -57,7 +57,9 @@ fn recheck_shortened(remove: bool) {
     assert_eq!(app.select(task, Some(pause), &[payload]), Ok(pause));
     assert_eq!(app.task(task), Ok(before.clone()));
     let key = crate::fixture::next_window(&app);
-    let control_version = app.recheck(task).expect("same files");
+    let control_version = crate::fixture::reselect_writer(&app, &before, &[payload])
+        .expect("same files")
+        .control_version;
     let choice = crate::fixture::receipt(&app, key).expect("recheck receipt");
     assert_eq!(choice.control_version, control_version);
     let expected = app.task(task).expect("requested").latest_selection();

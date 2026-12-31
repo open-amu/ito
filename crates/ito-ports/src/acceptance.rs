@@ -64,6 +64,17 @@ pub struct Resume {
     pub expected: ControlVersion,
 }
 
+/// Verify the current selected files without changing run intent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Recheck {
+    /// Stable identity retained across retries.
+    pub request: RequestId,
+    /// Owner of the current choice.
+    pub task: TaskId,
+    /// Control version of the files the user saw.
+    pub expected: ControlVersion,
+}
+
 /// Request a complete file selection for the current execution. This
 /// header is meaningful only with the matching selection input and file
 /// reservations. Submitting it alone cannot create or replay a receipt.

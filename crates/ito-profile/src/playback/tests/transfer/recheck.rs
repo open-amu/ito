@@ -116,6 +116,12 @@ fn interrupt(action: Interrupt) {
     }));
     let request = crate::fixture::next_window(&app);
     let resumed = app.resume(task, Some(paused)).expect("resume");
+    assert_eq!(
+        crate::fixture::receipt(&app, request)
+            .expect("resumed before handoff")
+            .control_version,
+        resumed
+    );
     crate::fixture::request_writer(&app, task);
     scheduled.recv_timeout(timeout).expect("gate");
     let before = app.task(task).expect("reopened");

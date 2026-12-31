@@ -38,6 +38,8 @@ pub(crate) struct Shared {
     #[cfg(test)]
     pub(crate) queue_time: Mutex<Option<std::time::Duration>>,
     #[cfg(test)]
+    pub(crate) refuse_replacement: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     pub(crate) before_selection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     pub(crate) before_retire: OnceLock<Sender<(TaskId, Sender<()>)>>,
@@ -93,6 +95,8 @@ impl Shared {
             before_yield: Mutex::default(),
             #[cfg(test)]
             queue_time: Mutex::default(),
+            #[cfg(test)]
+            refuse_replacement: Default::default(),
             #[cfg(test)]
             before_selection: Mutex::default(),
             #[cfg(test)]

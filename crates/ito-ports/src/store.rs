@@ -83,6 +83,12 @@ pub enum Write {
     Retire(ito_domain::Execution),
     /// A direct read contradicted the inherited coverage of this piece.
     InvalidateCompletion(u32),
+    /// Request a fresh audit under a scoped receipt.
+    Recheck(RequestId),
+    /// Every selected piece passed a direct audit.
+    FinishRecheck,
+    /// A drained group acquired new physical identities for missing files.
+    ReplaceMissing,
     /// Freeze an inherited execution during backup activation only.
     RestoreHold,
     /// A complete profile survey accounted for inherited and lost writers.
@@ -110,6 +116,9 @@ impl Write {
             | Self::Sharing(..)
             | Self::Restart(..)
             | Self::Retire(_)
+            | Self::Recheck(_)
+            | Self::FinishRecheck
+            | Self::ReplaceMissing
             | Self::InvalidateCompletion(_)
             | Self::RestoreHold
             | Self::RestoreVerified
@@ -149,6 +158,9 @@ impl Write {
             | Self::Sharing(..)
             | Self::Restart(..)
             | Self::Retire(_)
+            | Self::Recheck(_)
+            | Self::FinishRecheck
+            | Self::ReplaceMissing
             | Self::InvalidateCompletion(_)
             | Self::RestoreHold
             | Self::RestoreVerified

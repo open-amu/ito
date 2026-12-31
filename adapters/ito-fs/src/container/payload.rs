@@ -44,11 +44,15 @@ impl Container {
 
     fn checked_base(anchor: Arc<Anchor>, base: &Manifest) -> Result<Self> {
         let container = Self::open(anchor, base, None)?;
-        for (index, artifact) in base.artifacts.iter().enumerate() {
-            container.lookup(Member::Base(index), artifact, Access::Read)?;
-        }
-        container.check()?;
+        container.check_base(base)?;
         Ok(container)
+    }
+
+    pub(crate) fn check_base(&self, base: &Manifest) -> Result<()> {
+        for (index, artifact) in base.artifacts.iter().enumerate() {
+            self.lookup(Member::Base(index), artifact, Access::Read)?;
+        }
+        self.check()
     }
 
     pub(crate) fn prepare_payloads(

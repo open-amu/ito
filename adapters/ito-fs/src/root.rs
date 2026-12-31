@@ -1,6 +1,7 @@
 //! Host registration is exclusive. Child leases keep the root and its
 //! ancestors pinned without delaying a same-profile host restart.
 
+mod inventory;
 mod owner;
 #[cfg(all(test, unix))]
 mod tests;

@@ -35,7 +35,15 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 17. [Migration 044](../../adapters/ito-sqlite/migrations/044_source_keys.sql)
+The last entry of `SCHEMA` is version 17.
+[Migration 047](../../adapters/ito-sqlite/migrations/047_exit_reviews.sql)
+records each [exit review](recovery.md) without granting a future takeover.
+[Migration 046](../../adapters/ito-sqlite/migrations/046_replacement.sql)
+guards [replacement](../../adapters/ito-sqlite/src/selection/saved/replacement.rs)
+within an existing claim. [Migration 045](../../adapters/ito-sqlite/migrations/045_recheck.sql)
+links each [check](../../adapters/ito-sqlite/src/open/schema/catalog/recheck.rs)
+to its command and the dispatch obligation that can survive a cancellation.
+[Migration 044](../../adapters/ito-sqlite/migrations/044_source_keys.sql)
 keeps the [active and reserved key versions](../../adapters/ito-sqlite/src/keys.rs) separate.
 Validate both on open. Restore discards any reservation and preserves the active version.
 [Migration 043](../../adapters/ito-sqlite/migrations/043_host_tasks.sql)
@@ -47,7 +55,7 @@ links the first [visible spelling](../decisions/saved-files.md) to its claim.
 [Migration 041](../../adapters/ito-sqlite/migrations/041_torrent_names.sql)
 keeps the [title and payload spellings](../../adapters/ito-sqlite/src/sources/metainfo/names.rs)
 together until release. Then retain the title and digests only.
- [Migration 040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql)
+[Migration 040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql)
 starts with no invalidations. For [direct playback](playback.md), resolve the
 [inherited group](../../adapters/ito-sqlite/src/selection/inherited.rs) from the current claims and the predecessor's
 selected files. Its first default can have the same version as an explicit replacement.

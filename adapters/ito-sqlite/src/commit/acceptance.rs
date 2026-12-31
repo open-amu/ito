@@ -92,7 +92,9 @@ pub(crate) fn accept_with_files(
             }
             Input::Create(files)
         }
-        Command::Pause(_) | Command::Resume(_) | Command::Remove(_) if files.is_none() => {
+        Command::Pause(_) | Command::Recheck(_) | Command::Resume(_) | Command::Remove(_)
+            if files.is_none() =>
+        {
             Input::Intent
         }
         _ => return Err(StoreError::InvalidPlan),
@@ -185,6 +187,25 @@ fn commit(
         }
         Input::Selection(input, payloads) => {
             selection::persist(db, request.scope.history(), plan, input, payloads, receipt)?
+        }
+        Input::Intent if matches!(plan.write(), Write::Recheck(_)) => {
+            let task = plan.next();
+            if task.selection().is_none() && selection::displaced_choice(db, task)?.is_none() {
+                return Err(StoreError::InvalidPlan);
+            }
+            if db.execute(
+                "INSERT INTO recheck_requests(task_id,control_version,operation_id,execution_id)
+                 VALUES(?1,?2,?3,?4)",
+                rusqlite::params![
+                    receipt.task.get(),
+                    receipt.control_version.get(),
+                    receipt.operation.get(),
+                    task.execution().id.get()
+                ],
+            )? != 1
+            {
+                return Err(StoreError::Corrupt);
+            }
         }
         Input::Create(None) | Input::Intent => {}
     }

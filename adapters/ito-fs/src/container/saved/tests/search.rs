@@ -58,7 +58,7 @@ fn only_a_verified_equivalent_original_survives_filesystem_decomposition_over_th
             anchor: &anchor,
             token: &token,
         };
-        let (parent, _) = output.parent(&path).expect("directory");
+        let (parent, _, _) = output.parent(&path).expect("directory");
         renameat(&parent, leaf.as_str(), &parent, "other").expect("intermediate");
         renameat(&parent, "other", &parent, decomposed.as_str()).expect("decompose");
         assert_eq!(
@@ -155,7 +155,7 @@ fn the_last_entry_in_budget_is_verified_and_the_next_needs_its_original_path() {
         anchor: &anchor,
         token: &token,
     };
-    let (parent, _) = output.parent("Album/start").expect("directory");
+    let (parent, _, owner) = output.parent("Album/start").expect("directory");
     for index in 0..=4096 {
         os::create_file(&parent, &format!("entry-{index}")).expect("populate");
     }
@@ -177,11 +177,13 @@ fn the_last_entry_in_budget_is_verified_and_the_next_needs_its_original_path() {
         let mut file = Payload::new(id, crate::stamp::issue().expect("token"));
         let handle = os::open_file(&parent, leaf, OpenMode::Positioned).expect("object");
         output
-            .file_stamp(&parent, id, &file.artifact)
+            .file_stamp(&parent, id, &file.artifact, file.artifact.identity)
             .expect("stamp")
             .install(&handle)
             .expect("bind");
         file.saved = Some(SavedFile {
+            parent: owner,
+            identity: file.artifact.identity,
             path: format!("Album/missing-{slot}"),
             inode: *inode,
         });
@@ -195,6 +197,14 @@ fn the_last_entry_in_budget_is_verified_and_the_next_needs_its_original_path() {
         [Some(end.clone()), None]
     );
     assert_eq!(SCANS.get(), 1);
+    assert_eq!(
+        ito_ports::files::DrainLease::acquire(&root, base.clone())
+            .expect("exclusive")
+            .replace_missing(files.clone(), &[])
+            .err(),
+        Some(StoreFailure::QuotaExceeded)
+    );
+    assert!(!scratch.0.join("Album/missing-3").exists());
     files[1].saved.as_mut().expect("location").path = next.clone();
     assert_eq!(
         root.locate(&base, &files).expect("original"),

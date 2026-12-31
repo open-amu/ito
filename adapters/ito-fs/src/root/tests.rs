@@ -190,3 +190,38 @@ fn rejecting_a_foreign_owner_returns_the_registration_even_with_a_lingering_desc
         Some(StoreFailure::Busy)
     );
 }
+
+#[test]
+fn a_container_survey_rechecks_every_lease_stamp_and_extra_entry() {
+    let scratch = Scratch::new();
+    let profile = ProfileId::new(1).expect("profile");
+    let root = Root::register_downloads(&scratch.0, profile).expect("registered");
+    let make = || {
+        root.prepare(&[Target {
+            path: "item".into(),
+            kind: FileKind::Payload,
+        }])
+        .expect("managed group")
+    };
+    let group = make();
+    let extra = make();
+    let survey = || root.check_containers([&group, &extra].into_iter());
+    assert_eq!(survey(), Ok(true));
+    assert_eq!(root.check_containers([&group].into_iter()), Ok(false));
+    assert_eq!(
+        root.check_containers([&group, &group].into_iter()),
+        Ok(false)
+    );
+    let read = root.reader(&extra, 0).expect("old handle");
+    assert_eq!(survey(), Err(StoreFailure::Busy));
+    read.close().expect("release reader");
+    let home = scratch.0.join(owner::INTERNAL);
+    let original = home.join(extra.name());
+    let other = scratch.0.join("old");
+    fs::rename(&original, &other).expect("move stamped directory");
+    fs::create_dir(&original).expect("empty replacement");
+    assert!(survey().is_err());
+    fs::remove_dir(&original).expect("still empty");
+    fs::rename(&other, &original).expect("put back original");
+    assert_eq!(survey(), Ok(true));
+}

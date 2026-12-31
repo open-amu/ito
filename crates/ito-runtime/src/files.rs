@@ -7,6 +7,8 @@ mod creation;
 mod metainfo;
 pub use metainfo::LocatedFiles;
 mod reader;
+mod replacement;
+pub use replacement::Replacement;
 mod sources;
 pub use sources::{SourceAdmissionError, Sources};
 mod selection;

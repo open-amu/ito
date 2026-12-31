@@ -35,6 +35,13 @@ pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus,
     };
     status.activity = match report {
         Report::Idle | Report::Retained(_) => inactive(task),
+        Report::Checking(checked) => {
+            if task.recheck_requested() && task.direct_playback().is_some() {
+                Activity::Checking(checked)
+            } else {
+                inactive(task)
+            }
+        }
         Report::LostWorker => Activity::Blocked(TaskBlocker::Worker),
         Report::Waiting(cause) => waiting(task.desired(), cause),
         Report::Live(hold, route, observation) => {
@@ -77,6 +84,9 @@ fn inactive(task: &Task) -> Activity {
             TaskBlocker::Frozen
         });
     }
+    if task.recheck_requested() {
+        return Activity::Starting;
+    }
     resting(
         task.desired(),
         task.creation().into(),
@@ -88,6 +98,11 @@ fn inactive(task: &Task) -> Activity {
 fn live(task: &Task, hold: Hold, route: RouteFact, observation: Observation) -> Activity {
     if let Some(blocker) = local_reason(task, hold) {
         return Activity::Blocked(blocker);
+    }
+    if task.recheck_requested()
+        && let Some(checked) = observation.checking
+    {
+        return Activity::Checking(checked);
     }
     match task.desired() {
         Desired::Removed => return Activity::Stopping,

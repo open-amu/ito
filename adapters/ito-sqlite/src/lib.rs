@@ -37,8 +37,8 @@ use std::{path::Path, sync::Arc};
 
 pub use error::StoreError;
 pub use keys::KeyReservation;
-pub use open::{OpenMode, ProfileIdentity};
-pub use process_lock::ProcessLock;
+pub use open::{OpenMode, ProfileIdentity, RestoreInventory};
+pub use process_lock::{ExitReview, HolderStart, ProcessLock};
 pub use projection::InventoryTicket;
 type Result<T> = std::result::Result<T, StoreError>;
 

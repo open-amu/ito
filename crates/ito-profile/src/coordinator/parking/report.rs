@@ -25,6 +25,7 @@ pub(crate) enum Parked {
 pub(crate) enum Report {
     #[default]
     Idle,
+    Checking(crate::VerifiedBytes),
     Retained(Observation),
     Live(Hold, RouteFact, Observation),
     Waiting(Parked),
@@ -37,7 +38,7 @@ impl Report {
     pub(crate) fn sample(&self, task: &Task) -> Option<&ito_runtime::PickerSample> {
         match self {
             Self::Live(_, _, observation) | Self::Retained(observation) => observation.sample(task),
-            Self::Idle | Self::Waiting(_) | Self::LostWorker => None,
+            Self::Idle | Self::Checking(_) | Self::Waiting(_) | Self::LostWorker => None,
         }
     }
 

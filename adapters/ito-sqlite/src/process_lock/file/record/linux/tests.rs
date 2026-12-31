@@ -112,10 +112,13 @@ fn only_an_unknown_owner_can_depend_on_the_current_disk_set() -> Result<()> {
         write(now)?;
         assert!(matches!(Record::previous(&file), Err(StoreError::Busy)));
         write(previous_boot)?;
-        assert!(Record::previous(&file)?.is_some());
+        assert!(matches!(
+            Record::previous(&file)?,
+            Some(Previous::Qualified(_))
+        ));
         write(other)?;
         assert_eq!(
-            Record::previous(&file)?.is_some(),
+            matches!(Record::previous(&file)?, Some(Previous::Qualified(_))),
             saved.is_some() && saved == observed
         );
     }

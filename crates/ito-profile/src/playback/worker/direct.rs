@@ -1,6 +1,9 @@
 //! Publish a physical blocker only for a still-authorized file. A committed
 //! damage report applies to all readers of the same sealed execution.
 
+mod recheck;
+pub(super) use recheck::Check;
+
 use super::{Group, PlaybackWake, ProfileError, Shared, StoreFailure};
 use crate::{
     coordinator::{Parked, Report},
@@ -44,6 +47,7 @@ impl<'a> Review<'a> {
         if let Ok(task) = self.shared.task(self.group.task)
             && task.control_version() == self.group.control_version
             && task.direct_playback() == Some(self.group.selection)
+            && (report != Report::Idle || !task.recheck_requested())
         {
             self.shared.parking.set(&task, report);
         }
