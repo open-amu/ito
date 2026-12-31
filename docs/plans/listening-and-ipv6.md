@@ -59,4 +59,4 @@
 
 ## 当前状态
 
-受管配置已经能[直接连出](../design/networking.md#可以打开的能力)，IPv4 跟踪器可以提供 IPv6 对端。只有 IPv6 路由时，已验证通过 IPv6 的 DHT 找到对端并下载。受管监听、uTP、IPv6 和 NAT-PMP 已在[隔离网络](../reference/capability-list.md)里测试。公网只实测过主动连出，没有收到过别人发起的连接。
+受管配置已经能[直接连出](../design/networking.md#可以打开的能力)，IPv4 跟踪器可以提供 IPv6 对端。只有 IPv6 路由时，已验证通过 IPv6 的 DHT 找到对端并下载。受管监听、uTP、IPv6 和 NAT-PMP 已在[隔离网络](../reference/capability-list.md)里测试。公网只实测过主动连出，没有收到过别人发起的连接。已验证八个下载会话同时监听。第九个端口仍预留，九个会话并行验收要等[做种实验](sessions-and-seeding/seeding.md#先做小实验)通过。

@@ -112,6 +112,9 @@ fn contradictory_prefixes_and_overlapping_interfaces_exclude_the_gateway() {
         (FIRST, SECOND_GATEWAY.1, 25, true),
         (FIRST, GATEWAY.into(), 24, true),
         (SECOND, GATEWAY.into(), 32, true),
+        // A local alias may be ineligible as a source (e.g. SkipAsSource).
+        (FIRST, GATEWAY.into(), 24, false),
+        (SECOND, GATEWAY.into(), 32, false),
         (SECOND, SECOND_GATEWAY.1, 24, true),
         (SECOND, IpAddr::from([192, 168, 2, 9]), 16, true),
     ] {

@@ -7,6 +7,10 @@
 
 - A valid observed link selected a listener with `mapping_enabled() == false`.
   The host rejected bit 8. A listener could not report mapping state.
+  Review also found a local alias that was ineligible as a source
+  could pass as a gateway. The [endpoint cases](../../crates/ito-profile/src/session/network/endpoint/tests/mapping.rs)
+  first received a mapped listener on that input. Exclude all local
+  aliases regardless of source eligibility. All 15 selection tests passed.
 - The first datagram changed state (12 bytes) instead of requesting an
   address (2 bytes). Two queued replies could disappear in one call.
   Missing turns and late success both left a probe pending at its deadline.

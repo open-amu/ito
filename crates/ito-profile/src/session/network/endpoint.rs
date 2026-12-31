@@ -129,6 +129,10 @@ fn same_link(
 ) -> bool {
     let mut prefix = None;
     for (owner, address, bits, up) in addresses {
+        // An alias excluded from source selection can still receive local traffic.
+        if address == IpAddr::V4(gateway) {
+            return false;
+        }
         let (IpAddr::V4(ip), true) = (address, up) else {
             continue;
         };
@@ -136,10 +140,7 @@ fn same_link(
         if ip != local && shared < u32::from(bits) {
             continue;
         }
-        if ip == gateway
-            || owner != index
-            || prefix.replace(bits).is_some_and(|prior| prior != bits)
-        {
+        if owner != index || prefix.replace(bits).is_some_and(|prior| prior != bits) {
             return false;
         }
     }
