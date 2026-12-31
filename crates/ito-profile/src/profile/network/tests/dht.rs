@@ -101,6 +101,39 @@ fn pending(host: &ManagedProfile, app: &ProfileClient, cache: &Bootstrap) -> Add
 }
 
 #[test]
+fn an_ipv6_literal_without_ipv6_permission_cannot_keep_discovery_waiting() {
+    let cache = Arc::new(Bootstrap::default());
+    let (_sessions, _temp, host, app) = profile_with(|options| {
+        options
+            .resolver(cache.clone())
+            .dht_bootstrap(&["[2001:4860:1::2]:6881"])
+            .expect("only IPv6")
+    });
+    let row = add(&app, 2);
+    unconfirmed(&app, row);
+    host.configure_network(settings(), Default::default())
+        .expect("IPv4 only");
+    // The IPv4 permit is real. No literal or DNS name can service it.
+    let config = app.shared.discovery.config();
+    eventually(|| {
+        assert!(config.family_status(true).is_none());
+        app.task_view(row.task).expect("task").status.activity == Activity::Transferring
+            && config.family_status(false).is_some()
+    });
+    let status = app.task_view(row.task).expect("review").status;
+    assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(cache.pending.load(Ordering::Acquire), 0);
+    assert_eq!(cache.delivered.load(Ordering::Acquire), 0);
+    let network = status.network.expect("confirmed route");
+    assert_eq!(network.denial(Dht), None);
+    assert_eq!(network.denial(Ipv6), Some(NetworkDenial::NotRequested));
+    assert_eq!(
+        status.discovery,
+        Discovery::Failed(crate::DiscoveryIssue::Dht)
+    );
+}
+
+#[test]
 fn a_trackerless_writer_retains_its_budget_until_withdrawal_and_ignores_late_dns() {
     let cache = Arc::new(Bootstrap::default());
     let (_sessions, _temp, host, app) = profile_with(|options| options.resolver(cache.clone()));

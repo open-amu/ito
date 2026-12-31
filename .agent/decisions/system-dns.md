@@ -7,10 +7,13 @@ regardless of configuration order.
 
 The [endpoint](../../adapters/ito-tracker/src/endpoint.rs) validates the name.
 Resolve it in lowercase with one terminal dot. Keep the original authority for
-HTTP and TLS. Ignore IPv6. Require one to sixteen IPv4 entries before deduplication,
+HTTP and TLS. Trackers ignore IPv6. Require one to sixteen IPv4 entries before deduplication,
 all public. Empty, oversized, invalid, failed or late system answers mean local
 unavailability. Keep the [private site](private-tracker-switch.md) on local failure.
 Only an explicitly supplied cache can confirm the absence of IPv4 addresses.
+For [DHT bootstrap](shared-discovery.md) validate both families independently
+with a combined 16-answer bound. Keep one IPv6 representative after checking
+every address. An IPv6-only success cannot suppress a later tracker retry.
 
 Each set of startup options and its clones share two [lookup permits](../../crates/ito-profile/src/resolver/lookup.rs)
 across opens. Independent options have separate budgets. No global pool or queue.

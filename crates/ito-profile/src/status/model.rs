@@ -38,6 +38,7 @@ pub struct TaskStatus {
     // discard these facts before handing the observation to the host.
     pub(super) sampled: Option<std::time::Instant>,
     pub(super) pex: bool,
+    pub(super) families: Option<ito_ports::network::PeerFamilies>,
     /// Live verified pieces, otherwise the last seal for this selection.
     /// Absent only while unknown. Recheck work is counted in Activity::Checking.
     pub verified: Option<VerifiedBytes>,
@@ -121,7 +122,7 @@ pub enum Discovery {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum DiscoveryIssue {
-    /// The DHT service could not start or lost its interface.
+    /// The DHT service lacks a usable contact, failed to start or lost its interface.
     Dht,
     /// The tracker could not supply peers.
     Site,

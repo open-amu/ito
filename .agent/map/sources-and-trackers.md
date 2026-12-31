@@ -71,6 +71,12 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
   result separate from the caller's authority. Confirm the scope and
   policy again after DNS and before installation. Explicit confirmation
   invalidates even a pending probe on an unchanged network version.
+  [Routes](../../drivers/ito-libtorrent/src/backend/discovery/routes.rs)
+  release contact slots before increasing the other family's allocation.
+  [Poll](../../drivers/ito-libtorrent/src/backend/transfer/network/discovery.rs)
+  with the verified listener only after activation. Fence the old port
+  before rebinding, even if the lookup continues. See the
+  [dual-stack checks](../evidence/dht-announcements.md).
 - [Combine sources](../../crates/ito-profile/src/status/discovery.rs)
   only for a current network review. Expire negotiated PEX with the
   original swarm sample. Never infer authenticated tracker protocols

@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* Compare the linked bridge with this header before any other entry point. */
-enum { ITO_LT_ABI_VERSION = 23 };
+enum { ITO_LT_ABI_VERSION = 24 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */

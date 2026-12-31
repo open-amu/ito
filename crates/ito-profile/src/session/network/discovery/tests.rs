@@ -7,6 +7,31 @@ use NetworkCapability::{HttpTracker, Listen, OutboundTcp, Utp};
 use std::num::NonZeroU64;
 
 #[test]
+fn the_live_listener_can_narrow_discovery_to_ipv6_only() {
+    use NetworkCapability::{Dht, Ipv6};
+    use ito_libtorrent::ListenerConfig;
+    let local = "2001:4860:1::1".parse().expect("global IPv6");
+    let listener =
+        ListenerConfig::new_ipv6(local, std::num::NonZeroU32::MIN, 4101).expect("listener");
+    let route = Route {
+        endpoint: Some(listener),
+        ..Route::default()
+    };
+    assert_eq!(
+        route.families([Listen, Ipv6, Dht].into()),
+        PeerFamilies::Ipv6
+    );
+    assert_eq!(
+        route.families([OutboundTcp, Ipv6, Dht].into()),
+        PeerFamilies::Dual
+    );
+    assert_eq!(
+        route.families([OutboundTcp, Dht].into()),
+        PeerFamilies::Ipv4
+    );
+}
+
+#[test]
 fn a_confirmed_port_does_not_authenticate_a_tracker_or_survive_a_policy_change() {
     check_late_delivery(false);
 }

@@ -1,7 +1,7 @@
 # Share the routing table and revoke each public lookup separately
 
-**Decision.** One open profile shares one read-only [DHT service](../../drivers/ito-libtorrent/src/backend/discovery/service.rs)
-per enabled address family. Managed discovery starts with IPv4. A public writer
+**Decision.** One open profile shares one outbound [DHT service](../../drivers/ito-libtorrent/src/backend/discovery/service.rs)
+per enabled address family. Direct IPv6 requires no listener. A public writer
 needs its own permit under the [network barrier](network-budget-shares.md).
 The [readback](../../crates/ito-ports/src/network/readback.rs) confirms that permit.
 Bootstrap health is a separate [observation](host-feedback.md). PEX uses live
@@ -36,5 +36,33 @@ alone let late responses reach a new subscription. Filtering only returned
 peers still let old nodes and address votes change the shared table. A
 process destructor could race a retiring writer and join the same owner twice.
 
-**Open again when** managed announcements, a second address family or
-more simultaneous topics change the ownership or withdrawal requirements.
+## Dual-stack and explicit announcements
+
+The system resolver can supply A and AAAA in one bounded call. Trackers
+still use A. A custom IPv4 resolver remains authoritative. Applications
+can also configure bracketed IPv6 literals. Share at most 16 selected
+contacts between the two routing tables, shrinking before growing.
+An active family does not stop the other from bootstrapping. Only a
+subscribed, authorized family may make a probe.
+
+ABI 24 distinguishes a full node from a query-only socket and a client.
+Both managed modes set the wire read-only bit and ignore incoming
+requests. A private or shared IPv4 source can only query. On a global
+address the client may also send an explicit port after the matching
+transfer socket was verified on the same address. Never infer a port from
+the DHT socket or advertise a different interface's address.
+
+Use a separate [grant](../../native/ito-lt-sys/cpp/discovery/grants.hpp)
+for each topic and advertised port. A lookup is the zero-port key. Each
+key has a 30-second minimum interval. Keep eight topics, at most eight
+port grants and 64 live traversals per family. A reply to the token
+request cannot deliver peers. The final RPC holds the traversal charge
+until retirement. Withdrawal on the network thread precedes listener
+replacement. The same hash on another port can continue.
+
+**Rejected.** A full node would answer unrelated requests. Releasing
+only the lookup could allow a delayed token to announce a former port.
+A second socket per transfer would duplicate routing and bootstrap.
+
+**Open again when** advertisement behind a gateway, more simultaneous
+topics or a seeding session changes the ownership requirements.

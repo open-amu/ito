@@ -184,7 +184,7 @@ fn isolated_wan_eight_downloads_share_one_dht_and_a_ninth_reuses_it_after_withdr
     let router = Router::new(LOCAL.into());
     let bootstrap = router.bootstrap;
     use ito_libtorrent::DhtStatus::{Active, Failed, Waiting};
-    let config = DiscoveryConfig::pending_ipv4();
+    let config = DiscoveryConfig::pending();
     let SocketAddr::V4(node4) = bootstrap else {
         panic!("IPv4 router")
     };
@@ -202,7 +202,7 @@ fn isolated_wan_eight_downloads_share_one_dht_and_a_ninth_reuses_it_after_withdr
     );
     assert!(ports(bootstrap).is_empty());
     config
-        .update_ipv4(Some((LOCAL, &[node4])))
+        .update(&[(LOCAL.into(), &[node4.into()])])
         .expect("bootstrap");
     let origin = router.respond(None);
     let router = router.socket;
@@ -279,17 +279,17 @@ fn isolated_wan_eight_downloads_share_one_dht_and_a_ninth_reuses_it_after_withdr
     wait_for_requests(std::slice::from_ref(&ninth), std::slice::from_ref(&peer));
     let grant = cut::action(&ninth.trial);
     config
-        .update_ipv4(None)
+        .update(&[])
         .expect("drop UDP with TCP in flight");
     assert!(ports(bootstrap).is_empty());
     let missing = Ipv4Addr::new(100, 64, 1, 1);
     config
-        .update_ipv4(Some((missing, &[node4])))
+        .update(&[(missing.into(), &[node4.into()])])
         .expect("lost interface");
     let complete = finish(&ninth.trial, peer, Failed);
     assert_eq!(cut::action(&ninth.trial), grant);
     config
-        .update_ipv4(Some((LOCAL, &[node4])))
+        .update(&[(LOCAL.into(), &[node4.into()])])
         .expect("new interface");
     let rebound = ports(bootstrap);
     assert_eq!(rebound.len(), 1);

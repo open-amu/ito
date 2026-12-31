@@ -92,6 +92,7 @@ pub(crate) struct Observation {
     pub(crate) execution: ExecutionId,
     pub(crate) network: Option<crate::EffectiveNetwork>,
     pub(crate) listening: crate::Listening,
+    pub(crate) families: Option<ito_ports::network::PeerFamilies>,
     pub(crate) flow: Option<Arc<Flow>>,
     pub(crate) checking: Option<VerifiedBytes>,
     pub(crate) sharing: bool,
@@ -133,6 +134,7 @@ impl SessionWorker<'_> {
             execution: task.execution().id,
             network: None,
             listening: crate::Listening::Off,
+            families: None,
             flow: self.flow.clone().filter(|flow| flow.applies(task)),
             checking,
             sharing: self.sharing == Some(SharingReply::Active),
@@ -156,6 +158,7 @@ mod tests {
                 execution: task.execution().id,
                 network: None,
                 listening: crate::Listening::Off,
+                families: None,
                 flow: Some(Arc::new(Flow {
                     binding,
                     intent: task.control_version(),

@@ -18,6 +18,13 @@ impl Route {
             } => (action, verified),
             Self::Vacant | Self::Inhibited(_) => return self.inspect_fence(expected, actual),
         };
+        // A delayed query cannot verify a newer grant, but a fresh
+        // physical contradiction still retires its publication rights.
+        if actual != Some(action.settings())
+            || (closing && action.settings() != NetworkSettings::CLOSED)
+        {
+            *verified = false;
+        }
         // Only an installed grant can be waiting for the shutdown turn.
         // A withdrawn or unassigned route above must already be closed.
         if closing && expected.settings() != NetworkSettings::CLOSED {

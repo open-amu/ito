@@ -6,7 +6,7 @@ use crate::DhtStatus;
 
 #[test]
 fn the_first_announcement_and_the_lookup_use_one_topic_until_withdrawal() {
-    let service = DiscoveryConfig::pending_ipv4();
+    let service = DiscoveryConfig::pending();
     let mut discovery = Discovery::default();
     let caps = [NetworkCapability::Dht, NetworkCapability::OutboundTcp].into();
     let mut hash = [7; 32];
@@ -29,11 +29,11 @@ fn the_first_announcement_and_the_lookup_use_one_topic_until_withdrawal() {
             );
             assert_eq!(discovery.topic, Some(topic));
             assert_eq!(discovery.permits.len(), 1);
-            assert_eq!(service.ipv4_status(), Some(DhtStatus::Waiting));
+            assert_eq!(service.family_status(false), Some(DhtStatus::Waiting));
         }
         for _ in 0..2 {
             assert_eq!(discovery.stop(), Ok(()));
-            assert_eq!(service.ipv4_status(), None);
+            assert_eq!(service.family_status(false), None);
             assert_eq!(discovery.topic, None);
         }
     }

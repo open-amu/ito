@@ -62,8 +62,8 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     assert_eq!(profile.network_settings()?, NetworkSettings::CLOSED);
     use NetworkCapability::{Dht, HttpTracker, Ipv6, OutboundTcp, Pex};
     // Public torrents use the default DHT contacts. PEX needs an existing connection.
-    // Add Listen and Utp to opt into incoming traffic. Direct IPv6
-    // peers need no listening socket or interface from the host.
+    // IPv6 DHT and outbound TCP work without a listener. Add Listen to advertise
+    // only on a matching global address, and Utp to accept that transport too.
     let features = [OutboundTcp, Ipv6, HttpTracker, Dht, Pex];
     let budget = NetworkSettings::new(
         features.into(),

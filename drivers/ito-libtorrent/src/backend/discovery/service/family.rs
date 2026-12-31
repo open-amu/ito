@@ -21,7 +21,7 @@ enum Phase {
     Idle,
     Bound {
         wire: Box<dyn Wire>,
-        issued: BTreeMap<Topic, Instant>,
+        issued: BTreeMap<Query, Instant>,
         ready: bool,
     },
     Retry(Instant),
@@ -31,6 +31,7 @@ enum Phase {
 struct Inbox {
     key: Arc<()>,
     topic: Topic,
+    advertised: Option<NonZeroU16>,
     pages: VecDeque<Arc<[SocketAddr]>>,
 }
 
@@ -79,6 +80,7 @@ impl Family {
         self.subscribers.push(Inbox {
             key,
             topic,
+            advertised: None,
             pages: VecDeque::new(),
         });
         self.start(Instant::now()).inspect_err(|_| {
@@ -88,17 +90,38 @@ impl Family {
 
     pub(super) fn remove(&mut self, key: &Arc<()>) -> Result<()> {
         let index = self.index(key)?;
-        let topic = self.subscribers.swap_remove(index).topic;
+        let removed = self.subscribers.swap_remove(index);
         if self.subscribers.is_empty() {
             return self.reset(Phase::Idle);
         }
-        if !self.subscribers.iter().any(|entry| entry.topic == topic)
+        if let Some(port) = removed.advertised {
+            self.release_unused((removed.topic, Some(port)))?;
+        }
+        self.release_unused((removed.topic, None))
+    }
+
+    fn release_unused(&mut self, query: Query) -> Result<()> {
+        let held = self
+            .subscribers
+            .iter()
+            .any(|item| item.topic == query.0 && (query.1.is_none() || item.advertised == query.1));
+        if !held
             && let Phase::Bound { wire, issued, .. } = &mut self.phase
-            && issued.remove(&topic).is_some()
-            && wire.release(topic).is_err()
+            && issued.remove(&query).is_some()
+            && wire.release(query).is_err()
         {
-            // A whole-session join also revokes any uncertain lookup.
+            // Only joining the whole socket can settle an uncertain release.
             self.reset(Phase::Retry(Instant::now()))?;
+        }
+        self.confirmed()
+    }
+
+    pub(super) fn unpublish(&mut self, key: &Arc<()>) -> Result<()> {
+        let index = self.index(key)?;
+        let item = &mut self.subscribers[index];
+        let topic = item.topic;
+        if let Some(port) = item.advertised.take() {
+            self.release_unused((topic, Some(port)))?;
         }
         self.confirmed()
     }
@@ -110,11 +133,30 @@ impl Family {
             .ok_or(DriverError::Unauthorized)
     }
 
-    pub(super) fn poll(&mut self, key: &Arc<()>, now: Instant) -> Result<Vec<SocketAddr>> {
+    pub(super) fn poll(
+        &mut self,
+        key: &Arc<()>,
+        now: Instant,
+        listener: Option<ListenerPolicy>,
+    ) -> Result<Vec<SocketAddr>> {
         let index = self.index(key)?;
         self.start(now)?;
         let topic = self.subscribers[index].topic;
-        if self.advance(topic, now).is_err() {
+        // The UDP worker's own local port is never a transfer port.
+        let port = self.endpoint.as_ref().and_then(|(local, _)| {
+            let bind = listener?;
+            if ito_domain::AddressScope::classify(*local) != ito_domain::AddressScope::Global
+                || (*local != bind.endpoint.ip() && Some(*local) != bind.ipv6().map(IpAddr::V6))
+            {
+                return None;
+            }
+            NonZeroU16::new(bind.endpoint.port())
+        });
+        if self.subscribers[index].advertised != port {
+            self.unpublish(key)?;
+            self.subscribers[index].advertised = port;
+        }
+        if self.advance(topic, port, now).is_err() {
             self.reset(Phase::Retry(now))?;
         }
         Ok(self.subscribers[index]
@@ -123,7 +165,12 @@ impl Family {
             .map_or_else(Vec::new, |p| p.to_vec()))
     }
 
-    fn advance(&mut self, topic: Topic, now: Instant) -> NativeResult<()> {
+    fn advance(
+        &mut self,
+        topic: Topic,
+        port: Option<NonZeroU16>,
+        now: Instant,
+    ) -> NativeResult<()> {
         let Phase::Bound {
             wire,
             issued,
@@ -136,20 +183,23 @@ impl Family {
         if !*ready {
             return Ok(());
         }
-        if issued
-            .get(&topic)
-            .is_none_or(|at| now.saturating_duration_since(*at) >= Duration::from_secs(30))
-        {
-            match wire.lookup(topic) {
+        for query in std::iter::once((topic, None)).chain(port.map(|p| (topic, Some(p)))) {
+            if issued
+                .get(&query)
+                .is_some_and(|at| now.saturating_duration_since(*at) < Duration::from_secs(30))
+            {
+                continue;
+            }
+            match wire.issue(query) {
                 Ok(()) => {
-                    issued.insert(topic, now);
+                    issued.insert(query, now);
                 }
                 Err(NativeError::Busy) => {}
                 Err(error) => return Err(error),
             }
         }
         if let Some(reply) = wire.poll()?
-            && issued.contains_key(&reply.topic)
+            && issued.contains_key(&(reply.topic, None))
         {
             let page: Arc<[SocketAddr]> = reply.peers.into();
             for entry in self
@@ -206,6 +256,7 @@ impl Family {
         self.generation = self.generation.checked_add(1).ok_or(DriverError::Native)?;
         for entry in &mut self.subscribers {
             entry.pages.clear();
+            entry.advertised = None;
         }
         self.phase = next;
         Ok(())

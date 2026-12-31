@@ -12,8 +12,10 @@ GUARDED = "ito_dht_tracker.cpp"
 SOCKETS = "ito_session_impl.cpp"
 UDP = "ito_udp_socket.cpp"
 LOOKUPS = "ito_get_peers.cpp"
+ANNOUNCEMENTS = "ito_node.cpp"
 TRANSACTIONS = "ito_rpc_manager.cpp"
 ORIGINALS = {GUARDED: TRACKER, SOCKETS: LISTENER, LOOKUPS: SOURCE / "kademlia/get_peers.cpp",
+             ANNOUNCEMENTS: SOURCE / "kademlia/node.cpp",
              TRANSACTIONS: SOURCE / "kademlia/rpc_manager.cpp"}
 if sys.platform == "win32":
     ORIGINALS[UDP] = SOURCE / "udp_socket.cpp"
@@ -35,6 +37,37 @@ def lookups(source: bytes) -> bytes:
     return (source.replace(header, header + b'\n#include "ito_lookup.hpp"')
             .replace(invoke, invoke + gate)
             .replace(send, b"return m_node.m_rpc.invoke(e, o->target_ep(), o, grant ? &grant->permission : nullptr);", 1))
+
+
+def announcements(source: bytes) -> bytes:
+    # Keep the weak permit in both callbacks before moving f. The second
+    # RPC still owns the traversal budget after get_peers has finished.
+    header = b'#include "libtorrent/kademlia/get_peers.hpp"'
+    callback = b"node& node, int const listen_port, sha1_hash const& ih, announce_flags_t const flags)\n\t{"
+    send = b"node.m_rpc.invoke(e, p.first.ep(), o);"
+    start = (b"void node::announce(sha1_hash const& info_hash, int listen_port, announce_flags_t const flags\n"
+             b"\t, std::function<void(std::vector<tcp::endpoint> const&)> f)\n{")
+    bind = b"listen_port, info_hash, flags), flags);"
+    sites = (header, b"void announce_fun(", callback, b"node.m_rpc.allocate_observer<announce_observer>",
+             b'e["q"] = "announce_peer";', b'a["port"] = listen_port;', b"flags & announce::implied_port",
+             send, start, b"if (listen_port == 0", b"get_peers(info_hash, std::move(f)",
+             b"std::bind(&announce_fun, _1, std::ref(*this)", bind)
+    require(all(source.count(site) == 1 for site in sites + (b"node.m_rpc.invoke(", b"void node::announce(",
+                                                           b"std::bind(&announce_fun")) and
+            all(source.index(a) < source.index(b) for a, b in zip(sites, sites[1:])),
+            "unexpected DHT announcement dispatch")
+    return (source.replace(header, header + b'\n#include "ito_lookup.hpp"\n#include <optional>')
+            .replace(callback, callback.replace(b"flags)", b"""flags
+\t\t, std::optional<::ito::native::discovery::LookupGrant> const& grant)""")
+                     + b"\n\t\tif (grant && grant->expired()) return;")
+            .replace(send, b"""node.m_rpc.invoke(e, p.first.ep(), o, grant ? &grant->permission : nullptr,
+\t\t\t\tgrant ? grant->traversal : nullptr);""")
+            .replace(start, start + b"""
+\tauto const* grant = f.target<::ito::native::discovery::LookupGrant>();
+\tif (m_settings.get_bool(settings_pack::dht_read_only)
+\t\t&& (!grant || !grant->allows(listen_port) || flags)) return;
+\tauto const authorization = grant ? std::make_optional(*grant) : std::nullopt;""")
+            .replace(bind, b"listen_port, info_hash, flags, authorization), flags);"))
 
 
 def filtered(source: bytes) -> bytes:
@@ -136,6 +169,8 @@ def system_protection(name: str, source: bytes) -> bytes:
 
 def expected(name: str) -> bytes:
     source = ORIGINALS[name].read_bytes()
+    if name == ANNOUNCEMENTS:
+        return announcements(source)
     if name == LOOKUPS:
         return lookups(source)
     if name == TRANSACTIONS:

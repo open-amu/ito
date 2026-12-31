@@ -1,7 +1,7 @@
 //! Profile-local discovery, independent of the transfer socket and its
 //! binding. No topic, routing table or candidate survives revocation.
 
-pub use crate::ffi::discovery::LookupGrant;
+pub use crate::ffi::discovery::DiscoveryGrant;
 use crate::{NativeError, ffi::discovery::Handle};
 use core::net::{IpAddr, SocketAddr};
 
@@ -12,6 +12,19 @@ pub const MAX_DHT_PEERS: usize = 128;
 /// Maximum live topics on one discovery worker.
 pub const MAX_DHT_TOPICS: usize = 8;
 
+/// Authority of one immutable UDP worker.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum DiscoveryMode {
+    /// Participate as a public node. Close the whole owner to withdraw.
+    Node = 0,
+    /// Query only. A local NAT address cannot advertise a port.
+    ReadOnly = 1,
+    /// Issue individually revocable queries and explicit announcements
+    /// from a global address. Never answer incoming DHT requests.
+    Client = 2,
+}
+
 /// Observations of the native UDP owner. A lost batch closes discovery
 /// before its status is reported. Reauthorize and create a new worker.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,8 +33,8 @@ pub struct DiscoveryStatus {
     pub running: bool,
     /// An initial routing table traversal has completed.
     pub bootstrapped: bool,
-    /// Do not reply to queries or initiate an announcement.
-    pub read_only: bool,
+    /// Read back the effective DHT role.
+    pub mode: DiscoveryMode,
     /// Actual UDP socket port, zero after retirement.
     pub port: u16,
     /// Locally submitted KRPC datagrams, not proof of receipt.
@@ -42,8 +55,8 @@ pub struct DiscoveryReply {
 }
 
 /// One UDP worker per local address and family. The host must release
-/// each withdrawn read-only topic and close the worker at the last
-/// withdrawal. Announcing workers always require complete closure.
+/// each withdrawn client grant and close the worker at the last
+/// withdrawal. Full nodes always require complete closure.
 /// No public bootstrap defaults, names, file handles or implicit announces.
 ///
 /// ```
@@ -70,10 +83,10 @@ impl DiscoverySession {
     pub fn new(
         local: IpAddr,
         bootstrap: &[SocketAddr],
-        read_only: bool,
+        mode: DiscoveryMode,
     ) -> Result<Self, NativeError> {
         Ok(Self {
-            owner: Handle::open(local, bootstrap, read_only)?,
+            owner: Handle::open(local, bootstrap, mode)?,
         })
     }
 
@@ -87,25 +100,25 @@ impl DiscoverySession {
     /// same grant until release. Busy means bootstrap, the 30 second
     /// interval or the traversal budget still blocks submission. Retry
     /// only while authorized. A ninth simultaneous topic is invalid.
-    pub fn lookup(&mut self, topic: [u8; 20]) -> Result<LookupGrant, NativeError> {
+    pub fn lookup(&mut self, topic: [u8; 20]) -> Result<DiscoveryGrant, NativeError> {
         self.owner.query(topic, 0)
     }
 
-    /// Stop a read-only topic synchronously and discard its queued
-    /// replies. An old or foreign grant returns Stale. Announcing workers
+    /// Stop a lookup or announcement synchronously and discard its queued
+    /// replies. An old or foreign grant returns Stale. Full nodes
     /// return Invalid. On failure close the session before replacing it.
-    pub fn release(&mut self, grant: LookupGrant) -> Result<(), NativeError> {
+    pub fn release(&mut self, grant: DiscoveryGrant) -> Result<(), NativeError> {
         self.owner.release(grant)
     }
 
     /// Advertise the authorized transfer listener, never an implicit
     /// discovery port. Read-only workers reject announcements. The 30s
     /// cooldown is independent of lookups. Queueing does not imply success.
-    pub fn announce(&mut self, topic: [u8; 20], port: u16) -> Result<(), NativeError> {
+    pub fn announce(&mut self, topic: [u8; 20], port: u16) -> Result<DiscoveryGrant, NativeError> {
         if port < 1024 {
             return Err(NativeError::Invalid);
         }
-        self.owner.query(topic, port).map(|_| ())
+        self.owner.query(topic, port)
     }
 
     /// Consume one available page. None is not proof of no peers. Failed

@@ -4,7 +4,27 @@
 use super::{Discovery, DiscoveryIssue, TaskStatus};
 use crate::NetworkCapability::{Dht, Pex};
 use ito_libtorrent::DhtStatus;
+use ito_ports::network::PeerFamilies;
 use std::time::Duration;
+
+// Only the writer's own permitted families may supply evidence. An
+// authorized working table wins over another that is still bootstrapping.
+pub(super) fn health(
+    families: PeerFamilies,
+    [v4, v6]: [Option<DhtStatus>; 2],
+) -> Option<DhtStatus> {
+    use DhtStatus::{Active, Failed, Waiting};
+    match families {
+        PeerFamilies::Ipv4 => v4,
+        PeerFamilies::Ipv6 => v6,
+        PeerFamilies::Dual => match (v4, v6) {
+            (Some(Active), _) | (_, Some(Active)) => Some(Active),
+            (Some(Waiting), _) | (_, Some(Waiting)) => Some(Waiting),
+            (Some(Failed), _) | (_, Some(Failed)) => Some(Failed),
+            (None, None) => None,
+        },
+    }
+}
 
 // An open listener consumes a peer budget even without discovery. A
 // tracker that has not authenticated cannot supply this evidence either.

@@ -13,6 +13,7 @@ use std::{
 fn eight_waiting_sessions_make_only_one_pass_through_an_unready_cache() {
     let (record, calls) = mpsc::channel();
     let probe = Probe::new(
+        false,
         Bootstrap::default(),
         cache(move |name, _| {
             record.send(name.to_owned()).expect("lookup");
@@ -47,6 +48,7 @@ fn withdrawal_during_lookup_or_route_selection_discards_the_result() {
     let authorized = Arc::new(AtomicBool::new(false));
     let change = authorized.clone();
     let probe = Probe::new(
+        false,
         Bootstrap::new(&[ONE]).expect("input"),
         cache(move |_, answers| {
             assert!(change.swap(false, Ordering::AcqRel));
@@ -65,6 +67,7 @@ fn withdrawal_during_lookup_or_route_selection_discards_the_result() {
         assert!(!current());
     }
     let probe = Probe::new(
+        false,
         Bootstrap::new(&["11.0.0.1:6881"]).expect("input"),
         cache(|_, _| panic!("literal")),
     );
@@ -76,7 +79,7 @@ fn withdrawal_during_lookup_or_route_selection_discards_the_result() {
                 || active.get(),
                 |_| {
                     active.set(false);
-                    Some(LOCAL)
+                    Some(LOCAL.into())
                 }
             )
             .is_none()
@@ -99,6 +102,7 @@ fn a_refresh_inside_lookup_discards_the_answer_and_a_panicking_caller_yields_the
     let refresh = owner.clone();
     let calls = AtomicUsize::new(0);
     let probe = Arc::new(Probe::new(
+        false,
         Bootstrap::new(&[ONE]).expect("input"),
         cache(move |_, answers| {
             match calls.fetch_add(1, Ordering::AcqRel) {
@@ -130,7 +134,7 @@ fn a_refresh_inside_lookup_discards_the_answer_and_a_panicking_caller_yields_the
     );
     assert!(
         probe
-            .resolve_with(Instant::now(), || true, |_| Some(LOCAL))
+            .resolve_with(Instant::now(), || true, |_| Some(LOCAL.into()))
             .is_some()
     );
 }
@@ -140,6 +144,7 @@ fn explicit_refresh_and_failures_only_retire_their_own_generation() {
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
     let probe = Probe::new(
+        false,
         Bootstrap::new(&[ONE]).expect("input"),
         cache(move |_, answers| {
             if observed.fetch_add(1, Ordering::AcqRel) == 0 {
@@ -169,7 +174,7 @@ fn explicit_refresh_and_failures_only_retire_their_own_generation() {
                     resume
                         .recv_timeout(Duration::from_secs(5))
                         .expect("released");
-                    Some(LOCAL)
+                    Some(LOCAL.into())
                 },
             )
         });
@@ -183,7 +188,7 @@ fn explicit_refresh_and_failures_only_retire_their_own_generation() {
         );
         probe.refresh();
         let route = probe
-            .resolve_with(Instant::now(), || true, |_| Some(PEER))
+            .resolve_with(Instant::now(), || true, |_| Some(PEER.into()))
             .expect("new generation");
         let_go.send(()).expect("release");
         assert!(late.join().expect("caller").is_none());
@@ -201,7 +206,7 @@ fn explicit_refresh_and_failures_only_retire_their_own_generation() {
         probe.refresh();
         assert!(!probe.current(&route));
         let fresh = probe
-            .resolve_with(Instant::now(), || true, |_| Some(PEER))
+            .resolve_with(Instant::now(), || true, |_| Some(PEER.into()))
             .expect("same address");
         probe.invalidate(&route);
         assert!(probe.current(&fresh));

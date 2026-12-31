@@ -1,12 +1,12 @@
 //! Accept the same public DNS spelling as trackers and validate a complete
 //! answer before passing any address to the route probe.
 
-use crate::{MAX_DNS_ANSWERS, Resolver, SourceError};
+use crate::{SourceError, resolver::BootstrapDns};
 use ito_domain::AddressScope;
 use ito_libtorrent::MAX_DHT_BOOTSTRAP;
 use ito_ports::sources::SourceKind;
 use std::{
-    net::{Ipv4Addr, SocketAddrV4},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
 };
 
@@ -33,9 +33,23 @@ impl Bootstrap {
         }
         let mut nodes = Vec::with_capacity(input.len());
         for &value in input {
+            if value.len() > 254 + 1 + 5 {
+                return Err(SourceError::Invalid);
+            }
+            if value.starts_with('[') {
+                let peer = value
+                    .parse::<SocketAddr>()
+                    .map_err(|_| SourceError::Invalid)?;
+                let node = (peer.ip().to_string(), peer.port());
+                if value.contains('%') || !AddressScope::public_peer(peer) || nodes.contains(&node)
+                {
+                    return Err(SourceError::Invalid);
+                }
+                nodes.push(node);
+                continue;
+            }
             // Reuse the tracker's DNS spelling rules for the authority alone.
-            if value.len() > 254 + 1 + 5
-                || value.contains(['/', '?'])
+            if value.contains(['/', '?'])
                 || !SourceKind::Tracker.accepts_endpoint(&format!("udp://{value}"))
             {
                 return Err(SourceError::Invalid);
@@ -62,38 +76,48 @@ impl Bootstrap {
     // the first name on each retry so a failing pair cannot starve later names.
     pub(super) fn contacts(
         &self,
+        ipv6: bool,
         first: usize,
         active: impl Fn() -> Option<()>,
-        resolver: &dyn Resolver,
-    ) -> Option<Vec<SocketAddrV4>> {
+        resolver: &BootstrapDns,
+    ) -> Option<Vec<SocketAddr>> {
         let mut nodes = Vec::new();
         for (host, port) in self.0[first..].iter().chain(&self.0[..first]) {
             active()?;
-            if let Some(peer) = contact(resolver, host, *port)
-                && !nodes.contains(&peer)
-            {
+            let address = match host.parse::<IpAddr>() {
+                Ok(ip) => Some(ip),
+                Err(_) => resolver.address(host, ipv6),
+            };
+            let Some(ip) = address.filter(|ip| ip.is_ipv6() == ipv6) else {
+                continue;
+            };
+            let peer = SocketAddr::new(ip, *port);
+            if !nodes.contains(&peer) {
                 nodes.push(peer);
             }
         }
         Some(nodes)
     }
 
+    pub(super) fn count(&self, ipv6: bool, resolver: &BootstrapDns) -> usize {
+        self.0
+            .iter()
+            .filter(|(host, _)| match host.parse::<IpAddr>() {
+                Ok(ip) => ip.is_ipv6() == ipv6,
+                Err(_) => !ipv6 || matches!(resolver, BootstrapDns::System(_)),
+            })
+            .count()
+    }
+
+    // Dividing by the currently resolved names would restart a healthy
+    // table every time the other family lost an address. Reserve at most
+    // half for it and never reserve slots it cannot possibly use.
+    pub(super) fn limit(&self, ipv6: bool, resolver: &BootstrapDns) -> usize {
+        let other = self.count(!ipv6, resolver);
+        MAX_DHT_BOOTSTRAP - other.min(MAX_DHT_BOOTSTRAP / 2)
+    }
+
     pub(super) fn next(&self, first: usize) -> usize {
         (first + 1) % self.0.len()
     }
-}
-
-// One representative per contact, only after checking the complete
-// answer. A failing name need not block other configured contacts.
-fn contact(resolver: &dyn Resolver, host: &str, port: u16) -> Option<SocketAddrV4> {
-    if let Ok(ip) = host.parse::<Ipv4Addr>() {
-        return Some(SocketAddrV4::new(ip, port));
-    }
-    let mut answers = [Ipv4Addr::UNSPECIFIED; MAX_DNS_ANSWERS];
-    let count = resolver.lookup(host, &mut answers).ok()?;
-    let answers = answers.get(..count)?;
-    for &ip in answers {
-        AddressScope::public_peer((ip, port).into()).then_some(())?;
-    }
-    Some(SocketAddrV4::new(*answers.first()?, port))
 }

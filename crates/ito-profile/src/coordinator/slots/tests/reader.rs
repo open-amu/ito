@@ -100,6 +100,7 @@ fn a_refused_metainfo_check_stays_blocked_after_the_writer_yields() {
                 execution: writer.execution().id,
                 network: None,
                 listening: crate::Listening::Off,
+                families: None,
                 flow: None,
                 checking: None,
                 sharing: false,

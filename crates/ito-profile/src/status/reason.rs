@@ -25,6 +25,7 @@ pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
         authenticating: false,
         sampled: None,
         pex: false,
+        families: None,
         verified: report
             .sample(task)
             .map(|sample| sample.progress)
@@ -60,6 +61,7 @@ pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
                 status.network = observation.network;
                 if status.network.is_some() {
                     status.listening = observation.listening;
+                    status.families = observation.families;
                 }
                 if status
                     .network

@@ -32,6 +32,7 @@ LINKS = [b"ITO_LINK tcp=passed", b"..ITO_LINK utp=passed",
 CONTRACTS = [b"ITO_LINK dht_download=passed", b"ITO_LINK shared_dht=passed",
              b"ITO_LINK managed_dht=passed", b"ITO_LINK v2_discovery=passed",
              b"ITO_LINK dht_ipv6=passed", b"ITO_LINK dht_nat=passed",
+             b"ITO_LINK dht_announcement=passed",
              b"ITO_LINK independent_pex=passed", b"ITO_LINK tracker_ipv6=passed",
              b"ITO_LINK outbound_ipv6=passed", b"ITO_LINK listener_replacement=passed",
              b"ITO_LINK managed_listener=passed", b"ITO_LINK managed_ports=passed",
@@ -142,6 +143,8 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(evidence.locations(b"panicked at wan/managed.rs:12:1:"), " at managed.rs:12")
         self.assertEqual(evidence.locations(b"panicked at managed/upload.rs:23:1:"), " at upload.rs:23")
         self.assertEqual(evidence.locations(b"panicked at wan/discovery/shared.rs:30:1:"), " at shared.rs:30")
+        self.assertEqual(evidence.locations(b"panicked at wan/discovery/announcement.rs:80:1:"),
+                         " at announcement.rs:80")
         self.assertEqual(evidence.locations(b"panicked at wan/discovery/v2.rs:70:1:"), " at v2.rs:70")
         raw = b"\n".join([
             b"thread 'secret' panicked at /home/name/tests/contracts/libtorrent_peer/wan/profile.rs:53:9:",

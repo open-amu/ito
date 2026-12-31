@@ -216,3 +216,30 @@ fn a_replacement_cannot_reoffer_before_readback_or_after_inhibition() {
     assert!(route.inhibit());
     assert!(route.verified().is_none());
 }
+
+#[test]
+fn even_a_delayed_inspection_cannot_keep_an_unproven_port_eligible_for_publication() {
+    for (actual, closing) in [
+        (None, false),
+        (Some(NetworkSettings::CLOSED), false),
+        (Some(open()), true),
+    ] {
+        let mut route = Route::default();
+        let mut fresh = query(2);
+        fresh.stage = NetworkStage::Activate(query(1).sequence);
+        route.install(fresh.clone(), true);
+        route.inspect(
+            fresh.clone(),
+            Some(open()),
+            false,
+            NetworkConnections::default(),
+        );
+        assert_eq!(route.verified(), Some(&fresh));
+        route.inspect(query(1), Some(open()), false, NetworkConnections::default());
+        assert_eq!(route.verified(), Some(&fresh));
+        route.inspect(query(1), actual, closing, NetworkConnections::default());
+        assert!(route.verified().is_none());
+        route.inspect(query(1), Some(open()), false, NetworkConnections::default());
+        assert!(route.verified().is_none());
+    }
+}

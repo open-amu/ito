@@ -14,12 +14,14 @@ def header(source: bytes) -> bytes:
             and b"m_ito_transaction" not in source and b"ito_request" not in source,
             "unexpected DHT RPC manager layout")
     source = source.replace(invoke, b"bool ito_valid_vote(msg const& m) const;\n\t"
-                            + invoke[:-2] + b", std::weak_ptr<void> const* grant = nullptr);")
+                            + invoke[:-2] + b", std::weak_ptr<void> const* grant = nullptr"
+                            + b"\n\t\t, std::shared_ptr<void> traversal = {});")
     return source.replace(field, b"""struct ito_request {
 \t\tobserver_ptr reply;
 \t\tstd::uint64_t nonce;
 \t\tstd::weak_ptr<void> permission;
 \t\tbool guarded;
+\t\tstd::shared_ptr<void> traversal;
 \t\tbool revoked() const noexcept { return guarded && permission.expired(); }
 \t};
 \tstd::unordered_multimap<std::uint64_t, ito_request> m_transactions;
@@ -134,8 +136,9 @@ def rpc(source: bytes) -> bytes:
             "unexpected DHT RPC log format")
     source = observers(source)
     source = source.replace(UNREACHABLE, VOTE + UNREACHABLE)
-    source = source.replace(INVOKE, INVOKE[:-1] + b", std::weak_ptr<void> const* grant)")
-    # Never map an invalid length to a real key. Announcements keep two bytes.
+    source = source.replace(INVOKE, INVOKE[:-1] + b", std::weak_ptr<void> const* grant"
+                            + b"\n\t, std::shared_ptr<void> traversal)")
+    # Never map an invalid length to a real key. Only nodes keep two bytes.
     source = source.replace(INCOMING, b"""auto transaction_id = m.message.dict_find_string_value("t");
 \tbool const read_only = m_settings.get_bool(settings_pack::dht_read_only);
 \tif (transaction_id.size() != (read_only ? 16u : 2u)) return false;
@@ -169,7 +172,7 @@ def rpc(source: bytes) -> bytes:
 \te["t"] = transaction_id;""")
     return (source.replace(READ_ONLY, b'if (read_only) e["ro"] = 1;')
             .replace(b"m_transactions.emplace(tid, o)", b"""m_transactions.emplace(tid,
-\t\t\tito_request{o, nonce, grant ? *grant : std::weak_ptr<void>{}, grant != nullptr})""")
+\t\t\tito_request{o, nonce, grant ? *grant : std::weak_ptr<void>{}, grant != nullptr, std::move(traversal)})""")
             .replace(b"tid: %d", b'tid: %" PRIu64 "')
             .replace(b"timing out transaction id: %d", b'timing out transaction id: %" PRIu64 "')
             .replace(b"reply with transaction id: %d", b"reply with transaction id size: %d"))

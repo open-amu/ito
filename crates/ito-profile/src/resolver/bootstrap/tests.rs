@@ -1,13 +1,14 @@
 //! The resolver and local interface probe are both injected. No test opens a socket.
 
-use super::{Bootstrap, Probe};
+use super::{Bootstrap, BootstrapDns, Probe};
 use crate::{MAX_DNS_ANSWERS, Resolver, SourceError, TrackerError};
 use std::{
-    net::{Ipv4Addr, SocketAddrV4},
+    net::{Ipv4Addr, SocketAddr},
     sync::Arc,
     time::{Duration, Instant},
 };
 
+mod dual;
 mod names;
 mod refresh;
 
@@ -17,19 +18,20 @@ const ONE: &str = "a.invalid:6881";
 type Answers = [Ipv4Addr; MAX_DNS_ANSWERS];
 type Reply = Result<usize, TrackerError>;
 
-fn cache(f: impl Fn(&str, &mut Answers) -> Reply + Send + Sync + 'static) -> Arc<dyn Resolver> {
+fn cache(f: impl Fn(&str, &mut Answers) -> Reply + Send + Sync + 'static) -> BootstrapDns {
     struct Inject<F>(F);
     impl<F: Fn(&str, &mut Answers) -> Reply + Send + Sync> Resolver for Inject<F> {
         fn lookup(&self, name: &str, answers: &mut Answers) -> Reply {
             (self.0)(name, answers)
         }
     }
-    Arc::new(Inject(f))
+    BootstrapDns::Custom(Arc::new(Inject(f)))
 }
 
 #[test]
 fn defaults_use_the_same_cache_and_custom_input_replaces_the_whole_list() {
     let defaults = Probe::new(
+        false,
         Bootstrap::default(),
         cache(|name, answers| {
             assert!(matches!(
@@ -41,14 +43,14 @@ fn defaults_use_the_same_cache_and_custom_input_replaces_the_whole_list() {
         }),
     );
     let route = defaults
-        .resolve_with(Instant::now(), || true, |_| Some(LOCAL))
+        .resolve_with(Instant::now(), || true, |_| Some(LOCAL.into()))
         .expect("route");
     assert_eq!(route.local(), LOCAL);
     assert_eq!(
-        route.nodes(),
+        route.nodes(false),
         [
-            SocketAddrV4::new(PEER, 25401),
-            SocketAddrV4::new(PEER, 6881)
+            SocketAddr::from((PEER, 25401)),
+            SocketAddr::from((PEER, 6881))
         ]
     );
 
@@ -56,6 +58,7 @@ fn defaults_use_the_same_cache_and_custom_input_replaces_the_whole_list() {
     let nodes = Bootstrap::new(&[&name, "11.0.0.1:6881", "b.invalid:9000"]).expect("custom");
     drop(name);
     let probe = Probe::new(
+        false,
         nodes,
         cache(|name, answers| {
             if name == "b.invalid" {
@@ -67,9 +70,9 @@ fn defaults_use_the_same_cache_and_custom_input_replaces_the_whole_list() {
         }),
     );
     let route = probe
-        .resolve_with(Instant::now(), || true, |_| Some(LOCAL))
+        .resolve_with(Instant::now(), || true, |_| Some(LOCAL.into()))
         .expect("replacement");
-    assert_eq!(route.nodes(), [SocketAddrV4::new(PEER, 6881)]);
+    assert_eq!(route.nodes(false), [SocketAddr::from((PEER, 6881))]);
 }
 
 #[test]
@@ -118,6 +121,7 @@ fn refuse_ambiguous_nonpublic_duplicate_and_unbounded_configuration_before_looku
     let nodes =
         Bootstrap::new(&names.iter().map(String::as_str).collect::<Vec<_>>()).expect("limit");
     let probe = Probe::new(
+        false,
         nodes,
         cache(|host, answers| {
             let n: u8 = host[1..]
@@ -132,9 +136,9 @@ fn refuse_ambiguous_nonpublic_duplicate_and_unbounded_configuration_before_looku
     );
     assert_eq!(
         probe
-            .resolve_with(Instant::now(), || true, |_| Some(LOCAL))
+            .resolve_with(Instant::now(), || true, |_| Some(LOCAL.into()))
             .expect("all")
-            .nodes()
+            .nodes(false)
             .len(),
         16
     );
@@ -144,6 +148,7 @@ fn refuse_ambiguous_nonpublic_duplicate_and_unbounded_configuration_before_looku
 fn a_miss_and_an_unusable_local_route_still_allow_an_independent_public_contact() {
     let nodes = Bootstrap::new(&[ONE, "11.0.0.1:1024", "11.0.0.1:1025"]).expect("input");
     let probe = Probe::new(
+        false,
         nodes,
         cache(|name, _| {
             assert_eq!(name, "a.invalid");
@@ -157,19 +162,20 @@ fn a_miss_and_an_unusable_local_route_still_allow_an_independent_public_contact(
             || true,
             |peer| {
                 ports.borrow_mut().push(peer.port());
-                (peer.port() == 1025).then_some(LOCAL)
+                (peer.port() == 1025).then_some(LOCAL.into())
             },
         )
         .expect("second interface");
     assert_eq!(route.local(), LOCAL);
     assert_eq!(ports.into_inner(), [1024, 1025]);
-    assert_eq!(route.nodes().len(), 2);
+    assert_eq!(route.nodes(false).len(), 2);
 }
 
 #[test]
 fn never_probe_a_prefix_of_a_bad_reply_or_publish_an_invalid_local_address() {
     for count in [0, MAX_DNS_ANSWERS, MAX_DNS_ANSWERS + 1, usize::MAX] {
         let probe = Probe::new(
+            false,
             Bootstrap::new(&[ONE]).expect("input"),
             cache(move |_, answers| {
                 answers.fill(PEER);
@@ -186,18 +192,23 @@ fn never_probe_a_prefix_of_a_bad_reply_or_publish_an_invalid_local_address() {
         );
     }
     let probe = Probe::new(
+        false,
         Bootstrap::new(&["11.0.0.1:1024"]).expect("literal"),
         cache(|_, _| panic!("literal")),
     );
     let mut now = Instant::now();
     for ip in [None, Some(Ipv4Addr::LOCALHOST), Some(Ipv4Addr::UNSPECIFIED)] {
-        assert!(probe.resolve_with(now, || true, |_| ip).is_none());
+        assert!(
+            probe
+                .resolve_with(now, || true, |_| ip.map(Into::into))
+                .is_none()
+        );
         now += Duration::from_secs(1);
     }
     let ip = Ipv4Addr::new(192, 168, 1, 2);
     assert_eq!(
         probe
-            .resolve_with(now, || true, |_| Some(ip))
+            .resolve_with(now, || true, |_| Some(ip.into()))
             .expect("retry")
             .local(),
         ip

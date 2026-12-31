@@ -37,6 +37,22 @@ fn review<const N: usize>(id: u64, features: [NetworkCapability; N]) -> crate::E
 }
 
 #[test]
+fn an_independent_family_cannot_supply_an_unauthorized_or_unsubscribed_route() {
+    use DhtStatus::{Active, Failed, Waiting};
+    use ito_ports::network::PeerFamilies::{Dual, Ipv4, Ipv6};
+    let status = [Some(Active), Some(Failed)];
+    assert_eq!(health(Ipv4, status), Some(Active));
+    assert_eq!(health(Ipv6, status), Some(Failed));
+    assert_eq!(health(Dual, status), Some(Active));
+    assert_eq!(health(Ipv6, [Some(Active), None]), None);
+    assert_eq!(health(Ipv4, [Some(Failed), Some(Active)]), Some(Failed));
+    assert_eq!(health(Dual, [Some(Failed), Some(Waiting)]), Some(Waiting));
+    assert_eq!(health(Dual, [Some(Failed), Some(Failed)]), Some(Failed));
+    assert_eq!(health(Dual, [Some(Failed), None]), Some(Failed));
+    assert_eq!(health(Dual, [None, Some(Active)]), Some(Active));
+}
+
+#[test]
 fn a_listener_without_discovery_sources_does_not_report_a_search() {
     let (_, task, binding) = fixture::confirmed(1);
     let now = Instant::now();

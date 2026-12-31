@@ -46,6 +46,7 @@
 | HTTP 和 UDP 跟踪器 | [wan/tracker.rs](../../tests/contracts/libtorrent_peer/wan/tracker.rs) |
 | HTTPS 跟踪器、私有种子 | [wan/tls.rs](../../tests/contracts/libtorrent_peer/wan/tls.rs)、[network/private.rs](../../tests/contracts/libtorrent/network/private.rs) |
 | 纯 v2 种子联网下载 | [UDP、HTTP、DHT 各自找到对端并下载](../../tests/contracts/libtorrent_peer/wan/discovery/v2.rs)，核对首次握手和完整文件 |
+| 纯 IPv6 下载、DHT 端口公告 | [无 IPv4 路由](../../tests/contracts/libtorrent_peer/wan/discovery/ipv6_only.rs)、[由实际公告的端口连入](../../tests/contracts/libtorrent_peer/wan/discovery/announcement.rs) |
 | DHT、PEX | [wan/discovery.rs](../../tests/contracts/libtorrent_peer/wan/discovery.rs)、[wan/pex.rs](../../tests/contracts/libtorrent_peer/wan/pex.rs) |
 | 只连出的 IPv6 | [独立检查无监听和撤权](../../tests/contracts/libtorrent_peer/wan/tracker_ipv6/outbound.rs) |
 | 监听、uTP、IPv6 | [驱动](../../tests/contracts/libtorrent_peer/wan/inbound.rs)和[受管端口与站点](../../tests/contracts/libtorrent_peer/wan/managed/listening.rs) |

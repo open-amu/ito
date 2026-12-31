@@ -45,7 +45,7 @@ impl SessionWorker<'_> {
         if caps.contains(NetworkCapability::Dht)
             && let Some(scope) = scope
         {
-            shared.bootstrap(task, policy, scope)?;
+            shared.bootstrap(task, policy, scope, self.network.families(caps))?;
         }
         if trackers(caps) {
             match shared.announcers.submit(

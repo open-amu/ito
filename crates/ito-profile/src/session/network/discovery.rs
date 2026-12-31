@@ -2,6 +2,7 @@
 //! exchange evidence to the same writer and policy as the swarm sample.
 
 use super::*;
+use ito_ports::network::PeerFamilies;
 
 fn is_tracker(cap: NetworkCapability) -> bool {
     use NetworkCapability::*;
@@ -15,6 +16,21 @@ pub(crate) fn trackers(caps: NetworkCapabilities) -> bool {
 }
 
 impl Route {
+    pub(super) fn families(&self, caps: NetworkCapabilities) -> PeerFamilies {
+        if !caps.contains(NetworkCapability::Ipv6) {
+            PeerFamilies::Ipv4
+        } else if caps.contains(NetworkCapability::Listen)
+            && self
+                .endpoint
+                .as_ref()
+                .is_some_and(|config| config.endpoint().is_ipv6())
+        {
+            PeerFamilies::Ipv6
+        } else {
+            PeerFamilies::Dual
+        }
+    }
+
     pub(in crate::session) fn peers(
         &self,
         task: &Task,
@@ -39,6 +55,7 @@ impl Route {
     ) -> RouteFact {
         observation.network = None;
         observation.listening = Listening::Off;
+        observation.families = None;
         if shared.closing.load(Ordering::Acquire) {
             return RouteFact::Pending;
         }
@@ -58,11 +75,14 @@ impl Route {
         if let Some(context) = context {
             let review = policy.evaluate(context);
             observation.network = Some(review);
+            let caps = review.settings().capabilities();
+            if matches!(fact, RouteFact::Active(_)) && caps.contains(NetworkCapability::Dht) {
+                observation.families = Some(self.families(caps));
+            }
             if requested.contains(NetworkCapability::Listen)
                 && context.output_authorized
                 && context.user.contains(NetworkCapability::Listen)
             {
-                let caps = review.settings().capabilities();
                 observation.listening = match self.listening {
                     Listening::Active { utp, .. }
                         if !matches!(fact, RouteFact::Active(_))

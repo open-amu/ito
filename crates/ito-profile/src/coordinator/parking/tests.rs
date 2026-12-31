@@ -453,6 +453,7 @@ fn space_retries_belong_only_to_the_reported_writer_and_coalesce_before_consumpt
                 execution: id,
                 network: None,
                 listening: crate::Listening::Off,
+                families: None,
                 flow: None,
                 checking: None,
                 sharing: false,

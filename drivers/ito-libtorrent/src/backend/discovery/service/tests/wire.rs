@@ -8,6 +8,8 @@ pub(super) struct Probe {
     pub(super) opened: usize,
     pub(super) closed: usize,
     pub(super) queries: Vec<Topic>,
+    pub(super) ports: Vec<(Topic, u16)>,
+    pub(super) cancelled: Vec<(Topic, u16)>,
     pub(super) released: Vec<Topic>,
     pub(super) waiting: bool,
     pub(super) fail_open: bool,
@@ -48,8 +50,13 @@ impl Wire for Fake {
         Ok(!self.0.lock().expect("probe").waiting)
     }
 
-    fn lookup(&mut self, topic: Topic) -> NativeResult<()> {
-        self.0.lock().expect("probe").queries.push(topic);
+    fn issue(&mut self, (topic, port): Query) -> NativeResult<()> {
+        let mut state = self.0.lock().expect("probe");
+        if let Some(port) = port {
+            state.ports.push((topic, port.get()));
+        } else {
+            state.queries.push(topic);
+        }
         Ok(())
     }
 
@@ -66,10 +73,14 @@ impl Wire for Fake {
         Ok(state.replies.pop_front())
     }
 
-    fn release(&mut self, topic: Topic) -> NativeResult<()> {
+    fn release(&mut self, (topic, port): Query) -> NativeResult<()> {
         let mut state = self.0.lock().expect("probe");
         if state.fail_release {
             return Err(NativeError::Failed);
+        }
+        if let Some(port) = port {
+            state.cancelled.push((topic, port.get()));
+            return Ok(());
         }
         state.released.push(topic);
         state.replies.retain(|page| page.topic != topic);

@@ -102,8 +102,9 @@ impl ProfileOptions {
         self
     }
 
-    /// Replace the two default read-only DHT contacts. Accept 1–16 distinct
-    /// public IPv4 addresses or DNS names with explicit ports (1024–65535).
+    /// Replace the two default DHT contacts. Accept 1–16 distinct public IPv4
+    /// addresses, bracketed IPv6 addresses or DNS names with explicit ports
+    /// (1024–65535). IPv6 requires separate network permission.
     /// No lookup runs until an authorized public download needs DHT.
     /// Supplying contacts does not enable network access.
     pub fn dht_bootstrap(mut self, nodes: &[&str]) -> Result<Self, SourceError> {
@@ -112,7 +113,8 @@ impl ProfileOptions {
     }
 
     /// Replace system DNS with a host-maintained cache. A lookup must
-    /// never block. No miss falls back to the system.
+    /// never block. No miss falls back to the system. This cache supplies
+    /// IPv4 only. Use numeric IPv6 bootstrap nodes for IPv6 with this option.
     pub fn resolver(mut self, cache: Arc<dyn Resolver>) -> Self {
         self.resolver = Some(cache);
         self

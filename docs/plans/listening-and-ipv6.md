@@ -41,7 +41,7 @@
 - [x] **本机网络观察。** 已接入桌面和移动端的系统查询，见[实测范围](../../.agent/evidence/interface-observation.md)。手机换网和 Windows 双网卡仍需真机验收。
 - [x] **路由全关时更换监听设置。** [底层验证](../../.agent/evidence/listener-replacement.md)在同一写者上从 IPv4 换到 IPv6，保留已核对的片，没有重读。
 - [x] **打开监听和 uTP。** 受管配置分配端口，跟踪器公告和任务状态使用已核对的结果。[隔离测试](../../.agent/evidence/managed-listening.md)覆盖八个下载、单个端口冲突和私有站点。只读会话的端口仍预留。
-- [ ] **在 DHT 登记自己，以及 IPv6 的 DHT。** 沿用共用的 DHT 服务，只登记已经读回确认的监听端口。
+- [x] **在 DHT 登记自己，以及 IPv6 的 DHT。** 两个地址族各共用一张路由表。只登记与查询使用同一公网地址且已核对的监听端口。见[纯 IPv6 下载和公告撤回](../../.agent/evidence/dht-announcements.md)。
 - [ ] **端口映射。** 用观察到的网关申请 NAT-PMP。网关不支持或拒绝时照常下载，只报告状态。
 
 ## 完成标准
@@ -59,4 +59,4 @@
 
 ## 当前状态
 
-受管配置已经能[直接连出](../design/networking.md#可以打开的能力)，由 IPv4 跟踪器提供 IPv6 对端。仅有 IPv6 路由的验收还需要 IPv6 的 DHT。底层的监听、uTP、IPv6 和 NAT-PMP 已在[隔离网络](../reference/capability-list.md)里测试。公网只实测过主动连出，没有收到过别人发起的连接。
+受管配置已经能[直接连出](../design/networking.md#可以打开的能力)，IPv4 跟踪器可以提供 IPv6 对端。只有 IPv6 路由时，已验证通过 IPv6 的 DHT 找到对端并下载。底层的监听、uTP、IPv6 和 NAT-PMP 已在[隔离网络](../reference/capability-list.md)里测试。公网只实测过主动连出，没有收到过别人发起的连接。

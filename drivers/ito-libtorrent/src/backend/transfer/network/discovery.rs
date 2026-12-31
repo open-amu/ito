@@ -14,10 +14,10 @@ use std::{
 #[cfg(test)]
 mod tests;
 
-// A direct TCP grant alone cannot start a table bound to a registered
-// listener or preserve one after that listener has been withdrawn.
-pub(super) fn v6_table(caps: NetworkCapabilities) -> bool {
-    caps.contains(NetworkCapability::Listen) && caps.contains(NetworkCapability::Ipv6)
+// An outbound grant may start an unpinned table. A registered
+// listener still requires its own authorization.
+pub(super) fn v6_table(caps: NetworkCapabilities, pinned: bool) -> bool {
+    (!pinned || caps.contains(NetworkCapability::Listen)) && caps.contains(NetworkCapability::Ipv6)
 }
 
 #[derive(Default)]
@@ -46,7 +46,7 @@ impl Discovery {
             ContentId::V1(hash) | ContentId::Hybrid { v1: hash, .. } => hash,
             ContentId::V2(hash) => std::array::from_fn(|i| hash[i]),
         };
-        let ipv6 = v6_table(caps);
+        let ipv6 = v6_table(caps, listener.is_some());
         if self.topic == Some(topic) && self.ipv6 == ipv6 && self.matches(true) {
             return Ok(());
         }
@@ -67,6 +67,15 @@ impl Discovery {
         self.ipv6 = ipv6;
         self.topic = Some(topic);
         Ok(())
+    }
+
+    pub(super) fn unpublish(&self) -> Result<()> {
+        // Continue to the other family even after an uncertain join.
+        let mut result = Ok(());
+        for (permit, _) in &self.permits {
+            result = result.and(permit.unpublish());
+        }
+        result
     }
 
     pub(in crate::backend::transfer) fn stop(&mut self) -> Result<()> {
@@ -108,10 +117,10 @@ impl<W: ManagedWrite> Live<W> {
     // the old route sequence without churning its authorized UDP worker.
     pub(super) fn restrict_discovery(&mut self, caps: NetworkCapabilities) -> Result<()> {
         if caps.contains(NetworkCapability::Dht)
-            && self.discovery.ipv6 == v6_table(caps)
+            && self.discovery.ipv6 == caps.contains(NetworkCapability::Ipv6)
             && self.discovery.matches(true)
         {
-            return Ok(());
+            return self.discovery.unpublish();
         }
         self.candidates.discard_candidates(PeerOrigin::Dht);
         self.discovery.stop()
@@ -159,8 +168,15 @@ impl<W: ManagedWrite> Live<W> {
             if self.discovery.topic != Some(topic) {
                 return Err(DriverError::Unauthorized);
             }
+            let listener = if caps.contains(NetworkCapability::Listen) {
+                self.ingress.confirmed()
+            } else {
+                None
+            };
             for index in 0..self.discovery.permits.len() {
-                let page = self.discovery.permits[index].0.collect_at(Instant::now())?;
+                let page = self.discovery.permits[index]
+                    .0
+                    .collect_at(Instant::now(), listener)?;
                 self.refresh_candidates()?;
                 if let Some((generation, peers)) = page
                     && self.discovery.permits[index].1 == generation

@@ -33,6 +33,7 @@ impl TaskView {
             authenticating: false,
             sampled: None,
             pex: false,
+            families: None,
             verified: record.progress.map(Into::into),
             traffic: None,
             sharing: SharingView::default(),

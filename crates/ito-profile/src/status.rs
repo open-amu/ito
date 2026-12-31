@@ -188,11 +188,15 @@ pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
                 status.activity = Activity::Starting;
             }
         } else {
-            discovery::current(status, dht);
+            let permitted = status
+                .families
+                .and_then(|families| discovery::health(families, dht));
+            discovery::current(status, permitted);
         }
         status.authenticating = false;
         status.sampled = None;
         status.pex = false;
+        status.families = None;
         row.status.sharing.state = row.upload_state();
     }
 }

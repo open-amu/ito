@@ -1,6 +1,10 @@
 //! A real KRPC response is the only source of each sixteen-piece transfer.
 //! In dual mode the IPv4 table has no suggestions and IPv6 supplies the seed.
 
+#[path = "discovery/announcement.rs"]
+mod announcement;
+#[path = "discovery/ipv6_only.rs"]
+mod ipv6_only;
 #[path = "discovery/managed.rs"]
 mod managed;
 #[path = "discovery/shared.rs"]
@@ -154,6 +158,11 @@ fn transfer_from(routers: Vec<Router>, listener: Option<ListenerConfig>, seed: P
         for (index, router) in routers.iter().enumerate() {
             let candidate = (index + 1 == routers.len()).then_some(&seed);
             assert_eq!(router.respond(candidate), sockets[index]);
+            if caps.contains(Listen) {
+                // The independently revocable port announcement obtains
+                // a separate token, even for the same public topic.
+                assert_eq!(router.respond(candidate), sockets[index]);
+            }
         }
         (seed, sockets)
     });

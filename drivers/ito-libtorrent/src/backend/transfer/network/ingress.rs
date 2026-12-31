@@ -135,6 +135,12 @@ impl Ingress {
         }
     }
 
+    // A successful readback enables exactly the bound endpoints. A
+    // translated gateway port is not an address-family listener.
+    pub(super) fn confirmed(&self) -> Option<ListenerPolicy> {
+        self.port.and(self.granted)
+    }
+
     pub(super) fn port(&self) -> Option<NonZeroU16> {
         self.port
     }

@@ -1,7 +1,6 @@
 // Synchronous release fences both late replies and the next query on
 // a live traversal. Other topics keep their original routing table.
 #include "session.hpp"
-#include "ito_lookup.hpp"
 #include <libtorrent/aux_/session_impl.hpp>
 #include <libtorrent/kademlia/dht_tracker.hpp>
 #include <future>
@@ -64,7 +63,7 @@ bool Session::drain()
         auto const* reply = lt::alert_cast<lt::dht_get_peers_reply_alert>(alert);
         if (!reply) continue;
         ito_dht_reply page{};
-        if (!topics_.count(reply->info_hash)) continue;
+        if (!grants_.lookup(reply->info_hash)) continue;
         if (!append(page, *reply, local_.is_v6())) {
             retire();
             return false;
@@ -81,35 +80,26 @@ bool Session::drain()
 uint32_t Session::query(lt::sha1_hash const& topic, uint32_t port, uint64_t& grant)
 try {
     if (!drain()) return ITO_LT_FAILED;
-    if (port && read_only_) return ITO_LT_INVALID;
+    if (port && grants_.mode() == ITO_DHT_READ_ONLY) return ITO_LT_INVALID;
     if (!last_.bootstrapped) return ITO_LT_BUSY;
-    auto found = topics_.find(topic);
-    if (found == topics_.end() && topics_.size() >= ITO_DHT_TOPICS) return ITO_LT_INVALID;
-    auto const free = std::find_if(traversals_.begin(), traversals_.end(),
-                                   [](auto const& held) { return held.expired(); });
-    if (read_only_ && free == traversals_.end()) return ITO_LT_BUSY;
-    if (found == topics_.end()) {
-        if (!next_grant_) return ITO_LT_INVALID;
-        found = topics_.emplace(topic, Topic{next_grant_++, std::make_shared<bool>(true)}).first;
-    }
-    auto& entry = found->second;
-    auto& next = port ? entry.announce : entry.lookup;
-    auto const now = Clock::now();
-    if (next != Clock::time_point{} && now < next) return ITO_LT_BUSY;
-    next = now + std::chrono::seconds(30);
-    if (read_only_) {
-        auto const traversal = std::make_shared<bool>(true);
-        *free = traversal;
-        network_turn(*backend_, [&, session = backend_->native_handle()] {
-            if (!session || !session->dht()) throw std::runtime_error("missing DHT");
-            auto const deliver = [alerts = &session->alerts(), topic](auto const& peers) {
-                alerts->emplace_alert<lt::dht_get_peers_reply_alert>(topic, peers);
-            };
-            session->dht()->get_peers(topic, LookupGrant{entry.permission, traversal, deliver});
-        });
-    } else if (port) backend_->dht_announce(topic, int(port));
-    else backend_->dht_get_peers(topic);
-    grant = entry.grant;
+    LookupGrant request;
+    auto const status = grants_.acquire(topic, port, Clock::now(), request);
+    if (status != ITO_LT_OK) return status;
+    network_turn(*backend_, [&, session = backend_->native_handle()] {
+        if (!session || !session->dht()) throw std::runtime_error("missing DHT");
+        auto const deliver = [alerts = &session->alerts(), topic](auto const& peers) {
+            alerts->emplace_alert<lt::dht_get_peers_reply_alert>(topic, peers);
+        };
+        lt::dht::get_peers::data_callback callback;
+        if (grants_.mode() == ITO_DHT_NODE) callback = deliver;
+        else {
+            if (!port) request.deliver = deliver;
+            callback = request;
+        }
+        if (port) session->dht()->announce(topic, int(port), {}, std::move(callback));
+        else session->dht()->get_peers(topic, std::move(callback));
+    });
+    grant = request.id;
     return ITO_LT_OK;
 } catch (...) {
     retire();
@@ -118,19 +108,17 @@ try {
 
 uint32_t Session::release(uint64_t grant)
 try {
-    if (!read_only_) return ITO_LT_INVALID;
+    if (grants_.mode() == ITO_DHT_NODE) return ITO_LT_INVALID;
     if (!backend_) return ITO_LT_FAILED;
-    auto const found = std::find_if(topics_.begin(), topics_.end(),
-                                    [&](auto const& pair) { return pair.second.grant == grant; });
-    if (found == topics_.end()) return ITO_LT_STALE;
-    network_turn(*backend_, [&] { found->second.permission.reset(); });
-    auto const topic = found->first;
-    topics_.erase(found);
+    std::optional<Grants::Key> released;
+    network_turn(*backend_, [&] { released = grants_.release(grant); });
+    if (!released) return ITO_LT_STALE;
     // The last synchronous turn can still have posted an alert. Drain
     // before the caller can subscribe to this hash again.
     if (!drain()) return ITO_LT_FAILED;
+    if (released->second) return ITO_LT_OK;
     replies_.erase(std::remove_if(replies_.begin(), replies_.end(), [&](auto const& page) {
-        return lt::sha1_hash(reinterpret_cast<char const*>(page.topic)) == topic;
+        return lt::sha1_hash(reinterpret_cast<char const*>(page.topic)) == released->first;
     }), replies_.end());
     return ITO_LT_OK;
 } catch (...) {

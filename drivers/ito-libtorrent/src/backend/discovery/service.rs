@@ -8,16 +8,18 @@ mod wire;
 
 use super::{DriverError, Result};
 use family::Family;
-use ito_lt_sys::{DiscoveryReply, NativeError};
+use ito_lt_sys::{DiscoveryReply, ListenerPolicy, NativeError};
 use std::{
     collections::VecDeque,
     net::{IpAddr, SocketAddr},
+    num::NonZeroU16,
     sync::{Arc, Condvar, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 use wire::{NativeResult, Wire};
 
 type Topic = [u8; 20];
+type Query = (Topic, Option<NonZeroU16>);
 type Endpoint = (IpAddr, Vec<SocketAddr>);
 // Eight copied pages per topic, shared by subscribers to the same hash.
 const PAGES: usize = 8;
@@ -144,16 +146,28 @@ impl Permit {
     #[cfg(test)]
     fn poll_at(&self, now: Instant) -> Result<Vec<SocketAddr>> {
         Ok(self
-            .collect_at(now)?
+            .collect_at(now, None)?
             .map_or_else(Vec::new, |(_, peers)| peers))
+    }
+
+    // Fence every previous port before the listener itself can change.
+    pub(crate) fn unpublish(&self) -> Result<()> {
+        match &self.state {
+            Subscription::Held(key) => self.service.0.run(true, |owner| owner.unpublish(key)),
+            Subscription::Returned(result) => *result,
+        }
     }
 
     // Tag the page in the same owner turn that produced it. A simultaneous
     // replacement must not give an old page the new generation.
-    pub(crate) fn collect_at(&self, now: Instant) -> Result<Option<(u64, Vec<SocketAddr>)>> {
+    pub(crate) fn collect_at(
+        &self,
+        now: Instant,
+        listener: Option<ListenerPolicy>,
+    ) -> Result<Option<(u64, Vec<SocketAddr>)>> {
         match &self.state {
             Subscription::Held(key) => self.service.0.run(false, |owner| {
-                let peers = owner.poll(key, now)?;
+                let peers = owner.poll(key, now, listener)?;
                 Ok(Some((owner.generation(), peers)))
             }),
             Subscription::Returned(result) => result.and(Err(DriverError::Closed)),

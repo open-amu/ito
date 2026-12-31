@@ -79,7 +79,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 跟踪器客户端、跟踪器传输驱动 | `TrackerClient`, `TrackerDriver`, `TrackerIdentity` | The client announces as authorized. The driver supplies handshake identity and takes numeric candidates | No credentials on the native interface |
 | 对等协议加密、跟踪器 TLS | peer protocol encryption, HTTPS tracker | Protect peer connections and tracker connections | Verified separately |
 | 发现会话、发现端口 | `DiscoverySession`, `discovery_port` | DHT sessions per address family in one profile and driver instance, and their UDP ports | Hold no task files and no transfer slots |
-| 查询许可 | `LookupGrant` | Lifetime of one public topic on a read-only DHT worker. Releasing it revokes further queries and buffered or late results | A fresh grant for the same topic has a distinct lifetime |
+| 查询许可、端口公告许可 | `DiscoveryGrant` | Lifetime of a client lookup or one explicit port advertisement per topic and family. Return it before losing the listener | A replacement never inherits a token or a late answer |
+| 引导解析 | `BootstrapDns`, `DnsReply` | A complete family-checked system reply can serve both DHT families. Tracker destinations stay IPv4 | A custom resolver never falls back to the system |
 | 共用发现服务 | `PublicDiscovery`, `DiscoveryConfig`, `discovery::service::Service`, `Permit`, `DhtStatus`, `dht_authorized` | One profile's bounded DHT workers, one per enabled family, held only while a grant needs them | Never connects a peer or owns a torrent |
 | 引导探测 | `bootstrap::Probe`, `BootstrapRoute` | Resolve a bounded list and sample the local address once for a network generation | Address evidence expires independently of task authority |
 | 引导节点、出站过滤 | `bootstrap::Bootstrap`, `dht_bootstrap`, bootstrap node, egress filter | First DHT contacts, and the address check before every send | An empty bootstrap list is not an egress limit |

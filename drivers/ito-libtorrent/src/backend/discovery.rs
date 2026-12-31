@@ -1,6 +1,7 @@
 //! One registration can be cloned for all public writers in a profile.
 //! Only a live DHT permit may start a socket or use a routing table.
 
+mod routes;
 mod service;
 pub use service::DhtStatus;
 pub(crate) use service::{Permit, Service};
@@ -9,7 +10,7 @@ use super::{DriverError, Libtorrent, ListenerConfig, ManagedWrite, Result, deliv
 use ito_domain::{AddressScope, NetworkCapabilities, NetworkCapability, SourcePrivacy};
 use ito_lt_sys::MAX_DHT_BOOTSTRAP;
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4},
+    net::{IpAddr, SocketAddr},
     sync::Arc,
 };
 
@@ -31,10 +32,12 @@ use std::{
 #[derive(Clone)]
 pub struct DiscoveryConfig {
     families: Vec<Table>,
+    allocation: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
 #[derive(Clone)]
 struct Table {
+    ipv6: bool,
     local: Option<IpAddr>,
     nodes: usize,
     service: Service,
@@ -46,6 +49,7 @@ impl DiscoveryConfig {
     pub fn peer_exchange() -> Self {
         Self {
             families: Vec::new(),
+            allocation: None,
         }
     }
 
@@ -61,10 +65,7 @@ impl DiscoveryConfig {
     pub fn with_family(mut self, local: IpAddr, nodes: &[SocketAddr]) -> Result<Self> {
         let used: usize = self.families.iter().map(|family| family.nodes).sum();
         if nodes.len() > MAX_DHT_BOOTSTRAP - used
-            || self
-                .families
-                .iter()
-                .any(|f| f.local.is_some_and(|ip| ip.is_ipv6()) == local.is_ipv6())
+            || self.families.iter().any(|f| f.ipv6 == local.is_ipv6())
         {
             return Err(DriverError::Invalid);
         }
@@ -72,55 +73,12 @@ impl DiscoveryConfig {
         let service = Service::default();
         service.replace(Some((local, nodes.to_vec())))?;
         self.families.push(Table {
+            ipv6: local.is_ipv6(),
             local: Some(local),
             nodes: nodes.len(),
             service,
         });
         Ok(self)
-    }
-
-    /// Share one IPv4 service while its numeric route is being resolved.
-    /// Reserve the full bootstrap budget for later updates.
-    pub fn pending_ipv4() -> Self {
-        Self {
-            families: vec![Table {
-                local: None,
-                nodes: MAX_DHT_BOOTSTRAP,
-                service: Service::default(),
-            }],
-        }
-    }
-
-    /// Current observation across all IPv4 subscribers. None before the
-    /// first grant or after the last one, even if a route was supplied.
-    /// A shared observation on its own conveys no per-task authority.
-    pub fn ipv4_status(&self) -> Option<DhtStatus> {
-        self.families
-            .iter()
-            .find(|table| !table.local.is_some_and(|address| address.is_ipv6()))
-            .and_then(|table| table.service.status())
-    }
-
-    /// Install or withdraw a numeric route on all clones of [Self::pending_ipv4].
-    /// A missing route retires the UDP worker but keeps permits and TCP peers.
-    pub fn update_ipv4(&self, route: Option<(Ipv4Addr, &[SocketAddrV4])>) -> Result<()> {
-        let [table] = self.families.as_slice() else {
-            return Err(DriverError::Invalid);
-        };
-        if table.local.is_some() {
-            return Err(DriverError::Invalid);
-        }
-        let endpoint = if let Some((local, nodes)) = route {
-            if nodes.len() > MAX_DHT_BOOTSTRAP {
-                return Err(DriverError::Invalid);
-            }
-            let nodes: Vec<_> = nodes.iter().copied().map(SocketAddr::V4).collect();
-            Self::validate(local.into(), &nodes)?;
-            Some((local.into(), nodes))
-        } else {
-            None
-        };
-        table.service.replace(endpoint)
     }
 
     fn validate(local: IpAddr, nodes: &[SocketAddr]) -> Result<()> {
@@ -163,8 +121,9 @@ impl DiscoveryConfig {
             .collect()
     }
 
-    // An IPv6 grant includes the exact listener. Its withdrawal must also
-    // retire that DHT, even if IPv4 discovery remains authorized.
+    // Static v6 registrations retain their pinned-listener contract.
+    // Managed lookups may use the outbound grant. Advertising a port
+    // additionally requires a matching physical bind on that address.
     fn enabled(
         &self,
         listener: Option<&ListenerConfig>,
@@ -175,6 +134,7 @@ impl DiscoveryConfig {
         self.families
             .iter()
             .filter(move |family| match family.local {
+                None if family.ipv6 => ipv6,
                 None | Some(IpAddr::V4(_)) => !single_v6,
                 Some(IpAddr::V6(local)) => ipv6 && Some(local) == address,
             })

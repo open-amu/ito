@@ -27,9 +27,58 @@ m_send_fun(n->first, addr, m_send_buf, ec, {});
 m_send_fun(s, addr, m_send_buf, ec, {});
 }"""
 SITE = b"interface_to_endpoints(iface, listen_socket_t::accept_incoming, ifs, eps);"
+NODE = b"""#include "libtorrent/kademlia/get_peers.hpp"
+void announce_fun(std::vector<std::pair<node_entry, std::string>> const& v
+\t\t, node& node, int const listen_port, sha1_hash const& ih, announce_flags_t const flags)
+\t{
+\t\tfor (auto const& p : v)
+\t\t{
+\t\t\tauto o = node.m_rpc.allocate_observer<announce_observer>(algo
+\t\t\t\t, p.first.ep(), p.first.id);
+\t\t\te["q"] = "announce_peer";
+\t\t\ta["port"] = listen_port;
+\t\t\tif (flags & announce::implied_port) a["implied_port"] = 1;
+\t\t\tnode.m_rpc.invoke(e, p.first.ep(), o);
+\t\t}
+\t}
+void node::announce(sha1_hash const& info_hash, int listen_port, announce_flags_t const flags
+\t, std::function<void(std::vector<tcp::endpoint> const&)> f)
+{
+\tif (listen_port == 0 && m_observer != nullptr) ...
+\tget_peers(info_hash, std::move(f)
+\t\t, std::bind(&announce_fun, _1, std::ref(*this)
+\t\t, listen_port, info_hash, flags), flags);
+}"""
 
 
 class DiscoveryAuditTests(unittest.TestCase):
+    def test_announcement_keeps_the_exact_grant_through_token_lookup_and_send(self):
+        self.assertIn("ito_node.cpp", dht_source.ORIGINALS)
+        self.assertEqual(dht_source.ORIGINALS["ito_node.cpp"], dht_source.SOURCE / "kademlia/node.cpp")
+        guarded = dht_source.announcements(NODE)
+        self.assertIn(b'#include "ito_lookup.hpp"', guarded)
+        send, start = guarded.split(b"void node::announce(")
+        checks = [b"f.target<::ito::native::discovery::LookupGrant>()", b"settings_pack::dht_read_only",
+                  b"!grant", b"!grant->allows(listen_port)", b"|| flags", b"return;",
+                  b"if (listen_port == 0", b"get_peers(info_hash, std::move(f)", b"std::bind(&announce_fun",
+                  b"listen_port, info_hash, flags, authorization)"]
+        self.assertEqual([start.index(site) for site in checks], sorted(start.index(site) for site in checks))
+        self.assertLess(start.index(b"std::make_optional(*grant)"), start.index(b"std::move(f)"))
+        self.assertIn(b"std::optional<::ito::native::discovery::LookupGrant> const& grant", send)
+        self.assertLess(send.index(b"if (grant && grant->expired()) return;"), send.index(b"allocate_observer"))
+        self.assertIn(b"node.m_rpc.invoke(e, p.first.ep(), o, grant ? &grant->permission : nullptr,", send)
+        self.assertIn(b"grant ? grant->traversal : nullptr);", send)
+        self.assertNotIn(b"node.m_rpc.invoke(e, p.first.ep(), o);", guarded)
+
+    def test_changed_binding_or_a_second_announcement_send_blocks_generation(self):
+        for site in (b"void announce_fun(", b"void node::announce(", b"node.m_rpc.invoke(",
+                     b"#include \"libtorrent/kademlia/get_peers.hpp\"", b"get_peers(info_hash, std::move(f)",
+                     b"std::bind(&announce_fun", b"listen_port, info_hash, flags), flags);",
+                     b'a["port"] = listen_port;', b'e["q"] = "announce_peer";', b"flags & announce::implied_port"):
+            for drift in (NODE.replace(site, b"modified"), NODE + site):
+                with self.subTest(site=site), self.assertRaisesRegex(ValueError, "DHT announcement"):
+                    dht_source.announcements(drift)
+
     def test_a_cancelled_lookup_must_be_stopped_before_the_next_send(self):
         header = b"#include <libtorrent/kademlia/get_peers.hpp>"
         invoke = b"bool get_peers::invoke(observer_ptr o)\n{\n\tif (m_done) return false;"

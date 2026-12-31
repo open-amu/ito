@@ -111,29 +111,65 @@ fn local_nat_binding_never_makes_a_private_bootstrap_eligible() {
 
 #[test]
 fn pending_ipv4_is_a_live_permission_without_a_udp_observation() {
-    let config = DiscoveryConfig::pending_ipv4();
+    let config = DiscoveryConfig::pending();
     assert!(config.supports(None, false));
-    assert_eq!(config.ipv4_status(), None);
+    assert_eq!(config.family_status(false), None);
     let admission = config.open(None, false, [1; 20]).expect("admit");
     assert_eq!(admission.len(), 1);
     assert_eq!(admission[0].health(), DhtStatus::Waiting);
     let early = config.clone();
-    assert_eq!(early.ipv4_status(), Some(DhtStatus::Waiting));
+    assert_eq!(early.family_status(false), Some(DhtStatus::Waiting));
     let local = Ipv4Addr::new(100, 64, 0, 1);
     let bad = std::net::SocketAddrV4::new(local, 6881);
     assert_eq!(
-        early.update_ipv4(Some((local, &[bad]))),
+        early.update(&[(local.into(), &[bad.into()])]),
         Err(DriverError::Invalid)
     );
     assert_eq!(
-        early.update_ipv4(Some((local, &[]))),
+        early.update(&[(local.into(), &[])]),
         Err(DriverError::Invalid)
     );
     assert_eq!(admission[0].health(), DhtStatus::Waiting);
-    assert_eq!(early.update_ipv4(None), Ok(()));
+    assert_eq!(early.update(&[]), Ok(()));
     assert!(admission[0].poll().expect("no addresses").is_empty());
     for permit in admission {
         permit.close().expect("withdraw pending");
     }
-    assert_eq!(early.ipv4_status(), None);
+    assert_eq!(early.family_status(false), None);
+}
+
+#[test]
+fn the_same_pending_config_obeys_individual_family_grants_and_a_combined_limit() {
+    let config = DiscoveryConfig::pending();
+    let a = config.open(None, false, [1; 20]).expect("IPv4 only");
+    assert_eq!(a.len(), 1);
+    assert_eq!(config.family_status(true), None);
+    let b = config.open(None, true, [2; 20]).expect("outbound dual");
+    assert_eq!(b.len(), 2);
+    let only = ListenerConfig::new_ipv6(V6, NonZeroU32::MIN, 5001).expect("pinned v6");
+    let c = config.open(Some(&only), true, [3; 20]).expect("only v6");
+    assert_eq!(c.len(), 1);
+    assert_eq!(config.family_status(true), Some(DhtStatus::Waiting));
+    drop(b);
+    drop(a);
+    assert_eq!(config.family_status(false), None);
+    assert_eq!(config.family_status(true), Some(DhtStatus::Waiting));
+    drop(c);
+    let v4: Vec<_> = (1100..1116)
+        .map(|p| SocketAddr::new(V4.into(), p))
+        .collect();
+    let v6 = [SocketAddr::new(V6.into(), 6881)];
+    for invalid in [
+        [(V4.into(), v4.as_slice()), (V6.into(), v6.as_slice())],
+        [(V4.into(), &v4[..1]), (V4.into(), &v4[1..2])],
+        [(V4.into(), &v4[..1]), (V6.into(), &v4[1..2])],
+    ] {
+        assert_eq!(config.update(&invalid), Err(DriverError::Invalid));
+    }
+    config
+        .update(&[(V4.into(), &v4[..15]), (V6.into(), &v6)])
+        .expect("sixteen");
+    assert_eq!(config.family_status(true), None);
+    assert_eq!(config.family_status(false), None);
+    config.update(&[]).expect("clear");
 }

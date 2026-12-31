@@ -84,7 +84,7 @@ discards both. See [receive checks](../evidence/receive-pressure.md).
 - [Slots](../../native/ito-lt-sys/cpp/session/slots.hpp) derives the index width from the
   [download limit](../../limits/bt_session_slots.inc). Decode before checking the role's
   capacity, generation and admission phase. See [session roles](../decisions/session-slots.md).
-- The ABI version (23 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
+- The ABI version (24 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
 - The [fixed tables](../../native/ito-lt-sys/cpp/session/process.hpp) stay in
   process storage. No static destructor may join a session behind the
   [closer](../../native/ito-lt-sys/cpp/session/slots.hpp). An abandoned
@@ -108,6 +108,11 @@ discards both. See [receive checks](../evidence/receive-pressure.md).
   64 outstanding writes and hashes independently of the connection count.
 - `seed_mode` counts unverified pieces as present. Never treat it as possession.
 - One process links exactly one libtorrent. The build audits symbols and flags.
+
+The [DHT grant table](../../native/ito-lt-sys/cpp/discovery/grants.hpp) bounds
+active keys separately from outstanding traversals. Check the generated
+[announcement dispatch](../../tools/native/dht_source.py) and
+[RPC lifetime](../../tools/native/dht_transactions.py) together when updating libtorrent.
 
 ## Tests
 

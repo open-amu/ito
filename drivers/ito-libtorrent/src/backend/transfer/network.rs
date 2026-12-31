@@ -75,10 +75,9 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
                     caps.contains(Listen) && listener.is_some_and(|l| l.prefix().is_some())
                 }
                 NetworkCapability::UdpTracker => !only_v6,
-                NetworkCapability::Dht => self
-                    .discovery
-                    .as_ref()
-                    .is_some_and(|d| d.supports(listener, discovery::v6_table(caps))),
+                NetworkCapability::Dht => self.discovery.as_ref().is_some_and(|d| {
+                    d.supports(listener, discovery::v6_table(caps, listener.is_some()))
+                }),
                 _ => true,
             })
             .collect()
@@ -156,12 +155,16 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
             let connections = actual
                 .map(|(_, connections)| connections)
                 .unwrap_or_default();
-            live.route.inspect(
+            let inspection = live.route.inspect(
                 action,
                 actual.map(|(settings, _)| settings),
                 closing,
                 connections,
-            )
+            );
+            if live.route.verified().is_none() && live.discovery.unpublish().is_err() {
+                return NetworkInspection::Inconsistent;
+            }
+            inspection
         })
         .unwrap_or(NetworkInspection::Pending)
     }

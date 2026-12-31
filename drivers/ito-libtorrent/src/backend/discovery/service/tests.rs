@@ -3,6 +3,7 @@
 use super::*;
 use std::sync::{Mutex, mpsc};
 
+mod listener;
 mod wire;
 use wire::fixture;
 
@@ -295,4 +296,33 @@ fn a_lost_sibling_close_invalidates_the_remaining_readback_before_its_next_pump(
     assert_eq!(first.close(), Err(DriverError::Native));
     assert!(!last.confirmed());
     assert_eq!(last.close(), Err(DriverError::Native));
+}
+
+#[test]
+fn replacing_both_families_shrinks_the_first_allocation_before_the_other_grows() {
+    use crate::DiscoveryConfig;
+    // Keep both permits through two complete reallocations. Even if a
+    // socket cannot bind, the configured contacts still count.
+    let mut config = DiscoveryConfig::pending();
+    let turns = Arc::new(Mutex::new(Vec::new()));
+    for family in &mut config.families {
+        let log = turns.clone();
+        family.service = Service::new(move |_, nodes| {
+            log.lock().expect("log").push(nodes.len());
+            Err(NativeError::Failed)
+        });
+    }
+    let _admission = config.open(None, true, A).expect("dual");
+    let local = peer(0).ip();
+    let local6: IpAddr = "2001:4860:1::1".parse().expect("v6");
+    let four: Vec<_> = (2000..2015).map(peer).collect();
+    let six: Vec<_> = (2000..2015).map(|p| SocketAddr::new(local6, p)).collect();
+    for (n, m) in [(1, 15), (15, 1), (1, 15)] {
+        config
+            .update(&[(local, &four[..n]), (local6, &six[..m])])
+            .expect("routes");
+    }
+    let log = turns.lock().expect("log");
+    assert_eq!(log.len(), 6);
+    assert_eq!(&log[2..], [1, 15, 1, 15]);
 }

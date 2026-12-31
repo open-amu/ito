@@ -2,7 +2,6 @@
 //! Cloning the startup options shares capacity, never answers.
 
 use super::*;
-use ito_domain::AddressScope;
 use std::{
     net::{SocketAddr, ToSocketAddrs},
     sync::Weak,
@@ -113,6 +112,7 @@ impl Lookups {
                         name: permit.name.clone(),
                         completed,
                         reply,
+                        retry_ipv4: false,
                     };
                     publish(&cache, record, started);
                 }
@@ -140,21 +140,5 @@ fn system(absolute: &str) -> Reply {
 }
 
 pub(super) fn addresses(result: impl IntoIterator<Item = SocketAddr>) -> Reply {
-    let mut answers = Vec::new();
-    for address in result {
-        let SocketAddr::V4(address) = address else {
-            continue;
-        };
-        if answers.len() == MAX_DNS_ANSWERS {
-            return Err(TrackerError::Unavailable);
-        }
-        if AddressScope::classify((*address.ip()).into()) != AddressScope::Global {
-            return Err(TrackerError::Unavailable);
-        }
-        answers.push(*address.ip());
-    }
-    if answers.is_empty() {
-        return Err(TrackerError::Unavailable);
-    }
-    Ok(answers)
+    DnsReply::checked(result)
 }

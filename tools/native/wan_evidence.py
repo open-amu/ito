@@ -30,7 +30,7 @@ WIRE = re.compile(PROGRESS + rb"ITO_WIRE(?: (.*))?")
 EVENT = re.compile(rb"(request|reply|cancel)=(0|[1-9][0-9]{0,9})")
 INBOUND = frozenset({"tcp", "utp", "discovery"})
 CONTRACTS = frozenset({"dht_download", "shared_dht", "managed_dht", "v2_discovery",
-                       "dht_ipv6", "dht_nat", "independent_pex", "tracker_ipv6",
+                       "dht_ipv6", "dht_nat", "dht_announcement", "independent_pex", "tracker_ipv6",
                        "outbound_ipv6", "listener_replacement", "managed_listener", "managed_ports",
                        "slow_handshake", "socks5", "network_switch", "private_listener", "utp_out",
                        "mapping_stop", "mapping_renew", "mapping_close",
@@ -42,7 +42,7 @@ LINK = re.compile(PROGRESS + rb"ITO_LINK ([a-z0-9_]{1,24})=passed")
 # Panic messages can contain credentials. Keep only known source locations.
 LOCATION = re.compile(rb"panicked at (?:[a-zA-Z0-9_./-]+/)?"
                       rb"(wan|crash|switch|gateway|profile|managed|upload|reconnect|peer|discovery|shared|v2|tracker|inbound|"
-                      rb"listening|replacement|sockets|"
+                      rb"listening|replacement|sockets|ipv6_only|announcement|"
                       rb"pending|tracker_ipv6|tls|proxy|pex|wire|resume|transfer|interruption|unconfirmed)"
                       rb"\.rs:([1-9][0-9]{0,4}):[0-9]{1,4}:$")
 
@@ -165,7 +165,7 @@ def environment(release: bool, unshaped: bool) -> dict:
         "command": command + (" --unshaped" if unshaped else ""),
         "profile": "release" if release else "debug",
         "topology": "docker-none" if unshaped else "linux-netns-loopback",
-        "expected_modes": ["plain"] if unshaped else ["plain", "netem"],
+        "expected_modes": ["plain"] if unshaped else ["plain", "netem", "ipv6"],
         "runner_image": image if re.fullmatch(r"[0-9]{8}\.[0-9]{1,5}\.[0-9]{1,5}", image) else None,
         "machine": machine if machine in ("aarch64", "x86_64") else None,
         "linux": kernel[0] if kernel else None,

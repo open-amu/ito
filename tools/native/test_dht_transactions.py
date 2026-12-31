@@ -76,6 +76,14 @@ bool rpc_manager::invoke(entry& e, udp::endpoint const& target_addr
 
 
 class TransactionTests(unittest.TestCase):
+    def test_an_announcement_charges_its_traversal_until_the_last_rpc_finishes(self):
+        source = header(SIGNATURE + b"\nprivate:\n" + FIELD)
+        self.assertIn(b"std::shared_ptr<void> traversal = {}", source)
+        self.assertIn(b"std::shared_ptr<void> traversal;", source)
+        send = rpc(SOURCE).split(b"bool rpc_manager::invoke", 1)[1]
+        self.assertIn(b"std::shared_ptr<void> traversal)", send)
+        self.assertIn(b"grant != nullptr, std::move(traversal)", send)
+
     def test_one_nonwrapping_counter_lives_in_each_manager_with_a_full_width_key(self):
         source = SIGNATURE + b"\nprivate:\n" + FIELD
         result = header(source)

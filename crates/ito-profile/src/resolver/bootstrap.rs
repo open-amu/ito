@@ -4,11 +4,11 @@
 mod tests;
 
 mod contacts;
-use crate::Resolver;
+use super::BootstrapDns;
 pub(crate) use contacts::Bootstrap;
 use ito_domain::AddressScope;
 use std::{
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     time::{Duration, Instant},
 };
@@ -16,26 +16,33 @@ use std::{
 /// The cached addresses carry no authority. Check the exact route and
 /// the caller's grant together under exclusive handoff before installation.
 pub(crate) struct BootstrapRoute {
-    local: Ipv4Addr,
-    nodes: Vec<SocketAddrV4>,
+    local: IpAddr,
+    nodes: Vec<SocketAddr>,
+    limit: usize,
 }
 
 impl BootstrapRoute {
-    pub(crate) fn local(&self) -> Ipv4Addr {
+    pub(crate) fn local(&self) -> IpAddr {
         self.local
     }
 
-    pub(crate) fn nodes(&self) -> &[SocketAddrV4] {
-        &self.nodes
+    pub(crate) fn nodes(&self, dual: bool) -> &[SocketAddr] {
+        if dual {
+            &self.nodes[..self.limit]
+        } else {
+            &self.nodes
+        }
     }
 }
 
-/// One open profile owns one result and one caller at most per generation.
+/// One open profile owns one result and caller per family per generation.
 /// Refresh detaches a pending caller. Its weak reservation expires on
 /// return or unwind. This probe owns no DNS worker or persistent socket.
 pub(crate) struct Probe {
+    ipv6: bool,
+    enabled: bool,
     nodes: Bootstrap,
-    resolver: Arc<dyn Resolver>,
+    resolver: BootstrapDns,
     resolution: Mutex<Resolution>,
 }
 
@@ -47,8 +54,10 @@ enum Resolution {
 }
 
 impl Probe {
-    pub(crate) fn new(nodes: Bootstrap, resolver: Arc<dyn Resolver>) -> Self {
+    pub(crate) fn new(ipv6: bool, nodes: Bootstrap, resolver: BootstrapDns) -> Self {
         Self {
+            ipv6,
+            enabled: nodes.count(ipv6, &resolver) != 0,
             nodes,
             resolver,
             resolution: Mutex::new(Resolution::Idle),
@@ -59,6 +68,10 @@ impl Probe {
         self.resolution
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled
     }
 
     pub(crate) fn refresh(&self) {
@@ -79,12 +92,13 @@ impl Probe {
     pub(crate) fn resolve(&self, current: impl Fn() -> bool) -> Option<Arc<BootstrapRoute>> {
         self.resolve_with(Instant::now(), current, |peer| {
             // Ask the OS for its source address without sending a datagram.
-            let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-            socket.connect(peer).ok()?;
-            let SocketAddr::V4(local) = socket.local_addr().ok()? else {
-                return None;
+            let source = match peer {
+                SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
             };
-            Some(*local.ip())
+            let socket = UdpSocket::bind((source, 0)).ok()?;
+            socket.connect(peer).ok()?;
+            Some(socket.local_addr().ok()?.ip())
         })
     }
 
@@ -92,8 +106,9 @@ impl Probe {
         &self,
         now: Instant,
         current: impl Fn() -> bool,
-        probe: impl Fn(SocketAddrV4) -> Option<Ipv4Addr>,
+        probe: impl Fn(SocketAddr) -> Option<IpAddr>,
     ) -> Option<Arc<BootstrapRoute>> {
+        self.enabled.then_some(())?;
         current().then_some(())?;
         let (_owner, ticket, first) = {
             let mut resolution = self.resolution();
@@ -115,20 +130,29 @@ impl Probe {
         };
         let mine = |r: &Resolution| matches!(r, Resolution::Pending(p) if p.ptr_eq(&ticket));
         let active = || (current() && mine(&self.resolution())).then_some(());
-        let nodes = self.nodes.contacts(first, active, &*self.resolver)?;
-        for &peer in &nodes {
+        let mut nodes = self
+            .nodes
+            .contacts(self.ipv6, first, active, &self.resolver)?;
+        for index in 0..nodes.len() {
             active()?;
-            let Some(local) = probe(peer) else { continue };
-            if !matches!(
-                AddressScope::classify(local.into()),
-                AddressScope::Global | AddressScope::Private | AddressScope::Shared
-            ) {
+            let Some(local) = probe(nodes[index]) else {
                 continue;
+            };
+            if local.is_ipv6() != self.ipv6 || !eligible(local) {
+                continue;
+            }
+            let limit = self.nodes.limit(self.ipv6, &self.resolver).min(nodes.len());
+            if index >= limit {
+                nodes.swap(0, index);
             }
             current().then_some(())?;
             let mut resolution = self.resolution();
             mine(&resolution).then_some(())?;
-            let route = Arc::new(BootstrapRoute { local, nodes });
+            let route = Arc::new(BootstrapRoute {
+                local,
+                nodes,
+                limit,
+            });
             *resolution = Resolution::Ready(route.clone());
             return Some(route);
         }
@@ -140,5 +164,18 @@ impl Probe {
             };
         }
         None
+    }
+}
+
+fn eligible(local: IpAddr) -> bool {
+    match local {
+        IpAddr::V4(_) => matches!(
+            AddressScope::classify(local),
+            AddressScope::Global | AddressScope::Private | AddressScope::Shared
+        ),
+        IpAddr::V6(address) => {
+            address.to_ipv4_mapped().is_none()
+                && AddressScope::classify(local) == AddressScope::Global
+        }
     }
 }

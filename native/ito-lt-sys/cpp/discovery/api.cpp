@@ -15,13 +15,13 @@ Slots<discovery::Session, SessionKind::discovery>& sessions()
 }
 
 extern "C" uint32_t ito_lt_dht_open(ito_lt_endpoint local, ito_lt_endpoint const* nodes,
-                                    uint32_t count, uint32_t read_only, uint64_t* session) noexcept
+                                    uint32_t count, uint32_t mode, uint64_t* session) noexcept
 try {
     using namespace ito::native;
     if (!count || count > ITO_DHT_BOOTSTRAP || !disjoint(session, nodes, count)
-        || local.port || !network::canonical(local) || read_only > 1) return ITO_LT_INVALID;
+        || local.port || !network::canonical(local)) return ITO_LT_INVALID;
     auto const bind = network::decode(local);
-    if (!discovery::may_bind(bind, read_only != 0)) return ITO_LT_INVALID;
+    if (!discovery::may_bind(bind, mode)) return ITO_LT_INVALID;
     if (!ito_lt_library_version()) return ITO_LT_FAILED;
     discovery::Nodes endpoints;
     for (uint32_t i = 0; i < count; ++i) {
@@ -34,7 +34,7 @@ try {
             return ITO_LT_INVALID;
         endpoints.push_back(endpoint);
     }
-    return sessions().open(read_only, *session, bind, endpoints);
+    return sessions().open(mode, *session, bind, endpoints);
 } catch (...) {
     return ITO_LT_FAILED;
 }
