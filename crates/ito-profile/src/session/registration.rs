@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::{Metainfo, client::manifest, shared::RegistrationPath};
-use ito_ports::sources::ContentId;
 
 // Close can start after the worker exits but before the coordinator
 // joins it. Carry proof of a returned reservation across that gap.
@@ -64,11 +63,10 @@ impl SessionWorker<'_> {
             SourcePrivacy::Public
         };
         let manifest = manifest(shared, &task)?;
-        let content = info.metainfo_bytes().content_id();
-        let build = match content {
-            ContentId::V2(_) => Driver::new,
-            ContentId::V1(_) | ContentId::Hybrid { .. } if private => Driver::with_private_trackers,
-            ContentId::V1(_) | ContentId::Hybrid { .. } => Driver::with_trackers,
+        let build = if private {
+            Driver::with_private_trackers
+        } else {
+            Driver::with_trackers
         };
         shared.lock.register(session)?;
         let driver = match build(
@@ -79,11 +77,12 @@ impl SessionWorker<'_> {
             info.into_bytes(),
             256,
         )
-        .and_then(|driver| match content {
-            ContentId::V1(_) | ContentId::Hybrid { .. } if !private => {
+        .and_then(|driver| {
+            if private {
+                Ok(driver)
+            } else {
                 driver.with_discovery(shared.discovery.config())
             }
-            ContentId::V1(_) | ContentId::Hybrid { .. } | ContentId::V2(_) => Ok(driver),
         }) {
             Ok(driver) => Arc::new(driver),
             Err(error) => {

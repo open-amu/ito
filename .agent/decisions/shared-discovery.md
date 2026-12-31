@@ -24,7 +24,10 @@ may destroy a native owner, including during process exit.
 **Why.** A lost interface can leave authorized TCP transfers healthy. A
 replacement worker invalidates its DHT suggestions. Keep independently
 verified origins in the [writer cache](../../drivers/ito-libtorrent/src/backend/transfer/network/candidates.rs).
-Only the [current route](../../drivers/ito-libtorrent/src/backend/transfer/network/discovery.rs)
+On the next authorized pump or reoffer, withdraw stale retry rights
+from the [native roster](../../native/ito-lt-sys/cpp/torrent/tracker/rotation.cpp)
+as well. A live peer can finish transferring. Its last retry right cannot
+outlive its source. Only the [current route](../../drivers/ito-libtorrent/src/backend/transfer/network/discovery.rs)
 can admit an address. A fresh transaction suffix
 separates successive workers probabilistically without a stable wire identity.
 

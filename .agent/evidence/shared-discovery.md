@@ -72,7 +72,10 @@ neither public reachability nor sustained throughput.
 
 ## Managed integration on the branch
 
-These checks used work in progress alongside the driver revisions above.
+At `4f47e115`, the [interrupted bootstrap](../../tests/faults/profile/network.rs)
+and policy refusal both passed on Linux arm64 in 2.44 s. After killing
+the process, each of two successive opens needed fresh confirmation.
+Seven discovery and exit cases passed in 13.42 s.
 Eight waiters tried two bootstrap names 16 times. One extra name evicted a
 tracker and two blocked bootstrap calls occupied both lookup permits.
 The [cache](../../crates/ito-profile/src/resolver.rs) holds a full tracker
@@ -96,6 +99,41 @@ transaction generator. All 48 targeted tool tests passed after adding it.
 No live system DNS measurement. The [managed registration](../../crates/ito-profile/src/session/registration.rs)
 under test covered public v1 and hybrid identities. It did not establish
 managed pure v2 or IPv6 discovery.
+
+## Retiring candidates
+
+At `4f47e115` forgetting only Rust candidates left old retries in the
+[native roster](../../native/ito-lt-sys/cpp/torrent/tracker/rotation.cpp).
+Reoffering an address with both DHT and PEX lost the second origin.
+Two symbol checks accepted a missing withdrawal. At `3f36a691` two
+native contracts, seven [candidate cases](../../drivers/ito-libtorrent/src/backend/transfer/network/candidates/tests.rs)
+and four linkage tests passed on macOS arm64. Linux arm64 passed the
+[PEX exercise](../../native/ito-lt-sys/examples/discovery/pex.rs)
+and seven discovery and PEX WAN cases in 16.51 s. During a held block
+request the same observed TCP connection survived loss of DHT.
+
+## Pure v2
+
+Against `3f36a691` registration returned Invalid, a public writer lacked
+HTTP support, the DHT grant got Unauthorized and the first request timed
+out. The [pinned client](../../native/ito-lt-sys/tests/native/transport/topics.hpp)
+produced a v2 topic, but the native tracked load failed. A v2 file tree
+with an incomplete v1 layout also passed the native parser. The earlier
+[WAN collector](../../tools/native/test_wan_evidence.py) rejected the
+new evidence marker. Thirteen tool tests passed after the change.
+
+The [wire test](../../tests/contracts/libtorrent_peer/wan/discovery/v2.rs)
+used a separate profile per source and an independent 16-piece vector.
+UDP tracker, HTTP tracker and DHT each gave the expected topic and the
+first connection requested data after a matching handshake. Each of
+the three readers returned the original 262,144 bytes. No DNS or public
+tracker was contacted. This does not measure general swarm availability
+or cover private TLS delivery of a v2 torrent.
+
+On the change above `3f36a691`, Linux arm64 debug passed 10 isolated
+WAN tests in 23.80 s, 14 tracker and recovery contracts, five membership
+cases and the driver selector. macOS arm64 passed both native contracts,
+four Rust admission cases and clippy for the native build.
 
 ## Process exit
 

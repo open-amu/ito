@@ -117,7 +117,7 @@ pub struct TrackerIdentity {
     pub uploaded: u64,
     /// Torrent bytes remaining, including unselected files.
     pub left: u64,
-    /// Actual v1 identity, including for hybrid metainfo.
+    /// Wire topic. The v1 hash for v1 and hybrid, the first 20 bytes of the v2 hash otherwise.
     pub info_hash: [u8; 20],
     /// Session fingerprint shared with every peer handshake.
     pub peer_id: [u8; 20],
@@ -143,8 +143,8 @@ pub fn tracker_peer_allowed(address: SocketAddr) -> bool {
 }
 
 impl TorrentSlot {
-    /// Reserve a listener-free worker. Loading accepts only v1 or
-    /// hybrid metainfo. No tracker or peer is contacted on registration.
+    /// Reserve a listener-free worker for v1, hybrid or pure v2 metainfo.
+    /// No tracker or peer is contacted on registration.
     pub fn reserve_trackers(queue: usize) -> Result<Self, NativeError> {
         Torrent::open_trackers(queue).map(|worker| Self(Some(worker)))
     }

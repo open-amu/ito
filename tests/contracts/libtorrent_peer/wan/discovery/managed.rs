@@ -25,19 +25,28 @@ fn isolated_wan_managed_dht_requires_a_public_grant_before_each_download() {
         return;
     }
     let _slot = slots::Slot::acquire();
+    let router = router();
+    private(&router);
+    public(&router);
+    eprintln!("ITO_LINK managed_dht=passed");
+}
+
+pub(super) fn router() -> Router {
     let mut router = Router::new(LOCAL.into());
     // The namespace can choose a different source from the router address.
     // Determine it independently without sending a packet.
     let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("route probe");
     probe.connect(router.bootstrap).expect("local interface");
     router.source = probe.local_addr().expect("assigned address").ip();
-    drop(probe);
-    private(&router);
-    public(&router);
-    eprintln!("ITO_LINK managed_dht=passed");
+    router
 }
 
-fn create(db: &ManagedDir, root: &ManagedDir, router: &Router, dns: &Arc<Dns>) -> ManagedProfile {
+pub(super) fn create(
+    db: &ManagedDir,
+    root: &ManagedDir,
+    router: &Router,
+    dns: &Arc<Dns>,
+) -> ManagedProfile {
     let configuration = options(db, root)
         .resolver(dns.clone())
         .dht_bootstrap(&[&router.bootstrap.to_string()])

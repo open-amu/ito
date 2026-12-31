@@ -5,6 +5,8 @@
 mod managed;
 #[path = "discovery/shared.rs"]
 mod shared;
+#[path = "discovery/v2.rs"]
+mod v2;
 
 use super::*;
 use ito_domain::NetworkCapability::{Dht, Ipv6, Listen, OutboundTcp};
@@ -58,6 +60,10 @@ impl Router {
     }
 
     fn respond(&self, seed: Option<&Peer>) -> SocketAddr {
+        self.respond_for(seed, peer::HASH)
+    }
+
+    fn respond_for(&self, seed: Option<&Peer>, topic: &[u8; 20]) -> SocketAddr {
         let mut packet = [0; 1501];
         let (n, origin) = self.socket.recv_from(&mut packet).expect("lookup");
         assert_eq!(origin.ip(), self.source);
@@ -70,7 +76,7 @@ impl Router {
         }
         response.extend_from_slice(b"5:token6:issued");
         if let Some(peer) = seed {
-            assert_eq!(&lookup.topic, peer::HASH);
+            assert_eq!(&lookup.topic, topic);
             if origin.is_ipv6() {
                 response.extend_from_slice(b"6:valuesl18:");
                 response.extend(peer::NEAR6.octets());

@@ -29,7 +29,8 @@ LINE = re.compile(PROGRESS + rb"ITO_WAN phase=([a-z_]{1,16}) "
 WIRE = re.compile(PROGRESS + rb"ITO_WIRE(?: (.*))?")
 EVENT = re.compile(rb"(request|reply|cancel)=(0|[1-9][0-9]{0,9})")
 INBOUND = frozenset({"tcp", "utp", "discovery"})
-CONTRACTS = frozenset({"dht_download", "shared_dht", "managed_dht", "dht_ipv6", "dht_nat", "independent_pex", "tracker_ipv6",
+CONTRACTS = frozenset({"dht_download", "shared_dht", "managed_dht", "v2_discovery",
+                       "dht_ipv6", "dht_nat", "independent_pex", "tracker_ipv6",
                        "slow_handshake", "socks5", "network_switch", "private_listener", "utp_out",
                        "mapping_stop", "mapping_renew", "mapping_close",
                        "mapping_pause", "mapping_flush", "listener_backoff",
@@ -39,7 +40,7 @@ LINK = re.compile(PROGRESS + rb"ITO_LINK ([a-z0-9_]{1,24})=passed")
 
 # Panic messages can contain credentials. Keep only known source locations.
 LOCATION = re.compile(rb"panicked at (?:[a-zA-Z0-9_./-]+/)?"
-                      rb"(wan|crash|switch|gateway|profile|managed|upload|reconnect|peer|discovery|shared|tracker|inbound|"
+                      rb"(wan|crash|switch|gateway|profile|managed|upload|reconnect|peer|discovery|shared|v2|tracker|inbound|"
                       rb"pending|tracker_ipv6|tls|proxy|pex|wire|resume|transfer|interruption|unconfirmed)"
                       rb"\.rs:([1-9][0-9]{0,4}):[0-9]{1,4}:$")
 

@@ -4,8 +4,8 @@
 
 ## 当前状态
 
-- 受管配置的公开 v1 和混合种子能用[共用 DHT 和 PEX](../../design/networking.md#发现别人)。两者默认关闭。见[隔离网络验证](../../../.agent/evidence/shared-discovery.md)。
-- 纯 v2 种子还不能通过跟踪器和 DHT 找到对端。
+- 受管配置的公开 v1、v2 和混合种子能用[共用 DHT 和 PEX](../../design/networking.md#发现别人)。两者默认关闭。见[隔离网络验证](../../../.agent/evidence/shared-discovery.md)。
+- 纯 v2 种子和其他种子用同一套登记与授权。私有种子只用自己的 HTTPS 跟踪器。
 
 ## 分工
 
@@ -44,7 +44,7 @@
 ## PEX 和纯 v2 种子
 
 - 公开的种子登记时总是接上 PEX，用不用由策略决定。它靠已有的连接工作，没有自己的套接字。
-- 纯 v2 种子的公告和 DHT 查询使用 v2 标识的前 20 字节，握手也用同一个值。现在的登记和原生代码只认 v1 标识，三处要一起改。先用测试证明与其他客户端一致。
+- 纯 v2 种子的公告和 DHT 查询使用 v2 标识的前 20 字节，首次出站握手也用同一个值。混合种子优先用 v1，允许在握手时协商改用 v2。固定版本的 libtorrent 已按此规则选择握手标识。本次只改登记和发现，核对[客户端生成的三种格式](../../../native/ito-lt-sys/tests/native/transport/topics.hpp)和[独立的线上报文](../../../tests/contracts/libtorrent_peer/wan/discovery/v2.rs)。
 
 ## 告诉应用
 

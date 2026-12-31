@@ -71,7 +71,7 @@ uint32_t Owner::tracker_identity(ito_lt_identity& actual)
     if (!network_.observe(status) || !transport_.identify(*backend_, result)
         || status.total_done < 0 || status.total_done > status.total || status.total > metadata.total_size())
         return ITO_LT_FAILED;
-    auto const& hash = metadata.info_hashes().v1;
+    auto const hash = wire_topic(metadata.info_hashes());
     std::copy(hash.begin(), hash.end(), result.info_hash);
     result.downloaded = network_.payload();
     result.uploaded = network_.uploaded();

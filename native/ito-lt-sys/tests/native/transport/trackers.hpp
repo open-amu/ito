@@ -4,6 +4,7 @@
 
 #include "../torrent/fixture.hpp"
 #include "endpoint.hpp"
+#include "topics.hpp"
 #include "../../../cpp/torrent/tracker/roster.hpp"
 
 namespace contract::torrent {
@@ -59,6 +60,7 @@ inline void roster_limits()
 
 inline void tracker_contract()
 {
+    topics::approved_topics_match_libtorrent_for_all_formats();
     auto site = metadata();
     site.insert(site.size() - 2, "7:privatei1e");
     uint64_t private_owner = 0;
@@ -87,22 +89,7 @@ inline void tracker_contract()
            && ito_lt_torrent_tracker_route(owner, 4, 128, 256, 1) == ITO_LT_OK
            && ito_lt_torrent_tracker_identity(owner, &id) != ITO_LT_OK,
            "invalid grant or disclosure before selection");
-    ito_lt_file slot{};
-    auto wait = [&] {
-        for (unsigned i = 0; i < 1000; ++i) {
-            auto const state = inspect(owner, slot);
-            if (state.idle) return state.priorities;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        throw std::runtime_error("selection timeout");
-    };
-    uint8_t const selected = 1;
-    wait();
-    verify(ito_lt_torrent_select(owner, &selected, 1) == ITO_LT_OK && wait() == 2
-           && ito_lt_torrent_tracker_identity(owner, &id) == ITO_LT_OK
-           && id.left == 3 && !id.uploaded && !id.downloaded
-           && std::string(reinterpret_cast<char*>(id.peer_id), 8) == "-IT0100-",
-           "wire identity missing");
+    id = topics::select_and_identify(owner, 3);
     // Keep every attempted dial non-routable even if the check regresses.
     ito_lt_endpoint bad[]{wire_v4(0x0a000001, 6881), wire_v4(0x7f000001, 6881)};
     verify(ito_lt_torrent_discard_candidates(owner, 8) == ITO_LT_INVALID

@@ -212,7 +212,7 @@ typedef struct ito_lt_identity {
     uint64_t downloaded;
     uint64_t uploaded;
     uint64_t left;
-    uint8_t info_hash[20];
+    uint8_t info_hash[20]; /* Wire topic: v1 when present, otherwise the v2 prefix. */
     uint8_t peer_id[20];
     uint32_t key;
     uint32_t reserved;

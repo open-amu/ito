@@ -75,7 +75,12 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
   only for a current network review. Expire negotiated PEX with the
   original swarm sample. Never infer authenticated tracker protocols
   from another source's success.
-- A bencoded `info` is never re-encoded. Its original bytes are its identity.
+- A bencoded `info` is never re-encoded. Keep the full content ID.
+  The [wire topic](../decisions/wire-topic.md) goes to
+  [DHT](../../drivers/ito-libtorrent/src/backend/transfer/network/discovery.rs)
+  and [announcements](../../native/ito-lt-sys/cpp/torrent/tracker.cpp).
+  The independently selected handshake must agree. See the
+  [three routes](../../tests/contracts/libtorrent_peer/wan/discovery/v2.rs).
 
 Limits: 128 sources of 4 KiB, 128 peers per reply, 4 concurrent announces per client, 45 seconds
 per announce, 8 seconds for the first TCP hop, 64 KiB per body.

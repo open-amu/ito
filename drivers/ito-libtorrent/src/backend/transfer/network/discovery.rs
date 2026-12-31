@@ -11,6 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 pub(in crate::backend::transfer) struct Discovery {
     permits: Vec<(Permit, u64)>,
@@ -31,9 +34,11 @@ impl Discovery {
             return Ok(());
         }
         let (config, identity) = enrollment.ok_or(DriverError::Unauthorized)?;
+        // The writer has already checked the full content ID. Match
+        // libtorrent's first outbound handshake, including v1 on hybrids.
         let topic = match identity {
             ContentId::V1(hash) | ContentId::Hybrid { v1: hash, .. } => hash,
-            ContentId::V2(_) => return Err(DriverError::Unauthorized),
+            ContentId::V2(hash) => std::array::from_fn(|i| hash[i]),
         };
         let ipv6 = caps.contains(NetworkCapability::Ipv6);
         if self.topic == Some(topic) && self.ipv6 == ipv6 && self.matches(true) {

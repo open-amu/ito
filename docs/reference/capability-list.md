@@ -45,6 +45,7 @@
 | 默认全关，打开和收回 | [contracts/network.rs](../../tests/contracts/network.rs)、[libtorrent/network.rs](../../tests/contracts/libtorrent/network.rs) |
 | HTTP 和 UDP 跟踪器 | [wan/tracker.rs](../../tests/contracts/libtorrent_peer/wan/tracker.rs) |
 | HTTPS 跟踪器、私有种子 | [wan/tls.rs](../../tests/contracts/libtorrent_peer/wan/tls.rs)、[network/private.rs](../../tests/contracts/libtorrent/network/private.rs) |
+| 纯 v2 种子联网下载 | [UDP、HTTP、DHT 各自找到对端并下载](../../tests/contracts/libtorrent_peer/wan/discovery/v2.rs)，核对首次握手和完整文件 |
 | DHT、PEX | [wan/discovery.rs](../../tests/contracts/libtorrent_peer/wan/discovery.rs)、[wan/pex.rs](../../tests/contracts/libtorrent_peer/wan/pex.rs) |
 | 监听、uTP、IPv6 | [wan/inbound.rs](../../tests/contracts/libtorrent_peer/wan/inbound.rs) |
 | NAT-PMP 端口映射 | [wan/gateway.rs](../../tests/contracts/libtorrent_peer/wan/gateway.rs) |
@@ -68,7 +69,6 @@
 |---|---|
 | 从磁力链接取得清单 | 只在本机对端上测试，公网入口没有开放 |
 | 对端连接加密 | 只在本机对端上测试 |
-| 纯 v2 种子联网下载 | 只在本机对端上测试，公网入口要求包含 v1 |
 | 只核对变化的部分 | 只做过实验，正式代码仍全部核对 |
 
 ## 测试没有覆盖的

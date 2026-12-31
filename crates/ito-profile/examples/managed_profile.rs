@@ -81,6 +81,8 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     let wait = Duration::from_secs(1);
     assert_eq!(list.next(wait)?, Some(ListUpdate::Full(Vec::new())));
 
+    // The host supplies the original bytes for v1, v2 and hybrid torrents.
+    // Ito selects the wire topic and retains the complete content identity.
     let torrent = Torrent::parse(TORRENT)?;
     let [file] = torrent.files() else {
         return Err("expected one selectable file".into());

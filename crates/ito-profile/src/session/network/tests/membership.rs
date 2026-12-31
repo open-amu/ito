@@ -418,32 +418,37 @@ fn an_idle_completion_and_a_transport_without_a_peer_source_take_no_network_shar
             crate::AddOptions::default(),
         )
         .expect("add");
-    let bare = running(&app, added.task);
-    let store = &app.shared.store;
+    let public = running(&app, added.task);
+    let mut private = SINGLE
+        .strip_suffix(b"e12:piece layersdee")
+        .expect("info")
+        .to_vec();
+    private.extend_from_slice(b"7:privatei1ee12:piece layersdee");
+    let site = app
+        .add(
+            crate::fixture::host_id(),
+            &crate::Torrent::parse(&private).expect("private v2"),
+            crate::AddOptions::default(),
+        )
+        .expect("private");
+    let restricted = running(&app, site.task);
+    for (task, expected) in [(added.task, true), (site.task, false)] {
+        let caps = driver(&app, task)
+            .network_capabilities()
+            .expect("registered");
+        for source in [
+            NetworkCapability::HttpTracker,
+            NetworkCapability::Dht,
+            NetworkCapability::Pex,
+        ] {
+            assert_eq!(caps.contains(source), expected, "{source:?}");
+        }
+        assert!(caps.contains(NetworkCapability::HttpsTracker));
+    }
     host.configure_network(share(1), Default::default())
         .expect("network");
-    let mut observed = Vec::new();
-    eventually(|| {
-        observed.clear();
-        for binding in [active, idle, bare] {
-            let current = store
-                .session_snapshot(store.history(), binding)
-                .expect("snapshot");
-            let Some(record) = &current.status.latest else {
-                return false;
-            };
-            if !current.status.covers(&record.action) || record.action.needs_activation() {
-                return false;
-            }
-            observed.push(physical(&app, &record.action));
-        }
-        observed[0] != NetworkSettings::CLOSED
-    });
+    settled(&app, &[active, public], &[idle, restricted]);
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
-    assert_eq!(
-        observed,
-        [share(1), NetworkSettings::CLOSED, NetworkSettings::CLOSED]
-    );
 }
 
 #[test]

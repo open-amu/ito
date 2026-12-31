@@ -38,6 +38,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 元信息 | `Metainfo`, `MetainfoBytes`, `MAX_METAINFO_BYTES` | Original encoded info and optional piece layers in a bounded, routing-free envelope | Neither discovery endpoints nor a metadata supplement |
+| 联网标识 | wire topic, `info_hash` | First outbound handshake, tracker and DHT identity. Use v1 when present, otherwise the first 20 bytes of v2 | Never proves content identity or file ownership |
 | 内容标识 | `ContentId`, `content_id` | v1 info-hash, v2 info-hash or both for a hybrid torrent | Neither the digest of the envelope nor a host source ID |
 | 元信息布局 | `MetainfoLayout` | Derive the layout and immutable bytes from one trusted extraction for a legacy task | No independent host-supplied file list |
 | 元信息状态、补上元信息 | `MetainfoStatus`, `supply_metainfo`, `MetainfoUnconfirmed` | Distinguish a deliberate omission, an old task, admission and a later one-time supply | Supplying a matching layout does not prove the original content |

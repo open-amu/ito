@@ -51,7 +51,7 @@
 - [x] **错误和引擎信息。** [`error.action()`](../reference/errors-and-limits.md#受管配置出错时) 给出建议，`info()` 列出支持的联网能力。`configure_network` 不再忽略不支持的能力，见[告诉应用](host-interface/network.md#告诉应用)。能读回已保存的联网设置，也能限制每个用户的任务数。
 - [x] **受阻后能解开。** 应用可以请求重新核实旧程序、清点原地还原的配置，也可以主动核对任务并补回缺失文件。证据不足时仍保留占用或冻结，见[受阻之后](host-interface/unblocking.md)。
 - [x] **PEX 和 DHT。** 八个任务共用一套 DHT 服务，应用只打开开关，见[找到对端](host-interface/network.md)。
-- [ ] **纯 v2 种子能找到对端。** 公告、DHT 查询和握手[使用同一个标识](host-interface/network.md#pex-和纯-v2-种子)。
+- [x] **纯 v2 种子能找到对端。** 公告、DHT 查询和握手[使用同一个标识](host-interface/network.md#pex-和纯-v2-种子)。
 - [ ] **跨语言导出。** 在 `ito-profile` 里用可选的编译开关加上导出标记，`ito-ffi` 只负责转出和打包。同时按实际接口改写 [Kotlin 接口](kotlin-sdk/api.md)。
 
 每一步在同一次改动里更新[接入宿主](../guides/embedding.md)、示例程序和受影响的说明页。

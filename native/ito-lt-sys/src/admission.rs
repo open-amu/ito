@@ -45,13 +45,13 @@ pub fn validate_metainfo(input: &[u8]) -> bool {
     check_envelope(input, None)
 }
 
-/// Require a public v1 or hybrid info dictionary for the managed tracker
+/// Require a public v1, hybrid or v2 info dictionary for managed tracker
 /// registration. The pinned native parser verifies it again at attachment.
 pub fn validate_tracker_metainfo(input: &[u8]) -> bool {
     check_envelope(input, Some(false))
 }
 
-/// Only explicitly private v1 and hybrid metadata may use a site-only grant.
+/// Only explicitly private metadata may use a site-only grant.
 pub fn validate_private_metainfo(input: &[u8]) -> bool {
     check_envelope(input, Some(true))
 }
@@ -67,18 +67,41 @@ fn check_envelope(input: &[u8], privacy: Option<bool>) -> bool {
         return false;
     };
     // Routing keys in info cannot be stripped without changing the identity.
-    let mut v1 = false;
+    let (mut v1_layout, mut pieces) = (false, false);
+    let (mut tree, mut v2) = (false, false);
     let mut private = false;
     if fields.any(|(name, value)| match name {
         b"private" => {
             private = value.integer() == Some(1);
             !matches!(value.integer(), Some(0 | 1))
         }
+        b"length" | b"files" if privacy.is_some() => {
+            if v1_layout {
+                return true;
+            }
+            v1_layout = if name == b"length" {
+                value.integer().is_some_and(|n| n >= 0)
+            } else {
+                value.list().is_some_and(|mut files| files.next().is_some())
+            };
+            !v1_layout
+        }
         b"pieces" if privacy.is_some() => {
-            v1 = value
+            pieces = value
                 .bytes()
                 .is_some_and(|hashes| !hashes.is_empty() && hashes.len().is_multiple_of(20));
-            !v1
+            !pieces
+        }
+        b"file tree" if privacy.is_some() => {
+            tree = value
+                .dictionary()
+                .is_some_and(|mut files| files.next().is_some());
+            !tree
+        }
+        b"meta version" if privacy.is_some() => {
+            let version = value.integer();
+            v2 = version == Some(2);
+            !matches!(version, Some(1 | 2))
         }
         b"announce" | b"announce-list" | b"nodes" | b"url-list" | b"httpseeds" | b"magnet-uri" => {
             true
@@ -87,7 +110,11 @@ fn check_envelope(input: &[u8], privacy: Option<bool>) -> bool {
     }) {
         return false;
     }
-    if privacy.is_some_and(|required| required != private || !v1) {
+    // The pinned parser infers v1 from the file layout, even without
+    // piece hashes. Each advertised format must supply both fields.
+    if privacy.is_some_and(|required| {
+        required != private || v1_layout != pieces || v2 != tree || !(pieces || v2)
+    }) {
         return false;
     }
     match root.next() {

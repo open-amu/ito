@@ -22,7 +22,7 @@ impl Mode {
 }
 
 impl<W: ManagedWrite> Libtorrent<W> {
-    /// Reserve a closed worker for authenticated public v1 or hybrid metainfo.
+    /// Reserve a closed worker for authenticated public v1, v2 or hybrid metainfo.
     /// No peer is admitted until selection and route are independently observed.
     pub fn with_trackers(
         session: Session,

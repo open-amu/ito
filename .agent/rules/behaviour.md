@@ -104,7 +104,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - Keep disk work bounded independently of the connection grant. A deferred receive cannot lose bytes, replay a message or revive a stopped peer.
 - Managed network shares follow eligible sessions. Version each new divisor. Require all withdrawals and readbacks before expansion.
 - A private torrent uses one of its own HTTPS trackers at a time. Only failure permits a switch. Disconnect peers and discard queued candidates before contacting the replacement.
-- Only public writers may share read-only DHT lookups. Return each permit on withdrawal and reject late replies. Keep grant evidence separate from service health.
+- Use v1 for discovery when present, otherwise the first 20 bytes of v2. Only public writers may share read-only DHT lookups. Return each permit on withdrawal and reject late replies. Keep grant evidence separate from service health.
 - A public writer may retain up to 128 distinct public candidates in memory. Discard them when the proxy changes. Recheck the [origin and address](../map/driver.md) under the new grant.
 - A working source wins. Report `Discovery::Waiting` during bootstrap or a prior minimum interval, and `Discovery::Failed` only on definite failure with no usable source.
 - Policy exclusions, deferrals, local contention and stale work supply no tracker result. Keep unverified protocols hidden even when another source works.
