@@ -110,6 +110,23 @@ fn running(fault: Fault) {
 }
 
 #[test]
+fn repeated_swarm_observations_preserve_the_failed_disk_ticket_until_retirement() {
+    for cause in [
+        StoreFailure::Unauthorized,
+        StoreFailure::OutputFull,
+        StoreFailure::Unavailable,
+    ] {
+        let fault = Fault::Ticket(Ticket::Write, cause);
+        let (driver, pause, gate, first) = submit(fault);
+        assert_eq!(first, DriverError::Storage(cause));
+        for _ in 0..2 {
+            assert_eq!(driver.swarm(pause.binding).expect_err("failed disk"), first);
+        }
+        retire(driver, pause.binding, pause.history, &gate, first, fault);
+    }
+}
+
+#[test]
 fn a_busy_first_flush_keeps_the_unselected_writer_for_retirement() {
     initial(Fault::Ticket(Ticket::Flush, StoreFailure::Busy));
 }
@@ -236,13 +253,19 @@ fn an_uncertain_write_or_sync_cannot_authorize_automatic_handoff() {
 
 #[test]
 fn shutdown_cannot_retire_a_drained_write_with_an_uncertain_sync() {
+    for swarm_first in [false, true] {
+        uncertain_sync(swarm_first);
+    }
+}
+
+fn uncertain_sync(swarm_first: bool) {
     let gate = Arc::new(Gate::new(1));
     let writer = Writer::new(Fault::Sync, Arc::from(&b"a"[..]), Arc::clone(&gate));
     let (driver, pause, _) = selected(writer, SINGLE_BYTE);
     let binding = pause.binding;
     let history = pause.history;
     // The owner drains the denial before the host asks to shut down.
-    // No intervening pump may consume the result of the failed sync.
+    // A swarm sample cannot consume the result of the failed sync.
     driver
         .call(move |owner| {
             let live = owner.lifetime.access(binding).expect("live");
@@ -251,6 +274,12 @@ fn shutdown_cannot_retire_a_drained_write_with_an_uncertain_sync() {
         .expect("owner");
     wait(|| (gate.denials() > 0).then_some(()));
     assert_eq!(driver.interrupted_transfer(binding), Ok(false));
+    if swarm_first {
+        assert_eq!(
+            driver.swarm(binding).expect_err("failed disk"),
+            DriverError::Native
+        );
+    }
     let reason = wait(|| driver.pause_for_shutdown(history, binding).err());
     let retired = wait(|| {
         let reply = driver.retire_unsealed(history, binding);

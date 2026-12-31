@@ -77,6 +77,13 @@ impl SessionWorker<'_> {
             }
             DriveAction::Sharing => {
                 let binding = writer()?;
+                #[cfg(all(test, unix))]
+                {
+                    let before = shared.before_upload_sample.lock().expect("sample").take();
+                    if let Some(before) = before {
+                        before();
+                    }
+                }
                 let (sample, peers) = self.uploads(task, binding)?;
                 if sample.needs_recheck {
                     self.damaged(task, binding);
