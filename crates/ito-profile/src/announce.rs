@@ -119,12 +119,15 @@ fn announce(
     if private {
         slots.retain(|(_, protocol)| *protocol == TrackerProtocol::Https);
     }
-    if slots.is_empty() || !running() {
+    if !running() {
         return Ok(());
     }
     // Authentication can clear a key warning before the transport returns.
     // It cannot clear an earlier announcement failure.
-    status.authenticated();
+    status.authenticated(&slots);
+    if slots.is_empty() {
+        return Ok(());
+    }
     let index = *cursor % slots.len();
     let (slot, protocol) = slots[index];
     let target = TrackerTarget {

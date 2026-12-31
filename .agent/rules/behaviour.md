@@ -20,9 +20,9 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - Only explicit creation mints a profile. Discovery refuses missing data and a mismatched expected owner.
   Restore preserves the displaced database and advances past both known storage epochs. Preserve unsent sessions and advance the same instance after dispatch.
 - A receipt confirms committed acceptance only. A timeout or missing receipt gives no proof about an external action.
-- A managed call retries only definite refusals within one budget. Exhaustion returns `Busy` without accepting the change.
+- A managed call retries only definite refusals within one budget. Exhaustion returns `Busy` without acceptance. Report an [action](../decisions/host-feedback.md) that distinguishes refusal from an uncertain result.
 - For an unknown outcome look up the receipt or replay the identical request and window. Shutdown cannot turn it into a refusal.
-- Authorization is checked on every access, before replay. The host supplies the caller, a command never does.
+- Authorization is checked on every access, before replay. Only the host supplies the caller. Task limits count claims through release and never grant access.
 - [Add](../decisions/host-task-id.md) commits the key, first intent, metainfo, sources, names, pinned choice and receipt together. Match the original even after release or restore.
 - Creation checks the original info-hashes, both for hybrid torrents, or recorded absence for independent hosts. A later supply leaves that request intact.
 
@@ -100,7 +100,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### Network and secrets
 
-- Network capabilities default to off. Intersect build, driver, source, host and user policy. Never use system DNS through a proxy or count its failure as a private site failure.
+- Network capabilities default to off. Reject unsupported managed settings in full. Reading saved settings never confirms them. Intersect build, driver, source, host and user policy. Never use system DNS through a proxy or count its failure as a private site failure.
 - Managed network shares follow eligible sessions. Version each new divisor. Require all withdrawals and readbacks before expansion.
 - A private torrent uses one of its own HTTPS trackers at a time. Only failure permits a switch. Disconnect peers and discard queued candidates before contacting the replacement.
 - A public writer may retain up to 128 distinct public candidates in memory. Discard them

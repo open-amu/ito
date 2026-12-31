@@ -2,6 +2,7 @@
 //! final watermark releases the process lock. Drop signals abandonment.
 
 mod network;
+mod quota;
 mod shutdown;
 mod startup;
 #[cfg(test)]

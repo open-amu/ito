@@ -8,6 +8,9 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 |---|---|---|---|
 | 配置、受管配置 | profile, `ManagedProfile`, `ito-profile` | One store, its files, credentials and download sessions assembled and driven by Ito | Network settings belong to an individual profile |
 | 配置客户端 | `ProfileClient` | One principal's entry to an open managed profile | The tracker client serves a different role |
+| 引擎信息 | `EngineInfo`, `info` | Version, included backends and capabilities of this managed build | No current permission to use a capability |
+| 配置错误的处理 | `ErrorAction`, `ProfileError::action` | Next step for a failed call, preserving an unknown outcome | A task obstacle has a separate TaskAction |
+| 每位用户的任务上限 | `set_task_limit` | Limit output claims per principal, including draining removals | Independent of identity reservation limits |
 | 受管配置选项、配置错误 | `ProfileOptions`, `ProfileError` | Host directories, key provider, resolver and the outcome of one blocking call | No session or epoch allocation by the application |
 | 等待预算 | `wait_budget`, `call_until` | One deadline across all retries of a definite refusal. An explicit timeout replaces the default | No deadline authorizes a second uncertain write |
 | 主动取消、已取消 | `cancel`, `ProfileError::Cancelled` | Withdraw one managed subscription or playback reader and interrupt its wait. Repeated calls have no additional effect | `ProfileError::Closed` ends profile admission |

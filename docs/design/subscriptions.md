@@ -17,7 +17,7 @@ match list.next(timeout)? {
 
 第一次调用 `next` 会得到 `Full`，即使列表为空也一样。以后每次收到 `Full` 都要替换整张列表。若收到 `Changed`，按给出的顺序覆盖。同一任务可以出现多次，例如先接受暂停，随后写者才停下。移除并放开文件后，列表里仍保留一行记录。
 
-每行都是一个完整的 `TaskView`。`title` 给出[清理后的标题](file-selection.md#标题和文件名)，任务放开文件后仍可查看。可用 `Filter::Task(task)` 只看一个任务，也可用 `Filter::Range(range)` 只看一段任务编号。起点算在内，终点不算。筛选只会缩小当前用户能看到的范围。
+每行都是一个完整的 `TaskView`。当前[联网评估](networking.md#可以打开的能力)也占用行内空间。策略更新后不再交付旧版本的评估。`title` 给出[清理后的标题](file-selection.md#标题和文件名)，任务放开文件后仍可查看。可用 `Filter::Task(task)` 只看一个任务，也可用 `Filter::Range(range)` 只看一段任务编号。起点算在内，终点不算。筛选只会缩小当前用户能看到的范围。
 
 处理完再调用下一次 `next`，这就确认了上一份更新。应用可以保留返回的行，取消订阅后也能读取。及时丢弃不用的更新，避免在应用里积压。丢弃客户端不影响已经取得的订阅。完整示例见[接入程序](../../crates/ito-profile/examples/managed_profile.rs)。
 

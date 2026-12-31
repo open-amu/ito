@@ -134,6 +134,7 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
     let route = RouteFact::Active(Some(AnnounceResult::Failed));
     let mut facts = Observation {
         execution: running.execution().id,
+        network: None,
         flow: None,
         checking: None,
         sharing: false,

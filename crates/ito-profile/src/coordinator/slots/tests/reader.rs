@@ -98,6 +98,7 @@ fn a_refused_metainfo_check_stays_blocked_after_the_writer_yields() {
             RouteFact::Pending,
             Observation {
                 execution: writer.execution().id,
+                network: None,
                 flow: None,
                 checking: None,
                 sharing: false,

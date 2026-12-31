@@ -24,6 +24,7 @@ pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
 pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus, Option<Instant>) {
     let mut status = TaskStatus {
         activity: Activity::Starting,
+        network: None,
         discovery: Discovery::Off,
         verified: report
             .sample(task)
@@ -42,8 +43,18 @@ pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus,
                     local_reason(task, hold).map_or_else(|| inactive(task), Activity::Blocked);
                 return (status, None);
             }
-            if task.desired() == Desired::Run {
-                status.discovery = discovery(route, now);
+            if task.desired() == Desired::Run
+                && task.confirmed_selection().is_some()
+                && !task.rechecking()
+            {
+                status.network = observation.network;
+                if status
+                    .network
+                    .is_some_and(|review| review.settings().capabilities().uses_peer_budget())
+                    || matches!(route, RouteFact::Active(Some(_)))
+                {
+                    status.discovery = discovery(route, now);
+                }
             }
             let current = observation.flow.as_ref().filter(|flow| flow.current(task));
             status.traffic = current.map(|flow| flow.traffic());

@@ -82,6 +82,7 @@ impl Flow {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Observation {
     pub(crate) execution: ExecutionId,
+    pub(crate) network: Option<crate::EffectiveNetwork>,
     pub(crate) flow: Option<Arc<Flow>>,
     pub(crate) checking: Option<VerifiedBytes>,
     pub(crate) sharing: bool,
@@ -121,6 +122,7 @@ impl SessionWorker<'_> {
             });
         Observation {
             execution: task.execution().id,
+            network: None,
             flow: self.flow.clone().filter(|flow| flow.applies(task)),
             checking,
             sharing: self.sharing == Some(SharingReply::Active),
@@ -137,6 +139,7 @@ mod tests {
         pub(crate) fn transferring(task: &Task, binding: Binding, at: Instant) -> Self {
             Self {
                 execution: task.execution().id,
+                network: None,
                 flow: Some(Arc::new(Flow {
                     binding,
                     intent: task.control_version(),

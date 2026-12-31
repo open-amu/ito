@@ -12,9 +12,17 @@
 [Route review](../../crates/ito-profile/src/session/network/review.rs) distinguishes open, waiting
 and restricted routes. A selection or control hold waits. For a closed writer use the
 opening permission sampled by `NetworkTarget` and the host policy. Only an open route
-reports active discovery. A quota refusal remains visible but needs another activation.
+can report active discovery. Explicit transport alone supplies no peers. A quota refusal remains visible but needs another activation.
 
 ## Managed confirmation
+
+[Build information](../../crates/ito-profile/src/info.rs) and configuration share
+one capability set. Reject the entire unsupported set before reserving the edit.
+Read saved totals through `Network::policy` even before publication. Only explicit
+confirmation initializes the current cache. [Announcements](../../crates/ito-profile/src/announce/status.rs)
+report authenticated protocols separately from live failures. Re-evaluate with
+that source ceiling only for display. Suppress prior assessments on a change of
+network version or control version and hide unauthenticated source reports. See [host feedback](../decisions/host-feedback.md).
 
 [`ManagedProfile::configure_network`](../../crates/ito-profile/src/profile/network.rs) checks the
 process lock before taking `Shared.configuration`. Recheck admission

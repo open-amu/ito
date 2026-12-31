@@ -4,7 +4,7 @@ use super::{NetworkAction, NetworkDriver, PeerFamilies};
 use crate::sources::{SealedMetadata, SealedSources};
 use alloc::vec::Vec;
 use core::{net::SocketAddr, num::NonZeroU16};
-use ito_domain::SelectionKey;
+use ito_domain::{NetworkCapability, SelectionKey};
 
 /// Candidate cap per announce. Enforce separate limits on the whole wire reply.
 pub const MAX_TRACKER_PEERS: usize = 128;
@@ -27,6 +27,17 @@ pub enum TrackerProtocol {
     Https,
     /// Direct UDP announce.
     Udp,
+}
+
+impl TrackerProtocol {
+    /// The permission required for an authenticated tracker of this kind.
+    pub const fn capability(self) -> NetworkCapability {
+        match self {
+            Self::Http => NetworkCapability::HttpTracker,
+            Self::Https => NetworkCapability::HttpsTracker,
+            Self::Udp => NetworkCapability::UdpTracker,
+        }
+    }
 }
 
 /// One observation of a public transfer, never an instruction to a writer.

@@ -12,7 +12,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 会话网络份额 | `NetworkShares`, `budget_shares` | One candidate per eligible binding, combined before changing the managed divisor | A pending withdrawal remains charged |
 | 对端预算 | `uses_peer_budget`, `supports_route` | A listener or a transport with a peer source can consume the profile budget | The activation transaction checks the aggregate |
 | 网络能力、网络能力集 | `NetworkCapability`, `NetworkCapabilities` | A behaviour and its canonical set with fixed durable bits | Compiled in is not authorized |
-| 来源属性、网络约束、有效网络能力、拒绝原因 | `SourcePrivacy`, `NetworkContext`, `EffectiveNetwork`, `NetworkDenial` | Intersection for one task and environment, with reasons per capability | Actual effect needs a session readback |
+| 来源属性、网络约束、有效网络能力、拒绝原因 | `SourcePrivacy`, `NetworkContext`, `EffectiveNetwork`, `NetworkDenial`, `TaskStatus.network` | Intersection for one task and environment, with reasons per capability | Actual effect needs a session readback |
 | 网络策略提交、网络策略入口 | `NetworkPlan`, `NetworkStore`, `Network` | One change checked against the full policy and store history | Does not borrow task write authority |
 | 确认联网条件 | `ManagedProfile::configure_network` | Serialize the policy read, commit and cache update for this open profile | No session needs the confirmation mutex |
 | 网络策略快照、执行网络评估 | `NetworkSnapshot`, `NetworkAssessment` | Bound to history and policy, or to one execution and revision | Neither is a send right |
@@ -55,6 +55,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
+| 已保存的联网设置 | `network_settings` | Read requested capabilities and finite totals in storage | Does not confirm the connection for this open |
+| 受管配置不支持的联网能力 | `ProfileError::UnsupportedNetwork` | Complete set of requested capabilities missing from this managed build | Neither a denial for one session nor an outage |
 | 系统域名解析 | `Resolver`, system DNS | Resolve absolute names away from announcement workers. Check every answer before use | A system miss never proves a private site failed |
 | 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |
 | 跟踪器来源、跟踪器槽位 | `TrackerSources`, `TrackerSlot` | Sources numbered from 1 within the initial or metadata batch | Valid only in that task and batch |
@@ -62,7 +64,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 跟踪器信任配置不可用 | `ito_wintrust_sys::TrustUnavailable`, `TrackerError::TrustUnavailable`, `DiscoveryIssue::Trust`, `TaskAction::CheckTrust` | Check platform trust and reopen before retrying HTTPS | Neither a site failure nor a policy exclusion |
 | 公告路径不可用 | `TrackerError::RouteUnavailable` | A local outage or an unconfirmed private timeout. Retry on the same route | No permission to replace a private site |
 | 客户端满载 | `TrackerError::Busy` | Local announcement capacity is occupied. Retry on the same site | No evidence of tracker failure |
-| 跟踪器协议 | `TrackerProtocol`, `Vault::tracker_protocols` | Authenticated transport of each tracker slot in one batch | No endpoint disclosure or permission to send |
+| 跟踪器协议 | `TrackerProtocol`, `TrackerProtocol::capability`, `Vault::tracker_protocols` | Authenticated transport of each tracker slot in one batch | No endpoint disclosure or permission to send |
 | 公告目标、公告、公告结果 | `TrackerTarget`, `Announce`, `TrackerReply`, `AnnounceProgress` | Binding and slot pick the target. The host sees only progress and interval | Never returns an address, URL or remote message |
 | 最短公告间隔、等待重新公告 | `TrackerReply::min_interval`, `AnnounceProgress::WaitingForInterval`, `Discovery::Waiting` | A replacement route with no peers must respect a delay before requesting fresh candidates | Neither a failed site nor an ordinary periodic deferral |
 | 公告状态、公告失败 | `AnnounceStatus`, `DiscoveryIssue::Site` | The latest definite results by slot on this route contain failures and no success. Locked keys take precedence until authenticated again | A deferred or cancelled attempt proves neither success nor failure |

@@ -10,6 +10,76 @@ use ito_profile::{
 };
 use std::net::Ipv4Addr;
 
+#[test]
+fn build_information_matches_acceptance_of_every_network_capability() {
+    use NetworkCapability::*;
+    use ito_profile::{EngineInfo, ManagedProfile, ProfileOptions, ShutdownState, info};
+    use std::time::Duration;
+
+    let EngineInfo {
+        engine_version,
+        backends,
+        network,
+    } = info();
+    assert_eq!(engine_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(backends, ["libtorrent"]);
+    assert_eq!(
+        network,
+        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker].into()
+    );
+    assert_eq!(NetworkCapability::ALL.len(), 15);
+    let temp = tempfile::tempdir().expect("temporary");
+    let database = temp.path().join("db");
+    ito_profile::create_private_directory(&database).expect("database");
+    let host = ManagedProfile::create(ProfileOptions::new(
+        database.join("tasks.db"),
+        temp.path().join("files"),
+    ))
+    .expect("create");
+    let mut saved = NetworkSettings::CLOSED;
+    assert_eq!(host.network_settings(), Ok(saved));
+    let limits = NetworkLimits::new(150, 65536, 32768).expect("totals");
+    for feature in NetworkCapability::ALL {
+        let proposed =
+            NetworkSettings::new([OutboundTcp, feature].into(), limits).expect("proposed");
+        let confirm = || host.configure_network(proposed, Default::default());
+        let first = confirm();
+        assert_eq!(first, confirm(), "{feature:?}");
+        if network.contains(feature) {
+            saved = proposed;
+            assert_eq!(first.expect("supported").policy().settings(), saved);
+        } else {
+            assert_eq!(
+                first,
+                Err(ProfileError::UnsupportedNetwork([feature].into()))
+            );
+        }
+        assert_eq!(host.network_settings(), Ok(saved));
+    }
+    let all = NetworkSettings::new(NetworkCapabilities::ALL, limits).expect("all");
+    let absent = NetworkCapability::ALL
+        .into_iter()
+        .filter(|f| !network.contains(*f))
+        .collect();
+    assert_eq!(
+        host.configure_network(all, Default::default()),
+        Err(ProfileError::UnsupportedNetwork(absent))
+    );
+    assert_eq!(host.network_settings(), Ok(saved));
+    host.configure_network(NetworkSettings::CLOSED, Default::default())
+        .expect("withdraw");
+    assert_eq!(host.network_settings(), Ok(NetworkSettings::CLOSED));
+    assert_eq!(
+        host.shutdown(Duration::from_secs(10)),
+        Ok(ShutdownState::Clean)
+    );
+    assert_eq!(
+        host.configure_network(all, Default::default()),
+        Err(ProfileError::Closed)
+    );
+    assert_eq!(host.network_settings(), Err(ProfileError::Closed));
+}
+
 struct Unavailable;
 
 impl KeyStore for Unavailable {
@@ -306,4 +376,60 @@ fn explicit_providers_require_no_external_version_or_platform_access() {
     let _: fn(ProfileOptions, ito_profile::Keychain) -> ProfileOptions =
         |options, chain| options.keys(std::sync::Arc::new(chain));
     drop(options);
+}
+
+#[test]
+fn an_unknown_outcome_never_suggests_retrying_a_refused_call() {
+    use ito_profile::ErrorAction;
+
+    for error in [
+        ProfileError::Storage(StoreFailure::OutcomeUnknown),
+        ProfileError::Service(ServiceError::Storage(StoreFailure::OutcomeUnknown)),
+        ProfileError::from(ServiceError::Storage(StoreFailure::OutcomeUnknown)),
+    ] {
+        assert_eq!(error.action(), ErrorAction::ResolveOutcome);
+        assert_eq!(error.to_string(), "operation outcome needs verification");
+    }
+    assert_eq!(
+        ProfileError::from(StoreFailure::Busy).action(),
+        ErrorAction::RetryLater
+    );
+    let denied = [NetworkCapability::Dht, NetworkCapability::Pex].into();
+    let error = ProfileError::UnsupportedNetwork(denied);
+    assert_eq!(error.action(), ErrorAction::ConfigureNetwork);
+    assert_eq!(error.to_string(), "unsupported network capabilities");
+}
+
+#[test]
+fn call_errors_distinguish_cancellation_shutdown_and_the_scope_of_recovery() {
+    use ito_profile::ErrorAction::*;
+    let expected = ControlVersion::INITIAL;
+    let actual = ControlVersion::new(2).expect("another intent");
+    let changed = PlanError::Domain(DomainError::VersionConflict { expected, actual });
+    for (error, next) in [
+        (ProfileError::Cancelled, Stop),
+        (ProfileError::ReaderClosed, ReopenHandle),
+        (StoreFailure::Closed.into(), ReopenHandle),
+        (ProfileError::Closed, ReopenProfile),
+        (ProfileError::Thread, ReopenProfile),
+        (ProfileError::Timeout, Refresh),
+        (ProfileError::Missing, Refresh),
+        (ProfileError::UnsupportedLayout, NewProfile),
+        (ServiceError::Planning(changed).into(), Refresh),
+        (StoreFailure::Unauthorized.into(), CheckAccess),
+        (StoreFailure::WrongEpoch.into(), CheckHistory),
+        (StoreFailure::RecoveryRequired.into(), VerifyRestore),
+        (StoreFailure::QuotaExceeded.into(), FreeCapacity),
+        (StoreFailure::RequestConflict.into(), CheckTaskId),
+        (StoreFailure::Unavailable.into(), VerifyFiles),
+        (StoreFailure::Full.into(), FreeSpace),
+        (StoreFailure::OutputFull.into(), FreeSpaceAndRecheck),
+        (StoreFailure::Corrupt.into(), Inspect),
+        (SourceError::Invalid.into(), CorrectInput),
+        (SourceError::Limit.into(), CheckLimits),
+        (SourceError::KeyUnavailable.into(), UnlockKeys),
+        (SourceError::ProtectionFailed.into(), Inspect),
+    ] {
+        assert_eq!(error.action(), next, "{error:?}");
+    }
 }

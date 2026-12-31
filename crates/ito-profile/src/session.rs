@@ -158,14 +158,7 @@ impl<'a> SessionWorker<'a> {
                 }
                 return self.retire(&task);
             }
-            shared.parking.set(
-                &task,
-                Report::Live(
-                    self.hold,
-                    self.network.fact(shared, &task),
-                    self.observation(&task, pending),
-                ),
-            );
+            shared.parking.set(&task, self.report(&task, pending));
             match plan_drive(
                 &schedule,
                 control_version,

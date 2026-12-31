@@ -5,6 +5,7 @@ use super::*;
 
 #[test]
 fn one_more_row_rejects_the_list_without_spending_a_fifth_credit() {
+    check_width::<400>();
     check_width::<360>();
     check_width::<256>();
     check_width::<1024>();

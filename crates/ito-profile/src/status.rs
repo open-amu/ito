@@ -86,6 +86,7 @@ impl TaskBlocker {
     fn after_failure(desired: Desired, error: ProfileError) -> Self {
         match error {
             ProfileError::Missing => Self::MissingMetainfo,
+            ProfileError::UnsupportedNetwork(_) => Self::NetworkConditions,
             ProfileError::UnsupportedLayout => Self::Files,
             ProfileError::Storage(StoreFailure::Full | StoreFailure::OutputFull) => Self::DiskFull,
             ProfileError::Storage(StoreFailure::Unauthorized | StoreFailure::Unavailable)
@@ -144,9 +145,39 @@ impl ProfileClient {
                 std::slice::from_mut(&mut view),
                 || Ok(()),
             )?;
+            current_network(&self.shared, std::slice::from_mut(&mut view));
             self.shared.ensure_open()?;
             Ok(view)
         })
+    }
+}
+
+// A new policy need not change a task revision or wake its worker yet.
+// Check the publication again after the last read on both delivery paths.
+pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
+    let current = shared.network.lock().ok().and_then(|policy| {
+        policy
+            .as_ref()
+            .map(|snapshot| snapshot.policy().network_version())
+    });
+    for row in rows {
+        let status = &mut row.status;
+        if status
+            .network
+            .is_some_and(|review| Some(review.network_version()) != current)
+        {
+            status.network = None;
+            status.discovery = Discovery::Off;
+            if matches!(
+                status.activity,
+                Activity::Transferring | Activity::Blocked(TaskBlocker::NetworkConditions)
+            ) {
+                status.activity = Activity::Starting;
+            }
+        } else if status.discovery == Discovery::Failed(DiscoveryIssue::Keys) {
+            // Reauthenticate the entire source inventory on unlock.
+            status.network = None;
+        }
     }
 }
 

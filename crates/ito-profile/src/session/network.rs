@@ -20,21 +20,22 @@ type RouteVersion = (NetworkVersion, ControlVersion);
 
 #[derive(Default)]
 pub(super) struct Route {
-    review: Option<(RouteVersion, Review)>,
+    review: Option<(RouteVersion, Review, NetworkContext)>,
     // Late announcements cannot update a newer route's observation.
     announcements: Arc<AnnounceStatus>,
     started: Option<RouteVersion>,
 }
 
 impl Route {
-    fn current(&self, route_version: RouteVersion) -> Option<Review> {
+    fn current(&self, route_version: RouteVersion) -> Option<(Review, NetworkContext)> {
         self.review
-            .filter(|(observed, _)| *observed == route_version)
-            .map(|(_, review)| review)
+            .filter(|(observed, ..)| *observed == route_version)
+            .map(|(_, review, context)| (review, context))
     }
 
     fn settled(&self, route_version: RouteVersion) -> bool {
-        self.current(route_version).is_some_and(Review::settled)
+        self.current(route_version)
+            .is_some_and(|(review, _)| review.settled())
     }
 
     fn prepare_announcements(&mut self, route_version: RouteVersion) {
@@ -48,21 +49,50 @@ impl Route {
         self.started = None;
     }
 
-    pub(super) fn fact(&self, shared: &Shared, task: &Task) -> RouteFact {
+    fn fact(&self, shared: &Shared, task: &Task, observation: &mut Observation) -> RouteFact {
         let Ok(policy) = shared.network.lock() else {
             return RouteFact::Pending;
         };
-        let Some(current) = policy.as_ref().map(|p| p.policy().network_version()) else {
+        let Some(current) = policy.clone() else {
             return RouteFact::Unconfirmed;
         };
         drop(policy);
-        self.observed((current, task.control_version()))
+        let policy = current.policy();
+        let (fact, context) = self.observed(
+            (policy.network_version(), task.control_version()),
+            policy.settings().capabilities(),
+        );
+        observation.network = context.map(|context| policy.evaluate(context));
+        fact
     }
 
-    fn observed(&self, current: RouteVersion) -> RouteFact {
-        self.current(current).map_or(RouteFact::Pending, |review| {
-            review.fact(&self.announcements)
-        })
+    fn observed(
+        &self,
+        current: RouteVersion,
+        requested: NetworkCapabilities,
+    ) -> (RouteFact, Option<NetworkContext>) {
+        let Some((review, mut context)) = self.current(current) else {
+            return (RouteFact::Pending, None);
+        };
+        if review == Review::Waiting
+            && context.output_authorized
+            && context.user != NetworkCapabilities::NONE
+        {
+            return (RouteFact::Pending, None);
+        }
+        let (source, result) = self.announcements.observation();
+        if review == Review::Open && requested.uses_peer_budget() {
+            // A route can own a share even without an authenticated
+            // tracker. Narrow only the observation, never the grant.
+            match source {
+                Some(source) => context.source = source,
+                None if result.is_none() => return (review.fact(result), None),
+                // Keep the policy version with a locked-key report until
+                // delivery. A missing key cannot prove a missing source.
+                None => {}
+            }
+        }
+        (review.fact(result), Some(context))
     }
 
     pub(super) fn confirmed(&self, shared: &Shared) -> Result<bool, ProfileError> {
@@ -79,6 +109,12 @@ impl Route {
 }
 
 impl SessionWorker<'_> {
+    pub(super) fn report(&self, task: &Task, pending: bool) -> Report {
+        let mut observation = self.observation(task, pending);
+        let route = self.network.fact(self.shared, task, &mut observation);
+        Report::Live(self.hold, route, observation)
+    }
+
     pub(super) fn network_turn(
         &mut self,
         task: &Task,
@@ -96,12 +132,10 @@ impl SessionWorker<'_> {
         let network =
             Network::new(&*shared.store, history, &shared.scheduler).with_drivers(&**self.driver);
         let target = network.prepare(&policy, binding)?;
-        let authorised = shared.store.owner_scope(history, self.task_id)?.is_some()
-            && !shared.closing.load(Ordering::Acquire)
-            && !self.hold.full()
-            && self.transfer != Transfer::WaitingForSpace
-            && !self.hold.files();
-        let requested = self.route_context(authorised)?;
+        let owner = shared.store.owner_scope(history, self.task_id)?.is_some()
+            && !shared.closing.load(Ordering::Acquire);
+        let mut requested = self.route_context(owner)?;
+        let authorised = owner && requested.output_authorized;
         let effective = policy.policy().evaluate(requested).settings();
         let allowed = effective
             .capabilities()
@@ -119,7 +153,7 @@ impl SessionWorker<'_> {
         let route_version = (policy.policy().network_version(), task.control_version());
         let progress = match network.drive(&target, context) {
             Err(WorkerError::Storage(StoreFailure::QuotaExceeded)) => {
-                self.network.review = Some((route_version, Review::QuotaExceeded));
+                self.network.review = Some((route_version, Review::QuotaExceeded, requested));
                 return Ok(DriveOutcome::Retry);
             }
             other => other?,
@@ -133,7 +167,10 @@ impl SessionWorker<'_> {
                 return Ok(DriveOutcome::Retry);
             }
             NetworkProgress::Prepared(_) => return Ok(DriveOutcome::More),
-            NetworkProgress::Deferred(hold) => Review::deferred(hold),
+            NetworkProgress::Deferred(hold) => {
+                requested.probe = NetworkCapabilities::NONE;
+                Review::deferred(hold)
+            }
             NetworkProgress::Ready(_) if closed => {
                 if !running {
                     shared.configuring()?.leave(binding, Instant::now());
@@ -176,7 +213,9 @@ impl SessionWorker<'_> {
                     Err(error) => return Err(error.into()),
                 }
             }
-            if self.network.started == Some(route_version) {
+            if self.network.started == Some(route_version)
+                && effective.capabilities().uses_peer_budget()
+            {
                 match shared.announcers.submit(
                     shared,
                     self.driver,
@@ -190,7 +229,7 @@ impl SessionWorker<'_> {
                 }
             }
         }
-        self.network.review = Some((route_version, review));
+        self.network.review = Some((route_version, review, requested));
         match action {
             DriveAction::Restrict => Ok(DriveOutcome::Done),
             DriveAction::Network => Ok(DriveOutcome::After(Duration::from_secs(1))),

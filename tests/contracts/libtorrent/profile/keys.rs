@@ -178,6 +178,9 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
             .discovery,
         Discovery::Failed(DiscoveryIssue::Keys)
     );
+    // No authenticated protocol list yet. This is not evidence that
+    // the torrent has no compatible source.
+    assert_eq!(app.task_view(tracked).expect("locked").status.network, None);
     assert_eq!(DiscoveryIssue::Keys.action(), TaskAction::UnlockKeys);
     assert_eq!(TaskBlocker::Keys.action(), TaskAction::UnlockKeys);
     eventually(|| {
@@ -200,6 +203,14 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
             .discovery
             == Discovery::Failed(DiscoveryIssue::Site)
     });
+    let evaluated = app
+        .task_view(tracked)
+        .expect("visible")
+        .status
+        .network
+        .expect("authenticated");
+    assert_eq!(evaluated.denial(HttpTracker), None);
+    assert_eq!(evaluated.denial(OutboundTcp), None);
     assert_eq!(DiscoveryIssue::Site.action(), TaskAction::Wait);
     assert_eq!(
         app.task_view(plain).expect("plain route").status.activity,

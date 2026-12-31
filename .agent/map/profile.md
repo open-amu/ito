@@ -1,9 +1,9 @@
 # Managed profile
 
 Use the [example](../../crates/ito-profile/examples/managed_profile.rs) for a complete caller.
-The [host tests](../../crates/ito-profile/tests/host.rs) name settings, file IDs,
-completion and errors and build an independent inventory with live writers
-using the [profile exports](../../crates/ito-profile/src/lib.rs) alone.
+The [host tests](../../crates/ito-profile/tests/host.rs) use [profile exports](../../crates/ito-profile/src/lib.rs) alone.
+[Error actions](../../crates/ito-profile/src/error/action.rs) preserve the original refusal or uncertain outcome.
+[Task limits](../../crates/ito-profile/src/profile/quota.rs) use [claim limits](../../adapters/ito-sqlite/src/quota.rs) under exclusive metainfo admission.
 The [profile](../../crates/ito-profile/src/profile.rs) owns one database, root, process lock
 and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) distinguishes create, open and restore.
 [Shared state](../../crates/ito-profile/src/shared.rs) supplies the same store and scheduler

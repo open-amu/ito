@@ -47,12 +47,19 @@ fn concurrent_confirmations_keep_the_profile_open_and_publish_the_last_policy() 
                 eventually(|| network.policy().expect("durable").policy().settings() == settings)
             })
             .join();
+        // A query must return the durable totals even before the caller can
+        // publish them. Do not wait for the publication lock in the query.
+        let (report, readback) = std::sync::mpsc::channel();
+        let read = &host;
+        scope.spawn(move || report.send(read.network_settings()).expect("reader"));
+        let totals = readback.recv_timeout(Duration::from_secs(10));
         let serialized = matches!(
             shared.configuration.try_lock(),
             Err(TryLockError::WouldBlock)
         );
         drop(cache);
         observed.expect("committed before publication");
+        assert_eq!(totals.expect("independent reader"), Ok(settings));
         assert!(
             serialized,
             "configuration must exclude a second writer until publication"
@@ -346,4 +353,56 @@ fn only_the_exact_committed_version_can_settle_a_missing_answer() {
     shared.announcers.join().expect("join");
     shared.store.close().expect("store");
     shared.lock.cancel_startup().expect("no driver");
+}
+
+#[test]
+fn an_unsupported_request_cannot_replace_the_last_accepted_network_or_confirm_a_new_open() {
+    use NetworkCapability::*;
+    let (_sessions, _temp, host, _caller) = profile();
+    let limits = NetworkLimits::new(16, 65_536, 8192).expect("bounded");
+    let valid = NetworkSettings::new([OutboundTcp, HttpTracker].into(), limits).expect("valid");
+    let unsupported = NetworkSettings::new(
+        [OutboundTcp, HttpTracker, Dht, Proxy, Listen].into(),
+        limits,
+    )
+    .expect("proposed");
+    let read = || {
+        Network::new(
+            &*host.shared.store,
+            host.shared.store.history(),
+            &host.shared.scheduler,
+        )
+        .policy()
+        .expect("stored")
+    };
+    let cached = || host.shared.network.lock().expect("cache").clone();
+    for confirmed in [false, true] {
+        if confirmed {
+            host.configure_network(valid, Default::default())
+                .expect("known");
+        }
+        let before = read();
+        assert_eq!(cached(), confirmed.then(|| before.clone()));
+        let refusal = host.configure_network(
+            unsupported,
+            NetworkConditions {
+                switching: true,
+                ..Default::default()
+            },
+        );
+        assert!(refusal.is_err(), "unsupported request accepted");
+        assert_eq!(
+            refusal,
+            Err(ProfileError::UnsupportedNetwork(
+                [Dht, Proxy, Listen].into()
+            ))
+        );
+        assert_eq!(host.network_settings(), Ok(before.policy().settings()));
+        assert_eq!(read(), before);
+        assert_eq!(cached(), confirmed.then_some(before));
+    }
+    assert_eq!(
+        host.shutdown(Duration::from_secs(10)),
+        Ok(ShutdownState::Clean)
+    );
 }

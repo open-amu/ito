@@ -44,6 +44,8 @@
    pruned event. Require the principal, filter, active execution, control version,
    revision and unreleased claim. Defer only the keys ahead of replay. Match the
    final changed row of that task or deliver its current row. Observations may expire.
+   Check the [network version](network.md#managed-confirmation) before exposing either
+   list. Charge the denial set inline in both row budgets.
 
 ## Cancellation and shutdown
 

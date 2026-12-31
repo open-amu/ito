@@ -5,8 +5,12 @@
 mod add;
 #[path = "profile/legacy.rs"]
 mod legacy;
+#[path = "profile/network.rs"]
+mod network;
 #[path = "profile/owner.rs"]
 mod owner;
+#[path = "profile/quota.rs"]
+mod quota;
 #[path = "profile/saved.rs"]
 mod saved;
 #[path = "profile/steps.rs"]

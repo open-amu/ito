@@ -6,6 +6,10 @@ Ito 默认完全不联网。本页讲宿主怎样一项一项地打开联网能�
 
 ## 可以打开的能力
 
+应用用 `ito_profile::info().network` 查看本次构建的受管配置能接受哪些开关。目前支持主动连出的 IPv4 TCP 以及 HTTP、HTTPS、UDP 跟踪器。表中列出整个引擎识别的开关。传入受管配置不支持的项时，`configure_network` 返回 `UnsupportedNetwork`，列出所有不支持的项，整个请求都不生效。即使同时要求暂停联网，原设置和原条件也会保留。需要断网可单独确认 `NetworkSettings::CLOSED`。
+
+`profile.network_settings()?` 读取已提交的设置和总额。普通重开保留设置，从备份还原会重置为全部关闭。每次启动仍然需要确认联网。确认后的任务视图中，`status.network` 给出本次执行的评估。用 `denial(feature)` 取得第一项拒绝原因，返回 `None` 表示策略允许。还要看实际的发现状态和连接数。没有与当前策略和任务匹配的评估，或正在等密钥和来源认证时，整个 `status.network` 为 `None`。密钥锁住时看 `status.discovery`。
+
 | 类别 | 能力 |
 |---|---|
 | 连接别人 | TCP、uTP、IPv6、连接加密 |

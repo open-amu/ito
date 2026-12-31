@@ -25,6 +25,7 @@ impl TaskView {
         };
         let status = TaskStatus {
             activity,
+            network: None,
             discovery: Discovery::Off,
             verified: record.progress.map(Into::into),
             traffic: None,

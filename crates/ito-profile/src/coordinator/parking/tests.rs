@@ -450,6 +450,7 @@ fn space_retries_belong_only_to_the_reported_writer_and_coalesce_before_consumpt
             RouteFact::Pending,
             Observation {
                 execution: id,
+                network: None,
                 flow: None,
                 checking: None,
                 sharing: false,

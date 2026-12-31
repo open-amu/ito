@@ -2,9 +2,10 @@
 //! any driver calls. This example uses only private temporary files.
 
 use ito_profile::{
-    Activity, AddOptions, Filter, HostTaskId, ListUpdate, ManagedProfile, NetworkCapability,
-    NetworkConditions, NetworkLimits, NetworkSettings, PrincipalId, ProfileError, ProfileOptions,
-    ReadStatus, ShutdownState, Torrent, WaitReason, create_private_directory,
+    Activity, AddOptions, ErrorAction, Filter, HostTaskId, ListUpdate, ManagedProfile,
+    NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings, PrincipalId,
+    ProfileError, ProfileOptions, ReadStatus, ShutdownState, Torrent, WaitReason,
+    create_private_directory, info,
 };
 use std::{
     error::Error,
@@ -19,6 +20,9 @@ const TORRENT: &[u8] = b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pie
     \x86\xf7\xe4\x37\xfa\xa5\xa7\xfc\xe1\x5d\x1d\xdc\xb9\xea\xea\xea\x37\x76\x67\xb8ee";
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let build = info();
+    assert!(build.network.contains(NetworkCapability::HttpTracker));
+    println!("Ito {} with {:?}", build.engine_version, build.backends);
     let workspace = tempfile::tempdir()?;
     let database = workspace.path().join("database");
     let downloads = workspace.path().join("downloads");
@@ -49,6 +53,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn Error>> {
     // Supply the totals once per open. Ito divides them when writers join
     // and leave. Keep the example offline even if the input later changes.
+    assert_eq!(profile.network_settings()?, NetworkSettings::CLOSED);
     let budget = NetworkSettings::new(
         [
             NetworkCapability::OutboundTcp,
@@ -66,8 +71,11 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
         },
     )?;
     assert_eq!(policy.policy().settings(), budget);
+    assert_eq!(profile.network_settings()?, budget);
     assert_eq!(policy.policy().budget_shares().get(), 1);
     let principal = PrincipalId::new(1).ok_or("invalid principal")?;
+    // The limit can precede the first grant. A paused task still holds files.
+    profile.set_task_limit(principal, Some(1))?;
     let client = profile.client(principal)?;
     let list = client.subscribe(Filter::All)?;
     let wait = Duration::from_secs(1);
@@ -115,6 +123,8 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
         current.status.activity
     );
     list.cancel();
+    let cancelled = list.next(wait).expect_err("cancelled subscription");
+    assert_eq!(cancelled.action(), ErrorAction::Stop);
 
     // A queued download still has run intent. Opening a selected file
     // requests priority without pausing or resuming any other task.
@@ -138,6 +148,12 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     // Cumulative payload includes duplicate blocks. Use verified bytes
     // for progress even when the payload count exceeds the file size.
     let task = client.task_view(receipt.task)?;
+    if let Some(review) = task.status.network {
+        println!(
+            "TCP restriction {:?}",
+            review.denial(NetworkCapability::OutboundTcp)
+        );
+    }
     println!(
         "activity {:?}, discovery {:?}, verified {:?}, last completion {:?}",
         task.status.activity,

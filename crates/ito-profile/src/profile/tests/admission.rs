@@ -98,6 +98,8 @@ fn a_store_closed_after_admission_is_visible_as_shutdown_across_the_managed_api(
         "select",
         "open_reader",
         "configure_network",
+        "network_settings",
+        "unsupported_network",
     ] {
         let (_sessions, temp, host, app) = profile();
         let host = Arc::new(host);
@@ -128,6 +130,15 @@ fn a_store_closed_after_admission_is_visible_as_shutdown_across_the_managed_api(
                 .select(row.task, Some(row.control_version), &[file])
                 .err(),
             "open_reader" => app.open_reader(row.task, file, WAIT).err(),
+            "network_settings" => host.network_settings().err(),
+            "unsupported_network" => {
+                let settings = crate::NetworkSettings::new(
+                    crate::NetworkCapabilities::ALL,
+                    crate::NetworkLimits::new(1, 1, 1).expect("limits"),
+                )
+                .expect("settings");
+                host.configure_network(settings, Default::default()).err()
+            }
             "configure_network" => host
                 .configure_network(crate::NetworkSettings::CLOSED, Default::default())
                 .err(),

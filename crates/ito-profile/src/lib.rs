@@ -11,6 +11,7 @@ mod coordinator;
 mod error;
 #[cfg(test)]
 mod fixture;
+mod info;
 mod options;
 mod playback;
 mod profile;
@@ -24,7 +25,8 @@ mod torrent;
 pub use torrent::{FileEntry, Torrent};
 
 pub use client::{AddOptions, AddReceipt, FileChoice, ProfileClient};
-pub use error::ProfileError;
+pub use error::{ErrorAction, ProfileError};
+pub use info::{EngineInfo, info};
 #[cfg(target_os = "android")]
 pub use ito_credentials::AndroidContext;
 #[cfg(target_os = "macos")]
@@ -33,9 +35,9 @@ pub use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey};
 use ito_domain::Task;
 pub use ito_domain::{
     Attempt, Binding, BindingId, Completion, ControlVersion, CreateAttempt, Desired, DomainError,
-    Execution, ExecutionId, FileId, Generation, InstanceEpoch, InstanceId, NetworkCapabilities,
-    NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings, OutputId,
-    SelectionProgress, SelectionStatus, Session, TaskId,
+    EffectiveNetwork, Execution, ExecutionId, FileId, Generation, InstanceEpoch, InstanceId,
+    NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkDenial, NetworkLimits,
+    NetworkSettings, NetworkVersion, OutputId, SelectionProgress, SelectionStatus, Session, TaskId,
 };
 pub use ito_engine::PlanError;
 pub use ito_fs::create_private_directory;

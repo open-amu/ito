@@ -9,6 +9,10 @@
   Keep one unfinished [internal window](../../adapters/ito-sqlite/src/authority/window.rs) per principal.
   The [preparation](../../crates/ito-runtime/src/files/add/preparation.rs) keeps only charged identities across Busy.
   See [application keys](../decisions/host-task-id.md) and [the checks](../evidence/host-task-id.md).
+- [Managed limits](../../crates/ito-profile/src/profile/quota.rs) use the same
+  admission before changing [claim limits](../../adapters/ito-sqlite/src/quota.rs).
+  Check the limit for new claims through commit. A replay with current
+  authorization costs no additional claim. Count removal until release.
 - [Local changes](../../crates/ito-profile/src/client/intent.rs) validate any supplied version first.
   Resolve an uncertain command under the same grant and request. A matching
   run can signal the [current suspension](../../crates/ito-profile/src/coordinator/parking/retry.rs).

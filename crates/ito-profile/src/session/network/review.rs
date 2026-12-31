@@ -1,7 +1,7 @@
 //! Only an open route can report active discovery. A verified closure
 //! may wait for the writer even when the host permits transfer.
 
-use crate::announce::{AnnounceResult, AnnounceStatus};
+use crate::announce::AnnounceResult;
 use ito_domain::NetworkSettings;
 use ito_ports::network::NetworkHold;
 
@@ -50,9 +50,9 @@ impl Review {
         }
     }
 
-    pub(super) fn fact(self, announcements: &AnnounceStatus) -> RouteFact {
+    pub(super) fn fact(self, result: Option<AnnounceResult>) -> RouteFact {
         match self {
-            Self::Open => RouteFact::Active(announcements.result()),
+            Self::Open => RouteFact::Active(result),
             Self::Waiting => RouteFact::Pending,
             Self::Restricted | Self::QuotaExceeded => RouteFact::Restricted,
         }
