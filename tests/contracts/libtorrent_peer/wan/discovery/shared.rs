@@ -188,7 +188,8 @@ fn isolated_wan_eight_downloads_share_one_dht_and_a_ninth_reuses_it_after_withdr
     let SocketAddr::V4(node4) = bootstrap else {
         panic!("IPv4 router")
     };
-    let mut downloads: Vec<_> = (b'a'..=b'h').map(|name| download(&config, name)).collect();
+    let count = ito_domain::Session::MAX_DOWNLOADS.get();
+    let mut downloads: Vec<_> = (0..count).map(|i| download(&config, b'a' + i)).collect();
     let caps = [OutboundTcp, Dht].into();
     assert!(ports(bootstrap).is_empty());
     apply(&downloads[0].trial, true, caps);
@@ -236,7 +237,7 @@ fn isolated_wan_eight_downloads_share_one_dht_and_a_ninth_reuses_it_after_withdr
     retire(eighth, complete);
     assert_eq!(ports(bootstrap), [origin.port()]);
 
-    let ninth = download(&config, b'i');
+    let ninth = download(&config, b'a' + count);
     apply(&ninth.trial, true, caps);
     let lookup = query(&router, origin, &ninth);
     assert_eq!(lookup.node, node);

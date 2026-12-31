@@ -4,7 +4,7 @@
 use super::*;
 use ito_profile::{Filter, ListUpdate, TaskView};
 
-const DOWNLOADS: usize = 8;
+const DOWNLOADS: usize = ito_domain::Session::MAX_DOWNLOADS.get() as usize;
 type Tasks = [AddReceipt; DOWNLOADS];
 
 #[test]

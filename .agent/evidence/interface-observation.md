@@ -1,6 +1,6 @@
 # Observing assigned addresses and default routes
 
-Base `14177bd8`. Rust 1.99.1. The initial architecture test reported
+Base `d9a58f8f`. Rust 1.99.1. The initial architecture test reported
 12 unknown-member failures. Platform checks missed the archive and
 two change paths. Requiring it in [platform builds](../../tools/network/platforms.py)
 and restricting [dependency direction](../../tools/architecture/test_cargo.py)

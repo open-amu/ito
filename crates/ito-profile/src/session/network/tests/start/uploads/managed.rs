@@ -4,6 +4,62 @@
 use super::*;
 
 #[test]
+fn withdrawing_a_route_expires_uploads_before_the_tracker_authenticates() {
+    use crate::{Filter, ListUpdate, UploadState};
+
+    active(|app, worker, _, current| {
+        let shared = &app.shared;
+        let id = worker.task_id;
+        // Start after the earlier restriction report and hold back
+        // authentication on a fresh list while the real gate is open.
+        shared.parking.recent().forget(id);
+        let updates = app.subscribe(Filter::Task(id)).expect("updates");
+        let Some(ListUpdate::Full(initial)) = updates.next(Duration::ZERO).expect("initial") else {
+            panic!("full");
+        };
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].status.sharing.state, UploadState::Pending);
+        worker.network.announcements = Arc::default();
+        shared.parking.set(&current, worker.report(&current, false));
+        let before = app.task_view(id).expect("open gate");
+        assert_eq!(before.status.network, None);
+        assert_eq!(before.status.discovery, Discovery::Off);
+        assert_eq!(before.status.sharing.state, UploadState::Active);
+        assert!(before.status.sharing.totals.is_some());
+
+        // The worker has no chance to replace the old observation.
+        let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
+        let closed = network
+            .configure(
+                &network.policy().expect("prior"),
+                NetworkSettings::CLOSED,
+                Default::default(),
+            )
+            .expect("withdraw");
+        *shared.network.lock().expect("publication") = Some(closed);
+        let direct = app.task_view(id).expect("closed");
+        let Some(ListUpdate::Changed(changed)) = updates.next(Duration::ZERO).expect("changes")
+        else {
+            panic!("changed");
+        };
+        let fresh = app.subscribe(Filter::Task(id)).expect("fresh");
+        let Some(ListUpdate::Full(full)) = fresh.next(Duration::ZERO).expect("snapshot") else {
+            panic!("full");
+        };
+        assert_eq!(changed.len(), 1);
+        assert_eq!(full.len(), 1);
+        for view in [&direct, &changed[0], &full[0]] {
+            assert_eq!(view.record, before.record);
+            assert_eq!(view.status.network, None);
+            assert_eq!(view.status.discovery, Discovery::Off);
+            assert_eq!(view.status.sharing.state, UploadState::Pending);
+            assert_eq!(view.status.activity, Activity::Starting);
+            assert_eq!(view.status.sharing.totals, before.status.sharing.totals);
+        }
+    });
+}
+
+#[test]
 fn a_no_op_keeps_the_gate_but_a_real_edit_closes_the_registered_writer() {
     active(|app, worker, binding, current| {
         let id = worker.task_id;

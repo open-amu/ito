@@ -108,17 +108,9 @@ impl Route {
                     .collect();
             }
             None if result.is_none() => {
-                // Keep the version until final delivery even when only a
-                // port observation is available. No tracker is proven yet.
-                let listening = requested.contains(NetworkCapability::Listen)
-                    && self.listening != Listening::Off;
-                if !listening
-                    && ![NetworkCapability::Dht, NetworkCapability::Pex]
-                        .into_iter()
-                        .any(|cap| requested.contains(cap) && context.driver.contains(cap))
-                {
-                    return (review.fact(None), None);
-                }
+                // Uploads and listening can precede source authentication.
+                // Retain the version for both through the last check, then
+                // hide the unverified protocols at delivery.
                 return (
                     review.fact(Some(crate::announce::AnnounceResult::Authenticating)),
                     Some(context),

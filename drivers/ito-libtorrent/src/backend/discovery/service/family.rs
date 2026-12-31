@@ -5,6 +5,8 @@ use super::*;
 use ito_lt_sys::MAX_DHT_TOPICS;
 use std::collections::BTreeMap;
 
+const _: () = assert!(ito_domain::Session::MAX_DOWNLOADS.get() as usize <= MAX_DHT_TOPICS);
+
 type Open = dyn Fn(IpAddr, &[SocketAddr]) -> NativeResult<Box<dyn Wire>> + Send;
 
 pub(super) struct Family {
@@ -71,19 +73,7 @@ impl Family {
         if topic == [0; 20] {
             return Err(DriverError::Invalid);
         }
-        // Download slots bound subscribers. The native wire separately
-        // bounds distinct topics even if that limit changes first.
-        if self.subscribers.len() >= usize::from(ito_domain::Session::MAX_DOWNLOADS.get())
-            || (self.subscribers.len() >= MAX_DHT_TOPICS
-                && !self.subscribers.iter().any(|item| item.topic == topic)
-                && self
-                    .subscribers
-                    .iter()
-                    .map(|item| item.topic)
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len()
-                    >= MAX_DHT_TOPICS)
-        {
+        if self.subscribers.len() >= usize::from(ito_domain::Session::MAX_DOWNLOADS.get()) {
             return Err(DriverError::Pending);
         }
         self.subscribers.push(Inbox {

@@ -1,6 +1,6 @@
 # Replace an endpoint with the same writer
 
-2026-12-31. Base `2e461918`, Rust 1.99.1, pinned Boost 1.88.
+2026-12-31. Base `e29313a7`, Rust 1.99.1, pinned Boost 1.88.
 [Decision and limits](../decisions/listener-replacement.md).
 
 ## A closure is necessary and not always sufficient

@@ -1,6 +1,6 @@
 # Direct IPv6 and the old listener requirement
 
-Base `82b3babd` on the network branch. The [planner](../../crates/ito-engine/src/network/tests/tracker.rs)
+Base `fa7aea06` on the network branch. The [planner](../../crates/ito-engine/src/network/tests/tracker.rs)
 returned None for a direct dual-stack grant. The managed host rejected
 bit 8192. An isolated IPv4 tracker led to physical mask 17 instead of
 8209. A bare TCP route read back 1 instead of 8193. The native contract

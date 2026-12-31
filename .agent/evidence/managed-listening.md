@@ -1,6 +1,6 @@
 # Managed listener, port collisions and recovery
 
-2026-12-31, base `184b4494`. Rust 1.99.1. [Decision](../decisions/managed-listening.md).
+2026-12-31, base `d6df80be`. Rust 1.99.1. [Decision](../decisions/managed-listening.md).
 
 - The first managed confirmation returned UnsupportedNetwork(6).
   Missing selection and allocation produced E0432 and eight E0599
@@ -35,3 +35,17 @@
 
 No public inbound claim, active read-only seeding, physical mobile handoff
 or multi-adapter Windows observation. Those require separate evidence.
+
+## With upload accounting
+
+Replayed the unpublished changes on `4f63b911`. The references above use
+the new commit IDs. On Apple arm64, the 65-row [subscription test](../../crates/ito-profile/src/subscription/tests/replay.rs)
+measured 624 bytes per inline view, 248 per status, 6,721 inline views
+within the full-list budget before dynamic charges, 678,912 bytes for
+16 delayed lists. With a pending tracker, the [withdrawal test](../../crates/ito-profile/src/session/network/tests/start/uploads/managed.rs)
+first delivered active uploads after network closure. Keep the network
+version until delivery, even before source authentication. Single, full and
+changed views now agree and preserve totals. The [discovery probe](../../native/ito-lt-sys/probe/discovery/check.py)
+also needs the current build directory to check projected socket headers.
+The independent flag check first failed with a missing argument. Six Python
+cases include a mismatched include directory on the final variant.
