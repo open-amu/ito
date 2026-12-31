@@ -36,6 +36,16 @@ The [decision](../decisions/saved-files.md) covers compatibility and rollback.
   lists all renamed members and rejects a 257th before creating a directory.
   A long run of separators no longer multiplies the output prefix.
 
+## Release check
+
+2026-12-30 at 4822680f, macOS arm64, one test thread, no other builds.
+A paused torrent with 257 payloads rejected the full set before allocation.
+Selecting 256 took 1,188 ms. Listing after renaming all 256 in one directory
+took 19.6 ms. All original files matched and replay allocated nothing.
+Single observations, including ordinary filesystem and database work.
+Nine contracts passed, including both forced termination cases and recovery
+on the second reopen. All 411 SQLite unit tests passed on the fixed debug build.
+
 ## Scope
 
 Cross-compilation checks Rust types for Windows x64 and Linux arm64.
