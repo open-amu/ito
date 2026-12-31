@@ -1,6 +1,6 @@
 # Platform status
 
-As of 2026-12-27, "Engine" covers managed files, native bridge and driver together.
+"Engine" covers managed files, native bridge and driver together.
 
 | Platform | Engine | System TLS for trackers | Key store |
 |---|---|---|---|
@@ -18,8 +18,7 @@ at both running checkpoints. The longest progress query took 0.79 s. Slower volu
 On 2026-12-25, [Windows core](windows-ci.md) passed 591 Rust tests at `97ce34b` with Rust 1.99.1 MSVC
 and 601 with `ito-winfs-sys` at `bc092e4`. Tracker TLS and DPAPI passed separately.
 At `bc092e4`, both local NTFS volumes returned [`ITO_DIRECTORY_FLUSH_OK NTFS`](../../tools/windows/volume.py).
-The [test](../../adapters/ito-winfs-sys/src/directory/tests.rs) verified a non-elevated
-process and the file system by handle. With add-file, add-subdirectory and synchronize
+The [test](../../adapters/ito-winfs-sys/src/directory/tests.rs) verified a non-elevated process and the file system by handle. With add-file, add-subdirectory and synchronize
 access, flushes succeeded after creating and syncing a file and after creating a subdirectory.
 Requesting ReFS on NTFS failed without a receipt. No ReFS volume or power-loss test was available.
 
@@ -146,5 +145,6 @@ and UDP binds failed with 10013. A controlled conflict returned 10048. See
 - Windows still needs [checks](../../docs/plans/mobile-and-desktop-checks.md) for package launch, protected
   folders, gateway traffic, cross-user ports, dual-adapter multicast and external storage fixtures.
 
-The [platform runner](../../tools/network/platforms.py) runs Android `--exercise`
-only on hosted CI, where it creates an emulator.
+Android [hosted CI](../../tools/network/platforms.py) creates a fresh emulator. On 2026-12-31,
+`d4ae7eaa` reported an unknown launch and no receipt. Both [roles](../../tools/network/store_android.py)
+passed as instrumentation in a fresh API 36 arm64 TV emulator. No phone or reboot coverage.

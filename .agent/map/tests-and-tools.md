@@ -65,6 +65,7 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
 | Path | Purpose |
 |---|---|
 | [check.py](../../tools/check.py) | Dispatches default checks and `native`, `platform`, `network`, `baseline`, `windows-volume`, `windows-files`, `windows-io`, `windows-writeback`. [check.sh](../../tools/check.sh) is the Unix wrapper |
+| [Android probe](../../tools/network/store_android.py) | Verify the disposable AVD name before installation. Run [instrumentation](../../adapters/ito-credentials/android/tests/StoreProbe.java) once per role and require its result plus the synced marker before force-stop. Never replay a write on failure |
 | [volume.py](../../tools/windows/volume.py) | Requires one successful directory flush test and one matching ordinary-user receipt. [Negative tests](../../tools/windows/test_volume.py) run on both platforms |
 | [Identity renewal](../../bench/file_io/reopen.py) | [Managed write path](../../bench/file_io/reopen.rs) with new pins and full readback in 128-file batches. [Receipts](../../bench/file_io/test_reopen.py) require complete AB/BA pairs, exact coverage and a fixed write budget |
 | [Windows file diagnostic](../../bench/file_io/diagnostic.py) | Isolated [MSVC worker](../../bench/file_io/windows.rs) and [child counters](../../bench/file_io/counters.py). [Tests](../../bench/file_io/test_diagnostic.py) enforce the fixed write budget, refusal and cleanup |
