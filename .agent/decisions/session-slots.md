@@ -12,6 +12,8 @@ index against the actual table before lookup. Advance the generation by
 the number of roles until exhausted. Reuse only after join, even after
 revocation. Handles are opaque and process-local.
 
+See [capacity and replay checks](../evidence/session-slots.md).
+
 **Why.** Increasing a common table to nine would admit another writer.
 Sharing the registration list would displace a download and involve an
 unrelated owner in exit certification. Reducing an index modulo a
