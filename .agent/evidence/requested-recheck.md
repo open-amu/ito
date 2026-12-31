@@ -31,6 +31,15 @@ See the [decision](../decisions/requested-recheck.md), [complete files](direct-r
   [Two reopens per cut](../../tests/faults/profile/recheck.rs) preserved
   intent, replacement identity and one receipt per accepted command.
 
+- At `429f56fe` the [shortened file](../../crates/ito-profile/src/coordinator/tests/reselection.rs)
+  comparison saw revision 16 instead of 15. Observing the paused binding
+  preceded its checkpoint. Capturing both sides of that flush reproduced
+  serial 1 to 2 and revision 15 to 16 in both tests, with control version 2
+  throughout. Compare the whole task after the exact paused checkpoint.
+  The duplicate also leaves the next request slot for the independent
+  recheck. Both cases passed three times, including nine handoff tests
+  together. No change to the flush, writer lifecycle or deadline.
+
 ## Rebuild and recovery
 
 - [Decision table](../../crates/ito-engine/src/commands/recheck/tests.rs)

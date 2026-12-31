@@ -49,14 +49,23 @@ fn recheck_shortened(remove: bool) {
         let current = app.task(task).expect("replacement");
         current.completion() == Some(Completion::AllVerified) && !current.writers().all_paused()
     });
+    let (sender, captured) = std::sync::mpsc::sync_channel(0);
+    *app.shared.paused_capture.lock().expect("probe") = Some(sender);
     let pause = app.pause(task, Some(row.control_version)).expect("pause");
     eventually(|| app.task(task).expect("paused").writers().all_paused());
+    // The pause receipt and a paused binding both precede the flush.
+    // Its new meter sample can still advance the revision independently.
+    let serial = captured.recv_timeout(timeout).expect("pause capture");
     let before = app.task(task).expect("confirmed");
+    assert_eq!(before.checkpoint_serial(), Some(serial));
+    assert_eq!(before.control_version(), pause);
+    assert_eq!(before.completion(), Some(Completion::AllVerified));
     let binding = before.writers().bindings().next().expect("binding");
     fs::write(&path, []).expect("shorten the verified payload");
+    // Even the request slot must remain available for the independent host.
+    let key = crate::fixture::next_window(&app);
     assert_eq!(app.select(task, Some(pause), &[payload]), Ok(pause));
     assert_eq!(app.task(task), Ok(before.clone()));
-    let key = crate::fixture::next_window(&app);
     let control_version = crate::fixture::reselect_writer(&app, &before, &[payload])
         .expect("same files")
         .control_version;
