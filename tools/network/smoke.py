@@ -29,6 +29,7 @@ import time
 
 PROJECT = Path(__file__).resolve().parents[2]
 ROOT = PROJECT / "target/network-smoke"
+MAX_SESSION_CONNECTIONS = int((PROJECT / "limits/bt_session_connections.inc").read_text(encoding="ascii"))
 MAX_RATE = int((PROJECT / "limits/bt_session_rate.inc").read_text(encoding="ascii"))
 MAX_REPORT = 8192
 MAX_SEGMENTS = 360
@@ -80,7 +81,7 @@ def measure(raw, budget):
     reason = data["exit_reason"]
     require(type(reason) is str and reason in STAGES and data["failure_stage"] in STAGES[reason])
     require(data["discovery"] in DISCOVERY)
-    peak = count(data["peak_connections"], 16)
+    peak = count(data["peak_connections"], MAX_SESSION_CONNECTIONS)
     count(data["remaining_connections"], peak)
     count(data["remaining_handles"], 65535)
     require(type(data["sharing_stopped"]) is bool and type(data["digest_verified"]) is bool)

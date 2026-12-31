@@ -97,7 +97,8 @@ fn one_running_writer_gets_the_whole_profile_budget_up_to_its_native_ceiling() {
         .expect("writer");
     let store = &*app.shared.store;
     let mut actual = Vec::new();
-    for (connections, rate) in [(8, 65536), (100, i32::MAX as u32)] {
+    let above = NetworkLimits::MAX_SESSION_CONNECTIONS + 1;
+    for (connections, rate) in [(8, 65536), (above, i32::MAX as u32)] {
         let requested = NetworkSettings::new(
             [
                 NetworkCapability::OutboundTcp,

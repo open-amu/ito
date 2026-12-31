@@ -163,9 +163,10 @@ uint32_t ito_lt_torrent_open(uint32_t queue_limit, uint64_t* session) ITO_LT_NOE
 uint32_t ito_lt_torrent_load(uint64_t session, uint8_t const* meta, uint32_t length) ITO_LT_NOEXCEPT;
 /* Loaded, non-loopback owners only. TCP may be enabled with a finite
  * envelope, but this interface never admits an address, port or peer.
- * All zeroes revoke transport. Otherwise use 1..16 connections and
- * 1..1431655764 bytes/s in each direction. Readback checks both the
- * applied limits and the absence of resources. Errors leave actual intact. */
+ * All zeroes revoke transport. Otherwise use the build ceilings from limits/:
+ * 1..ITO_LT_SESSION_CONNECTIONS connections and 1..ITO_LT_SESSION_RATE bytes/s
+ * per direction. Readback checks the applied limits and the absence of
+ * resources. Errors leave actual intact. */
 typedef struct ito_lt_transport {
     uint32_t connections;
     uint32_t download;
