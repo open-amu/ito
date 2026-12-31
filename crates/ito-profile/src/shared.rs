@@ -34,6 +34,8 @@ use std::sync::{
 use std::sync::{OnceLock, mpsc::Sender};
 
 pub(crate) struct Shared {
+    #[cfg(test)]
+    pub(crate) offline_v2: bool,
     #[cfg(all(test, unix))]
     pub(crate) before_create: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(all(test, unix))]
@@ -106,6 +108,8 @@ impl Shared {
             before_upload_sample: Mutex::default(),
             #[cfg(all(test, unix))]
             before_yield: Mutex::default(),
+            #[cfg(test)]
+            offline_v2: options.offline_v2,
             #[cfg(test)]
             queue_time: Mutex::default(),
             #[cfg(test)]

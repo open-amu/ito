@@ -68,6 +68,19 @@ impl SessionWorker<'_> {
         } else {
             Driver::with_trackers
         };
+        let discover = !private;
+        #[cfg(test)]
+        let (build, discover) = if shared.offline_v2
+            && !private
+            && matches!(
+                info.metainfo_bytes().content_id(),
+                ito_ports::sources::ContentId::V2(_)
+            ) {
+            // The playback fixture supplies pieces directly to an offline driver.
+            (Driver::new as _, false)
+        } else {
+            (build, discover)
+        };
         shared.lock.register(session)?;
         let driver = match build(
             session,
@@ -78,10 +91,10 @@ impl SessionWorker<'_> {
             256,
         )
         .and_then(|driver| {
-            if private {
-                Ok(driver)
-            } else {
+            if discover {
                 driver.with_discovery(shared.discovery.config())
+            } else {
+                Ok(driver)
             }
         }) {
             Ok(driver) => Arc::new(driver),

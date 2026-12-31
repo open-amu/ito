@@ -25,6 +25,8 @@ pub(crate) type Provider = Arc<dyn KeyStore + Send + Sync>;
 /// ```
 #[derive(Clone)]
 pub struct ProfileOptions {
+    #[cfg(test)]
+    pub(crate) offline_v2: bool,
     pub(crate) wait_budget: Duration,
     pub(crate) database: PathBuf,
     pub(crate) root: PathBuf,
@@ -43,6 +45,8 @@ impl ProfileOptions {
     /// and empty on first registration. Keep the database outside it.
     pub fn new(database: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
         Self {
+            #[cfg(test)]
+            offline_v2: false,
             wait_budget: Duration::from_secs(10),
             database: database.into(),
             root: root.into(),

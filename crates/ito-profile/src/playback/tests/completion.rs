@@ -12,11 +12,11 @@ mod readback;
 mod request;
 mod subscription;
 
-use super::*;
+use super::{offline_profile as profile, *};
 use crate::{
     Completion::{self, AllVerified, Incomplete, WantedOnly},
     Desired, ManagedProfile, PrincipalId, ProfileOptions, ShutdownState,
-    fixture::{SINGLE, TORRENT, add, eventually, profile},
+    fixture::{SINGLE, TORRENT, add, eventually},
 };
 use ito_domain::Creation;
 use ito_ports::files::FileStore;
@@ -29,7 +29,7 @@ const TIMEOUT: Duration = Duration::from_secs(45);
 
 fn reopen(temp: &tempfile::TempDir) -> (ManagedProfile, ProfileClient) {
     let options = ProfileOptions::new(temp.path().join("db/tasks.db"), temp.path().join("output"));
-    let host = ManagedProfile::open(options).expect("reopen");
+    let host = ManagedProfile::open(offline_v2(options)).expect("reopen");
     let app = host
         .client(PrincipalId::new(1).expect("principal"))
         .expect("client");

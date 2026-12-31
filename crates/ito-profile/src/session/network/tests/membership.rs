@@ -445,6 +445,12 @@ fn an_idle_completion_and_a_transport_without_a_peer_source_take_no_network_shar
             assert_eq!(caps.contains(source), expected, "{source:?}");
         }
         assert!(caps.contains(NetworkCapability::HttpsTracker));
+        // A correct piece from a local fixture must never bypass the network gate.
+        let current = app.task(task).expect("tracked v2 task");
+        assert_eq!(
+            driver(&app, task).submit_piece(&current, 0, vec![b'A'; 16_384]),
+            Err(ito_libtorrent::DriverError::Invalid)
+        );
     }
     host.configure_network(share(1), Default::default())
         .expect("network");

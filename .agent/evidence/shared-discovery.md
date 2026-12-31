@@ -134,6 +134,8 @@ On the change above `eb36fec1`, Linux arm64 debug passed 10 isolated
 WAN tests in 23.80 s, 14 tracker and recovery contracts, five membership
 cases and the driver selector. macOS arm64 passed both native contracts,
 four Rust admission cases and clippy for the native build.
+The full profile run then rejected local piece injection in 62 playback tests. Only the [offline fixture](../../crates/ito-profile/src/playback/tests.rs) selects an offline v2 driver.
+[Normal registration](../../crates/ito-profile/src/session/network/tests/membership.rs) rejects that exact piece on both public and private tracked v2 writers.
 
 ## Process exit
 
