@@ -62,7 +62,7 @@ inline void controlled_peers_cannot_expand_the_network()
            && policy.get_str(sp::outgoing_interfaces) == "127.0.0.1"
            && policy.get_bool(sp::enable_incoming_tcp) && policy.get_bool(sp::enable_outgoing_tcp)
            && policy.get_bool(sp::allow_multiple_connections_per_ip)
-           && policy.get_int(sp::connections_limit) == 16
+           && policy.get_int(sp::connections_limit) == ITO_LT_SESSION_CONNECTIONS
            && policy.get_int(sp::connections_slack) == 0
            && policy.get_int(sp::max_peer_recv_buffer_size) == 512 * 1024
            && policy.get_int(sp::max_allowed_in_request_queue) == ITO_LT_UPLOAD_JOBS

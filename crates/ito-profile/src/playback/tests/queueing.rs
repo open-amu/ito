@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-    Activity, Completion, Desired, Metainfo, ShutdownState, VerifiedBytes, WaitReason,
+    Activity, Completion, Desired, ShutdownState, VerifiedBytes, WaitReason,
     fixture::{eventually, profile},
 };
 use ito_domain::Creation;
@@ -13,7 +13,7 @@ const PIECE: usize = 16_384;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 // Four independent v2 files. Each holds one full piece of 'A' bytes.
-fn queue(app: &ProfileClient) -> TaskId {
+pub(super) fn four_files() -> crate::Torrent {
     let mut torrent = b"d4:infod9:file treed".to_vec();
     for name in b"abcd" {
         torrent.extend([b'1', b':', *name]);
@@ -24,12 +24,17 @@ fn queue(app: &ProfileClient) -> TaskId {
         );
     }
     torrent.extend(b"e12:meta versioni2e4:name1:x12:piece lengthi16384ee12:piece layersdee");
-    let (info, sources) = Metainfo::extract(&torrent).expect("four files");
-    let request = || app.request().expect("request");
-    let row = app.create(request(), &info, &sources).expect("create");
-    let files = [1, 2, 3, 4].map(|number| FileId::new(number).expect("file"));
-    app.select(request(), row.task, row.control_version, &files)
-        .expect("all four files");
+    crate::Torrent::parse(&torrent).expect("four files")
+}
+
+fn queue(app: &ProfileClient) -> TaskId {
+    let row = app
+        .add(
+            crate::fixture::host_id(),
+            &four_files(),
+            crate::AddOptions::default(),
+        )
+        .expect("add");
     row.task
 }
 
@@ -160,14 +165,13 @@ fn opening_a_later_download_preempts_only_the_smallest_unwatched_picker() {
     assert_eq!(byte, [9]);
     eventually(|| app.shared.playback.idle(later));
     assert!(running(&app, later));
-    let request = || app.request().expect("request");
-    app.remove(request(), ordinary, queued.control_version())
+
+    app.remove(ordinary, Some(queued.control_version()))
         .expect("withdraw ordinary");
     eventually(|| app.task(ordinary).expect("withdrawn").is_released());
     app.pause(
-        request(),
         later,
-        app.task(later).expect("played").control_version(),
+        Some(app.task(later).expect("played").control_version()),
     )
     .expect("free one slot");
     eventually(|| running(&app, task));

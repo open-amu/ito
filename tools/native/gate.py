@@ -14,7 +14,7 @@ WINDOWS_SECTIONS = {
     "windows_release": ("native", "local", "admin"),
     "windows_address": ("native",),
 }
-JOBS = ("core", "windows_core", "native", "network", "platforms", *WINDOWS_SECTIONS, "macos")
+JOBS = ("core", "core_replay", "windows_core", "native", "network", "platforms", *WINDOWS_SECTIONS, "macos")
 MACOS_SECTIONS = ("darwin", "ios", "simulator", "core", "debug", "release")
 
 
@@ -23,6 +23,7 @@ def requirements(scope: dict[str, bool], event: str, ref: str) -> tuple[dict[str
     address = event == "workflow_dispatch" or (event == "push" and ref == "refs/heads/main")
     jobs = {
         "core": True,
+        "core_replay": True,
         "windows_core": True,
         "native": scope["native"],
         "network": scope["native"],

@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 const _: () = assert!(
     (SCAN_ROWS as usize + STATUS_ROWS) * size_of::<TaskView>()
         + SCAN_ROWS as usize * size_of::<crate::Projection>()
-        + STATUS_ROWS * size_of::<VisibleStatus>()
+        + STATUS_ROWS
+            * (size_of::<VisibleStatus>()
+                + size_of::<Option<crate::TaskTitle>>()
+                + size_of::<crate::TaskId>())
         + 65536
         <= 1024 * 1024
 );
@@ -63,6 +66,7 @@ impl Subscription {
             start.snapshot(self.scope, TaskView::recorded, |row| &row.record)?;
         let mut delivery = stream.delivery.clone();
         let result = (|| {
+            self.titles(list.rows_mut())?;
             for row in list.rows_mut() {
                 if let Some(cause) = self.shared.parking.waiting(&row.record) {
                     row.parked(cause);
@@ -99,6 +103,19 @@ impl Subscription {
         result
     }
 
+    fn titles(&self, rows: &mut [TaskView]) -> Result<(), ProfileError> {
+        crate::status::titles(&self.shared, self.scope, rows, || {
+            self.shared.ensure_open()?;
+            if matches!(
+                *self.access.lock().map_err(|_| ProfileError::Thread)?,
+                super::Access::Cancelled(_)
+            ) {
+                return Err(ProfileError::Cancelled);
+            }
+            Ok(())
+        })
+    }
+
     fn changes(
         &self,
         runtime: &mut Runtime,
@@ -133,12 +150,14 @@ impl Subscription {
                 apply(row, &record, sample, now)?;
             } else {
                 rows.push(TaskView {
+                    title: None,
                     record,
                     status: sample.at(now),
                 });
             }
             next.delivered(now);
         }
+        self.titles(&mut rows)?;
         *delivery = next;
         if batch.is_some() {
             *stage = Poll::Delivered(through);

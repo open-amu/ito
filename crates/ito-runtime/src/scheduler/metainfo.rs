@@ -40,6 +40,26 @@ impl Drop for MetainfoReservation<'_> {
     }
 }
 
+/// A single addition or key rotation owns the profile's whole envelope
+/// workspace until this value drops. Shutdown waits for its admission,
+/// including while an external key store is responding. No lock is held.
+#[must_use = "keep the admission through publication"]
+pub struct MetainfoAdmission<'a> {
+    _workspace: MetainfoReservation<'a>,
+    _admission: super::admission::AdmissionGuard<'a>,
+}
+
+impl Scheduler {
+    /// Serialize key publication and the choice of an encryption version
+    /// with admission of new metainfo. Refuse contention without waiting.
+    pub fn admit_metainfo(&self) -> Result<MetainfoAdmission<'_>, StoreFailure> {
+        Ok(MetainfoAdmission {
+            _workspace: self.metainfo(MAX_METAINFO_BYTES)?,
+            _admission: self.begin_admission()?,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

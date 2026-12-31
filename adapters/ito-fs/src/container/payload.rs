@@ -8,7 +8,7 @@ use crate::{
     root::Anchor,
     stamp::{self, Stamp},
 };
-use ito_ports::files::{FileId, Manifest, Payload};
+use ito_ports::files::{FileId, Manifest, Payload, PayloadNames};
 use std::sync::Arc;
 
 impl Container {
@@ -20,7 +20,13 @@ impl Container {
         Payload::check_group(base, payloads)?;
         #[cfg(windows)]
         for payload in payloads {
-            _anchor.check_target(&payload.artifact.target)?;
+            if let Some(saved) = &payload.saved {
+                if saved.path.encode_utf16().count() > _anchor.payload_units() {
+                    return Err(ito_ports::store::StoreFailure::OutOfRange);
+                }
+            } else {
+                _anchor.check_target(&payload.artifact.target)?;
+            }
         }
         Ok(())
     }
@@ -33,28 +39,47 @@ impl Container {
         payloads: &[Payload],
     ) -> Result<Self> {
         Self::check_payloads(&anchor, base, payloads)?;
+        Self::checked_base(anchor, base)
+    }
+
+    fn checked_base(anchor: Arc<Anchor>, base: &Manifest) -> Result<Self> {
         let container = Self::open(anchor, base, None)?;
-        for (index, artifact) in base.artifacts.iter().enumerate() {
-            container.lookup(Member::Base(index), artifact, Access::Read)?;
-        }
-        container.check()?;
+        container.check_base(base)?;
         Ok(container)
+    }
+
+    pub(crate) fn check_base(&self, base: &Manifest) -> Result<()> {
+        for (index, artifact) in base.artifacts.iter().enumerate() {
+            self.lookup(Member::Base(index), artifact, Access::Read)?;
+        }
+        self.check()
     }
 
     pub(crate) fn prepare_payloads(
         anchor: Arc<Anchor>,
         base: &Manifest,
         missing: &[FileId],
+        names: Option<&PayloadNames>,
     ) -> Result<Vec<Payload>> {
         Payload::check_missing(base, missing)?;
-        let payloads = missing
+        let mut payloads = missing
             .iter()
             .map(|&file_id| stamp::issue().map(|token| Payload::new(file_id, token)))
             .collect::<Result<Vec<_>>>()?;
-        let container = Self::extension(anchor, base, &payloads)?;
-        for payload in &payloads {
-            container.create_payload(payload)?;
-        }
+        let container = if let Some(names) = names {
+            // The token is only a claim here. Allocation fits and checks
+            // the real output path under its own parent, outside the base.
+            Payload::check_group(base, &payloads)?;
+            let container = Self::checked_base(anchor, base)?;
+            container.allocate(names, &mut payloads)?;
+            container
+        } else {
+            let container = Self::extension(anchor, base, &payloads)?;
+            for payload in &payloads {
+                container.create_payload(payload)?;
+            }
+            container
+        };
         container.check()?;
         Ok(payloads)
     }

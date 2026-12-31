@@ -9,6 +9,8 @@ use std::time::Duration;
 /// One visible revision and the best available observation of that intent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TaskView {
+    /// Original cleaned title. Retained after release. Older tasks can lack a title.
+    pub title: Option<crate::TaskTitle>,
     /// Durable facts. Its sequence identifies the revision, not a resume cursor.
     pub record: Projection,
     /// Live observations carry no authority to read files or send data.
@@ -21,6 +23,10 @@ pub struct TaskView {
 pub struct TaskStatus {
     /// Current work or the reason it cannot proceed.
     pub activity: Activity,
+    /// Eligibility on the last matching network review. Inspect each
+    /// capability with `denial`. Absent until a current review is available.
+    /// This grants no permission and does not attest a physical connection.
+    pub network: Option<crate::EffectiveNetwork>,
     /// Discovery on the current route, independent of active transfers.
     pub discovery: Discovery,
     /// Live verified pieces, otherwise the last seal for this selection.

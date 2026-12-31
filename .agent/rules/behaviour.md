@@ -6,7 +6,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 | ID | Always true | A violation looks like |
 |---|---|---|
-| I1 | One request ID accepts at most one business intent within its profile and principal | A retry creates a second task, or changed input under the same ID is swallowed |
+| I1 | One application task ID or internal request ID accepts at most one intent per profile and principal | A retry creates a second task, or changed input under the same ID is swallowed |
 | I2 | A managed output has at most one execution generation that may write | A new writer gets a directory while the old one has not stopped |
 | I3 | A late result is evidence. It never overrides a newer user intent | A removed task shows as running again |
 | I4 | Every confirmed key change can be found again in the log or in a consistent snapshot | A client loses a completion, failure or removal after a disconnect |
@@ -20,11 +20,11 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - Only explicit creation mints a profile. Discovery refuses missing data and a mismatched expected owner.
   Restore preserves the displaced database and advances past both known storage epochs. Preserve unsent sessions and advance the same instance after dispatch.
 - A receipt confirms committed acceptance only. A timeout or missing receipt gives no proof about an external action.
-- A managed call retries only definite refusals within one budget. Exhaustion returns `Busy` without accepting the change.
+- A managed call retries only definite refusals within one budget. Exhaustion returns `Busy` without acceptance. Report an [action](../decisions/host-feedback.md) that distinguishes refusal from an uncertain result.
 - For an unknown outcome look up the receipt or replay the identical request and window. Shutdown cannot turn it into a refusal.
-- Authorization is checked on every access, before replay. The host supplies the caller, a command never does.
-- A managed create records the original metainfo or its deliberate absence with the receipt. Replay compares
-  the original full info-hashes, including both for hybrid torrents. A later supply leaves that request intact.
+- Authorization is checked on every access, before replay. Only the host supplies the caller. Task limits count claims through release and never grant access.
+- [Add](../decisions/host-task-id.md) commits the key, first intent, metainfo, sources, names, pinned choice and receipt together. Match the original even after release or restore.
+- Creation checks the original info-hashes, both for hybrid torrents, or recorded absence for independent hosts. A later supply leaves that request intact.
 
 ### External actions
 
@@ -37,25 +37,25 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 - Writing needs all of: an authorized root, exclusive ownership across processes, a claim on every output, the
   current generation, and a driver confined to the output. If one is unknown, no new writer is admitted.
-- Names from torrents, servers and backends are untrusted input.
+- Names from torrents, servers and backends are untrusted input. Only cleaned names may be displayed or used as components.
 - Before dispatch or restart, the registered content must match the task, including absence. Refusal consumes
-  no writer attempt. Releasing the files also erases the stored metainfo bytes while retaining the identity.
-- Before the first dispatch, a verified metainfo layout can reserve the initial choice. It remains
-  pending through restart and writer creation until the real writer reads back every priority.
-- Once physically paused, an unfrozen writer can accept the pending selection and verify its priorities.
-  Before dispatch a paused task can replace its latest choice under the same authorization checks.
-  After dispatch the pending choice must settle before another can replace it.
-  Selection never resumes a paused writer. Removal still takes precedence.
-- Nothing existing is overwritten. Removing a task keeps its files.
-- Files are released only after every writer stopped, every reader closed and the handles are gone. A timeout, a
-  free lock or a dead process ID never replaces that proof. The only lock that may count is the process-lifetime
-  lock in [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md), limited to
-  [qualified platforms](../evidence/capabilities.md#process-lifetime-lock) and in-process drivers.
+  no writer attempt. Release erases the stored envelope and file names while retaining the identity and title.
+- A verified metainfo layout can reserve a choice before dispatch. Keep it pending through restart until priority readback.
+- A paused unfrozen writer can accept and verify priorities without resuming. Removal takes precedence.
+  Allow authorized replacement while paused before dispatch. After dispatch wait for the pending result.
+- Never overwrite existing files. Removal keeps them. Only an [explicit check](../decisions/requested-recheck.md) permits replacing missing selected files under exclusive custody after writer closure.
+- Create visible files exclusively under the pinned root, separate from internal files. Managed open refuses old layouts.
+  A rename requires the original stamped parent, file and native identity. Live pins retain their exact paths.
+- Keep a named choice refused before a send visible without a fallback. After return and retirement only a fresh
+  first dispatch can inherit it under full recheck. Never reopen a rejected version or override a newer choice.
+- Release requires every writer stopped, every reader closed and all handles gone. Timeouts, free locks and dead
+  process IDs never prove this. Only in-process drivers on [qualified platforms](../evidence/capabilities.md#process-lifetime-lock)
+  can use the [process-lifetime proof](../decisions/exit-needs-independent-proof.md).
 
 ### Restart
 
-- Opening starts no transfer. Resolve open questions first. Reconfirm managed network settings and conditions on every open.
-- Managed commands use the same durable requests and receipts. Blockers are transient. Missing exit proof can block network expansion and clean shutdown.
+- Opening starts no transfer. Resolve open questions first. Reconfirm managed network settings and conditions on every open. Missing exit proof can block network expansion and clean shutdown.
+- Use durable requests and receipts for managed commands. Blockers are transient. Check an explicit version before any no-op. Coalesce equal intent, files and pending checks. Pause cancels a requested check even while paused. A running retry can lift only its own local suspension.
 - A managed list starts or rebuilds at one position. Each pull confirms the prior update. Live observations cannot precede replay of their revision.
 - A concurrent pull or read on the same managed handle returns `Busy`. Shutdown takes precedence, rejects calls, wakes waiters with `Closed` and stops announcements.
 - `cancel` is repeatable, returns immediately and wakes callers waiting for events or playback replies. A queued or running database read must finish, even on a stalled disk.
@@ -76,12 +76,12 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
   recheck the whole selection even with the same driver format. If it contains data and no selected piece
   verifies, keep the writer paused and the files claimed. The host must report the failure to the user.
 - Commit bounded checkpoints, counters, serial, selection progress and event together. Seal fresh completion promptly. Publish any external checkpoint durably before referencing it.
-- Restoring a backup rotates the store epoch. Requests and permissions of the old epoch no longer apply.
+- Restore rotates the store epoch and invalidates old grants and requests. [Confirmation](../decisions/recovery-reviews.md) requires independent proof of exit or a complete restore inventory at the same watermark.
 - Leaving the program never changes the user's long-term intent.
 
 ### Playback
 
-- Deliver only verified, readable ranges. Never fill holes with zeros or expose bytes of neighbouring files.
+- Count only verified intersections for individual files. Deliver only verified, readable ranges. Never fill holes with zeros or expose bytes of neighbouring files.
 - Successful copies renew the lease. After 30 idle seconds release the guard. A managed read needs a fresh grant under the same intent.
 - With a writer, require a successful `read_piece_alert`. A finished piece alone never proves readability.
 - Without a writer, require an unsent successor, a sealed complete inherited choice, a live grant and
@@ -100,15 +100,15 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### Network and secrets
 
-- Network capabilities default to off. Intersect build, driver, source, host and user policy.
+- Network capabilities default to off. Reject unsupported managed settings in full. Reading saved settings never confirms them. Intersect build, driver, source, host and user policy. Never use system DNS through a proxy or count its failure as a private site failure.
+- Keep disk work bounded independently of the connection grant. A deferred receive cannot lose bytes, replay a message or revive a stopped peer.
 - Managed network shares follow eligible sessions. Version each new divisor. Require all withdrawals and readbacks before expansion.
 - A private torrent uses one of its own HTTPS trackers at a time. Only failure permits a switch. Disconnect peers and discard queued candidates before contacting the replacement.
-- A public writer may retain up to 128 distinct public candidates in memory. Discard them
-  when the proxy changes. Recheck the [origin and address](../map/driver.md) under the new grant.
+- A public writer may retain up to 128 distinct public candidates in memory. Discard them when the proxy changes. Recheck the [origin and address](../map/driver.md) under the new grant.
 - Report `Discovery::Failed` when the current route has a definite failure and no slot's latest result is a success.
   Policy exclusions, deferrals, local contention and stale work supply no tracker result.
 - Report `Discovery::Waiting` when a prior success delays discovery on a disconnected replacement route.
-- Errors and logs carry no paths, addresses, tracker URLs or keys.
+- Publish a fresh encryption slot only after confirmed insertion. Never recreate a lost replay key or replace existing slots. Errors and logs carry no paths, addresses, tracker URLs or keys.
 
 ## Scenario numbers
 
@@ -120,7 +120,7 @@ Tests and benchmarks name the scenario they cover. "None" means that no test may
 | T02 | Atomicity: event insert fails, disk full at commit, reply lost after commit | `tests/faults/{atomicity,lost_reply}.rs`, disk full in `adapters/ito-sqlite/src/commit/tests/` |
 | T03 | Create against remove, before and after dispatch, and a wrong stop notice | `tests/faults/restart.rs` |
 | T04 | Notifications out of order: old session, old generation, duplicates, reused native IDs | `tests/contracts/delivery/notifications.rs` |
-| T05 | Paths and processes: aliases, swapped links, competing profiles, surviving writer | `tests/faults/managed.rs`, `tests/platform/` |
+| T05 | Paths and processes: aliases, swapped links, competing profiles, surviving writer, inherited locks | `tests/faults/managed.rs`, `tests/platform/`, `adapters/ito-sqlite/src/process_lock/file/tests/reopen/handoff.rs` |
 | T06 | Publishing a file and resuming HTTP, killed around the rename | None |
 | T07 | Restored backup. Switching drivers or machines | `tests/contracts/restore.rs`, the switch: none |
 | T08 | Views: concurrent update, lost wakeup, repeated event, narrowed permission, kill | `tests/contracts/watch.rs`, `tests/faults/profile/subscription.rs`, `tests/contracts/libtorrent/profile/reader.rs` |

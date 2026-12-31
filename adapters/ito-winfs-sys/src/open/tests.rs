@@ -1,6 +1,7 @@
 //! Exercise actual NT opens. A matching bug in the stamp writer and reader
 //! must not be able to hide a stamp on the wrong object or stream.
 
+mod entries;
 mod sparse;
 
 #[cfg(feature = "windows-admin")]
@@ -164,15 +165,22 @@ fn only_fixed_stamp_streams_are_created_exclusively_on_the_exact_object() -> io:
     let parent = pin(scratch.path())?;
     let file = child(&parent, "item".as_ref(), Kind::CreateFile)?;
     let directory = child(&parent, "nested".as_ref(), Kind::CreateDirectory)?;
-    check_stream_support(&parent)?;
+    check_stream_absent(&parent, Stream::Artifact)?;
+    check_stream_absent(&parent, Stream::Root)?;
     create_stream(&parent, Stream::Root, b"root")?;
-    check_stream_support(&parent)?;
+    check_stream_absent(&parent, Stream::Artifact)?;
+    assert_eq!(
+        check_stream_absent(&parent, Stream::Root)
+            .expect_err("existing root")
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
     for (name, object) in [("item", &file), ("nested", &directory)] {
-        check_stream_support(object)?;
+        check_stream_absent(object, Stream::Artifact)?;
         create_stream(object, Stream::Artifact, name.as_bytes())?;
         assert!(create_stream(object, Stream::Artifact, b"overwrite").is_err());
         assert_eq!(
-            check_stream_support(object)
+            check_stream_absent(object, Stream::Artifact)
                 .expect_err("existing stamp")
                 .kind(),
             io::ErrorKind::PermissionDenied
@@ -243,6 +251,7 @@ fn a_junction_counts_as_an_entry_but_never_grants_access_to_its_target() -> io::
     assert!(child(&link, "item".as_ref(), Kind::CreateFile).is_err());
     assert!(flush_handle(&link).is_err());
     assert!(is_empty(&link).is_err());
+    assert!(entries(&link).is_err());
     assert!(create_stream(&link, Stream::Root, b"root").is_err());
     assert!(!scratch.path().join("target/item").exists());
     drop((link, parent));
@@ -255,7 +264,7 @@ fn oversized_stamps_fail_before_creation_and_the_limit_round_trips() -> io::Resu
     let parent = pin(scratch.path())?;
     let mut buffer = vec![0x35; 64 * 1024 + 1];
     assert!(create_stream(&parent, Stream::Artifact, &buffer).is_err());
-    check_stream_support(&parent)?;
+    check_stream_absent(&parent, Stream::Artifact)?;
     create_stream(&parent, Stream::Artifact, &buffer[1..])?;
     buffer.fill(0);
     assert!(read_stream(&parent, Stream::Artifact, &mut buffer).is_err());

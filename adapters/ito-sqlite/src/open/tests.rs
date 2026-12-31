@@ -3,7 +3,7 @@
 mod catalog;
 mod files;
 mod fixtures;
-mod interruption;
+pub(super) mod interruption;
 mod profile;
 mod restore;
 mod upgrades;

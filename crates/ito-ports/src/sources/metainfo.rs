@@ -1,7 +1,7 @@
 //! A content identity is stable across envelopes. A digest of the whole
 //! envelope can detect damage but cannot decide whether a retry is identical.
 
-use super::SourceError;
+use super::{SourceError, TorrentNames};
 use crate::{
     acceptance::Scope,
     checkpoint::Checkpoint,
@@ -46,6 +46,7 @@ pub enum ContentId {
 pub struct MetainfoBytes {
     bytes: Arc<[u8]>,
     content_id: ContentId,
+    names: Option<Arc<TorrentNames>>,
 }
 
 impl MetainfoBytes {
@@ -62,7 +63,20 @@ impl MetainfoBytes {
         Ok(Self {
             bytes: bytes.into(),
             content_id,
+            names: None,
         })
+    }
+
+    /// Carry the trusted extractor's result through the original admission.
+    /// The store loads display names separately from driver registration.
+    pub fn with_names(mut self, names: Arc<TorrentNames>) -> Self {
+        self.names = Some(names);
+        self
+    }
+
+    /// Present only on an admission including display names.
+    pub fn names(&self) -> Option<&TorrentNames> {
+        self.names.as_deref()
     }
 
     /// Original bytes of the envelope, never re-encoded on replay.
@@ -166,6 +180,14 @@ pub type MetainfoPlan = crate::store::CommitPlan<MetainfoBytes, crate::store::Me
 /// The writer uses a fixed-size identity. Only an authorized caller
 /// retrieving the original input needs to materialize up to 4 MiB.
 pub trait MetainfoStore {
+    /// Read the original names and effective selection at one revision.
+    /// Missing or invisible IDs are indistinguishable.
+    fn file_listing(
+        &self,
+        scope: Scope,
+        task: TaskId,
+    ) -> Result<Option<super::FileListing>, StoreFailure>;
+
     /// Verify the envelope digest before returning bytes. No authority,
     /// no remaining payload or a deliberate omission never yields bytes.
     fn load_metainfo(

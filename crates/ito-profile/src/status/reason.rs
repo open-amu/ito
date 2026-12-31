@@ -24,15 +24,23 @@ pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
 pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus, Option<Instant>) {
     let mut status = TaskStatus {
         activity: Activity::Starting,
+        network: None,
         discovery: Discovery::Off,
-        verified: task.progress().map(Into::into),
+        verified: report
+            .sample(task)
+            .map(|sample| sample.progress)
+            .or_else(|| task.progress())
+            .map(Into::into),
         traffic: None,
     };
     status.activity = match report {
-        Report::Idle => inactive(task),
-        Report::Retained(verified) => {
-            status.verified = Some(verified);
-            inactive(task)
+        Report::Idle | Report::Retained(_) => inactive(task),
+        Report::Checking(checked) => {
+            if task.recheck_requested() && task.direct_playback().is_some() {
+                Activity::Checking(checked)
+            } else {
+                inactive(task)
+            }
         }
         Report::LostWorker => Activity::Blocked(TaskBlocker::Worker),
         Report::Waiting(cause) => waiting(task.desired(), cause),
@@ -42,14 +50,19 @@ pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus,
                     local_reason(task, hold).map_or_else(|| inactive(task), Activity::Blocked);
                 return (status, None);
             }
-            if task.desired() == Desired::Run {
-                status.discovery = discovery(route, now);
+            if task.desired() == Desired::Run
+                && task.confirmed_selection().is_some()
+                && !task.rechecking()
+            {
+                status.network = observation.network;
+                if status
+                    .network
+                    .is_some_and(|review| review.settings().capabilities().uses_peer_budget())
+                    || matches!(route, RouteFact::Active(Some(_)))
+                {
+                    status.discovery = discovery(route, now);
+                }
             }
-            status.verified = observation
-                .flow
-                .as_ref()
-                .and_then(|flow| flow.verified(task))
-                .or(status.verified);
             let current = observation.flow.as_ref().filter(|flow| flow.current(task));
             status.traffic = current.map(|flow| flow.traffic());
             let sampled = current.map(|flow| flow.at);
@@ -71,6 +84,9 @@ fn inactive(task: &Task) -> Activity {
             TaskBlocker::Frozen
         });
     }
+    if task.recheck_requested() {
+        return Activity::Starting;
+    }
     resting(
         task.desired(),
         task.creation().into(),
@@ -82,6 +98,11 @@ fn inactive(task: &Task) -> Activity {
 fn live(task: &Task, hold: Hold, route: RouteFact, observation: Observation) -> Activity {
     if let Some(blocker) = local_reason(task, hold) {
         return Activity::Blocked(blocker);
+    }
+    if task.recheck_requested()
+        && let Some(checked) = observation.checking
+    {
+        return Activity::Checking(checked);
     }
     match task.desired() {
         Desired::Removed => return Activity::Stopping,

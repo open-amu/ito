@@ -9,6 +9,21 @@
 - Storage: [checkpoint.rs](../../adapters/ito-sqlite/src/checkpoint.rs), record format in [checkpoint/record/slot.rs](../../adapters/ito-sqlite/src/checkpoint/record/slot.rs), exits in [checkpoint/exit.rs](../../adapters/ito-sqlite/src/checkpoint/exit.rs)
 - Driver: [backend/transfer/checkpoint.rs](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint.rs)
 
+## Requested checks
+
+[The client](../../crates/ito-profile/src/client/selection.rs) coalesces
+an outstanding check under the same edit reservation as selection.
+[The request](../../crates/ito-domain/src/task/recheck.rs) survives
+retirement. An old seal cannot complete a newer request.
+[Dispatch](../../crates/ito-domain/src/task/create.rs) requires a new
+paused picker even on the first execution. No previous generation means
+no historical gap to charge. [Admission](../../crates/ito-profile/src/coordinator/admission.rs)
+routes a retired completion to the [direct worker](playback.md) or
+[inspects missing files](selection.md#missing-selected-members) before a fresh writer.
+If a file disappears on the way to pinning, retire and inspect again.
+[Receipts and outcomes](../../adapters/ito-sqlite/src/open/schema/catalog/recheck.rs)
+must still match after pruning. See [evidence](../evidence/requested-recheck.md).
+
 ## Record selection progress
 
 [Record completion](../../crates/ito-runtime/src/checkpoint/capture.rs) takes a fresh running

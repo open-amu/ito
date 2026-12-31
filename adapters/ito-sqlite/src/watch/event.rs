@@ -123,6 +123,7 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
         latest_selection,
         desired,
         frozen: row.get("frozen")?,
+        recheck_requested: row.get("recheck_requested")?,
         paused: row.get("paused")?,
         released: row.get("released")?,
     })

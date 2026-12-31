@@ -100,7 +100,10 @@ fn a_staged_backup_allows_observation_and_playback_but_holds_shutdown_until_publ
             host.shutdown(Duration::from_millis(25)),
             Ok(ShutdownState::TimedOut)
         );
-        assert_eq!(app.request(), Err(ProfileError::Closed));
+        assert_eq!(
+            app.resume(crate::TaskId::new(1).expect("task"), None),
+            Err(ProfileError::Closed)
+        );
     });
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 

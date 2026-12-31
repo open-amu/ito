@@ -31,7 +31,7 @@ fn startup(reopen: bool) {
             .expect("client")
     };
     let timeout = Duration::from_secs(10);
-    let row = if reopen {
+    let (task, control_version) = if reopen {
         let row = add(&app, 1);
         eventually(|| {
             app.task_view(row.task)
@@ -40,7 +40,7 @@ fn startup(reopen: bool) {
                 .is_some_and(|c| c.wanted_complete())
         });
         let paused = app
-            .pause(app.request().expect("key"), row.task, row.control_version)
+            .pause(row.task, Some(row.control_version))
             .expect("pause");
         assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
         host = ManagedProfile::open(options.clone()).expect("open");
@@ -49,19 +49,15 @@ fn startup(reopen: bool) {
         assert!(retained.inherited_selection());
         interrupt(&app, temp.path());
         let resumed = app
-            .resume(
-                app.request().expect("key"),
-                row.task,
-                paused.control_version,
-            )
+            .resume(row.task, Some(paused))
             .expect("resume inherited choice");
         crate::fixture::request_writer(&app, row.task);
-        resumed
+        (row.task, resumed)
     } else {
         interrupt(&app, temp.path());
-        add(&app, 1)
+        let row = add(&app, 1);
+        (row.task, row.control_version)
     };
-    let task = row.task;
     eventually(|| {
         let reason = app
             .task_view(task)
@@ -128,14 +124,13 @@ fn startup(reopen: bool) {
     });
     let verified = app.task(task).expect("rechecked");
     assert_ne!(verified.execution(), held.execution());
-    assert_eq!(verified.control_version(), row.control_version);
+    assert_eq!(verified.control_version(), control_version);
     assert_eq!(verified.desired(), Desired::Run);
     assert_eq!(verified.confirmed_selection(), held.latest_selection());
     assert!(!verified.is_released());
     let store = &*app.shared.store;
     assert!(store.manifest(store.history(), task) == Ok(base));
-    app.remove(app.request().expect("key"), task, row.control_version)
-        .expect("remove");
+    app.remove(task, Some(control_version)).expect("remove");
     eventually(|| app.task(task).expect("released").is_released());
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }

@@ -46,10 +46,7 @@ fn fresh(host: &Host, previous: Client) -> Client {
 }
 
 fn key(client: Client) -> u64 {
-    ProfileRequest::from_window(client.window)
-        .expect("request")
-        .request_id()
-        .get()
+    client.window.request_id().expect("request").get()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,7 +65,7 @@ enum Step {
 fn commit(database: &Path, path: &Path, step: Step) -> ! {
     let (store, lock) = ProcessLock::create(database, SystemClock).expect("create");
     let host = Host::from_store(store);
-    let root = Root::register(path, host.history.profile).expect("root");
+    let root = Root::register_downloads(path, host.history.profile).expect("root");
     let files = if step == Step::BehindQueue {
         ito_runtime::Files::per_task(&*host.store, host.history, &root, &host.scheduler)
     } else {
@@ -81,7 +78,10 @@ fn commit(database: &Path, path: &Path, step: Step) -> ! {
             .create_with_metainfo(
                 creator.create(key(creator), source, output),
                 &managed::boundary_targets(),
-                info.metainfo_bytes(),
+                &info
+                    .metainfo_bytes()
+                    .clone()
+                    .with_names(std::sync::Arc::new(info.names().expect("display names"))),
             )
             .expect("claim");
         let task_id = created.task;
@@ -92,9 +92,7 @@ fn commit(database: &Path, path: &Path, step: Step) -> ! {
             command: Command::Select(Select {
                 task: task_id,
                 expected: created.control_version,
-                request: ProfileRequest::from_window(chooser.window)
-                    .expect("request")
-                    .request_id(),
+                request: chooser.window.request_id().expect("request"),
             }),
         };
         let input = SelectionInput::before_dispatch(

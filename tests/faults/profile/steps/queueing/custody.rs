@@ -44,7 +44,8 @@ pub(super) fn retirement(db: &Database, barrier: &Barrier, reassigned: bool) {
 pub(super) fn claims(db: &Database, root: &ManagedDir, barrier: &Barrier, reassigned: bool) {
     let totals = db.totals();
     assert_eq!((totals.tasks, totals.claims), (9, 9));
-    let edits = 18 + u64::from(reassigned);
+    // One independent create and choice, eight atomic adds, optional pause.
+    let edits = 10 + u64::from(reassigned);
     assert_eq!((totals.operations, totals.receipts), (edits, edits));
     let held: u64 = db.reader().query_row(
         "SELECT count(*) FROM claims k JOIN executions x USING(task_id,execution_id)
@@ -57,8 +58,7 @@ pub(super) fn claims(db: &Database, root: &ManagedDir, barrier: &Barrier, reassi
         [barrier.task.get()], |row| row.get(0),
     ).expect("held files");
     assert_eq!(held, 2, "boundary and control with the original payload");
-    let path = completion::payload(db, root.path(), barrier);
-    let edge = path.with_file_name("edge");
+    let (path, edge) = completion::members(db, root.path(), barrier);
     assert_eq!(fs::read(path).expect("file"), vec![b'a'; PREFIX]);
     assert_eq!(fs::read(edge).expect("boundary"), b"XYZ");
 }

@@ -18,6 +18,9 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[cfg(test)]
+mod tests;
+
 const UNAVAILABLE: SourceError = SourceError::KeyUnavailable;
 const LOCK_WAIT: Duration = Duration::from_millis(250);
 const RETRY: Duration = Duration::from_millis(5);
@@ -39,6 +42,21 @@ pub struct SecretServiceStore {
 }
 
 impl SecretServiceStore {
+    /// Bind the unlocked default collection to the session's stable
+    /// XDG runtime directory. Reject aliases, shared paths and other users.
+    /// Selecting the store neither connects to D-Bus nor creates its lock.
+    pub fn desktop(directory: &Path) -> Result<Self, SourceError> {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = directory.symlink_metadata().map_err(|_| UNAVAILABLE)?;
+        if !metadata.is_dir()
+            || metadata.uid() != rustix::process::geteuid().as_raw()
+            || metadata.mode() & 0o777 != 0o700
+        {
+            return Err(UNAVAILABLE);
+        }
+        Self::new("default", directory)
+    }
+
     /// Choose a collection alias and the application's shared private lock
     /// directory. The first operation connects to the desktop session bus.
     pub fn new(alias: &str, directory: &Path) -> Result<Self, SourceError> {

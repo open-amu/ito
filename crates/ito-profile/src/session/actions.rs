@@ -169,7 +169,15 @@ impl SessionWorker<'_> {
 
     fn capture(&mut self, task: &Task, binding: Binding) -> Result<DriveOutcome, ProfileError> {
         let saved = if task.desired() == Desired::Paused {
-            Periodic::Captured(self.checkpoints.capture(binding)?)
+            let checkpoint = self.checkpoints.capture(binding)?;
+            #[cfg(test)]
+            {
+                let gate = self.shared.paused_capture.lock().expect("capture").take();
+                if let Some(sender) = gate {
+                    sender.send(checkpoint.serial()).expect("captured");
+                }
+            }
+            Periodic::Captured(checkpoint)
         } else {
             self.checkpoints.periodic(binding)?
         };

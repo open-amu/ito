@@ -1,5 +1,7 @@
 //! Business commands, independent of transport, storage and ID allocation.
 
+mod host;
+pub use host::HostTaskId;
 mod request;
 mod store;
 
@@ -59,6 +61,17 @@ pub struct Resume {
     /// Task whose intent must change.
     pub task: TaskId,
     /// Control version observed by the caller.
+    pub expected: ControlVersion,
+}
+
+/// Verify the current selected files without changing run intent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Recheck {
+    /// Stable identity retained across retries.
+    pub request: RequestId,
+    /// Owner of the current choice.
+    pub task: TaskId,
+    /// Control version of the files the user saw.
     pub expected: ControlVersion,
 }
 

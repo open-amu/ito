@@ -12,6 +12,23 @@ use std::{
 #[cfg(test)]
 mod tests;
 
+/// Application-scoped Android trust. Only a context that initialized the
+/// platform verifier can supply this configuration to a managed profile.
+#[cfg(target_os = "android")]
+#[derive(Clone)]
+pub struct AndroidTrust(Arc<ClientConfig>);
+
+#[cfg(target_os = "android")]
+impl AndroidTrust {
+    /// Pass the credential-protected application context on a Java thread.
+    /// The platform verifier retains its class loader for the VM lifetime.
+    pub fn new(env: &mut jni::Env<'_>, context: jni::objects::JObject<'_>) -> Result<Self> {
+        rustls_platform_verifier::android::init_with_env(env, context)
+            .map_err(|_| TrackerError::TrustUnavailable)?;
+        Client::platform_config().map(Self)
+    }
+}
+
 impl Client {
     /// Enable HTTPS with platform trust policy. No user-provided verifier.
     #[cfg(not(target_os = "android"))]
@@ -19,36 +36,30 @@ impl Client {
         self.enable_tls()
     }
 
-    /// Initialize the verifier with the application's context and class loader.
-    /// The host must package the matching platform verifier Android library.
-    #[cfg(target_os = "android")]
-    pub fn with_platform_tls(
-        self,
-        env: &mut jni::Env<'_>,
-        context: jni::objects::JObject<'_>,
-    ) -> Result<Self> {
-        rustls_platform_verifier::android::init_with_env(env, context)
-            .map_err(|_| TrackerError::TrustUnavailable)?;
-        self.enable_tls()
-    }
-
     /// Keep local operations and other protocols available when HTTPS cannot
     /// initialize. Only an authorized HTTPS attempt reports the missing trust.
-    /// Android profiles have no application context for the platform verifier.
-    pub fn with_profile_tls(mut self) -> Self {
+    /// On Android require explicit trust for each profile, even when
+    /// another caller has already initialized the verifier in this VM.
+    pub fn with_profile_tls(
+        mut self,
+        #[cfg(target_os = "android")] trust: Option<AndroidTrust>,
+    ) -> Self {
         #[cfg(not(target_os = "android"))]
         {
             self.tls = Self::platform_config();
         }
         #[cfg(target_os = "android")]
         {
-            self.tls = Err(TrackerError::TrustUnavailable);
+            self.tls = trust
+                .map(|trust| trust.0)
+                .ok_or(TrackerError::TrustUnavailable);
         }
         #[cfg(windows)]
         self.proxy_tls.take();
         self
     }
 
+    #[cfg(not(target_os = "android"))]
     fn enable_tls(mut self) -> Result<Self> {
         self.tls = Ok(Self::platform_config()?);
         #[cfg(windows)]

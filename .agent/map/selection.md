@@ -13,6 +13,23 @@
 The immutable content layout, the versioned choice of files, its physical reservations, and
 the confirmation by a full priority readback from the live writer.
 
+## File progress
+
+[Managed file entries](../../crates/ito-profile/src/torrent.rs) use the
+[admission names](../decisions/torrent-names.md) and [exact seal](../../adapters/ito-sqlite/src/checkpoint/files.rs).
+The [picker](../../crates/ito-runtime/src/checkpoint/picker.rs) computes the same
+[payload intersections](../../crates/ito-domain/src/selection/progress.rs) on live samples.
+Recheck the binding, choice and seal serial. A stale picker cannot supply old counts.
+A rejected replacement can restore the previous confirmed choice.
+
+[Displaced choices](../../adapters/ito-sqlite/src/selection/displaced.rs) can supply
+unknown file counts after a refusal with no send or fallback. Retain the command.
+[Probe](../../crates/ito-profile/src/session/retirement.rs) the group before a normal
+retirement, then [audit](../../crates/ito-profile/src/coordinator/admission/inherited.rs)
+the entire group before dispatch. Recheck the source and handoff inside the dispatch
+transaction. [Rebuild](../../adapters/ito-sqlite/src/projection/read/retirement.rs)
+only the inherited first version. A newer choice supersedes the dormant group.
+
 ## Piece layout
 
 [Routes](../../crates/ito-ports/src/files/routing.rs) maps pieces intersecting the
@@ -32,6 +49,9 @@ Replacing the default withdraws that authority even if both versions are one.
 
 ## Must not break
 
+- [An addition](commands.md) binds selection one to its create receipt. [Rebuild](../../adapters/ito-sqlite/src/selection/add.rs)
+  authenticates the first intent and its members after trimming, including on a released task.
+  Never count the initial choice or pause as another command. Independent creates can have no selection.
 - [Queued choices](../../adapters/ito-sqlite/src/selection/preselection.rs) authenticate the stored
   content before pinning and at commit. Replacing a pending explicit choice requires a paused
   task and no dispatch attempt in this execution. [History](../../adapters/ito-sqlite/src/selection/validate/history.rs)
@@ -83,6 +103,19 @@ Replacing the default withdraws that authority even if both versions are one.
   mapping is still checked even if the successor never acquired a binding.
 - A new mapping drops old block coverage. Retained bytes count again only after native verification.
 - Limits: 8,192 layout slots, padding included. A magnet has no selection until its metadata is verified.
+
+## Missing selected members
+
+[Inspection](../../crates/ito-profile/src/coordinator/admission/recheck.rs)
+requires the owner's current grant and no attempt. A
+[replacement](../../crates/ito-runtime/src/files/replacement.rs) owns
+the ordinary permit and the complete group. Preserve at most one candidate
+while the store refuses a write. Retry the original pins and grant on the
+same snapshot. After a lost reply check the next scan's revision first.
+Release the reservation before removal or shutdown. The
+[physical update](../../adapters/ito-sqlite/src/selection/saved/replacement.rs)
+keeps the logical mapping and unselected spellings. See
+[interruption coverage](../evidence/replacing-missing-files.md).
 
 ## Tests
 

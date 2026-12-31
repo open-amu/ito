@@ -52,6 +52,7 @@ fn row(task: u64, sequence: u64, revision: u64, creation: CreationStage) -> Proj
         selection: None,
         desired: Desired::Run,
         frozen: false,
+        recheck_requested: false,
         paused: false,
         released: false,
     }

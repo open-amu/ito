@@ -44,7 +44,9 @@ pub(super) fn run() {
         .expect("base");
     let mut writer = root.write_handle(&group).expect("writer");
     let guard = root.guard_payloads(&group).expect("reserve");
-    let payloads = root.prepare_payloads(&group, &[FILE]).expect("selection");
+    let payloads = root
+        .prepare_payloads(&group, &[FILE], None)
+        .expect("selection");
     writer
         .install_payloads(root.pin_payloads(&group, &payloads).expect("pins"))
         .expect("install");

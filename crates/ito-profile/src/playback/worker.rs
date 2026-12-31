@@ -1,19 +1,19 @@
 //! One worker owns all readers for a single binding and selection. Transfer
 //! notifications wake it, but only the session may hold a transfer waiter.
 
+mod admission;
 mod direct;
 mod lease;
 #[cfg(test)]
 mod tests;
 
 use super::{
-    Driver, FileId, Group, PlaybackReader, PlaybackWake, PlaybackWorker, ProfileClient,
-    ProfileError, Readers, Shared, StoreFailure, WorkerSlot, wake,
+    Driver, Group, PlaybackReader, PlaybackWake, PlaybackWorker, ProfileClient, ProfileError,
+    Readers, Shared, StoreFailure, WorkerSlot, wake,
 };
 use lease::Lease;
 use std::{
     sync::{Arc, atomic::Ordering},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -51,24 +51,30 @@ fn run(
         .direct
         .then(|| direct::Review::new(&shared, group, &wake));
     let mut checked = Instant::now();
-    loop {
+    let mut recheck = direct::Check::default();
+    let mut delay = Duration::ZERO;
+    let result = loop {
         let now = Instant::now();
         let review = Duration::from_secs(1).saturating_sub(now.saturating_duration_since(checked));
         let wait = leases
             .iter()
             .map(|lease| lease.wait(&owner, now))
             .fold(review, Duration::min);
-        let Some(batch) = wake.take(leases.is_empty(), wait) else {
-            break;
+        let checking = wake.rechecking() && !recheck.finished();
+        let wait = if checking { wait.min(delay) } else { wait };
+        let Some(batch) = wake.take(leases.is_empty() && !checking, wait) else {
+            break Ok(());
         };
         if shared.closing.load(Ordering::Acquire) {
-            break;
+            break Ok(());
         }
         // Idle readers still hold drain guards. A pause or removal cannot
         // depend on a future application read to retire those guards.
         if checked.elapsed() >= Duration::from_secs(1) {
-            if !current(client.task(group.task), group.control_version)? {
-                break;
+            match current(client.task(group.task), group.control_version) {
+                Ok(true) => {}
+                Ok(false) => break Ok(()),
+                Err(error) => break Err(error),
             }
             checked = Instant::now();
         }
@@ -99,16 +105,25 @@ fn run(
             let now = advance.as_ref().map_or(now, |(fixed, _)| *fixed);
             lease.service(&mut owner, now, direct.as_ref())
         });
+        if let Some(review) = &direct
+            && wake.rechecking()
+            && !recheck.finished()
+            && wake.termination().is_none()
+        {
+            delay = match review.check(&mut recheck, &mut owner) {
+                Ok(wait) => wait,
+                Err(error) => break Err(error),
+            };
+        }
         #[cfg(test)]
         if let Some((_, done)) = advance {
             done.send(()).expect("expiry turn");
         }
-    }
+    };
     for lease in leases {
         lease.release(&mut owner);
     }
-    owner.close()?;
-    Ok(())
+    result.and(owner.close().map_err(ProfileError::from))
 }
 
 fn current(
@@ -126,58 +141,5 @@ fn current(
             | ProfileError::Storage(StoreFailure::Unauthorized),
         ) => Ok(false),
         Err(error) => Err(error),
-    }
-}
-
-impl Readers {
-    pub(super) fn enqueue(
-        &self,
-        shared: &Arc<Shared>,
-        group: Group,
-        file: FileId,
-        deadline: std::time::Instant,
-        reader: Option<&PlaybackReader>,
-    ) -> Result<wake::OpenReply, ProfileError> {
-        let mut sessions = self.0.lock().map_err(|_| ProfileError::Thread)?;
-        if shared.closing.load(Ordering::Acquire) {
-            return Err(ProfileError::Closed);
-        }
-        if group.direct {
-            Self::admit_direct(&mut sessions, group.task)?;
-        }
-        let session = sessions
-            .get_mut(&group.task.get())
-            .ok_or(StoreFailure::Busy)?;
-        if session.driver.is_none() != group.direct {
-            return Err(StoreFailure::Busy.into());
-        }
-        session.worker.reap()?;
-        let result = match &session.worker {
-            WorkerSlot::Failed => return Err(ProfileError::Thread),
-            WorkerSlot::Stopping => return Err(StoreFailure::Busy.into()),
-            WorkerSlot::Active(worker) => {
-                if worker.group != group {
-                    worker
-                        .wake
-                        .supersede(worker.group.control_version, group.control_version);
-                    return Err(StoreFailure::Busy.into());
-                }
-                worker.wake.open(file, deadline, reader)?
-            }
-            WorkerSlot::Idle => {
-                let wake = Arc::new(PlaybackWake::default());
-                let waiter = wake.open(file, deadline, reader)?;
-                let owner = Arc::clone(shared);
-                let driver = session.driver.clone();
-                let signal = Arc::clone(&wake);
-                let join = thread::Builder::new()
-                    .name("ito-playback".into())
-                    .spawn(move || run(owner, driver, group, signal))
-                    .map_err(|_| ProfileError::Thread)?;
-                session.worker = WorkerSlot::Active(PlaybackWorker { group, wake, join });
-                waiter
-            }
-        };
-        Ok(result)
     }
 }

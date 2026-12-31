@@ -125,7 +125,13 @@ impl Subscription {
     /// Waiting for events is capped at one second, or 250 ms with active
     /// sessions. Individual database reads can outlast the timeout.
     pub fn next(&self, timeout: Duration) -> Result<Option<ListUpdate>, ProfileError> {
-        self.with_stream(|stream| self.poll(stream, timeout))
+        self.with_stream(|stream| {
+            let mut update = self.poll(stream, timeout)?;
+            if let Some(ListUpdate::Full(rows) | ListUpdate::Changed(rows)) = &mut update {
+                crate::status::current_network(&self.shared, rows);
+            }
+            Ok(update)
+        })
     }
 
     /// Interrupt an event wait without joining it. An outstanding database

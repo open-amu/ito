@@ -3,6 +3,8 @@
 
 mod archive;
 mod displaced;
+mod inventory;
+pub use inventory::RestoreInventory;
 
 use super::{OpenMode, backup, file, profile::identity, schema};
 use crate::{Result, StoreError, writer};
@@ -18,6 +20,7 @@ pub(super) fn replace(
     source: &Path,
     expected: Option<ProfileId>,
     now: u64,
+    lock: Option<&mut crate::process_lock::Reservation>,
 ) -> Result<OpenMode> {
     let source = file::local_path(source)?;
     if source == path {
@@ -35,7 +38,19 @@ pub(super) fn replace(
     let profile = saved.profile;
     let pending = archive::pending(path);
     let _archive_owner = writer::lock(&pending)?;
-    let current = displaced::inspect(path, profile)?;
+    let current = if let Some(lock) = lock
+        && !archive::present(&pending)?
+    {
+        displaced::inspect_original(path, profile, |original| {
+            // Damaged originals must remain replaceable. Only a complete
+            // handoff can support independent verification afterwards.
+            if let Ok(inventory) = inventory::capture(path, lock, original, &db, saved) {
+                lock.retain_inventory(inventory);
+            }
+        })?
+    } else {
+        displaced::inspect(path, profile)?
+    };
     let (previous, unfinished) = match current {
         Some(current) if archive::present(&pending)? => {
             interrupted(path, profile, current.store_epoch)?

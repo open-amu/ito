@@ -116,6 +116,8 @@ pub enum SelectionAdmission {
         base: Manifest,
         /// Previously claimed subset of the requested files in ID order.
         existing: Vec<Payload>,
+        /// Cleaned names for new file IDs only, in the same order.
+        names: Option<super::PayloadNames>,
     },
     /// No visible task. Never reveal metadata across grants.
     Missing,

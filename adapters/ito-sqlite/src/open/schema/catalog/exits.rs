@@ -70,3 +70,21 @@ pub(super) fn validate_creates(db: &Connection) -> Result<()> {
     }
     Ok(())
 }
+
+pub(super) fn validate_reviews(db: &Connection) -> Result<()> {
+    if db
+        .prepare(
+            "SELECT 1 FROM exit_reviews r JOIN executions x USING(execution_id)
+          JOIN tasks t USING(task_id) JOIN principals p ON p.principal_id=r.principal_id
+          JOIN attempts a ON a.execution_id=r.execution_id AND a.attempt=r.attempt
+          JOIN outbox o ON o.effect_id=a.effect_id
+          WHERE p.authorization<r.authorization OR t.revision<r.revision OR o.kind!='create'
+             OR NOT EXISTS(SELECT 1 FROM operations i WHERE i.task_id=x.task_id
+                AND i.kind='create' AND i.principal_id=p.principal_id)",
+        )?
+        .exists([])?
+    {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}

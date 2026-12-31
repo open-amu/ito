@@ -78,15 +78,14 @@ fn an_unselected_file_cannot_displace_another_download_before_dispatch() {
     assert!(!demand.reader_pending(&inherited, demand.now()));
 
     // Version one can belong to either the default or its replacement.
-    let key = || app.request().expect("key");
+
     let paused = app
-        .pause(key(), parked, inherited.control_version())
+        .pause(parked, Some(inherited.control_version()))
         .expect("pause");
     let choice = app
-        .select(key(), parked, paused.control_version, &[excluded])
+        .select(parked, Some(paused), &[excluded])
         .expect("replace inherited default");
-    app.resume(key(), parked, choice.control_version)
-        .expect("resume");
+    app.resume(parked, Some(choice)).expect("resume");
     let replaced = app.task(parked).expect("new queued choice");
     assert_eq!(inherited.selection(), replaced.selection());
     assert!(!replaced.inherited_selection());
@@ -117,17 +116,16 @@ fn a_superseded_file_keeps_its_claim_but_cannot_register_playback_demand() {
     let (_temp, app, _) = unscheduled();
     let original = add(&app, 1);
     let task = original.task;
-    let key = || app.request().expect("request");
+
     let old = FileId::new(1).expect("old file");
     let selected = FileId::new(2).expect("replacement");
     let paused = app
-        .pause(key(), task, original.control_version)
+        .pause(task, Some(original.control_version))
         .expect("pause");
     let replacement = app
-        .select(key(), task, paused.control_version, &[selected])
+        .select(task, Some(paused), &[selected])
         .expect("replace");
-    app.resume(key(), task, replacement.control_version)
-        .expect("run");
+    app.resume(task, Some(replacement)).expect("run");
     let queued = app.task(task).expect("current selection");
     let demand = &app.shared.demand;
     let open = |file| app.open_reader(task, file, Duration::ZERO).err();
@@ -164,7 +162,7 @@ fn an_excluded_file_cannot_force_a_paused_completion_into_direct_playback() {
             .completion()
             .is_some_and(ito_domain::Completion::wanted_complete)
     });
-    app.pause(app.request().expect("pause"), task, initial.control_version)
+    app.pause(task, Some(initial.control_version))
         .expect("paused");
     eventually(|| app.task_view(task).expect("paused").status.activity == Activity::Idle);
     let paused = app.task(task).expect("live writer");

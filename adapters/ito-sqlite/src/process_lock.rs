@@ -21,9 +21,10 @@ use std::{
 };
 
 pub(super) use authority::Authority;
+pub use authority::{ExitReview, HolderStart};
 #[cfg(test)]
 pub(crate) use file::cut;
-pub(crate) use file::reserve;
+pub(crate) use file::{Reservation, reserve};
 
 // Losing coverage is part of the transaction that admits an ordinary
 // host or retains a shutdown-certified writer, even if the sidecar is gone.

@@ -3,6 +3,7 @@
 
 mod completion;
 mod direct;
+mod files;
 
 use super::*;
 use crate::{checkpoint, selection};
@@ -87,6 +88,7 @@ fn an_exit_before_the_first_choice_keeps_the_base_group_without_fabricating_a_la
     )?;
     let ready = retire(&f)?;
     assert_eq!(ready.selection(), None);
+    assert!(checkpoint::file_progress(&f.db, f.history, &ready)?.is_empty());
     assert!(ready.can_select_before_dispatch());
     let binding = dispatch(&f, &ready)?;
     let uncertain = CommitPlan::uncertain(&f.task()?, binding.attempt).expect("lost create");

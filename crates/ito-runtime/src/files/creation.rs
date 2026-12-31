@@ -78,7 +78,15 @@ impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
         }
         let _permit = self.scheduler.request(&request, bytes)?;
         let _metainfo = metainfo
-            .map(|value| self.scheduler.metainfo(value.bytes().len()))
+            // The caller owns the names and the envelope. Share one set
+            // through admission, exclusive with any other bulk read.
+            .map(|value| {
+                self.scheduler.metainfo(if value.names().is_some() {
+                    ito_ports::sources::MAX_METAINFO_BYTES
+                } else {
+                    value.bytes().len()
+                })
+            })
             .transpose()?;
         let _admission = self.scheduler.begin_admission()?;
         // A newer name policy can reject an already accepted group. Probe

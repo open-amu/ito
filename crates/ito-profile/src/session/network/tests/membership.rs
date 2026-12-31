@@ -84,6 +84,10 @@ fn one_eligible_writer_receives_the_entire_profile_budget() {
     let task = add(&app, 2).task;
     let writer = running(&app, task);
     unconfirmed(&app, writer);
+    assert_eq!(
+        app.task_view(task).expect("unconfirmed").status.network,
+        None
+    );
     let store = &app.shared.store;
     let status = || {
         store
@@ -100,9 +104,120 @@ fn one_eligible_writer_receives_the_entire_profile_budget() {
     });
     let action = status().latest.expect("opened").action;
     let actual = physical(&app, &action);
+    eventually(|| app.task_view(task).expect("live").status.activity == Activity::Transferring);
+    assert_eq!(
+        app.task_view(task)
+            .expect("no tracker addresses")
+            .status
+            .discovery,
+        crate::Discovery::Off
+    );
+    eventually(|| {
+        app.task_view(task)
+            .expect("review")
+            .status
+            .network
+            .is_some_and(|decision| {
+                decision.denial(NetworkCapability::HttpTracker)
+                    == Some(crate::NetworkDenial::Source)
+            })
+    });
+    let visible = app.task_view(task).expect("no sources");
+    let decision = visible.status.network.expect("current policy");
+    assert_eq!(decision.network_version(), action.policy.network_version());
+    assert_eq!(decision.denial(NetworkCapability::OutboundTcp), None);
+    assert_eq!(visible.status.discovery, crate::Discovery::Off);
+    assert_eq!(visible.status.activity, Activity::Transferring);
+    for feature in NetworkCapability::ALL {
+        if !share(1).capabilities().contains(feature) {
+            assert_eq!(
+                decision.denial(feature),
+                Some(crate::NetworkDenial::NotRequested)
+            );
+        }
+    }
+    let stream = app.subscribe(crate::Filter::All).expect("subscribe");
+    let Some(crate::ListUpdate::Full(rows)) = stream.next(Duration::ZERO).expect("full") else {
+        panic!("initial list");
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status.network, Some(decision));
+    assert_eq!(rows[0].status.discovery, crate::Discovery::Off);
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
     assert_eq!(actual, share(1));
     assert_eq!(action.policy.budget_shares().get(), 1);
+}
+
+#[test]
+fn a_private_registration_excludes_public_protocols_without_confusing_a_missing_site_with_a_probe()
+{
+    use crate::{
+        AddOptions, Discovery,
+        NetworkCapability::*,
+        NetworkDenial, Torrent,
+        fixture::{TORRENT, host_id},
+    };
+    let (_sessions, _temp, host, app) = profile();
+    let _close = CloseOnPanic(&host);
+    let mut bytes = TORRENT[..TORRENT.len() - 2].to_vec();
+    bytes.extend_from_slice(b"7:privatei1eee");
+    let torrent = Torrent::parse(&bytes).expect("private metainfo");
+    let task = app
+        .add(host_id(), &torrent, AddOptions::default())
+        .expect("private task")
+        .task;
+    let binding = running(&app, task);
+    let settings = NetworkSettings::new(
+        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker].into(),
+        NetworkLimits::new(12, 65536, 8192).expect("limits"),
+    )
+    .expect("policy");
+    host.configure_network(settings, Default::default())
+        .expect("confirm");
+    eventually(|| {
+        app.task_view(task)
+            .expect("first review")
+            .status
+            .network
+            .is_some_and(|network| network.denial(HttpsTracker) == Some(NetworkDenial::Source))
+    });
+    let row = app.task_view(task).expect("private review");
+    let eligibility = row.status.network.expect("observed");
+    assert_eq!(eligibility.denial(HttpTracker), Some(NetworkDenial::Driver));
+    assert_eq!(eligibility.denial(UdpTracker), Some(NetworkDenial::Driver));
+    assert_eq!(eligibility.denial(OutboundTcp), None);
+    assert_eq!(row.status.discovery, Discovery::Off);
+    assert_eq!(row.status.activity, Activity::Transferring);
+    let store = &*app.shared.store;
+    let action = store
+        .network_status(store.history(), binding)
+        .expect("current")
+        .latest
+        .expect("grant")
+        .action;
+    assert_eq!(
+        physical(&app, &action).capabilities(),
+        [OutboundTcp, HttpsTracker].into()
+    );
+    let switching = host
+        .configure_network(
+            settings,
+            crate::NetworkConditions {
+                switching: true,
+                ..Default::default()
+            },
+        )
+        .expect("restrict");
+    eventually(|| {
+        let status = app.task_view(task).expect("switching").status;
+        status.network.is_some_and(|current| {
+            current.network_version() == switching.policy().network_version()
+                && [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker]
+                    .into_iter()
+                    .all(|cap| current.denial(cap) == Some(NetworkDenial::Switching))
+        }) && status.activity == Activity::Blocked(TaskBlocker::NetworkConditions)
+    });
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
 
 // Sample only one publication. A peer's newer assignment between two
@@ -186,9 +301,8 @@ fn pausing_revoking_and_returning_writers_redistribute_the_same_profile_limits()
     let three = settled(&app, &[a, b, c], &[]);
     assert!(three > two);
 
-    let key = || app.request().expect("key");
     let pause = app
-        .pause(key(), third.task, third.control_version)
+        .pause(third.task, Some(third.control_version))
         .expect("pause");
     eventually(|| app.task(third.task).expect("paused").writers().all_paused());
     let paused = settled(&app, &[a, b], &[c]);
@@ -205,14 +319,11 @@ fn pausing_revoking_and_returning_writers_redistribute_the_same_profile_limits()
     let returned = settled(&app, &[a, b], &[c]);
     assert!(returned > revoked);
 
-    let resumed = app
-        .resume(key(), third.task, pause.control_version)
-        .expect("resume");
+    let resumed = app.resume(third.task, Some(pause)).expect("resume");
     assert_eq!(running(&app, third.task), c);
     let resumed_version = settled(&app, &[a, b, c], &[]);
     assert!(resumed_version > returned);
-    app.remove(key(), third.task, resumed.control_version)
-        .expect("remove");
+    app.remove(third.task, Some(resumed)).expect("remove");
     eventually(|| app.task(third.task).expect("removed").is_released());
     let last = settled(&app, &[a, b], &[]);
     assert!(last > resumed_version);
@@ -237,11 +348,7 @@ fn pausing_revoking_and_returning_writers_redistribute_the_same_profile_limits()
     assert_eq!(after.confirmed_selection(), before.confirmed_selection());
     assert_eq!(after.download(), before.download());
     second_owner
-        .pause(
-            second_owner.request().expect("pause key"),
-            second.task,
-            second.control_version,
-        )
+        .pause(second.task, Some(second.control_version))
         .expect("pause before confirmation");
     eventually(|| {
         second_owner
@@ -299,21 +406,18 @@ fn late_exit(
 
 #[test]
 fn an_idle_completion_and_a_transport_without_a_peer_source_take_no_network_share() {
-    use crate::{FileId, Metainfo, fixture::SINGLE};
+    use crate::fixture::SINGLE;
     let (_sessions, _temp, host, app) = profile();
     let _close = CloseOnPanic(&host);
     let active = running(&app, add(&app, 2).task);
     let idle = running(&app, add(&app, 1).task);
-    let (info, sources) = Metainfo::extract(SINGLE).expect("pure v2");
-    let key = || app.request().expect("request");
-    let added = app.create(key(), &info, &sources).expect("offline");
-    app.select(
-        key(),
-        added.task,
-        added.control_version,
-        &[FileId::new(1).expect("first")],
-    )
-    .expect("file");
+    let added = app
+        .add(
+            crate::fixture::host_id(),
+            &crate::Torrent::parse(SINGLE).expect("pure v2"),
+            crate::AddOptions::default(),
+        )
+        .expect("add");
     let bare = running(&app, added.task);
     let store = &app.shared.store;
     host.configure_network(share(1), Default::default())

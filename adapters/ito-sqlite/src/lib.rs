@@ -8,6 +8,7 @@
 
 mod authority;
 mod checkpoint;
+mod columns;
 mod commit;
 mod control;
 mod delivery;
@@ -15,6 +16,7 @@ mod error;
 mod files;
 #[cfg(test)]
 mod fixture;
+mod keys;
 mod network;
 mod open;
 mod playback;
@@ -34,8 +36,9 @@ use rusqlite::Connection;
 use std::{path::Path, sync::Arc};
 
 pub use error::StoreError;
-pub use open::{OpenMode, ProfileIdentity};
-pub use process_lock::ProcessLock;
+pub use keys::KeyReservation;
+pub use open::{OpenMode, ProfileIdentity, RestoreInventory};
+pub use process_lock::{ExitReview, HolderStart, ProcessLock};
 pub use projection::InventoryTicket;
 type Result<T> = std::result::Result<T, StoreError>;
 

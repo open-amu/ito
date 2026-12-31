@@ -92,6 +92,26 @@ fn the_first_format_binds_the_exact_layout_group_and_counters_in_big_endian_orde
 }
 
 #[test]
+fn visible_paths_are_not_part_of_the_stable_checkpoint_identity() -> Result<()> {
+    let mut f = Fixture::new();
+    f.payloads[0].saved = Some(ito_ports::files::SavedFile {
+        parent: token(18),
+        identity: token(17),
+        path: "folder/a".into(),
+        inode: u128::MAX,
+    });
+    f.save(1)?;
+    let expected = f.load()?;
+    f.payloads[0].saved.as_mut().expect("saved").path = "folder/b".into();
+    assert_eq!(f.load()?, expected);
+    f.payloads[0].saved = None;
+    assert_eq!(f.load()?, expected);
+    f.payloads[0] = Payload::new(f.choice.files()[0], token(19));
+    assert!(matches!(f.load(), Err(StoreError::StalePlan)));
+    Ok(())
+}
+
+#[test]
 fn the_active_meter_roundtrips_unsigned_values_and_cannot_be_cleared_to_fake_an_old_slot() {
     let f = Fixture::new();
     let initial = SharingSample {

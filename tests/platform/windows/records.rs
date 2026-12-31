@@ -18,6 +18,33 @@ fn stream(path: &Path, name: &str) -> Vec<u8> {
 }
 
 #[test]
+fn an_ownerless_download_tree_with_a_root_stream_cannot_be_adopted() {
+    let temp = ito_contracts::ManagedDir::new().expect("private root");
+    let path = temp.path();
+    let root = Root::register_downloads(path, profile()).expect("register");
+    let token = root.identity().expect("token").get();
+    root.close();
+    fs::remove_dir(path.join(".ito")).expect("lose internals");
+    fs::remove_file(path.join(".ito-owner")).expect("lose seal");
+    let nested = path.join("new");
+    assert_eq!(
+        Root::register_downloads(&nested, profile()).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    assert!(!nested.try_exists().expect("no nested downloads"));
+    assert_eq!(
+        Root::open_downloads(path).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    assert_eq!(
+        Root::register_downloads(path, profile()).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    assert_eq!(fs::read_dir(path).expect("no repair").count(), 0);
+    assert_eq!(stream(path, ":ito.root.v1:$DATA"), token.to_be_bytes());
+}
+
+#[test]
 fn a_conflict_on_the_record_bytes_does_not_invalidate_the_seal() {
     let (temp, root) = ito_contracts::managed_root(profile());
     let token = root.identity().expect("verified");
@@ -169,7 +196,9 @@ fn a_live_pin_rejects_exclusive_access_and_a_busy_stamp_blocks_the_next_audit() 
         }])
         .expect("group");
     let selected = FileId::new(1).expect("file");
-    let files = root.prepare_payloads(&group, &[selected]).expect("payload");
+    let files = root
+        .prepare_payloads(&group, &[selected], None)
+        .expect("payload");
     let path = temp
         .path()
         .join(group.name())

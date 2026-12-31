@@ -12,11 +12,11 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 会话网络份额 | `NetworkShares`, `budget_shares` | One candidate per eligible binding, combined before changing the managed divisor | A pending withdrawal remains charged |
 | 对端预算 | `uses_peer_budget`, `supports_route` | A listener or a transport with a peer source can consume the profile budget | The activation transaction checks the aggregate |
 | 网络能力、网络能力集 | `NetworkCapability`, `NetworkCapabilities` | A behaviour and its canonical set with fixed durable bits | Compiled in is not authorized |
-| 来源属性、网络约束、有效网络能力、拒绝原因 | `SourcePrivacy`, `NetworkContext`, `EffectiveNetwork`, `NetworkDenial` | Intersection for one task and environment, with reasons per capability | Actual effect needs a session readback |
+| 来源属性、网络约束、有效网络能力、拒绝原因 | `SourcePrivacy`, `NetworkContext`, `EffectiveNetwork`, `NetworkDenial`, `TaskStatus.network` | Intersection for one task and environment, with reasons per capability | Actual effect needs a session readback |
 | 网络策略提交、网络策略入口 | `NetworkPlan`, `NetworkStore`, `Network` | One change checked against the full policy and store history | Does not borrow task write authority |
 | 确认联网条件 | `ManagedProfile::configure_network` | Serialize the policy read, commit and cache update for this open profile | No session needs the confirmation mutex |
 | 网络策略快照、执行网络评估 | `NetworkSnapshot`, `NetworkAssessment` | Bound to history and policy, or to one execution and revision | Neither is a send right |
-| 单会话连接上限 | `NetworkLimits::MAX_SESSION_CONNECTIONS` | Connections one transfer session may use, limited by receive buffers and write budget | The profile total is separate |
+| 单会话连接上限 | `NetworkLimits::MAX_SESSION_CONNECTIONS` | Connections one transfer session may use under its measured ceiling | The profile total is separate |
 | 网络下发、网络序号、网络记录 | `NetworkAction`, `NetworkSequence`, `NetworkRecord` | Absolute setting for a binding, sent in order: awaiting readback, verified, or proof lost | Changed sources need a new sequence too |
 | 网络下发阶段 | `NetworkStage` | A preparation installs the safe overlap only. An activation cites a published preparation | Separate from having a readback |
 | 网络回读、网络核实阶段 | `NetworkReadback`, `NetworkPhase` | Links the action, physical resources and the current result | A sent reply does not prove effect |
@@ -44,21 +44,27 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 补上元信息的计划、前提 | `MetainfoPlan`, `MetainfoGuard` | Bind the original task, owner, root and supplied layout before filling a legacy record | No new command or change of intent |
 | 元信息存储 | `MetainfoStore`, `load_metainfo` | Admission and authorized retrieval of immutable metainfo by task | Released bytes cannot be reloaded |
 | 初始发现来源、来源列表 | `SourceEntry`, `SourceList` | Trackers, web seeds or explicit peers given at admission, by position | `SourceId` is an authorized immutable content version |
+| 来源用途、元信息受理 | `SourceAccess`, `MetainfoAdmission` | Only an authorized new batch can request a writable vault under exclusive admission | Retrying a receipt requires only the original replay key |
 | 来源凭据端口、封存来源 | `SourceVault`, `SealedSources` | The host seals sources per task with profile keys | Grants no network capability |
 | 元数据来源增补 | `MetadataInput`, `MetadataPlan`, `SealedMetadata`, `MetadataStore` | One later batch sealed against a verified layout | Changes neither admission nor network grants |
+| 安卓应用上下文、系统信任 | `AndroidContext`, `AndroidTrust` | Application-scoped Android key store and certificate verifier | An activity cannot supply a process lifetime |
+| 预留密钥版本、换密钥 | `KeyReservation`, `rotate_key` | Reserve a version, insert the encryption slot, then publish it for new sources | Never authorizes replacing replay or rewriting old ciphertext |
 | 密钥库、密钥槽、加密密钥版本 | `KeyStore`, `KeySlot`, `KeyVersion` | Stable replay key and versioned encryption keys, stored apart | The version names a key, not a source or envelope format |
 
 ## Trackers and discovery
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
+| 已保存的联网设置 | `network_settings` | Read requested capabilities and finite totals in storage | Does not confirm the connection for this open |
+| 受管配置不支持的联网能力 | `ProfileError::UnsupportedNetwork` | Complete set of requested capabilities missing from this managed build | Neither a denial for one session nor an outage |
+| 系统域名解析 | `Resolver`, system DNS | Resolve absolute names away from announcement workers. Check every answer before use | A system miss never proves a private site failed |
 | 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |
 | 跟踪器来源、跟踪器槽位 | `TrackerSources`, `TrackerSlot` | Sources numbered from 1 within the initial or metadata batch | Valid only in that task and batch |
 | 私有种子的当前跟踪器 | `PrivateTracker`, `select_private_tracker`, `private_tracker_failed` | One authenticated slot per writer. A failed announcement permits withdrawal before a switch | A transport grant alone never authorizes a second site |
 | 跟踪器信任配置不可用 | `ito_wintrust_sys::TrustUnavailable`, `TrackerError::TrustUnavailable`, `DiscoveryIssue::Trust`, `TaskAction::CheckTrust` | Check platform trust and reopen before retrying HTTPS | Neither a site failure nor a policy exclusion |
 | 公告路径不可用 | `TrackerError::RouteUnavailable` | A local outage or an unconfirmed private timeout. Retry on the same route | No permission to replace a private site |
 | 客户端满载 | `TrackerError::Busy` | Local announcement capacity is occupied. Retry on the same site | No evidence of tracker failure |
-| 跟踪器协议 | `TrackerProtocol`, `Vault::tracker_protocols` | Authenticated transport of each tracker slot in one batch | No endpoint disclosure or permission to send |
+| 跟踪器协议 | `TrackerProtocol`, `TrackerProtocol::capability`, `Vault::tracker_protocols` | Authenticated transport of each tracker slot in one batch | No endpoint disclosure or permission to send |
 | 公告目标、公告、公告结果 | `TrackerTarget`, `Announce`, `TrackerReply`, `AnnounceProgress` | Binding and slot pick the target. The host sees only progress and interval | Never returns an address, URL or remote message |
 | 最短公告间隔、等待重新公告 | `TrackerReply::min_interval`, `AnnounceProgress::WaitingForInterval`, `Discovery::Waiting` | A replacement route with no peers must respect a delay before requesting fresh candidates | Neither a failed site nor an ordinary periodic deferral |
 | 公告状态、公告失败 | `AnnounceStatus`, `DiscoveryIssue::Site` | The latest definite results by slot on this route contain failures and no success. Locked keys take precedence until authenticated again | A deferred or cancelled attempt proves neither success nor failure |
@@ -69,5 +75,6 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 传输会话、传输端口 | transfer session, `transfer_port` | The managed torrent session of an active task and its verified listen port | Not the discovery port |
 | 环回种源、传输授权 | `LoopbackPeer`, `start_transfer` | Only an explicit local seed, started by the host after the selection is confirmed | A magnet cannot authorize addresses or files |
 | 受控环回群组、群组观测 | `LoopbackSwarm`, `SwarmStatus` | Host-authorized local peers with their own rates and observed connections | Never addresses or trackers named by a magnet |
+| 接收背压 | `disk::Receive`, `DownloadPressure` | Stop accepting more network data when the disk work queue needs to drain. Resume on returned credit | A connection is not a disk reservation |
 | 受控多对等网络 | controlled swarm | One BT swarm whose seeds, peers and routes the test controls | Not multi-node scheduling |
 | 模拟广域网、公网冒烟 | WAN emulation, public network smoke test | Link conditions in an isolated network, or observation of real public connections | Reported separately |

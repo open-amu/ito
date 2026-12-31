@@ -1,11 +1,11 @@
 //! Observe the offline baseline before allowing the seed to respond.
 //! Neither reading the prefix nor rechecking it can count as network traffic.
 
-use super::{PARTIAL, ProfileClient, Receipt, poll};
+use super::{AddReceipt, PARTIAL, ProfileClient, poll};
 use ito_profile::{Filter, ListUpdate, Subscription, TaskView};
 use std::time::Duration;
 
-pub(super) fn baseline(client: &ProfileClient, intent: Receipt) -> Subscription {
+pub(super) fn baseline(client: &ProfileClient, intent: AddReceipt) -> Subscription {
     let updates = client
         .subscribe(Filter::Task(intent.task))
         .expect("subscribe");
@@ -37,7 +37,7 @@ pub(super) fn baseline(client: &ProfileClient, intent: Receipt) -> Subscription 
     updates
 }
 
-pub(super) fn downloaded(updates: Subscription, intent: Receipt, total: usize) {
+pub(super) fn downloaded(updates: Subscription, intent: AddReceipt, total: usize) {
     let mut observed_rate = false;
     poll("a live download rate and all verified bytes", || {
         let mut finished = false;
@@ -54,7 +54,7 @@ pub(super) fn downloaded(updates: Subscription, intent: Receipt, total: usize) {
     });
 }
 
-fn read(updates: &Subscription, intent: Receipt) -> Option<Vec<TaskView>> {
+fn read(updates: &Subscription, intent: AddReceipt) -> Option<Vec<TaskView>> {
     let ListUpdate::Changed(rows) = updates.next(Duration::from_millis(250)).expect("poll")? else {
         panic!("unexpected replacement during transfer");
     };
@@ -65,7 +65,7 @@ fn read(updates: &Subscription, intent: Receipt) -> Option<Vec<TaskView>> {
     Some(rows)
 }
 
-fn check(row: &TaskView, intent: Receipt) {
+fn check(row: &TaskView, intent: AddReceipt) {
     assert_eq!(row.record.task, intent.task);
     assert_eq!(row.record.control_version, intent.control_version);
     assert!(row.record.revision.get() >= intent.revision.get());

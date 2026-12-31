@@ -1,6 +1,8 @@
 //! Private writers keep a preferred slot across the complete interval.
 //! Public cursors still visit the other authenticated sources.
 
+mod authorization;
+
 use super::*;
 use ito_ports::{network::TrackerEvent, store::StoreFailure};
 use std::time::Duration;

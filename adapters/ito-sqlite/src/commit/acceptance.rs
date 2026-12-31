@@ -10,7 +10,7 @@ use ito_ports::{
 };
 use rusqlite::Connection;
 
-use super::{CheckedWrite, admission, event, receipt};
+use super::{CheckedWrite, add, admission, event, receipt};
 use crate::{
     Result, StoreError, files, selection,
     sources::{self, SourceMode, metainfo},
@@ -30,6 +30,9 @@ pub(crate) fn prepare_create(
     }
     let admission = admission::prepare(db, clock, request)?;
     if let Admission::Replay(receipt) = admission {
+        if add::contains(db, receipt)? {
+            return Err(StoreError::RequestConflict);
+        }
         files::check_replay(db, receipt.task, root, targets.iter())?;
         sources::check_mode(db, receipt.task, mode)?;
         if root.is_some() {
@@ -56,6 +59,7 @@ pub(crate) fn prepare_selection(
 }
 
 pub(crate) struct ManagedFiles<'a> {
+    pub(crate) payloads: Option<&'a [Payload]>,
     pub(crate) manifest: &'a Manifest,
     pub(crate) sources: Option<&'a SealedSources>,
     pub(crate) metainfo: Option<&'a metainfo::Record>,
@@ -75,8 +79,22 @@ pub(crate) fn accept_with_files(
     files: Option<ManagedFiles<'_>>,
 ) -> Result<Receipt> {
     let input = match request.command {
-        Command::Create(_) => Input::Create(files),
-        Command::Pause(_) | Command::Resume(_) | Command::Remove(_) if files.is_none() => {
+        Command::Create(_) => {
+            let attached = files.as_ref().and_then(|group| group.payloads);
+            match (plan.write(), attached) {
+                (Write::Create(_, Some(initial)), Some(_))
+                    if files
+                        .as_ref()
+                        .and_then(|group| group.metainfo)
+                        .is_some_and(|record| record.matches(&initial.metainfo)) => {}
+                (Write::Create(_, None), None) => {}
+                _ => return Err(StoreError::InvalidPlan),
+            }
+            Input::Create(files)
+        }
+        Command::Pause(_) | Command::Recheck(_) | Command::Resume(_) | Command::Remove(_)
+            if files.is_none() =>
+        {
             Input::Intent
         }
         _ => return Err(StoreError::InvalidPlan),
@@ -109,6 +127,15 @@ fn commit(
         admission::Decision::Replay(receipt) => {
             match input {
                 Input::Create(group) => {
+                    if let Write::Create(_, Some(initial)) = plan.write() {
+                        let record = group
+                            .as_ref()
+                            .and_then(|files| files.metainfo)
+                            .ok_or(StoreError::InvalidPlan)?;
+                        add::replay(db, request, initial, receipt, record)?;
+                    } else if add::contains(db, receipt)? {
+                        return Err(StoreError::RequestConflict);
+                    }
                     let manifest = group.as_ref().map(|files| files.manifest);
                     let artifacts = manifest.map_or(&[][..], |group| group.artifacts.as_slice());
                     files::check_replay(
@@ -146,9 +173,39 @@ fn commit(
             }
             files::insert(db, plan.next().execution().id, group.manifest)?;
             metainfo::insert(db, receipt.task, group.metainfo)?;
+            if let Write::Create(_, Some(initial)) = plan.write() {
+                add::insert(db, request, initial, receipt)?;
+                selection::persist(
+                    db,
+                    request.scope.history(),
+                    plan,
+                    &initial.input,
+                    group.payloads.ok_or(StoreError::InvalidPlan)?,
+                    receipt,
+                )?;
+            }
         }
         Input::Selection(input, payloads) => {
             selection::persist(db, request.scope.history(), plan, input, payloads, receipt)?
+        }
+        Input::Intent if matches!(plan.write(), Write::Recheck(_)) => {
+            let task = plan.next();
+            if task.selection().is_none() && selection::displaced_choice(db, task)?.is_none() {
+                return Err(StoreError::InvalidPlan);
+            }
+            if db.execute(
+                "INSERT INTO recheck_requests(task_id,control_version,operation_id,execution_id)
+                 VALUES(?1,?2,?3,?4)",
+                rusqlite::params![
+                    receipt.task.get(),
+                    receipt.control_version.get(),
+                    receipt.operation.get(),
+                    task.execution().id.get()
+                ],
+            )? != 1
+            {
+                return Err(StoreError::Corrupt);
+            }
         }
         Input::Create(None) | Input::Intent => {}
     }

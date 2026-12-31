@@ -131,6 +131,12 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
             });
         let mut reply = match reply {
             Ok(reply) => reply,
+            // A local slot or DNS answer is still pending. No wire
+            // attempt started, so keep the existing station interval.
+            Err(TrackerError::Busy) => {
+                attempt.skip();
+                return Err(TrackerError::Busy.into());
+            }
             Err(mut error) => {
                 // The driver and scheduler can report similar errors. Only
                 // the authorized transport can establish a tracker failure.

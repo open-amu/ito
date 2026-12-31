@@ -32,7 +32,7 @@ fn a_writeback_handle_can_flush_but_cannot_read_payload_or_boundary_data() {
     let (temp, root) = registered();
     let group = root.prepare(&[edge("edge")]).expect("base");
     let id = FileId::new(3).expect("id");
-    let files = root.prepare_payloads(&group, &[id]).expect("files");
+    let files = root.prepare_payloads(&group, &[id], None).expect("files");
     let mut writer = root.write_handle(&group).expect("writer");
     let pins = root.pin_payloads(&group, &files).expect("selection");
     writer.install_payloads(pins).expect("install");
@@ -107,7 +107,7 @@ fn a_failed_boundary_flush_blocks_the_old_payload_even_without_a_selection_chang
     let (temp, root) = registered();
     let group = root.prepare(&[edge("edge")]).expect("base");
     let id = FileId::new(3).expect("id");
-    let files = root.prepare_payloads(&group, &[id]).expect("files");
+    let files = root.prepare_payloads(&group, &[id], None).expect("files");
     let mut writer = root.write_handle(&group).expect("writer");
     let pins = root.pin_payloads(&group, &files).expect("selection");
     writer.install_payloads(pins).expect("install");
@@ -139,7 +139,7 @@ fn a_failed_early_flush_blocks_checkpoints_and_reselection_until_retirement() {
     let (temp, root) = registered();
     let group = root.prepare(&[edge("edge")]).expect("base");
     let id = FileId::new(3).expect("id");
-    let files = root.prepare_payloads(&group, &[id]).expect("files");
+    let files = root.prepare_payloads(&group, &[id], None).expect("files");
     let pins = || root.pin_payloads(&group, &files).expect("selection");
     let mut writer = root.write_handle(&group).expect("writer");
     writer.install_payloads(pins()).expect("install");

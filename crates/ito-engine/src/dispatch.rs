@@ -11,11 +11,15 @@ pub fn plan_dispatch(
     current: &Task,
     attempt: CreateAttempt,
     claim: Claim,
+    displaced: Option<ito_domain::ManifestId>,
 ) -> Result<CommitPlan, PlanError> {
     if claim != Claim::held_by(current) {
         return Err(PlanError::OwnershipUnverified);
     }
-    Ok(CommitPlan::dispatch(current, attempt)?)
+    Ok(match displaced {
+        Some(manifest) => CommitPlan::dispatch_returned(current, attempt, manifest)?,
+        None => CommitPlan::dispatch(current, attempt)?,
+    })
 }
 
 #[cfg(test)]

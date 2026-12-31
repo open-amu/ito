@@ -1,6 +1,8 @@
 //! Managed output contracts carry object identities across the storage
 //! boundary. The driver receives a live write handle only after dispatch commits.
 
+mod add;
+pub use add::{AddStore, InitialSelection};
 mod exchange;
 mod identity;
 mod lease;
@@ -9,16 +11,21 @@ mod manifest;
 mod payload;
 mod read;
 pub mod routing;
+mod saved;
 mod selection;
 mod store;
 
 pub use exchange::{ManagedPayload, PayloadExchange, PayloadInstallation};
 pub use identity::FileIdentity;
 pub use ito_domain::FileId;
-pub use lease::{DrainLease, WriteLease};
+pub use lease::{
+    DrainLease, ReplaceMissing, ReplacementFiles, ReplacementLease, ReplacementStore, WriteLease,
+};
 pub use managed::{ClosedGroup, GroupClosure, ManagedWrite};
+pub(crate) use manifest::portable;
 pub use payload::{Payload, PayloadLease, PayloadRoot};
 pub use read::ManagedRead;
+pub use saved::{PayloadNames, SavedFile};
 pub use selection::{
     MAX_SLOTS, SelectionAdmission, SelectionInput, SelectionOrigin, SelectionStore,
 };
@@ -27,7 +34,7 @@ pub use store::{FileStore, ManagedDriver};
 use crate::store::{ProfileId, StoreFailure};
 pub use manifest::{
     Artifact, FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_KEY_BYTES, MAX_PATH_BYTES, MAX_TARGETS,
-    Manifest, Target, check_keys,
+    Manifest, Target, check_keys, device_name,
 };
 
 /// A verified read handle. Drop cancels without a final audit.

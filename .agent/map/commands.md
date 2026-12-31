@@ -2,7 +2,20 @@
 
 ## Entry
 
-- Managed client: [client.rs](../../crates/ito-profile/src/client.rs) and [request.rs](../../crates/ito-profile/src/client/request.rs). Persist the opaque request bytes with the operation. Decoding reconstructs the original window without renewing the grant.
+- [Managed addition](../../crates/ito-profile/src/client/add.rs) resolves the complete original set.
+  [Files::add](../../crates/ito-runtime/src/files/add.rs) holds the admission and metainfo permits through source protection and pinning.
+  [AddStore](../../crates/ito-ports/src/files/add.rs) and [receipt lookup](../../adapters/ito-sqlite/src/commit/add.rs)
+  scope the UUID to one principal. Recheck the winning source tag before returning a sourced receipt.
+  Keep one unfinished [internal window](../../adapters/ito-sqlite/src/authority/window.rs) per principal.
+  The [preparation](../../crates/ito-runtime/src/files/add/preparation.rs) keeps only charged identities across Busy.
+  See [application keys](../decisions/host-task-id.md) and [the checks](../evidence/host-task-id.md).
+- [Managed limits](../../crates/ito-profile/src/profile/quota.rs) use the same
+  admission before changing [claim limits](../../adapters/ito-sqlite/src/quota.rs).
+  Check the limit for new claims through commit. A replay with current
+  authorization costs no additional claim. Count removal until release.
+- [Local changes](../../crates/ito-profile/src/client/intent.rs) validate any supplied version first.
+  Resolve an uncertain command under the same grant and request. A matching
+  run can signal the [current suspension](../../crates/ito-profile/src/coordinator/parking/retry.rs).
 - Port: [acceptance.rs](../../crates/ito-ports/src/acceptance.rs) (`EngineService`, `AcceptanceStore`)
 - Runtime: [service.rs](../../crates/ito-runtime/src/service.rs) (`submit`, `receipt`, `task`, `enqueue`)
 - New task sessions and successor epochs: [routing.rs](../../crates/ito-runtime/src/routing.rs)
@@ -10,7 +23,7 @@
 - Domain: [task/intent.rs](../../crates/ito-domain/src/task/intent.rs), [task/create.rs](../../crates/ito-domain/src/task/create.rs), [task/remove.rs](../../crates/ito-domain/src/task/remove.rs)
 - Storage: [commit/admission.rs](../../adapters/ito-sqlite/src/commit/admission.rs), [commit/receipt.rs](../../adapters/ito-sqlite/src/commit/receipt.rs) (including `selection_receipt`), [authority.rs](../../adapters/ito-sqlite/src/authority.rs)
 
-Tasks that own files are created through `Files::create`, or `Sources::create` when
+Independent hosts create file tasks through `Files::create` or `Sources::create` when
 trackers are sealed with them, not through `submit`. `Files::select` admits selections.
 
 ## Owns

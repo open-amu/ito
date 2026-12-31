@@ -77,6 +77,21 @@ impl Target {
     }
 }
 
+pub(crate) fn portable(path: &str) -> bool {
+    path.len() <= MAX_PATH_BYTES
+        && !path.split('/').any(|part| part.starts_with('.'))
+        && !path.contains(['\u{061c}', '\u{200e}', '\u{200f}'])
+        && !path
+            .chars()
+            .any(|c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        && Target {
+            path: path.into(),
+            kind: FileKind::Payload,
+        }
+        .check()
+        .is_ok()
+}
+
 fn check_path(path: &str) -> Result<(), StoreFailure> {
     if path.len() > MAX_KEY_BYTES || path.split('/').count() > MAX_DEPTH {
         return Err(StoreFailure::OutOfRange);
@@ -94,7 +109,8 @@ fn check_path(path: &str) -> Result<(), StoreFailure> {
     Ok(())
 }
 
-fn device_name(component: &str) -> bool {
+/// Whether the stem names a reserved Windows device, even with an extension.
+pub fn device_name(component: &str) -> bool {
     let stem = component
         .split('.')
         .next()

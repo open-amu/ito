@@ -19,9 +19,21 @@ pub(crate) const LAYOUT_SLOT_BYTES: usize = 128;
 
 // Two copies of both physical groups plus the indexed and serialized layout.
 pub(crate) fn selection_bytes() -> Result<usize, StoreFailure> {
-    group_bytes(MAX_TARGETS)?
+    // Two snapshots of prior spelling digests overlap during revalidation.
+    let prior = MAX_SLOTS
+        .checked_mul(2 * size_of::<[u8; 32]>())
+        .ok_or(StoreFailure::OutOfRange)?;
+    initial_bytes(MAX_TARGETS, MAX_SLOTS)?
+        .checked_add(prior)
+        .ok_or(StoreFailure::OutOfRange)
+}
+
+// The first choice has no earlier files or reservations. Its immutable
+// membership and layout already bound every candidate through readback.
+pub(super) fn initial_bytes(members: usize, slots: usize) -> Result<usize, StoreFailure> {
+    group_bytes(members)?
         .checked_mul(4)
-        .and_then(|groups| groups.checked_add(MAX_SLOTS.checked_mul(LAYOUT_SLOT_BYTES)?))
+        .and_then(|groups| groups.checked_add(slots.checked_mul(LAYOUT_SLOT_BYTES)?))
         .ok_or(StoreFailure::OutOfRange)
 }
 
@@ -40,14 +52,15 @@ impl<S: SelectionStore + FileStore, F: PayloadRoot> Files<'_, S, F> {
         let _admission = self.scheduler.begin_admission()?;
         let admission = self.store.prepare_selection(request, &input)?;
         permit.check_selection_budget(&admission)?;
-        let (task, base, mut existing) = match admission {
+        let (task, base, mut existing, names) = match admission {
             SelectionAdmission::Replay(receipt) => return Ok(receipt),
             SelectionAdmission::Missing => return Err(PlanError::TaskNotFound.into()),
             SelectionAdmission::Fresh {
                 task,
                 base,
                 existing,
-            } => (task, base, existing),
+                names,
+            } => (task, base, existing, names),
         };
         let choice = input.choice();
         let plan = plan_select(command, Some(&task), choice)?;
@@ -70,8 +83,9 @@ impl<S: SelectionStore + FileStore, F: PayloadRoot> Files<'_, S, F> {
                 task: current,
                 base: claimed,
                 existing: held,
+                names: confirmed,
             } => {
-                if current != task || claimed != base || held != existing {
+                if current != task || claimed != base || held != existing || confirmed != names {
                     return Err(StoreFailure::StalePlan.into());
                 }
             }
@@ -87,7 +101,9 @@ impl<S: SelectionStore + FileStore, F: PayloadRoot> Files<'_, S, F> {
             })
             .collect();
         if !missing.is_empty() {
-            let prepared = self.root.prepare_payloads(&base, &missing)?;
+            let prepared = self
+                .root
+                .prepare_payloads(&base, &missing, names.as_ref())?;
             if prepared.iter().map(|file| file.file_id).ne(missing) {
                 return Err(StoreFailure::InvalidPlan.into());
             }

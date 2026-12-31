@@ -1,6 +1,7 @@
 //! Versioned choices and observed priorities have different authorities and
 //! lifetimes. Rebuild must account for each accepted command and readback.
 
+mod add;
 mod checkpoint;
 mod history;
 mod rejection;
@@ -110,36 +111,40 @@ fn rebuild_rejects_phantom_choices_and_unearned_confirmations() {
             Desired::Run,
             0,
             0,
+            None,
         )
         .expect("intent")
     };
     assert_eq!(
-        one_command(new_task()).rebuild_selection(pending(), 0),
+        one_command(new_task()).rebuild_selection(pending(), 0, None),
         invalid
     );
-    assert_eq!(bound().rebuild_selection(pending(), 0), invalid);
+    assert_eq!(bound().rebuild_selection(pending(), 0, None), invalid);
     let task = one_command(bound());
     assert_eq!(
         SelectionHistory::rebuild(key, None, Some(key.selection_version), 0, 0),
         Err(DomainError::InvalidSelection)
     );
-    assert_eq!(task.clone().rebuild_selection(confirmed(2), 0), invalid);
+    assert_eq!(
+        task.clone().rebuild_selection(confirmed(2), 0, None),
+        invalid
+    );
     assert_eq!(
         task.freeze_after_restore()
             .expect("restore")
-            .rebuild_selection(confirmed(1), 0),
+            .rebuild_selection(confirmed(1), 0, None),
         invalid
     );
     let pending = task
         .clone()
-        .rebuild_selection(pending(), 0)
+        .rebuild_selection(pending(), 0, None)
         .expect("pending");
-    assert_eq!(pending.rebuild_selection(confirmed(1), 0), invalid);
+    assert_eq!(pending.rebuild_selection(confirmed(1), 0, None), invalid);
     let verified = task
         .rebuild_progress(1, 0, &[], false)
         .expect("one restore");
     let reconfirmed = verified
-        .rebuild_selection(confirmed(2), 1)
+        .rebuild_selection(confirmed(2), 1, None)
         .expect("two observations");
     assert_eq!(reconfirmed.revision().get(), bound().revision().get() + 5);
 }

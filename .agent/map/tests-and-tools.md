@@ -6,6 +6,8 @@
 - [`tests/`](../../tests/Cargo.toml): a separate workspace that assembles runtime, store, files and the real driver. Shared fixtures are in [`tests/src/`](../../tests/src). Every target is declared by hand, so a new top-level test file needs a `[[test]]` entry.
 - [`bench/`](../../bench): measurement programs. The Rust ones are bench targets of the `tests/` workspace, the Python ones drive and judge them.
 
+Both workspaces use the [same Cargo setting](../../.cargo/config.toml) to optimize
+the bundled SQLite library in local debug builds, including test replays.
 The [managed profile](../../crates/ito-profile/Cargo.toml) keeps the native driver optional.
 [Native checks](../../tools/native/check.py) test the package with `native` and run its examples.
 On Linux, UBSan needs a free descriptor to check virtual calls during native startup.
@@ -42,6 +44,10 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
   death, `Busy` after lock loss, a hidden live owner on a changed disk and Btrfs snapshot exclusion.
   Core adds [container restart](../../tools/ci/container_restart.py) and [writes after handoff](../../adapters/ito-volume-sys/tests/late-writes.c)
   with an early-close control. Both Linux lanes use the production platform check.
+  During mounted Linux [native replay](../../tools/native/check.py), finish the bridge
+  and driver first. The profile and contract binaries use separate native tables and
+  temporary roots. [Join both](../../tools/native/test_replay.py) before releasing the
+  driver-free fixture or the mount, even on failure.
 - On Windows x64 [ordinary processes](../../tools/windows/remount-owner.ps1) perform all profile
   operations. The [elevated fixture](../../tools/windows/remount.ps1) owns one disposable NTFS VHDX.
   The [old owner](../../tests/src/bin/remount_probe/process_lock/windows.rs) tries writes after reattach.
@@ -64,6 +70,7 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
 | [Playback cancellations](../../bench/network/playback/cancels.py) | The [native receiver](../../native/ito-lt-sys/probe/playback/cancels.cpp) separates repeated requests from duplicate arrivals across three delayed suppliers. [Tests](../../bench/network/playback/test_cancels.py) enforce counter agreement, window limits and paired order |
 | [Profile capacity](../../bench/network/capacity/profile.rs) | The [external observer](../../bench/network/capacity/lifecycle.py) counts descriptors and workers on macOS. [Paired Linux downloads](../../bench/network/capacity/download.py) time identical payloads on isolated loopback. [Tests](../../bench/network/capacity/test_lifecycle.py) reject incomplete pairs and resource leaks |
 | [Managed playback](../../bench/network/capacity/playback.py) | The [paced sender](../../bench/network/capacity/paced.py) matches cancellations to requests. The [host](../../bench/network/capacity/profile/download/playback.rs) measures delivery. [Group checks](../../bench/network/capacity/waits.py) keep one control per group and distinguish sealed completion from peer observations |
+| [Single session connections](../../bench/network/capacity/connections.py) | The [peers](../../bench/network/capacity/connections_peer.py) gate on all requests. The [host](../../bench/network/capacity/profile/download/manual/connections.rs) checks seeks and actual late copies. [Tests](../../bench/network/capacity/test_connections.py) enforce balanced orders, strict speed, independent memory and playback gates |
 | [Profile linkage](../../tools/native/linkage.py) | Only the macOS capacity binary uses `--profile-benchmark`. It must include the swarm and tracker bridges. The [Apple verifier](../../tools/native/apple_trust.py) must account for exactly the ten pinned system certificate imports. The native bridge may import none. [Negative cases](../../tools/native/test_linkage.py) also cover a substituted library path and missing static symbols |
 | [Loopback peers](../../native/ito-lt-sys/probe/fixture/network.cpp) | Match the managed session's OS write cache. The [throughput check](../../native/ito-lt-sys/probe/throughput/limits.hpp) reads the live setting on the source, bare candidate and receiver before transfer. Rate-limited throughput peers get the same [start credit](../../native/ito-lt-sys/probe/throughput/startup.cpp) as Ito. The separate [playback peer](../../native/ito-lt-sys/probe/playback/main.cpp) has no credit. Its [WAN stream](../../bench/network/wan/playback.py) may favor Ito on first frame. The bare role times only completed downloads |
 | [Running checkpoints](../../bench/network/throughput/checkpoint.rs) | The Windows [supervisor](../../bench/network/throughput/running.py) verifies loopback transfers of one or more [payloads](../../bench/network/throughput/peer.py) in manifest order. Time [writer flushes](../../bench/network/throughput/checkpoint/writer.rs), [playback](../../bench/network/throughput/checkpoint/playback.rs) and progress replies on one clock. [Tests](../../bench/network/throughput/test_running.py) reject incomplete traces. [Trace](../../bench/network/throughput/checkpoint/writer.rs) per-file 8 MiB crossings to infer helper switches |
@@ -85,7 +92,10 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
 ## CI
 
 [ci.yml](../../.github/workflows/ci.yml) has one required result, `CI result`.
-Both core jobs must succeed on every run. The Windows job loads the x64 MSVC environment
+Both core jobs and the entire Linux core replay matrix must succeed on every run.
+[Core replays](../decisions/linux-replays.md) each get a Linux runner and prebuild both
+workspaces before changing the temporary directory to the noexec volume.
+The Windows job loads the x64 MSVC environment
 and checks the default members and non-native test workspace, including style self-tests and the
 ignored-test guard for both. Unix continues to run both workspaces.
 Check [gate.py](../../tools/native/gate.py) and [workflow tests](../../tools/native/test_workflow.py)

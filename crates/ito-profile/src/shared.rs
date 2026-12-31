@@ -2,6 +2,7 @@
 //! configuration lock serializes policy commits, never driver calls.
 
 mod admission;
+mod keys;
 mod shares;
 pub(crate) use shares::NetworkShares;
 mod waiting;
@@ -14,11 +15,9 @@ use crate::{
     ProfileError, ProfileOptions, Task, TaskId, coordinator::Parking, options::Provider,
     playback::Demand, playback::Readers,
 };
-use ito_credentials::{KeyVersion, Vault};
 use ito_fs::Root;
 use ito_ports::{
     delivery::{DeliverySnapshot, DeliveryStore},
-    sources::SourceError,
     store::StoreFailure,
     watch::WatchStore,
 };
@@ -39,9 +38,16 @@ pub(crate) struct Shared {
     #[cfg(test)]
     pub(crate) queue_time: Mutex<Option<std::time::Duration>>,
     #[cfg(test)]
+    pub(crate) refuse_replacement: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(crate) paused_capture:
+        Mutex<Option<std::sync::mpsc::SyncSender<ito_domain::CheckpointSerial>>>,
+    #[cfg(test)]
     pub(crate) before_selection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     pub(crate) before_retire: OnceLock<Sender<(TaskId, Sender<()>)>>,
+    #[cfg(test)]
+    pub(crate) output_full: Mutex<Option<TaskId>>,
     #[cfg(test)]
     pub(crate) after_admission: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
@@ -58,14 +64,17 @@ pub(crate) struct Shared {
     pub(crate) closing: Arc<AtomicBool>,
     pub(crate) abandoned: AtomicBool,
     pub(crate) tracker: ito_tracker::Client,
+    resolver: Option<Arc<crate::resolver::Cache>>,
     pub(crate) configuration: Mutex<NetworkShares>,
     pub(crate) network: Mutex<Option<NetworkSnapshot>>,
+    pub(crate) output: std::path::PathBuf,
     pub(crate) root: Mutex<Option<Arc<Root>>>,
     pub(crate) failure: Mutex<Option<ProfileError>>,
     provisional: Mutex<std::collections::BTreeMap<u64, ito_domain::InstanceEpoch>>,
+    replacement_owner: Mutex<Option<crate::PrincipalId>>,
     editing: Mutex<std::collections::BTreeSet<u64>>,
     pub(crate) announcers: Announcers,
-    keys: Option<(Provider, KeyVersion)>,
+    keys: Option<Provider>,
 }
 
 impl Shared {
@@ -80,6 +89,9 @@ impl Shared {
         let scheduler = Scheduler::default();
         let store = Arc::new(store);
         let service = Service::per_task(store.clone(), &scheduler);
+        let keys = options.keys.clone().or_else(|| keys::platform(&options));
+        let (tracker, resolver) =
+            crate::resolver::Cache::attach(tracker, options.dns, options.resolver);
         Self {
             #[cfg(all(test, unix))]
             before_create: Mutex::default(),
@@ -88,9 +100,15 @@ impl Shared {
             #[cfg(test)]
             queue_time: Mutex::default(),
             #[cfg(test)]
+            refuse_replacement: Default::default(),
+            #[cfg(test)]
+            paused_capture: Mutex::default(),
+            #[cfg(test)]
             before_selection: Mutex::default(),
             #[cfg(test)]
             before_retire: OnceLock::new(),
+            #[cfg(test)]
+            output_full: Mutex::default(),
             #[cfg(test)]
             after_admission: Mutex::default(),
             #[cfg(test)]
@@ -101,11 +119,16 @@ impl Shared {
             lock,
             service,
             tracker,
+            resolver,
             provisional: Mutex::default(),
+            replacement_owner: Mutex::default(),
             editing: Mutex::default(),
             announcers,
+            // A verified root has at most 128 components. Discard
+            // redundant separators before copying it into file entries.
+            output: options.root.components().collect(),
             root: Mutex::new(Some(Arc::new(root))),
-            keys: options.keys,
+            keys,
             configuration: Mutex::default(),
             network: Mutex::new(None),
             parking: Parking::default(),
@@ -137,15 +160,6 @@ impl Shared {
             .map_err(|_| ProfileError::Thread)?
             .clone()
             .ok_or(ProfileError::Closed)
-    }
-
-    pub(crate) fn vault(&self) -> Result<Vault<'_>, ProfileError> {
-        let (keys, key_version) = self.keys.as_ref().ok_or(SourceError::KeyUnavailable)?;
-        Ok(Vault::new(
-            &**keys,
-            self.store.history().profile,
-            *key_version,
-        ))
     }
 
     pub(crate) fn files<'a>(&'a self, root: &'a Root) -> Files<'a, SqliteStore, Root> {
@@ -180,6 +194,9 @@ impl Shared {
             return;
         }
         self.announcers.close();
+        if let Some(cache) = &self.resolver {
+            cache.close();
+        }
         self.playback.close();
         self.store.wake();
     }

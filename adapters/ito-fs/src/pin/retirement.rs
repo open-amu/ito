@@ -9,7 +9,11 @@ impl<K: Copy + Into<Member>> Pin<K> {
         for pin in files {
             match pin.verify(container) {
                 Ok(()) => continue,
-                Err(StoreFailure::Unauthorized) if container.member_missing(&pin.artifact)? => {}
+                Err(StoreFailure::Unauthorized)
+                    if match &pin.saved {
+                        Some(saved) => container.saved_missing(saved)?,
+                        None => container.member_missing(&pin.artifact)?,
+                    } => {}
                 Err(error) => return Err(error),
             }
             missing = true;

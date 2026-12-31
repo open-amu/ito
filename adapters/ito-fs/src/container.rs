@@ -2,6 +2,7 @@
 //! group guard outlives every pinned file, including across subtree moves.
 
 mod payload;
+mod saved;
 
 use std::{fs::File, sync::Arc};
 
@@ -75,6 +76,14 @@ impl Container {
         writer_lock: Option<LeaseMode>,
     ) -> Result<Self> {
         let guard = Guard::share(anchor, manifest)?;
+        Self::held(guard, manifest, writer_lock)
+    }
+
+    pub(super) fn held(
+        guard: Guard,
+        manifest: &Manifest,
+        writer_lock: Option<LeaseMode>,
+    ) -> Result<Self> {
         #[cfg(windows)]
         guard.check_paths(manifest)?;
         let root = guard.check()?;

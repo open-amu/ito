@@ -27,11 +27,12 @@ impl Task {
         {
             return Err(DomainError::NotReady);
         }
-        if self.desired() == desired {
+        if self.desired() == desired && !(desired == Desired::Paused && self.recheck_requested()) {
             return Err(DomainError::UnchangedIntent);
         }
         Ok(Self {
             phase: Phase::Claimed(desired),
+            recheck: super::Recheck::Idle,
             control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
             ..self.next_revision()?
         })

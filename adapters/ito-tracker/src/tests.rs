@@ -1,6 +1,8 @@
 //! Only static answers are supplied here. No test can send a discovery
 //! request to a real tracker, even with a stale or malicious cache.
 
+mod withdrawal;
+
 use super::*;
 use endpoint::verify_peer;
 use ito_ports::network::{
@@ -53,6 +55,63 @@ fn private_site_refusal_does_not_reclassify_local_configuration_or_cancellation(
 }
 
 struct Answers(Vec<Ipv4Addr>);
+
+#[test]
+fn a_proxy_never_uses_a_direct_resolver_in_either_construction_order() {
+    struct Direct;
+    impl Resolver for Direct {
+        fn lookup(&self, _: &str, _: &mut [Ipv4Addr; MAX_DNS_ANSWERS]) -> Result<usize> {
+            panic!("system lookup via a proxy")
+        }
+    }
+
+    let mut request = sample(Http);
+    let proxy = ProxyEndpoint::new(1080).expect("local proxy");
+    request.proxy = Some(proxy);
+    let client = || Client::new(MAX_TIMEOUT).expect("client");
+    for proxied in [
+        client()
+            .with_proxy(proxy)
+            .with_direct_resolver(Arc::new(Direct)),
+        client()
+            .with_direct_resolver(Arc::new(Direct))
+            .with_proxy(proxy),
+    ] {
+        assert_eq!(
+            proxied
+                .announce("http://tracker.invalid/", &request, &|| true)
+                .err(),
+            Some(TrackerError::Unavailable)
+        );
+        assert_eq!(proxied.active.load(Ordering::Relaxed), 0);
+    }
+}
+
+#[test]
+fn a_pending_resolution_returns_busy_without_proving_a_private_site_failure() {
+    struct Pending;
+
+    impl Resolver for Pending {
+        fn lookup(&self, _: &str, _: &mut [Ipv4Addr; MAX_DNS_ANSWERS]) -> Result<usize> {
+            Err(TrackerError::Busy)
+        }
+    }
+
+    let client = Client::new(MAX_TIMEOUT)
+        .expect("client")
+        .with_resolver(Arc::new(Pending));
+    for privacy in [SourcePrivacy::Public, SourcePrivacy::Private] {
+        let mut request = sample(Http);
+        request.privacy = privacy;
+        assert_eq!(
+            client
+                .announce("http://tracker.invalid", &request, &|| true)
+                .err(),
+            Some(TrackerError::Busy)
+        );
+        assert_eq!(client.active.load(Ordering::Relaxed), 0);
+    }
+}
 
 #[test]
 fn privileged_and_proxy_listener_claims_fail_before_resolution() {

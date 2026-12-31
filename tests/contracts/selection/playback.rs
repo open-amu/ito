@@ -85,6 +85,12 @@ fn playback_resolves_only_confirmed_payloads_and_rechecks_the_exact_mapping() {
         assert_eq!(
             t.host
                 .store
+                .finish_recheck(t.client.scope, grant, plan.clone()),
+            Err(StalePlan)
+        );
+        assert_eq!(
+            t.host
+                .store
                 .invalidate_completion(t.client.scope, grant, plan.clone()),
             Err(StalePlan)
         );

@@ -30,7 +30,7 @@ pub(super) fn read(
         .store
         .playback_grant(scope, task, choice, file(2))
         .expect("direct");
-    let (_, base, files) = host.store.direct_files(scope, grant).expect("claim");
+    let (_, _, files) = host.store.direct_files(scope, grant).expect("claim");
     let input = PlaybackInput::<Libtorrent<ito_fs::WriteHandle>>::direct::<PieceHashes>();
     let mut playback = host
         .files(root)
@@ -42,7 +42,11 @@ pub(super) fn read(
     let OwnedRangeStatus::Ready(reply) = playback.poll_owned(ticket).expect("verified") else {
         panic!("direct read did not fill a single piece");
     };
-    let member = path.join(base.name()).join(&files[0].artifact.target.path);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].file_id, file(2));
+    let saved = files[0].saved.as_ref().expect("stored path");
+    assert_eq!(saved.path, "test/b");
+    let member = path.join(&saved.path);
     let mut payload = std::fs::read(&member).expect("read payload");
     assert_eq!(payload, [b'a'; 16384]);
     payload[16383] ^= 1;
@@ -102,7 +106,7 @@ fn a_kill_discards_a_queued_read_but_preserves_a_committed_failure() {
         assert_eq!(invalidations(), u64::from(damaged));
         let profile = reopen(&db.path(), root.path());
         let app = client(&profile);
-        verify_receipt(&app, &barrier);
+        verify_receipt(&db, &app, &barrier);
         let timeout = Duration::from_secs(10);
         let reader = app.open_reader(task, file(2), timeout).expect("new reader");
         let mut output = [9; 3];

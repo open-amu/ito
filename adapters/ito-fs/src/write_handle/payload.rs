@@ -45,12 +45,7 @@ impl PayloadHandle {
         let container = Container::extension(anchor, base, payloads)?;
         let mut files = Vec::with_capacity(payloads.len());
         for payload in payloads {
-            files.push(Pin::open(
-                &container,
-                payload.file_id,
-                &payload.artifact,
-                Access::Write,
-            )?);
+            files.push(Pin::payload(&container, payload, Access::Write)?);
         }
         container.check()?;
         Ok(Self { files, container })

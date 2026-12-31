@@ -170,7 +170,7 @@ fn a_panicked_session_remains_blocked_when_the_user_changes_intent() {
         Ok(Some(crate::status::Worker))
     );
     client
-        .remove(client.request().expect("key"), task_id, row.control_version)
+        .remove(task_id, Some(row.control_version))
         .expect("remove");
     let reason = client.task_view(task_id).map(crate::status::obstacle);
     assert!(slots.active(task_id));
@@ -242,9 +242,12 @@ fn a_pause_between_the_last_read_and_join_gets_one_worker_update_for_its_intent(
     let (stream, initial) = subscribe(&client, task_id);
     let mut slots = Slots::default();
     let latest = client.task(task_id).expect("last read before join");
-    let paused = client
-        .pause(client.request().expect("key"), task_id, row.control_version)
+    let key = crate::fixture::next_window(&client);
+    let control_version = client
+        .pause(task_id, Some(row.control_version))
         .expect("pause");
+    let paused = crate::fixture::receipt(&client, key).expect("pause receipt");
+    assert_eq!(paused.control_version, control_version);
     let view = changed(&stream);
     assert_eq!(view.record.revision, paused.revision);
     assert_eq!(

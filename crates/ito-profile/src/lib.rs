@@ -1,6 +1,6 @@
 //! Blocking host entry for one local database and its private save tree.
-//! Enable `native` to build the managed libtorrent host. Applications persist
-//! each request before submission and call `ManagedProfile::shutdown` explicitly.
+//! Enable `native` to build the managed libtorrent host. Applications choose a stable
+//! key before adding a task and call `ManagedProfile::shutdown` explicitly.
 //! Neither opening a profile nor creating a client authorizes networking.
 #![forbid(unsafe_code)]
 #![cfg(feature = "native")]
@@ -11,42 +11,53 @@ mod coordinator;
 mod error;
 #[cfg(test)]
 mod fixture;
+mod info;
 mod options;
 mod playback;
 mod profile;
 mod reading;
+mod resolver;
 mod session;
 mod shared;
 mod status;
 mod subscription;
+mod torrent;
+pub use torrent::{FileEntry, Torrent};
 
-pub use client::{ProfileClient, ProfileRequest};
-pub use error::ProfileError;
+pub use client::{AddOptions, AddReceipt, FileChoice, ProfileClient};
+pub use error::{ErrorAction, ProfileError};
+pub use info::{EngineInfo, info};
+#[cfg(target_os = "android")]
+pub use ito_credentials::AndroidContext;
+#[cfg(target_os = "macos")]
+pub use ito_credentials::Keychain;
 pub use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey};
 use ito_domain::Task;
 pub use ito_domain::{
     Attempt, Binding, BindingId, Completion, ControlVersion, CreateAttempt, Desired, DomainError,
-    Execution, ExecutionId, FileId, FileManifest, Generation, InstanceEpoch, InstanceId,
-    LayoutEntry, NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkLimits,
-    NetworkSettings, OutputId, RequestId, SelectionProgress, SelectionStatus, Session, TaskId,
+    EffectiveNetwork, Execution, ExecutionId, FileId, Generation, InstanceEpoch, InstanceId,
+    NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkDenial, NetworkLimits,
+    NetworkSettings, NetworkVersion, OutputId, SelectionProgress, SelectionStatus, Session, TaskId,
 };
 pub use ito_engine::PlanError;
 pub use ito_fs::create_private_directory;
-pub use ito_libtorrent::sources::Metainfo;
+use ito_libtorrent::sources::Metainfo;
+#[cfg(test)]
+use ito_ports::acceptance::Receipt;
 pub use ito_ports::watch::{CreationStage, Projection, TaskRange};
 pub use ito_ports::{
-    acceptance::{PrincipalId, Receipt, Scope, WindowId},
+    acceptance::{HostTaskId, PrincipalId, Scope},
     network::TrackerError,
-    recovery::{LiveWriter, PayloadCustody, ProfileInventory, RecoverySurvey},
-    sources::{SourceError, SourceKind, SourceList},
+    sources::{FileName, SourceError, TaskTitle},
     store::{History, ProfileId, StoreEpoch, StoreFailure},
 };
 pub use ito_runtime::VerifiedBytes;
 pub use ito_runtime::{NetworkSnapshot, ServiceError, shutdown::ShutdownState};
+pub use ito_sqlite::{ExitReview, HolderStart};
 pub use ito_tracker::{MAX_DNS_ANSWERS, Resolver};
 pub use options::ProfileOptions;
 pub use playback::{PlaybackReader, ReadStatus};
-pub use profile::ManagedProfile;
+pub use profile::{ManagedProfile, RestoreReview};
 use shared::Shared;
 pub use status::{
     Activity, Discovery, DiscoveryIssue, TaskAction, TaskBlocker, TaskStatus, TaskView, Traffic,

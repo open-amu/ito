@@ -89,6 +89,51 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("\n          EVENT: ${{ github.event_name }}\n", plan)
         self.assertIn("\n          DRAFT: ${{ github.event.pull_request.draft }}\n", plan)
 
+    def test_each_core_filesystem_runs_once_on_its_own_linux_runner(self):
+        self.required_step("core", "uses: ./.github/actions/check-core")
+        self.assertIn("core_replay", job_names())
+        job = section("core_replay")
+        setup, matrix = job.split("\n      matrix:\n", 1)
+        self.assertIn("    runs-on: ubuntu-latest\n", setup)
+        self.assertNotRegex(setup, r"(?m)^ +if:")
+        self.assertIn("\n      fail-fast: false", setup)
+        self.assertEqual(matrix.split("\n    steps:", 1)[0], "        filesystem: [xfs, ext4, btrfs]")
+        step = self.required_step("core_replay", "FILESYSTEM: ${{ matrix.filesystem }}")
+        required = [
+            "rustup toolchain install",
+            "cargo fetch --locked",
+            "cargo test --locked --workspace --lib --tests --no-run",
+            "cargo test --locked --workspace --manifest-path tests/Cargo.toml --lib --tests --no-run",
+            "docker pull ubuntu:26.04",
+            "sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux",
+            "cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe",
+            './tools/ci/remount.sh tests/target/debug/remount_probe core "$FILESYSTEM"',
+        ]
+        self.assertEqual([line.strip() for line in step.splitlines() if line.strip() in required], required)
+        self.required_step("native", "./tools/ci/remount.sh tests/target/debug/remount_probe native",
+                           condition="matrix.mode == 'debug'")
+
+    @unittest.skipUnless(os.name == "posix", "Linux remount harness")
+    def test_only_an_explicit_core_filesystem_can_narrow_the_full_remount_list(self):
+        # Stop after argument parsing. Never touch the host's mounts or run a build.
+        script = (ROOT / "tools/ci/remount.sh").read_text(encoding="utf-8")
+        args, marker, _ = script.partition("owner=$(id -u)")
+        self.assertTrue(marker)
+        self.assertIn('for fs in "$@"; do', script)
+        filesystems = ["xfs", "ext4", "btrfs"]
+
+        def parse(*options):
+            return subprocess.run(["sh", "-c", args + 'printf "%s\\n" "$@"', "probe", "/bin/sh", *options],
+                                  text=True, capture_output=True)
+
+        for lane in ("core", "native"):
+            self.assertEqual(parse(lane).stdout.splitlines(), filesystems)
+        for fs in filesystems:
+            self.assertEqual(parse("core", fs).stdout.splitlines(), [fs])
+        for options in (("core", ""), ("core", "xfs", "xfs"), ("core", "other"),
+                        ("native", "ext4"), ("core", "xfs btrfs"), ("other", "ext4")):
+            self.assertEqual(parse(*options).returncode, 2)
+
     def test_every_native_matrix_entry_runs_its_own_mode(self):
         commands = {
             "debug": (),

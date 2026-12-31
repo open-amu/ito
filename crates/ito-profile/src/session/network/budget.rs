@@ -82,14 +82,18 @@ impl SessionWorker<'_> {
             .network_capabilities()
             .ok_or(DriverError::Invalid)?;
         Ok(NetworkContext {
-            build: caps,
+            build: crate::info::supported_network(),
             driver: caps,
-            probe: caps,
-            source: caps,
+            // The runtime samples a live hold before approving a route.
+            // Protocol availability is observed by the announcer alone.
+            probe: NetworkCapabilities::ALL,
+            source: NetworkCapabilities::ALL,
             privacy: self.privacy,
-            output_authorized: true,
+            output_authorized: !self.hold.full()
+                && !self.hold.files()
+                && self.transfer != Transfer::WaitingForSpace,
             user: if authorised {
-                caps
+                NetworkCapabilities::ALL
             } else {
                 NetworkCapabilities::NONE
             },

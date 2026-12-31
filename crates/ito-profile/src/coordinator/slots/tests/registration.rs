@@ -2,7 +2,7 @@
 //! The original writer keeps its claim until a verified stop.
 
 use super::*;
-use crate::{Driver, FileId, ProfileClient, Receipt, coordinator::Coordinator, fixture};
+use crate::{AddReceipt, Driver, FileId, ProfileClient, coordinator::Coordinator, fixture};
 use ito_domain::Desired;
 use ito_ports::{
     control::Progress, files::FileStore, recovery::RecoverySurvey, store::StoreFailure,
@@ -13,11 +13,7 @@ use ito_runtime::{Checkpoints, Controls, Delivery, Periodic};
 fn removal_before_restart_returns_the_slot_and_keeps_the_claim_without_exit_proof() {
     change_before_restart(|client, selected| {
         client
-            .remove(
-                client.request().expect("request"),
-                selected.task,
-                selected.control_version,
-            )
+            .remove(selected.task, Some(selected.control_version))
             .expect("remove before registration")
     });
 }
@@ -27,16 +23,15 @@ fn a_pending_selection_before_restart_requires_exit_proof_too() {
     change_before_restart(|client, selected| {
         client
             .select(
-                client.request().expect("request"),
                 selected.task,
-                selected.control_version,
+                Some(selected.control_version),
                 &[FileId::new(1).expect("other member")],
             )
             .expect("reselect before registration")
     });
 }
 
-fn change_before_restart(change: impl FnOnce(&ProfileClient, Receipt) -> Receipt) {
+fn change_before_restart(change: impl FnOnce(&ProfileClient, AddReceipt) -> crate::ControlVersion) {
     let _sessions = fixture::sessions();
     let (_temp, client, _) = fixture::unscheduled();
     let shared = &client.shared;
@@ -108,7 +103,10 @@ fn change_before_restart(change: impl FnOnce(&ProfileClient, Receipt) -> Receipt
     }
     let shares = || shared.configuring().expect("members").divisor(policy).get();
     assert_eq!(shares(), 2);
-    let receipt = change(&client, selected);
+    let key = crate::fixture::next_window(&client);
+    let control_version = change(&client, selected);
+    let receipt = crate::fixture::receipt(&client, key).expect("receipt");
+    assert_eq!(receipt.control_version, control_version);
     let edited = client.task(task).expect("edited");
     assert_eq!(edited.revision(), receipt.revision);
     if edited.desired() != Desired::Removed {
@@ -138,11 +136,7 @@ fn change_before_restart(change: impl FnOnce(&ProfileClient, Receipt) -> Receipt
     }
     if edited.desired() != Desired::Removed {
         client
-            .remove(
-                client.request().expect("request"),
-                task,
-                receipt.control_version,
-            )
+            .remove(task, Some(receipt.control_version))
             .expect("remove for cleanup");
     }
     if stalled {

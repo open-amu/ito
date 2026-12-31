@@ -93,13 +93,12 @@ fn an_exhausted_wait_after_queueing_never_skips_or_repeats_a_change() {
     });
     assert_eq!(result, Err(BUSY));
     assert_eq!(applied(&stream), start);
-    let second = app
-        .pause(
-            app.request().expect("key"),
-            first.task,
-            first.control_version,
-        )
+    let key = crate::fixture::next_window(&app);
+    let control_version = app
+        .pause(first.task, Some(first.control_version))
         .expect("pause");
+    let second = crate::fixture::receipt(&app, key).expect("pause receipt");
+    assert_eq!(second.control_version, control_version);
     for receipt in [first, second] {
         let rows = changes(&stream);
         assert_eq!(rows.len(), 1);

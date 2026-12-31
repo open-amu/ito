@@ -3,7 +3,7 @@
 use ito_domain::{DomainError, Task};
 
 use super::{CommitPlan, Write};
-use crate::acceptance::{Assignment, Create, Pause, Remove, Resume};
+use crate::acceptance::{Assignment, Create, Pause, Recheck, Remove, Resume};
 
 impl CommitPlan {
     /// Initial projection, conditional on an unused task ID and free output.
@@ -16,8 +16,36 @@ impl CommitPlan {
                 assignment.session,
                 command.download,
             ),
-            write: Write::Create(command.request),
+            write: Write::Create(command.request, None),
         }
+    }
+
+    /// Attach the initial choice to an already checked, fresh creation.
+    /// An update or a second choice must never enter this transaction.
+    pub fn with_initial(
+        self,
+        initial: crate::files::InitialSelection,
+    ) -> Result<Self, crate::store::StoreFailure> {
+        use crate::store::StoreFailure;
+        let Write::Create(request, None) = self.write else {
+            return Err(StoreFailure::InvalidPlan);
+        };
+        initial.check()?;
+        let owner = self.next.execution();
+        let next = Task::add(
+            owner.task,
+            owner.id,
+            owner.session,
+            self.next.download(),
+            initial.start,
+            initial.input.choice(),
+        )
+        .map_err(|_| StoreFailure::InvalidPlan)?;
+        Ok(Self {
+            expected: None,
+            next,
+            write: Write::Create(request, Some(alloc::boxed::Box::new(initial))),
+        })
     }
 
     /// Save pause intent even when the driver call is still in flight.
@@ -35,6 +63,15 @@ impl CommitPlan {
             current,
             current.resume(command.task, command.expected)?,
             Write::Resume(command.request),
+        ))
+    }
+
+    /// Request verification of the latest choice without changing it.
+    pub fn recheck(current: &Task, command: Recheck) -> Result<Self, DomainError> {
+        Ok(Self::update(
+            current,
+            current.request_recheck(command.task, command.expected)?,
+            Write::Recheck(command.request),
         ))
     }
 

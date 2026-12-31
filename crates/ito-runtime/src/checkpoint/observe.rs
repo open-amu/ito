@@ -8,6 +8,7 @@ use super::{
 use crate::routing::resolve;
 use ito_domain::{Completion, SharingGoal};
 use ito_engine::{
+    PlanError,
     checkpoint::{completion, progress},
     sharing::{SharingAssessment, assess},
 };
@@ -64,6 +65,9 @@ impl<S: CheckpointStore, R: DriverResolver<Driver: CheckpointDriver> + ?Sized>
             let stats = self.totals(task, binding, actual, None)?;
             Ok(Some(PickerSample::new(
                 progress,
+                choice
+                    .file_progress(Some(&actual.verified))
+                    .map_err(PlanError::from)?,
                 task.checkpoint_serial(),
                 actual.needs_recheck,
                 &stats,

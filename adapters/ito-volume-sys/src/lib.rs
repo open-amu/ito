@@ -1,8 +1,12 @@
-//! Query the registered volume or request Darwin writeback using borrowed descriptors.
+//! Host lock handoff, registered volume queries and Darwin writeback.
 #![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 #[cfg(target_os = "macos")]
 mod darwin;
+#[cfg(unix)]
+mod host_lock;
+#[cfg(unix)]
+pub use host_lock::HostLock;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(test)]

@@ -1,6 +1,8 @@
 //! The first accepted envelope belongs to the task. Competing creates,
 //! failures and later releases must preserve the original replay identity.
 
+mod names;
+
 use super::*;
 use ito_ports::{
     acceptance::Remove,

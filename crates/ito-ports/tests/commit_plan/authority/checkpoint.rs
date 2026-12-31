@@ -435,6 +435,24 @@ fn only_direct_playback_can_retract_one_completed_default_without_new_intent()
         Err(DomainError::InvalidRange)
     );
     for task in [&parked, &paused] {
+        let request = CommitPlan::recheck(
+            task,
+            ito_ports::acceptance::Recheck {
+                task: owner.task,
+                request: ito_domain::RequestId::new(10).expect("request"),
+                expected: task.control_version(),
+            },
+        )?;
+        check(&request, &[WriteAuthority::Acceptance], None);
+        let verified = CommitPlan::finish_recheck(request.next())?;
+        check(&verified, &[WriteAuthority::DirectRecheck], None);
+        let replaced = CommitPlan::replace_missing(request.next())?;
+        check(&replaced, &[WriteAuthority::Replacement], None);
+        assert_eq!(replaced.next().completion(), None);
+        assert!(replaced.next().recheck_requested());
+        assert!(!verified.next().recheck_requested());
+        assert_eq!(verified.next().completion(), task.completion());
+        assert!(!verified.matches(Some(replaced.next()), Claim::held_by(task)));
         let plan = CommitPlan::invalidate_completion(task, 0)?;
         check(&plan, &[WriteAuthority::Playback], None);
         let next = plan.next();

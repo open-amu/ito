@@ -37,11 +37,7 @@ pub fn tracker_selection(
 ) -> Option<SelectionKey> {
     let task = &snapshot.facts.task;
     let caps = action.settings().capabilities();
-    let tracker = match protocol {
-        TrackerProtocol::Http => Feature::HttpTracker,
-        TrackerProtocol::Https => Feature::HttpsTracker,
-        TrackerProtocol::Udp => Feature::UdpTracker,
-    };
+    let tracker = protocol.capability();
     let source_allowed = match action.context.privacy {
         SourcePrivacy::Public => true,
         SourcePrivacy::Private => protocol == TrackerProtocol::Https,

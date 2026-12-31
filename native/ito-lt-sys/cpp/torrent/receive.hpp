@@ -1,8 +1,9 @@
-// Bound a normal synchronized burst and check live credits again before
-// the picker sees each block. Reconnected peers may overlap previous I/O.
+// The network thread checks the disk before each protocol message, even
+// when one socket read includes many short v2 file tails.
 #pragma once
 
 #include "../disk/budget.hpp"
+#include "../disk/pressure.hpp"
 #include <libtorrent/extensions.hpp>
 #include <libtorrent/peer_connection_handle.hpp>
 #include <libtorrent/settings_pack.hpp>
@@ -15,9 +16,9 @@ struct ReceiveLimits {
     static constexpr int connections = ITO_LT_SESSION_CONNECTIONS;
     static_assert(connections > 0);
     static constexpr int bytes = 512 * 1024;
-    // Include partial blocks at both ends. Bitfields for the maximum
-    // piece count must still fit in a single protocol message.
-    static constexpr auto burst = std::uint64_t{connections} * (bytes / ITO_LT_BLOCK + 2);
+    // A message can admit one write and its hash at watermark - 1.
+    // A draining callback still holds its own credit across a wake.
+    static constexpr auto burst = disk::DownloadPressure::watermark + 2;
     static_assert(bytes > ITO_LT_MAX_PIECES / 8 + 5);
     static_assert(burst <= disk::JobBudget::writes && burst <= disk::JobBudget::hashes);
 

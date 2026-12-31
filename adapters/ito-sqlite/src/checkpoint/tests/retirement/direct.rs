@@ -145,6 +145,13 @@ fn a_direct_read_invalidates_coverage_once_even_after_pruning_and_a_new_dispatch
     let damaged = f.task()?;
     assert_eq!(damaged, task.invalidate_completion().expect("damage"));
     assert_eq!(
+        &*checkpoint::file_progress(&f.db, f.history, &damaged)?,
+        &[ito_domain::FileProgress {
+            file_id: grant.file.file_id(),
+            verified_bytes: None,
+        }]
+    );
+    assert_eq!(
         store.recheck_playback(scope, grant),
         Err(StoreFailure::StalePlan)
     );

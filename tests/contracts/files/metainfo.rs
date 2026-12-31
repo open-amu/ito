@@ -270,7 +270,8 @@ fn only_the_admitted_identity_can_commit_a_dispatch_and_receive_the_files() {
         execution: before.execution(),
         number: Attempt::new(1).expect("first attempt"),
     };
-    let plan = ito_engine::plan_dispatch(&before, attempt, Claim::held_by(&before)).expect("ready");
+    let plan =
+        ito_engine::plan_dispatch(&before, attempt, Claim::held_by(&before), None).expect("ready");
     for registered in [
         None,
         Some(ContentId::V1([1; 20])),

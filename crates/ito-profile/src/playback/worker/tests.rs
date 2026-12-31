@@ -37,7 +37,7 @@ fn revoked_direct_authority_cannot_be_reported_as_a_missing_file() {
             .is_some_and(ito_domain::Completion::wanted_complete)
     });
     let live = app.task(task).expect("live");
-    app.pause(app.request().expect("pause"), task, live.control_version())
+    app.pause(task, Some(live.control_version()))
         .expect("pause");
     let file = FileId::new(1).expect("file");
     let reader = app

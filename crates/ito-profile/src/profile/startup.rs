@@ -7,7 +7,7 @@ mod tests;
 use super::{ManagedProfile, ProfileError, Shared};
 use crate::ProfileOptions;
 use ito_fs::Root;
-use ito_ports::{clock::MonotonicClock, store::StoreFailure};
+use ito_ports::{clock::MonotonicClock, files::FileRoot, store::StoreFailure};
 use ito_runtime::{ElapsedClock, SystemClock};
 use ito_sqlite::{ProcessLock, SqliteStore};
 use std::{path::Path, sync::Arc, time::Duration};
@@ -22,8 +22,9 @@ enum Startup<'a> {
 }
 
 impl ManagedProfile {
-    /// Create a fresh database and register the private root. A configured
-    /// vault is provisioned once. Inspect a failed creation before retrying.
+    /// Create a fresh database and register the private root. The first
+    /// sourced addition or explicit rotation initializes the keys.
+    /// Inspect a failed creation before retrying.
     pub fn create(options: ProfileOptions) -> Result<Self, ProfileError> {
         if options.expected.is_some() {
             return Err(StoreFailure::InvalidPlan.into());
@@ -52,7 +53,7 @@ impl ManagedProfile {
         Self::start(options, Startup::Restore(backup))
     }
 
-    fn start(mut options: ProfileOptions, startup: Startup<'_>) -> Result<Self, ProfileError> {
+    fn start(options: ProfileOptions, startup: Startup<'_>) -> Result<Self, ProfileError> {
         // Refuse an unrepresentable budget before publishing a database
         // that the caller would then be unable to use.
         std::time::Instant::now()
@@ -60,18 +61,25 @@ impl ManagedProfile {
             .ok_or(StoreFailure::OutOfRange)?;
         let tracker = ito_tracker::Client::new(Duration::from_secs(45))
             .map_err(|_| StoreFailure::Unavailable)?
-            .with_profile_tls();
-        let tracker = match options.resolver.take() {
-            Some(resolver) => tracker.with_resolver(resolver),
-            None => tracker,
-        };
+            .with_profile_tls(
+                #[cfg(target_os = "android")]
+                options
+                    .android
+                    .as_ref()
+                    .and_then(crate::AndroidContext::trust),
+            );
         let announcers = crate::announce::Announcers::new()?;
-        let provision = matches!(startup, Startup::Create) && options.keys.is_some();
         let (store, lock, root) = match startup {
-            Startup::Restore(path) => register(
-                &options,
-                ProcessLock::restore(&options.database, path, options.expected, SystemClock)?,
-            )?,
+            Startup::Restore(path) => {
+                let root = existing(&options)?.ok_or(StoreFailure::Unauthorized)?;
+                let (store, lock) = ProcessLock::restore(
+                    &options.database,
+                    path,
+                    Some(root.profile()),
+                    SystemClock,
+                )?;
+                (store, lock, root)
+            }
             Startup::Create => register(
                 &options,
                 ProcessLock::create(&options.database, SystemClock)?,
@@ -79,20 +87,28 @@ impl ManagedProfile {
             Startup::Open { clock, wait } => open(&options, clock, wait)?,
         };
         let shared = Arc::new(Shared::new(store, lock, root, options, tracker, announcers));
-        if provision && let Err(error) = shared.vault().and_then(|vault| Ok(vault.provision()?)) {
-            shared.store.close()?;
-            shared.lock.cancel_startup()?;
-            return Err(error);
-        }
         Self::spawn(shared)
     }
+}
+
+fn existing(options: &ProfileOptions) -> Result<Option<Root>, ProfileError> {
+    let root = match Root::open_downloads(&options.root) {
+        Ok(Some(root)) => root,
+        Ok(None) => return Ok(None),
+        Err(StoreFailure::InvalidPlan) => return Err(ProfileError::UnsupportedLayout),
+        Err(error) => return Err(error.into()),
+    };
+    if options.expected.is_some_and(|id| id != root.profile()) {
+        return Err(StoreFailure::Unauthorized.into());
+    }
+    Ok(Some(root))
 }
 
 fn register(
     options: &ProfileOptions,
     (store, lock): (SqliteStore, ProcessLock),
 ) -> Result<(SqliteStore, ProcessLock, Root), ProfileError> {
-    match Root::register(&options.root, store.history().profile) {
+    match Root::register_downloads(&options.root, store.history().profile) {
         Ok(root) => Ok((store, lock, root)),
         Err(error) => {
             store.close()?;
@@ -121,8 +137,23 @@ fn open(
             Ok(())
         },
         || {
-            let pair = ProcessLock::open(&options.database, options.expected, SystemClock)?;
-            register(options, pair)
+            use ito_ports::recovery::RecoveryStore;
+            let root = existing(options)?;
+            let expected = root.as_ref().map(FileRoot::profile).or(options.expected);
+            let (store, lock) = ProcessLock::open(&options.database, expected, SystemClock)?;
+            if let Some(root) = root {
+                return Ok((store, lock, root));
+            }
+            // Creation may have published the database before root registration
+            // failed. Never replace a missing root while a task can own files.
+            match store.recovery_page(store.history(), None, std::num::NonZeroU16::MIN) {
+                Ok(ids) if ids.is_empty() => register(options, (store, lock)),
+                result => {
+                    store.close()?;
+                    lock.cancel_startup()?;
+                    Err(result.err().unwrap_or(StoreFailure::Unauthorized).into())
+                }
+            }
         },
     )
 }

@@ -18,7 +18,9 @@ pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
         ManagedProfile::create(options(&db, &root).resolver(dns.clone())).expect("create");
     let app = client(&profile);
     let seed = Peer::site();
-    let (info, mut sources) = Metainfo::extract(&peer::private()).expect("private torrent");
+    let metadata = peer::private();
+    let (info, _) = ito_libtorrent::sources::Metainfo::extract(&metadata).expect("private torrent");
+    let mut bytes = b"d13:announce-listl".to_vec();
     assert!(info.is_private());
     for (tier, port, key) in [(0, first, "synthetic%2Fsealed"), (1, second, "secondary")] {
         let name = if filtered && tier == 0 {
@@ -30,16 +32,11 @@ pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
             "https://{name}:{port}/announce?passkey={key}&fixture={}",
             seed.port()
         );
-        sources
-            .push(SourceKind::Tracker, tier, &endpoint)
-            .expect("site");
+        bytes.extend_from_slice(format!("l{}:{endpoint}e", endpoint.len()).as_bytes());
     }
-    let add = app.request().expect("create key");
-    let created = app.create(add, &info, &sources).expect("create");
-    let choose = app.request().expect("select key");
-    let task = app
-        .select(choose, created.task, created.control_version, &[file()])
-        .expect("select");
+    bytes.push(b'e');
+    bytes.extend_from_slice(&metadata[1..]);
+    let task = add(&app, &bytes);
     ready(&app, task);
     assert_eq!(dns.0.load(Ordering::Relaxed), 0);
     let policy = NetworkSettings::new(

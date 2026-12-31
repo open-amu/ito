@@ -18,9 +18,9 @@ use windows_sys::Win32::{
 use crate::handles::attributes;
 
 pub use cloud::check_local_directory;
-pub use scan::{flush_handle, is_empty};
+pub use scan::{entries, flush_handle, is_empty};
 pub use sparse::create_sparse_child;
-pub use stream::{Stream, check_stream_support, create_stream, read_stream};
+pub use stream::{Stream, check_stream_absent, create_stream, read_stream};
 pub use volume::volume_root;
 
 /// Each successful open returns one synchronous, non-inheritable file.
@@ -44,6 +44,10 @@ pub enum Kind {
     CreateDirectory,
     /// Exclusively create a private readable and writable file.
     CreateFile,
+    /// Exclusively create a private directory with the hidden attribute.
+    CreateHiddenDirectory,
+    /// Exclusively create a private readable and writable hidden file.
+    CreateHiddenFile,
 }
 
 /// Open one child of a pinned directory. Reparse points are refused even
@@ -57,13 +61,16 @@ pub fn child(parent: &File, name: &OsStr, kind: Kind) -> io::Result<File> {
     // The borrow pins the parent through completion of the operation.
     let file = native::open(Some(parent), &mut component, native::Request::Child(kind))?;
     match kind {
-        Kind::Directory | Kind::CreateDirectory => require_directory(&file)?,
+        Kind::Directory | Kind::CreateDirectory | Kind::CreateHiddenDirectory => {
+            require_directory(&file)?
+        }
         Kind::Read
         | Kind::Audit
         | Kind::Append
         | Kind::Positioned
         | Kind::Writeback
-        | Kind::CreateFile => {
+        | Kind::CreateFile
+        | Kind::CreateHiddenFile => {
             if attributes(&file)? & FILE_ATTRIBUTE_DIRECTORY != 0 {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }

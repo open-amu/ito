@@ -13,7 +13,9 @@
 | 配置订阅 | `Subscription` | 应用持有的一条[订阅](../design/subscriptions.md)，每次拉取都会确认上一份更新 |
 | 主动取消 | `cancel`、`ProfileError::Cancelled` | 结束一条订阅或一个播放读者，唤醒正在等待的调用 |
 | 受管配置关停 | `ManagedProfile::shutdown` | 停止整个配置。等待中的读取和拉取收到 `ProfileError::Closed` |
-| 配置请求 | `ProfileRequest` | 一次操作的请求编号和窗口，重试时原样使用 |
+| 应用任务编号 | `HostTaskId` | 应用为一次添加起的 UUID，同一配置和用户下唯一 |
+| 添加选项、文件选择 | `AddOptions`、`FileChoice` | 要下载的完整集合和初始运行或暂停要求 |
+| 添加回执 | `AddReceipt` | 首次存盘时的任务编号、控制版本、修订号和事件位置 |
 | 任务 | `Task` | 用户想下载的一个目标。编号不重复使用 |
 | 任务视图 | `TaskView` | 列表更新或 `client.task_view(task)` 给出的任务记录和状态 |
 | 列表更新 | `ListUpdate` | `Full` 给出完整列表，`Changed` 给出按顺序覆盖的行。每行都是任务视图 |

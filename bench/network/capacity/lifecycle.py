@@ -74,6 +74,9 @@ def main():
     elif sys.argv[1:] in (["download"], ["shares"]) and sys.platform == "linux":
         from download import compare
         compare(bench, shares=sys.argv[1] == "shares")
+    elif sys.argv[1:] == ["connections"] and sys.platform == "linux":
+        from connections import compare
+        compare(bench)
     elif sys.argv[1:] == ["playback"] and sys.platform == "linux":
         from playback import compare
         compare(bench)

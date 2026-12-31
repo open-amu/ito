@@ -98,6 +98,7 @@ fn a_refused_metainfo_check_stays_blocked_after_the_writer_yields() {
             RouteFact::Pending,
             Observation {
                 execution: writer.execution().id,
+                network: None,
                 flow: None,
                 checking: None,
                 sharing: false,
@@ -172,20 +173,19 @@ fn a_rejected_successor_cannot_keep_a_reader_waiting_for_its_inherited_choice() 
         app.open_reader(id, FileId::new(1).expect("selected"), Duration::ZERO)
             .err()
     };
-    let key = app.request().expect("select key");
+    let key = crate::fixture::next_window(&app);
     *shared.before_retry.lock().expect("gate") = Some(Box::new(|| {
         panic!("a rejected writer cannot accept the selection")
     }));
     assert_eq!(
         app.select(
-            key,
             id,
-            rejected.control_version(),
+            Some(rejected.control_version()),
             &[FileId::new(1).expect("file")]
         ),
         Err(ProfileError::Storage(StoreFailure::StalePlan))
     );
-    assert_eq!(app.receipt(key), Ok(None));
+    assert_eq!(crate::fixture::receipt(&app, key), None);
     let first = open();
     assert_eq!(
         owner.admit(shared, shared.delivery_snapshot(id)),
@@ -252,16 +252,15 @@ fn an_unproven_exit_stops_playback_retries_until_the_current_intent_changes() {
     assert_eq!(app.task(id), Ok(checking.clone()));
     assert!(store.manifest(history, id) == Ok(claim));
     assert!(!shared.demand.reader_pending(&checking, shared.demand.now()));
-    let key = || app.request().expect("request");
+
     let pause = app
-        .pause(key(), id, checking.control_version())
+        .pause(id, Some(checking.control_version()))
         .expect("pause");
     assert_eq!(
         shared.parking.get(&app.task(id).expect("paused")),
         Report::Idle
     );
-    app.remove(key(), id, pause.control_version)
-        .expect("remove");
+    app.remove(id, Some(pause)).expect("remove");
     let controls = Controls::new(store, history, &driver, &shared.scheduler);
     fixture::eventually(|| controls.drive(binding).expect("original stop") == Progress::Drained);
     driver.close().expect("join");

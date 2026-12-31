@@ -20,9 +20,7 @@ const WAIT: Duration = Duration::from_secs(20);
 const BUSY: ProfileError = ProfileError::Storage(StoreFailure::Busy);
 
 fn create(app: &ProfileClient) -> crate::Receipt {
-    let (info, sources) = crate::Metainfo::extract(crate::fixture::TORRENT).expect("tiny");
-    app.create(app.request().expect("request"), &info, &sources)
-        .expect("create")
+    crate::fixture::unselected(app, crate::fixture::TORRENT)
 }
 
 fn full(stream: &Subscription) -> Vec<TaskView> {

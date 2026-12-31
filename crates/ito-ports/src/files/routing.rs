@@ -116,6 +116,17 @@ impl Routes {
             .is_some_and(|span| span.contains(&piece))
     }
 
+    /// Skip unselected gaps without a manifest-sized bitmap. Starting
+    /// after the last hit counts overlapping selections only once.
+    pub fn next_selected_piece(&self, from: u32) -> Result<Option<u32>> {
+        let from = u64::from(from);
+        let index = self.selected.partition_point(|span| span.end <= from);
+        self.selected
+            .get(index)
+            .map(|span| u32::try_from(from.max(span.start)).map_err(|_| StoreFailure::OutOfRange))
+            .transpose()
+    }
+
     /// A whole piece includes its padding even when a payload ends earlier.
     pub fn piece(&self, piece: u32) -> Result<Transfer<'_>> {
         let offset = u64::from(piece)

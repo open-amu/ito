@@ -148,6 +148,7 @@ fn rebuild(row: Row) -> Result<Task, DomainError> {
             Desired::Run,
             0,
             0,
+            None,
         )?
         .rebuild_progress(row.cycles, 0, &[], false)?;
     let task = if row.held {
@@ -155,7 +156,7 @@ fn rebuild(row: Row) -> Result<Task, DomainError> {
     } else {
         task
     };
-    task.rebuild_selection(history, row.cycles)
+    task.rebuild_selection(history, row.cycles, None)
 }
 
 // Exercise every outcome count through the first impossible value,
@@ -242,7 +243,7 @@ fn outcome_counts_never_wrap_and_a_removed_command_cannot_count_as_a_choice() {
     let removed = super::super::remove(&bound()).expect("removed").0;
     let history = SelectionHistory::rebuild(key, None, None, 0, 1).expect("refusal");
     assert_eq!(
-        removed.rebuild_selection(history, 0),
+        removed.rebuild_selection(history, 0, None),
         Err(DomainError::InvalidSelection)
     );
 }

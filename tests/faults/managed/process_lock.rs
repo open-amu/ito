@@ -68,7 +68,7 @@ fn owner(path: &Path) {
         number: Attempt::new(1).expect("attempt"),
     };
     let plan =
-        || ito_engine::plan_dispatch(&ready, attempt, Claim::held_by(&ready)).expect("grant");
+        || ito_engine::plan_dispatch(&ready, attempt, Claim::held_by(&ready), None).expect("grant");
     assert_eq!(
         host.store
             .dispatch_files(host.history, plan(), &lease, None),

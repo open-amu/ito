@@ -34,15 +34,9 @@ pub(super) struct Reader<G> {
 impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver> + ?Sized>
     Playback<'_, S, F, R>
 {
-    /// Open a 30-second lease. Reopen after expiry or any change to intent.
-    /// Use the same group for all concurrent readers of this task.
-    pub fn open(&mut self, file: FileId) -> Result<ReaderId, WorkerError> {
-        let pieces = usize::try_from(ito_engine::playback::WINDOW_PIECES)
-            .map_err(|_| StoreFailure::OutOfRange)?;
-        let size = size_of::<Reader<Option<F::PayloadGuard>>>()
-            .checked_add(pieces)
-            .ok_or(StoreFailure::OutOfRange)?;
-        let permit = self.scheduler.ordinary(size)?;
+    // A scan and any live readers must share exactly one source. Once
+    // pinned the group enforces the same identity even without readers.
+    pub(super) fn grant(&self, file: FileId) -> Result<PlaybackGrant, WorkerError> {
         let grant = self
             .store
             .playback_grant(self.scope, self.task, self.selection, file)?;
@@ -58,6 +52,19 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         {
             return Err(StoreFailure::StalePlan.into());
         }
+        Ok(grant)
+    }
+
+    /// Open a 30-second lease. Reopen after expiry or any change to intent.
+    /// Use the same group for all concurrent readers of this task.
+    pub fn open(&mut self, file: FileId) -> Result<ReaderId, WorkerError> {
+        let pieces = usize::try_from(ito_engine::playback::WINDOW_PIECES)
+            .map_err(|_| StoreFailure::OutOfRange)?;
+        let size = size_of::<Reader<Option<F::PayloadGuard>>>()
+            .checked_add(pieces)
+            .ok_or(StoreFailure::OutOfRange)?;
+        let permit = self.scheduler.ordinary(size)?;
+        let grant = self.grant(file)?;
         let reader_id = ReaderId::issue()?;
         let guard = self.pin(grant, &permit)?;
         self.readers.insert(
@@ -170,7 +177,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             .remove(&reader_id)
             .ok_or(StoreFailure::StalePlan)?;
         self.refresh()?;
-        if self.readers.is_empty() {
+        if self.readers.is_empty() && !self.checking_direct() {
             self.release_group()?;
         }
         Ok(())

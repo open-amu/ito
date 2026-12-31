@@ -132,12 +132,8 @@ fn successful_delivery_extends_the_lease_then_idle_expiry_releases_it_without_a_
     second.advance_to(Instant::now() + Duration::from_secs(30));
     eventually(|| app.shared.playback.idle(task));
     let current = app.task(task).expect("writer");
-    app.remove(
-        app.request().expect("request"),
-        task,
-        current.control_version(),
-    )
-    .expect("remove");
+    app.remove(task, Some(current.control_version()))
+        .expect("remove");
     eventually(|| app.task(task).expect("released").is_released());
     output.fill(9);
     assert_eq!(
@@ -194,16 +190,14 @@ fn a_new_intent_or_grant_cannot_revive_an_idle_reader() {
     let reader = app.open_reader(task, file, TIMEOUT).expect("reader");
     wake(&app, task).advance_to(Instant::now() + Duration::from_secs(30));
     eventually(|| app.shared.playback.idle(task));
-    let key = || app.request().expect("request");
+
     let paused = app
         .pause(
-            key(),
             task,
-            app.task(task).expect("writer").control_version(),
+            Some(app.task(task).expect("writer").control_version()),
         )
         .expect("pause");
-    app.resume(key(), task, paused.control_version)
-        .expect("resume");
+    app.resume(task, Some(paused)).expect("resume");
     let mut output = [9];
     assert_eq!(
         reader.read_at(0, &mut output, TIMEOUT),

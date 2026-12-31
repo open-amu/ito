@@ -42,6 +42,10 @@ impl ReadGroup {
     pub(super) fn open(anchor: Arc<Anchor>, base: &Manifest, payloads: &[Payload]) -> Result<Self> {
         Container::check_payloads(&anchor, base, payloads)?;
         let container = Container::open(anchor, base, Some(LeaseMode::Shared))?;
+        Self::pin(container, base, payloads)
+    }
+
+    pub(super) fn pin(container: Container, base: &Manifest, payloads: &[Payload]) -> Result<Self> {
         let mut files = Vec::with_capacity(base.artifacts.len());
         for (index, artifact) in base.artifacts.iter().enumerate() {
             let pin = match Pin::open(&container, index, artifact, Access::Read) {
@@ -54,12 +58,7 @@ impl ReadGroup {
         }
         let mut selected = Vec::with_capacity(payloads.len());
         for file in payloads {
-            selected.push(Pin::open(
-                &container,
-                file.file_id,
-                &file.artifact,
-                Access::Read,
-            )?);
+            selected.push(Pin::payload(&container, file, Access::Read)?);
         }
         let group = Self {
             base: files,

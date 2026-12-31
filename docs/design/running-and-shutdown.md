@@ -86,9 +86,9 @@
 
 下载写入或刷盘时，空间或配额耗尽会让任务显示 `Activity::Blocked(TaskBlocker::DiskFull)`，建议操作是 `FreeSpace`。Ito 会停止接收数据，保留文件占用。即使只写入了部分数据，也不能直接重发这次写入。
 
-腾出空间后，若任务仍要求运行，请提交暂停。若已提交暂停，等原写者完成刷盘或退役即可。暂停期间即使刷盘已成功，`DiskFull` 也可能保留到下一条命令。
+腾出空间后，要继续下载时，调用一次 `client.resume(task, None)`。即使任务的意图已经是运行，Ito 也会通知受阻的写者重试。这个通知仅针对当前执行和控制版本，重复通知会合并。刷盘、关闭和退役仍由原写者完成。磁盘仍满时，任务会继续等待。
 
-用 `client.task_view(id)?` 读取任务视图 `view`。先核对 `view.record.control_version` 与暂停回执一致，且 `view.record.desired == Desired::Paused`，再看 `view.status.activity`。`Activity::Idle` 表示暂停已生效，`Activity::Stopping` 表示还在处理。
+若希望任务保持暂停，先核对任务视图中的控制版本和暂停意图，再看 `view.status.activity`。`Activity::Idle` 表示暂停已生效，`Activity::Stopping` 表示还在处理。
 
 不能单凭 `view.record.paused` 判断暂停是否生效。它为真时，写者可能还在处理先前的继续命令。写者退役后，即使任务仍处于暂停状态，这个字段也会变回假。
 

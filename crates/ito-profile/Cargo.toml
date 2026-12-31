@@ -10,7 +10,7 @@ workspace = true
 
 [features]
 default = []
-native = ["dep:ito-libtorrent"]
+native = ["dep:ito-libtorrent", "ito-credentials/system-store"]
 
 [dependencies]
 ito-domain.workspace = true

@@ -53,7 +53,8 @@ pub use network::{
 };
 pub use range::{ByteRange, PieceMap, PieceSlice};
 pub use selection::{
-    Completion, ConfirmedSelection, Selection, SelectionKey, SelectionProgress, SelectionVersion,
+    Completion, ConfirmedSelection, FileProgress, Selection, SelectionKey, SelectionProgress,
+    SelectionVersion,
 };
 pub use sharing::{
     SharingCondition, SharingDecision, SharingGaps, SharingGoal, SharingInterval, SharingPolicy,
@@ -61,7 +62,7 @@ pub use sharing::{
 };
 pub use task::{
     BindingAction, ControlEffect, CreateOutcome, CreateRejection, Creation, Desired, Download,
-    NonExecution, NonExecutionProof, QuarantineAction, Removal, RetirementCompletion,
-    SelectionHistory, SelectionStatus, Task, Writers,
+    NonExecution, NonExecutionProof, QuarantineAction, Recheck, Removal, RetirementCompletion,
+    SelectionHistory, SelectionStatus, Start, Task, Writers,
 };
 pub use version::{ControlVersion, Revision};

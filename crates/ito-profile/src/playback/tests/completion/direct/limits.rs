@@ -167,9 +167,7 @@ fn cancellation_expiry_and_removal_between_direct_verification_and_copy() {
         .before_delivery
         .lock()
         .expect("delivery gate") = Some(Box::new(move || {
-        client
-            .remove(client.request().expect("request"), task, version)
-            .expect("remove");
+        client.remove(task, Some(version)).expect("remove");
     }));
     byte.fill(9);
     assert_eq!(

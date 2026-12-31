@@ -7,6 +7,8 @@ use super::*;
 enum Loss {
     Delete,
     Move,
+    DeleteVisible,
+    MoveVisible,
     Contents,
     Base,
     Edge,
@@ -22,16 +24,24 @@ fn running(loss: Loss, removing: bool) {
     let (task, path) = selected(&profile, &root);
     let first = checkpoint(&db, task.task).0;
     let folder = path.parent().expect("visible group");
+    let base = internal(&db, &root, first);
     let moved = root.path().join("trash");
-    let edge = folder.join("edge");
-    let control = folder.join("checkpoint");
+    let edge = base.join("edge");
+    let control = base.join("checkpoint");
     let missing: &[&PathBuf] = match loss {
-        Loss::Delete => {
+        Loss::Delete | Loss::DeleteVisible => {
             fs::remove_dir_all(folder).expect("delete open group");
+            if matches!(loss, Loss::Delete) {
+                fs::remove_dir_all(&base).expect("delete internal group");
+            }
             &[]
         }
-        Loss::Move => {
-            fs::rename(folder, &moved).expect("move open group");
+        Loss::Move | Loss::MoveVisible => {
+            fs::create_dir(&moved).expect("new parent");
+            fs::rename(folder, moved.join("test")).expect("move open group");
+            if matches!(loss, Loss::Move) {
+                fs::rename(&base, moved.join("internal")).expect("move internal group");
+            }
             &[]
         }
         Loss::Contents => &[&edge, &control, &path],
@@ -48,6 +58,9 @@ fn running(loss: Loss, removing: bool) {
     }
     if removing {
         remove(&profile, &task);
+    } else if matches!(loss, Loss::DeleteVisible | Loss::MoveVisible) {
+        close(&profile);
+        reopen(&db, options, &task, first);
     } else {
         close(&profile);
         let next = ManagedProfile::open(options).expect("reopen");
@@ -65,20 +78,31 @@ fn running(loss: Loss, removing: bool) {
         remove(&next, &retained);
     }
     assert_eq!(folder.is_dir(), !missing.is_empty());
-    if folder.is_dir() {
-        for member in [&edge, &control, &path] {
-            assert_eq!(member.is_file(), !missing.contains(&member));
-        }
+    assert_eq!(base.is_dir(), !matches!(loss, Loss::Move | Loss::Delete));
+    for member in [&edge, &control, &path] {
+        let parent = member.parent().expect("member folder");
+        assert_eq!(
+            member.is_file(),
+            parent.is_dir() && !missing.contains(&member)
+        );
+    }
+    if matches!(loss, Loss::Move | Loss::MoveVisible) {
+        assert!(moved.join("test/b").is_file());
     }
     if let Loss::Move = loss {
-        assert!(
-            moved
-                .join(path.file_name().expect("payload name"))
-                .is_file()
-        );
+        assert!(moved.join("internal/edge").is_file());
+        assert!(moved.join("internal/checkpoint").is_file());
     }
     if let Loss::MoveEdge = loss {
         assert!(moved.is_file());
+    }
+}
+
+#[test]
+fn losing_only_the_visible_folder_blocks_reuse_and_leaves_the_base_intact() {
+    for loss in [Loss::DeleteVisible, Loss::MoveVisible] {
+        running(loss, true);
+        running(loss, false);
     }
 }
 

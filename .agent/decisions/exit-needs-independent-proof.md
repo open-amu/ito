@@ -17,6 +17,15 @@ the [process lifetime lock](../../adapters/ito-sqlite/src/process_lock.rs) and i
 item 1. Closing the store releases only `.ito-lock`. A forced unmount can take `.ito-life` away from
 a living owner. On Unix an inherited descriptor can also keep the lock after the owner dies.
 
+**Concurrent child startup.** On Unix explicitly unlock the host registration and
+unused lifetime reservations in the acquiring process. An active lifetime reservation
+requires a successful release before the last check drops it. Preserve the lock
+until process exit on abandonment. Involuntary loss closes only one reference.
+Close-on-exec alone leaves a [reproducible interval](../evidence/linux-exit-proof.md#concurrent-child-startup)
+where the child delays even an ordinary open after a confirmed handoff. Unlocking
+directly at the release write could let another owner race remaining checks.
+File-group leases still require the last close.
+
 **What the proof assumes**
 
 1. Only Ito changes the contents of the database and `.ito-life`. Putting back old contents of either
@@ -32,7 +41,10 @@ a living owner. On Unix an inherited descriptor can also keep the lock after the
 local PID and start time. On Unix also compare the boot session. On macOS use `KERN_PROC_PID`
 for both processes so a new owner of the PID can be identified even when it belongs to another
 user. A living owner, including the caller, means `Busy`. Leave the record untouched.
-A released record or a confirmed exit allows the next check. An inconclusive observation ends prior coverage unless the Linux check below succeeds.
+A released record or a confirmed exit allows the next check. An inconclusive observation
+ends persistent coverage unless the Linux check below succeeds. A [managed review](recovery-reviews.md)
+can obtain a new independent observation for one earlier obligation during this opening.
+No later opening may infer exit from a review.
 
 **Windows.** Use [one process handle](../../adapters/ito-process-sys/src/windows.rs) for creation
 time and a zero-time wait. Matching creation time and an unsignalled process mean `Busy`.

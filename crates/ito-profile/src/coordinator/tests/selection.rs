@@ -15,7 +15,10 @@ fn removal_before_the_selection_grant_stops_the_writer_without_confirming_the_ch
     interrupt_selection(true);
 }
 
-fn before_grant(app: &crate::ProfileClient, timeout: Duration) -> (crate::Receipt, SyncSender<()>) {
+fn before_grant(
+    app: &crate::ProfileClient,
+    timeout: Duration,
+) -> (crate::AddReceipt, SyncSender<()>) {
     let (ready, scheduled) = sync_channel(0);
     let (proceed, committed) = sync_channel(0);
     *app.shared.before_selection.lock().expect("hook") = Some(Box::new(move || {
@@ -36,13 +39,15 @@ fn interrupt_selection(remove: bool) {
     let binding = before.writers().bindings().next().expect("writer");
     let store = &*app.shared.store;
     let claim = store.manifest(store.history(), task).expect("claim");
-    let key = app.request().expect("command");
-    let receipt = if remove {
-        app.remove(key, task, row.control_version)
+    let key = crate::fixture::next_window(&app);
+    let changed = if remove {
+        app.remove(task, Some(row.control_version))
     } else {
-        app.pause(key, task, row.control_version)
+        app.pause(task, Some(row.control_version))
     }
     .expect("committed");
+    let receipt = crate::fixture::receipt(&app, key).expect("receipt");
+    assert_eq!(receipt.control_version, changed);
     assert_eq!(receipt.revision.get(), before.revision().get() + 1);
     let snapshot = store
         .control_snapshot(store.history(), binding)
@@ -73,7 +78,7 @@ fn interrupt_selection(remove: bool) {
     let after = app.task(task).expect("settled");
     assert_eq!(after.execution(), before.execution());
     assert_eq!(after.control_version(), receipt.control_version);
-    assert_eq!(app.receipt(key), Ok(Some(receipt)));
+    assert_eq!(crate::fixture::receipt(&app, key), Some(receipt));
     if remove {
         assert_eq!(after.desired(), Desired::Removed);
         assert_eq!(after.confirmed_selection(), None);
@@ -81,7 +86,7 @@ fn interrupt_selection(remove: bool) {
         assert_eq!(after.desired(), Desired::Paused);
         assert_eq!(after.confirmed_selection(), before.latest_selection());
         assert!(store.manifest(store.history(), task) == Ok(claim));
-        app.remove(app.request().expect("key"), task, after.control_version())
+        app.remove(task, Some(after.control_version()))
             .expect("remove");
         eventually(|| app.task(task).expect("removed").is_released());
     }
@@ -148,8 +153,7 @@ fn an_empty_replacement_root_before_the_selection_grant_preserves_the_original_c
     assert_eq!(after.task.execution(), before.execution());
     assert_eq!(after.task.control_version(), row.control_version);
     assert_eq!(after.claim, original.claim);
-    app.remove(app.request().expect("key"), task, row.control_version)
-        .expect("remove");
+    app.remove(task, Some(row.control_version)).expect("remove");
     eventually(|| app.task(task).expect("removed").is_released());
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }
@@ -183,9 +187,10 @@ fn pausing_a_queued_task_delivers_idle_for_the_new_intent_once() {
     assert_eq!(after, 1);
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].key.revision, row.revision);
-    let paused = app
-        .pause(app.request().expect("key"), task, row.control_version)
-        .expect("pause");
+    let key = crate::fixture::next_window(&app);
+    let control_version = app.pause(task, Some(row.control_version)).expect("pause");
+    let paused = crate::fixture::receipt(&app, key).expect("pause receipt");
+    assert_eq!(paused.control_version, control_version);
     let next = shared.delivery_snapshot(task).expect("new intent");
     assert_eq!(
         admission::assign(

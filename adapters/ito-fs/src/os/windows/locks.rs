@@ -86,7 +86,7 @@ impl LockDirectory {
 
 fn private_child(parent: &File, name: &str) -> Result<File> {
     if !open::entry_exists(parent, name.as_ref()).map_err(failure)? {
-        match create_child(parent, name.as_ref()) {
+        match create_child(parent, name.as_ref(), open::Kind::CreateDirectory) {
             Ok(child) => return Ok(child),
             Err(StoreFailure::Unauthorized) => {}
             Err(error) => return Err(error),

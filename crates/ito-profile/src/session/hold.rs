@@ -80,3 +80,21 @@ impl Hold {
         }
     }
 }
+
+impl SessionWorker<'_> {
+    pub(super) fn review_hold(&mut self, task: &Task, pending: bool) {
+        if self.hold.changed(task.control_version()) {
+            self.network.invalidate();
+        } else if self.hold.full()
+            && !pending
+            && self.inspection.is_none()
+            && (!task.rechecking() || self.transfer == Transfer::WaitingForSpace)
+            && self.shared.parking.take_retry(task)
+        {
+            // The failed transfer still blocks the route. The original
+            // worker must retire with a fresh sync before replacement.
+            self.hold = Hold::Normal(self.hold.local());
+            self.network.invalidate();
+        }
+    }
+}

@@ -71,6 +71,8 @@ pub struct Projection {
     )>,
     /// Dispatch is blocked by restore or contradictory evidence.
     pub frozen: bool,
+    /// A requested check still lacks a complete result.
+    pub recheck_requested: bool,
     /// All known writers have confirmed pause.
     pub paused: bool,
     /// The original output reservation was released.
@@ -97,6 +99,7 @@ impl Projection {
             progress: task.progress(),
             selection_rejection: None,
             frozen: task.is_frozen(),
+            recheck_requested: task.recheck_requested(),
             paused: task.writers().all_paused(),
             released: task.is_released(),
         }

@@ -43,6 +43,11 @@ pub(crate) fn validate_sources(db: &Connection) -> Result<()> {
         "SELECT 1 FROM required_sources r LEFT JOIN restart_sources s USING(execution_id)
           WHERE s.source IS NULL"
     };
+    let ordinary = if db.table_exists(Some("main"), "recheck_requests")? {
+        "a.check_intent IS NOT 'paused'"
+    } else {
+        "1"
+    };
     for query in [
         "SELECT 1 FROM restarts r LEFT JOIN restart_links l USING(execution_id)
           WHERE l.execution_id IS NULL",
@@ -50,13 +55,13 @@ pub(crate) fn validate_sources(db: &Connection) -> Result<()> {
         "SELECT 1 FROM checkpoints c JOIN executions x USING(execution_id)
           WHERE x.active=0 AND NOT EXISTS (
             SELECT 1 FROM required_sources r WHERE r.source=c.execution_id)",
-        "SELECT 1 FROM attempts a JOIN executions x USING(execution_id)
+        &format!("SELECT 1 FROM attempts a JOIN executions x USING(execution_id)
            LEFT JOIN restarts r USING(execution_id)
            LEFT JOIN events e ON e.task_id=x.task_id AND e.revision=a.dispatch_revision
           WHERE x.generation>1 AND a.dispatch_revision IS NOT NULL
-            AND (a.restart_intent IS NULL OR (r.execution_id IS NULL AND a.restart_intent!='run')
+            AND (a.restart_intent IS NULL OR (r.execution_id IS NULL AND {ordinary} AND a.restart_intent!='run')
               OR (e.seq IS NOT NULL AND (e.desired!=a.restart_intent OR
-                 e.kind!=CASE WHEN r.execution_id IS NULL THEN 'dispatch' ELSE 'restart' END)))",
+                 e.kind!=CASE WHEN r.execution_id IS NULL THEN 'dispatch' ELSE 'restart' END)))"),
     ] {
         if db.prepare(query)?.exists([])? {
             return Err(StoreError::Corrupt);

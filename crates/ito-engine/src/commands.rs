@@ -2,12 +2,14 @@
 
 mod create;
 mod pause;
+mod recheck;
 mod remove;
 mod resume;
 mod select;
 
 pub use create::plan_create;
 pub use pause::plan_pause;
+pub use recheck::plan_request_recheck;
 pub use remove::plan_remove;
 pub use resume::plan_resume;
 pub use select::plan_select;

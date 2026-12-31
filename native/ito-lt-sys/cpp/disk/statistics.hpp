@@ -32,6 +32,12 @@ private:
         value += std::min(UINT64_MAX - value, delta);
     }
 
+    void throttle(Time now)
+    {
+        add(counts_.throttles);
+        if (blocked_ == Time{}) blocked_ = now;
+    }
+
 public:
     ito_lt_disk_stats snapshot()
     {
@@ -49,10 +55,7 @@ public:
         auto const now = Clock::now();
         ++counts_.queued;
         counts_.queue_peak = std::max(counts_.queued, counts_.queue_peak);
-        if (throttle) {
-            add(counts_.throttles);
-            if (blocked_ == Time{}) blocked_ = now;
-        }
+        if (throttle) this->throttle(now);
         return now;
     }
 
@@ -63,6 +66,13 @@ public:
         --counts_.queued;
         add(counts_.jobs);
         add(counts_.queue_ns, elapsed(submitted));
+    }
+
+    void throttle()
+    {
+        if (!enabled_.load(std::memory_order_relaxed)) return;
+        std::lock_guard lock(gate_);
+        throttle(Clock::now());
     }
 
     void drained()

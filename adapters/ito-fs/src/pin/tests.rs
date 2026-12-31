@@ -40,6 +40,7 @@ fn a_failed_positional_write_discards_the_audit_permit_and_requires_reconciliati
         file: crate::os::pin_file(file, member.into()),
         artifact: Payload::new(member, FileIdentity::new(1).expect("token")).artifact,
         member,
+        saved: None,
         audit: Some((Instant::now(), AUDIT_BYTES)),
         #[cfg(windows)]
         since_writeback: 0,

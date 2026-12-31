@@ -1,9 +1,14 @@
 //! File ownership spans native handles and durable claims. No file access
 //! runs inside a database transaction, even while releasing a removed task.
 
+mod add;
+pub use add::{AddInput, SourceAccess};
 mod creation;
 mod metainfo;
+pub use metainfo::LocatedFiles;
 mod reader;
+mod replacement;
+pub use replacement::Replacement;
 mod sources;
 pub use sources::{SourceAdmissionError, Sources};
 mod selection;

@@ -63,7 +63,8 @@ fn rebuilding_intent_rejects_impossible_versions_and_cannot_wrap_revisions() {
         (second, second, Desired::Run),
     ] {
         assert_eq!(
-            task.clone().rebuild_intent(start, current, desired, 0, 0),
+            task.clone()
+                .rebuild_intent(start, current, desired, 0, 0, None),
             invalid
         );
     }
@@ -71,11 +72,11 @@ fn rebuilding_intent_rejects_impossible_versions_and_cannot_wrap_revisions() {
         .expect("last revision");
     assert_eq!(
         sent.clone()
-            .rebuild_intent(second, second, Desired::Run, 1, 1),
+            .rebuild_intent(second, second, Desired::Run, 1, 1, None),
         invalid,
     );
     assert_eq!(
-        sent.rebuild_intent(initial, second, Desired::Paused, 1, 0),
+        sent.rebuild_intent(initial, second, Desired::Paused, 1, 0, None),
         Err(DomainError::VersionExhausted)
     );
 }
@@ -87,7 +88,7 @@ fn version_changes_unrelated_to_pause_do_not_invert_intent() {
     let fourth = ControlVersion::new(4).expect("another change and pause");
     let running = task
         .clone()
-        .rebuild_intent(ControlVersion::INITIAL, second, Desired::Run, 0, 0)
+        .rebuild_intent(ControlVersion::INITIAL, second, Desired::Run, 0, 0, None)
         .expect("a command can leave run intent unchanged");
     let sent = running
         .dispatch(binding(&running).attempt)
@@ -98,12 +99,12 @@ fn version_changes_unrelated_to_pause_do_not_invert_intent() {
     assert_eq!(
         replay
             .clone()
-            .rebuild_intent(second, second, Desired::Run, 0, 0),
+            .rebuild_intent(second, second, Desired::Run, 0, 0, None),
         Ok(sent)
     );
     let paused = replay
         .clone()
-        .rebuild_intent(second, fourth, Desired::Paused, 1, 0)
+        .rebuild_intent(second, fourth, Desired::Paused, 1, 0, None)
         .expect("pause");
     assert_eq!(paused.desired(), Desired::Paused);
     assert_eq!(paused.control_version(), fourth);
@@ -112,7 +113,7 @@ fn version_changes_unrelated_to_pause_do_not_invert_intent() {
         assert_eq!(
             replay
                 .clone()
-                .rebuild_intent(second, fourth, Desired::Paused, pauses, resumes),
+                .rebuild_intent(second, fourth, Desired::Paused, pauses, resumes, None),
             Err(DomainError::InvalidIntentHistory)
         );
     }

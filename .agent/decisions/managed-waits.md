@@ -3,7 +3,8 @@
 **Decision.** Spend one caller timeout or the profile's ten-second default on retries.
 Try once with a zero budget. An individual store or file call can take longer.
 Use the existing store wakeup between attempts, with the same bounded backoff as opening
-an existing profile. Drop edits and reservations before waiting. Recheck the grant,
+an existing profile. Drop edits, admission and all pins before waiting. A fully identified group awaiting
+an [addition retry](host-task-id.md) keeps its ordinary memory charge while the input lives. Recheck the grant,
 original request, expected control version and current execution on each attempt.
 
 **Why.** During a paused recheck the retiring writer needs the very edit the next

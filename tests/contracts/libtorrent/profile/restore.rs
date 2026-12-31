@@ -1,14 +1,9 @@
-//! A saved request and a cached grant from the displaced database must
-//! both fail even when the task is present in the backup.
+//! A host key retained by a backup replays its exact original result.
+//! Grants and request windows remain bound to the displaced history.
 
 use super::*;
-use ito_ports::{
-    recovery::{ProfileInventory, RecoverySurvey},
-    store::{History, StoreFailure},
-};
+use ito_ports::store::StoreFailure;
 use ito_profile::{InstanceEpoch, InstanceId, ProfileError, Session};
-
-struct Empty(Option<ito_domain::Session>);
 
 #[test]
 fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() {
@@ -20,6 +15,15 @@ fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() 
     let profile = ManagedProfile::create(opts.clone()).expect("create");
     let original = client(&profile);
     let history = original.scope().history();
+    let saved = ito_profile::NetworkSettings::new(
+        [ito_profile::NetworkCapability::OutboundTcp].into(),
+        ito_profile::NetworkLimits::new(16, 16384, 8192).expect("limits"),
+    )
+    .expect("tcp");
+    profile
+        .configure_network(saved, Default::default())
+        .expect("confirm");
+    assert_eq!(profile.network_settings(), Ok(saved));
     profile.backup(&backup).expect("backup");
     assert_eq!(
         profile.shutdown(Duration::from_secs(15)),
@@ -28,6 +32,10 @@ fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() 
     std::fs::write(&path, b"damaged database").expect("damage");
     std::fs::write(path.with_extension("db-wal"), b"old WAL").expect("journal");
     let restored = ManagedProfile::restore(opts, &backup).expect("restore over damage");
+    assert_eq!(
+        restored.network_settings(),
+        Ok(ito_profile::NetworkSettings::CLOSED)
+    );
     let current = client(&restored).scope().history();
     assert_eq!(current.profile, history.profile);
     assert!(current.epoch.get() > history.epoch.get());
@@ -41,34 +49,31 @@ fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() 
         b"old WAL"
     );
     assert_eq!(
+        restored.restore_review().expect("no independent history"),
+        None
+    );
+    assert_eq!(
         restored.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
 }
 
-impl RecoverySurvey for Empty {
-    fn survey(&self, history: History) -> Option<ProfileInventory> {
-        Some(ProfileInventory {
-            history,
-            sessions: self.0.into_iter().collect(),
-            writers: Vec::new(),
-        })
-    }
-}
-
 #[test]
-fn restoring_an_idle_backup_rotates_grants_and_rejects_requests_from_both_histories() {
-    let db = ManagedDir::new().expect("database");
+fn restoring_a_backup_replays_only_the_recorded_host_keys_and_rotates_grants() {
+    let db = ito_contracts::Database::temporary();
     let root = ManagedDir::new().expect("root");
-    let opts = ProfileOptions::new(db.path().join("tasks.db"), root.path());
-    let backup = db.path().join("backup.db");
+    let opts = ProfileOptions::new(db.path(), root.path());
+    let backup = db.path().with_extension("backup");
     let profile = ManagedProfile::create(opts.clone()).expect("create");
     let expired = client(&profile);
     let original = client(&profile);
-    assert!(expired.request().is_err());
-    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-    let old = request(&original);
-    let row = original.create(old, &info, &sources).expect("task");
+    let torrent = torrent();
+    let old = host_id();
+    assert_eq!(
+        expired.add(old, &torrent, only(1).paused()),
+        Err(ProfileError::Storage(StoreFailure::Unauthorized))
+    );
+    let row = original.add(old, &torrent, only(1).paused()).expect("task");
     profile.backup(&backup).expect("backup");
     // Record the original owner for the later survey. Get its
     // identity independently of the replacement profile.
@@ -86,10 +91,27 @@ fn restoring_an_idle_backup_rotates_grants_and_rejects_requests_from_both_histor
                 },
             )
             .expect("original owner");
-    let newer = request(&original);
+    let newer = host_id();
     original
-        .pause(newer, row.task, row.control_version)
+        .select(row.task, Some(row.control_version), &[file(3)])
         .expect("post-backup intent");
+    let lost = original
+        .add(newer, &torrent, only(2).paused())
+        .expect("post-backup add");
+    let post = original.files(lost.task).expect("later save")[1]
+        .saved_path
+        .clone()
+        .expect("file");
+    let old_scope = original.scope();
+    let requests = db
+        .reader()
+        .prepare("SELECT request_id FROM receipts ORDER BY operation_id")
+        .expect("old history")
+        .query_map([], |row| row.get::<_, u64>(0))
+        .expect("requests")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("old keys");
+    assert_eq!(requests.len(), 3);
     assert_eq!(
         profile.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
@@ -102,41 +124,117 @@ fn restoring_an_idle_backup_rotates_grants_and_rejects_requests_from_both_histor
         original.task_view(row.task).err(),
         Some(ProfileError::Closed)
     );
-    for stale in [old, newer] {
-        assert_eq!(
-            app.receipt(stale),
-            Err(ProfileError::Storage(StoreFailure::WrongEpoch))
-        );
-        assert_eq!(
-            app.create(stale, &info, &sources),
-            Err(ProfileError::Storage(StoreFailure::WrongEpoch))
-        );
-    }
+    let before = db.totals();
+    assert_eq!(app.add(old, &torrent, only(1).paused()), Ok(row));
+    assert_eq!(
+        app.add(old, &torrent, only(3).paused()),
+        Err(ProfileError::Storage(StoreFailure::RequestConflict))
+    );
+    assert_eq!(db.totals(), before);
     eventually(|| {
         app.task_view(row.task).expect("status").status.activity
             == Activity::Blocked(TaskBlocker::Restore)
     });
-    let blocked = request(&app);
     assert_eq!(
-        app.select(blocked, row.task, row.control_version, &[file(2)]),
+        app.select(row.task, Some(row.control_version), &[file(2)]),
         Err(ProfileError::Storage(StoreFailure::RecoveryRequired))
     );
-    assert_eq!(app.receipt(blocked), Ok(None));
-    assert!(!restored.verify_restore(&Empty(None)).expect("incomplete"));
+    assert_eq!(db.totals(), before);
+    let review = restored.restore_review().expect("independent history");
+    if !ito_contracts::crash::temp_exit_proof() {
+        assert_eq!(review, None);
+        assert_eq!(db.totals(), before);
+        assert!(post.is_file());
+        assert_eq!(
+            restored.shutdown(Duration::from_secs(15)),
+            Ok(ShutdownState::Clean)
+        );
+        return;
+    }
+    let review = review.expect("clean handoff");
+    assert_eq!(review.history, app.scope().history());
+    assert_eq!(review.previous, old_scope.history());
+    assert!(review.sessions.contains(&covered));
+    assert_eq!(review.tasks, [row.task]);
+    assert_eq!(review.additional, [lost.task]);
+    let mut foreign = review.clone();
+    foreign.history = review.previous;
+    assert!(!restored.verify_restore(&foreign).expect("wrong history"));
+    foreign = review.clone();
+    foreign.nonce[0] ^= 1;
+    assert!(!restored.verify_restore(&foreign).expect("wrong opening"));
+    let mut incomplete = review.clone();
+    incomplete.sessions.clear();
+    assert!(!restored.verify_restore(&incomplete).expect("incomplete"));
+    let mut wrong = review.clone();
+    wrong.additional.clear();
+    assert!(!restored.verify_restore(&wrong).expect("omitted container"));
+    let mut stale = review.clone();
+    stale.watermark += 1;
+    assert!(!restored.verify_restore(&stale).expect("wrong watermark"));
+    assert_eq!(db.totals(), before);
+    let extra = root.path().join(".ito").join("unexplained");
+    std::fs::create_dir(&extra).expect("interference");
+    assert!(
+        !restored
+            .verify_restore(&review)
+            .expect("recheck physical inventory")
+    );
+    assert!(extra.is_dir());
+    std::fs::remove_dir(extra).expect("remove the test directory");
+    assert_eq!(db.totals(), before);
     assert!(
         restored
-            .verify_restore(&Empty(Some(covered)))
+            .verify_restore(&review)
             .expect("independent inventory")
     );
+    assert_eq!(restored.restore_review().expect("verified"), None);
+    let verified = db.totals();
+    assert!(!restored.verify_restore(&review).expect("consumed"));
+    assert_eq!(db.totals(), verified);
     assert_eq!(
         app.task_view(row.task).expect("visible").record.desired,
-        Desired::Run
+        Desired::Paused
     );
-    app.remove(request(&app), row.task, row.control_version)
+    assert_eq!(app.add(old, &torrent, only(1).paused()), Ok(row));
+    assert!(app.files(row.task).expect("original")[0].selected);
+    let fresh = app
+        .add(newer, &torrent, only(2).paused())
+        .expect("absent key is fresh");
+    assert_ne!(fresh.task, row.task);
+    let current = app.files(fresh.task).expect("new save")[1]
+        .saved_path
+        .clone()
+        .expect("file");
+    assert_ne!(current, post);
+    assert!(post.is_file() && current.is_file());
+    assert_eq!(app.add(newer, &torrent, only(2).paused()), Ok(fresh));
+    assert_eq!(db.totals().receipts, before.receipts + 1);
+    app.remove(row.task, Some(row.control_version))
         .expect("remove");
     eventually(|| app.task_view(row.task).expect("tombstone").record.released);
     assert_eq!(
         restored.shutdown(Duration::from_secs(15)),
         Ok(ShutdownState::Clean)
     );
+    // The application identifier spans restore. The internal request
+    // identities, including the one in the backup, do not.
+    use ito_ports::acceptance::AcceptanceStore;
+    let (store, lock) = ito_sqlite::ProcessLock::open(
+        &db.path(),
+        Some(profile.profile_id()),
+        ito_runtime::SystemClock,
+    )
+    .expect("independent host");
+    for request in requests {
+        assert_eq!(
+            store.receipt(
+                old_scope,
+                ito_domain::RequestId::new(request).expect("request")
+            ),
+            Err(StoreFailure::WrongEpoch)
+        );
+    }
+    store.close().expect("close");
+    lock.cancel_startup().expect("no writers");
 }

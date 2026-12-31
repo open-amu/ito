@@ -79,16 +79,13 @@ fn a_retained_seed_goal_reopens_the_route_before_the_new_upload_grant() {
     });
     let store = &*app.shared.store;
     let claim = store.manifest(store.history(), task).expect("claim");
-    let payload = fs::read_dir(temp.path().join("output").join(claim.name()))
-        .expect("task folder")
-        .map(|entry| entry.expect("member").path())
-        .find(|path| {
-            path.file_name()
-                .expect("name")
-                .to_string_lossy()
-                .starts_with("payload-")
-        })
-        .expect("selected file");
+    assert!(temp.path().join("output/.ito").join(claim.name()).is_dir());
+    let payload = crate::fixture::saved_path(
+        &app,
+        task,
+        crate::FileId::new(2).expect("payload"),
+        temp.path().join("output/x/b"),
+    );
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 
     // The fixture has a single nonempty v1 file and no tracker addresses.

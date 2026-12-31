@@ -88,7 +88,7 @@ impl CommitPlan {
     pub fn stop_targets(&self) -> impl Iterator<Item = BindingId> + '_ {
         let older = match self.write {
             Write::Remove(..) => self.next.writers().historical(),
-            Write::Create(_)
+            Write::Create(..)
             | Write::Pause(_)
             | Write::Resume(_)
             | Write::Dispatch(_)
@@ -102,6 +102,9 @@ impl CommitPlan {
             | Write::Sharing(..)
             | Write::Restart(..)
             | Write::Retire(_)
+            | Write::Recheck(_)
+            | Write::FinishRecheck
+            | Write::ReplaceMissing
             | Write::InvalidateCompletion(_)
             | Write::RestoreHold
             | Write::RestoreVerified
@@ -137,7 +140,7 @@ impl CommitPlan {
                     })
                 }
             },
-            Write::Create(_)
+            Write::Create(..)
             | Write::Pause(_)
             | Write::Resume(_)
             | Write::Remove(..)
@@ -151,6 +154,9 @@ impl CommitPlan {
             | Write::Sharing(..)
             | Write::Restart(..)
             | Write::Retire(_)
+            | Write::Recheck(_)
+            | Write::FinishRecheck
+            | Write::ReplaceMissing
             | Write::InvalidateCompletion(_)
             | Write::RestoreHold
             | Write::RestoreVerified

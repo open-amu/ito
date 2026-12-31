@@ -30,6 +30,9 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct Slots {
     pub(super) queue: SessionQueue,
+    // Ordinary memory pays for one group through store contention. This
+    // never holds the global retirement workspace between scans.
+    pub(super) replacement: Option<Box<ito_runtime::Replacement<ito_fs::Root>>>,
     active: BTreeMap<u64, Slot>,
     failed: HashMap<TaskId, Option<ControlVersion>>,
     retry: BTreeMap<u64, (ControlVersion, Instant)>,
@@ -206,6 +209,7 @@ impl Slots {
     }
 
     pub(super) fn join(&mut self, shared: &Shared) -> Result<(), ProfileError> {
+        self.replacement = None;
         let mut failure = None;
         while let Some((_, slot)) = self.active.pop_first() {
             if let Err(error) = self.finish(slot, shared, None) {

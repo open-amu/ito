@@ -27,9 +27,14 @@ impl Clock for FixedClock {
 fn example() -> (crate::fixture::TempDir, OpenMode, Request, CommitPlan) {
     let directory = crate::fixture::tempdir().expect("temporary profile");
     let path = directory.path().join("profile.db");
+    let (mode, request, plan) = reserve_at(&path);
+    (directory, mode, request, plan)
+}
+
+fn reserve_at(path: &std::path::Path) -> (OpenMode, Request, CommitPlan) {
     let profile = ProfileId::new(1).expect("profile");
     let epoch = StoreEpoch::new(2).expect("epoch");
-    let store = SqliteStore::open(&path, OpenMode::Create { profile, epoch }, FixedClock)
+    let store = SqliteStore::open(path, OpenMode::Create { profile, epoch }, FixedClock)
         .expect("initialize");
     let scope = store
         .authorize(PrincipalId::new(3).expect("principal"))
@@ -65,7 +70,6 @@ fn example() -> (crate::fixture::TempDir, OpenMode, Request, CommitPlan) {
     };
     store.close().expect("release initial writer");
     (
-        directory,
         OpenMode::Existing { profile, epoch },
         request,
         CommitPlan::create(command, assignment),

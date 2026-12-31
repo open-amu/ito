@@ -35,13 +35,12 @@ fn pruning_before_or_after_delivery_rebuilds_once_in_the_same_sixteenth_slot() {
     prune(&app, first.sequence.get());
     let initial = full(&stream);
     assert_eq!(initial, [app.task_view(first.task).expect("one")]);
-    let paused = app
-        .pause(
-            app.request().expect("key"),
-            first.task,
-            first.control_version,
-        )
+    let key = crate::fixture::next_window(&app);
+    let control_version = app
+        .pause(first.task, Some(first.control_version))
         .expect("pause");
+    let paused = crate::fixture::receipt(&app, key).expect("pause receipt");
+    assert_eq!(paused.control_version, control_version);
     let change = changes(&stream);
     assert_eq!(change.len(), 1);
     assert_eq!(change[0].record.sequence, paused.sequence);
@@ -128,13 +127,12 @@ fn a_future_observation_waits_for_the_matching_revision_and_arrives_only_once() 
     let (_temp, app, first) = crate::fixture::unscheduled();
     let stream = app.subscribe(Filter::Task(first.task)).expect("subscribe");
     assert_eq!(full(&stream)[0].record.sequence, first.sequence);
-    let pause = app
-        .pause(
-            app.request().expect("key"),
-            first.task,
-            first.control_version,
-        )
+    let key = crate::fixture::next_window(&app);
+    let control_version = app
+        .pause(first.task, Some(first.control_version))
         .expect("pause");
+    let pause = crate::fixture::receipt(&app, key).expect("pause receipt");
+    assert_eq!(pause.control_version, control_version);
     stream
         .with_stream(|queue| {
             let (runtime, stage) = following(queue);
@@ -143,13 +141,12 @@ fn a_future_observation_waits_for_the_matching_revision_and_arrives_only_once() 
             Ok(())
         })
         .expect("pause queued");
-    let resume = app
-        .resume(
-            app.request().expect("key"),
-            first.task,
-            pause.control_version,
-        )
+    let key = crate::fixture::next_window(&app);
+    let control_version = app
+        .resume(first.task, Some(pause.control_version))
         .expect("resume");
+    let resume = crate::fixture::receipt(&app, key).expect("resume receipt");
+    assert_eq!(resume.control_version, control_version);
     let current = app.task(first.task).expect("resumed");
     app.shared
         .parking
@@ -186,6 +183,8 @@ fn a_full_list_charges_its_inline_task_views_and_releases_each_snapshot_credit()
         let stream = app.subscribe(Filter::All).expect("reserve");
         let rows = full(&stream);
         assert_eq!(rows.len(), 65);
+        assert_eq!(rows[0].title.as_deref(), Some("a"));
+        assert!(rows[1..].iter().all(|r| r.title.as_deref() == Some("x")));
         assert!(rows.capacity() * size_of::<TaskView>() <= SNAPSHOT_BYTES);
         subscriptions.push(stream);
     }

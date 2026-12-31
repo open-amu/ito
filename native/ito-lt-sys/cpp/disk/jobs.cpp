@@ -186,10 +186,8 @@ void Jobs::perform(std::vector<Job> batch)
             // the worker job before a rejection can report an idle disk.
             if (kind == Work::upload) state->finish(kind, false);
             done(error);
-            if (download(kind)) {
-                pressure->completed(state->cancelled() || state->failed());
-                if (!pressure->blocked()) state->statistics().drained();
-            }
+            if (download(kind))
+                pressure->completed(state->cancelled() || state->failed(), &state->statistics());
             if (kind != Work::upload) state->finish(kind, !error && kind == Work::clear);
         });
     }

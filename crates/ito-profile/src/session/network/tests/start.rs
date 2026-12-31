@@ -10,6 +10,8 @@ use ito_ports::control::Progress;
 use ito_ports::shutdown::ShutdownStore;
 use ito_runtime::Controls;
 
+mod observation;
+
 type Sample = (Activity, Discovery);
 
 struct Samples {
@@ -98,10 +100,17 @@ fn sample(switching: bool) -> Samples {
     let task = row.task;
     let (selecting, selected, resuming, resumed) = writer(&app, task, |worker, binding| {
         let selecting = restrict(&app, worker, binding);
+        assert_eq!(
+            app.task_view(task)
+                .expect("selection pending")
+                .status
+                .network,
+            None
+        );
         select(worker, binding);
         let selected = status(&app, worker, binding);
-        let key = || app.request().expect("request");
-        let pause = app.pause(key(), task, row.control_version).expect("pause");
+
+        let pause = app.pause(task, Some(row.control_version)).expect("pause");
         let controls = Controls::new(
             &*shared.store,
             shared.store.history(),
@@ -117,8 +126,7 @@ fn sample(switching: bool) -> Samples {
             .progress
             .expect("coverage");
         assert_eq!((saved.verified_bytes(), saved.wanted_bytes()), (0, 1));
-        app.resume(key(), task, pause.control_version)
-            .expect("resume");
+        app.resume(task, Some(pause)).expect("resume");
         assert!(app.task(task).expect("paused").writers().all_paused());
         let resuming = restrict(&app, worker, binding);
         eventually(|| controls.drive(binding).expect("resume") == Progress::Applied);
@@ -152,6 +160,7 @@ fn sample(switching: bool) -> Samples {
             })
         );
         assert_eq!(view.status.traffic, None);
+        assert_eq!(view.status.network, None);
         eventually(|| worker.checkpoints.recheck(binding).expect("finish recheck"));
         (inherited, checking)
     });
@@ -274,14 +283,7 @@ fn status(app: &ProfileClient, worker: &SessionWorker<'_>, binding: Binding) -> 
     let (task, _, pending) = worker.snapshot(Some(binding)).expect("snapshot");
     assert!(!pending);
     assert_eq!(worker.network.changed(shared, &task), Ok(false));
-    shared.parking.set(
-        &task,
-        Report::Live(
-            worker.hold,
-            worker.network.fact(shared, &task),
-            worker.observation(&task, pending),
-        ),
-    );
+    shared.parking.set(&task, worker.report(&task, pending));
     let status = app.task_view(worker.task_id).expect("status").status;
     (status.activity, status.discovery)
 }

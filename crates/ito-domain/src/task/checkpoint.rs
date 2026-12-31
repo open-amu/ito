@@ -62,6 +62,7 @@ impl Task {
         self.direct_playback().ok_or(DomainError::NotReady)?;
         Ok(Self {
             checkpoint: State::Retired(None),
+            recheck: super::Recheck::Idle,
             ..self.next_revision()?
         })
     }
@@ -165,6 +166,11 @@ impl Task {
             return Err(DomainError::StaleSample);
         }
         Ok(Self {
+            recheck: if self.recheck == super::Recheck::Scanning {
+                super::Recheck::Idle
+            } else {
+                self.recheck
+            },
             checkpoint: State::Sealed {
                 serial,
                 progress: Some((progress, key.selection_version)),

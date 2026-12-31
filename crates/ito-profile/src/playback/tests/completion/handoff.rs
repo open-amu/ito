@@ -25,9 +25,8 @@ fn closing_during_dispatch_keeps_completion_with_or_without_a_new_pause() {
         assert_eq!(pending.confirmed_selection(), None);
         assert_eq!(pending.completion(), Some(AllVerified));
         let intent = if pause {
-            app.pause(app.request().expect("key"), task, pending.control_version())
+            app.pause(task, Some(pending.control_version()))
                 .expect("pause")
-                .control_version
         } else {
             pending.control_version()
         };

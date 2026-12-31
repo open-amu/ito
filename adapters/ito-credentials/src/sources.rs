@@ -21,7 +21,7 @@ const INVALID: SourceError = SourceError::ProtectionFailed;
 pub struct Vault<'a> {
     store: &'a dyn KeyStore,
     profile: ProfileId,
-    version: KeyVersion,
+    version: Option<KeyVersion>,
 }
 
 impl<'a> Vault<'a> {
@@ -30,14 +30,29 @@ impl<'a> Vault<'a> {
         Self {
             store,
             profile,
-            version,
+            version: Some(version),
         }
+    }
+
+    /// Authenticate older sources or their replay tag without selecting
+    /// a current encryption slot. No key can be inserted or used for writing.
+    pub fn reader(store: &'a dyn KeyStore, profile: ProfileId) -> Self {
+        Self {
+            store,
+            profile,
+            version: None,
+        }
+    }
+
+    fn write_version(&self) -> Result<KeyVersion, SourceError> {
+        self.version.ok_or(SourceError::KeyUnavailable)
     }
 
     /// Initialize a *new* profile explicitly. If the second insertion fails,
     /// keep the replay key and use rotate to finish provisioning a fresh slot.
     /// Never call this to repair a lost key in an existing profile.
     pub fn provision(&self) -> Result<(), SourceError> {
+        self.write_version()?;
         self.store
             .insert(self.profile, KeySlot::Replay, &SecretKey::generate()?)?;
         self.rotate()
@@ -46,10 +61,11 @@ impl<'a> Vault<'a> {
     /// Insert a new encryption key only if the profile replay key is available.
     /// The host publishes the new version after this succeeds.
     pub fn rotate(&self) -> Result<(), SourceError> {
+        let version = self.write_version()?;
         self.store.load(self.profile, KeySlot::Replay)?;
         self.store.insert(
             self.profile,
-            KeySlot::Encryption(self.version),
+            KeySlot::Encryption(version),
             &SecretKey::generate()?,
         )
     }
@@ -140,10 +156,11 @@ impl SourceVault for Vault<'_> {
     fn seal(&self, context: SourceContext, value: &str) -> Result<Vec<u8>, SourceError> {
         self.owner(context.binding)?;
         context.authenticate_value(value, |_| {})?;
+        let version = self.write_version()?;
         let key = self
             .store
-            .load(self.profile, KeySlot::Encryption(self.version))?;
-        envelope::seal(context, value, self.version, &key)
+            .load(self.profile, KeySlot::Encryption(version))?;
+        envelope::seal(context, value, version, &key)
     }
 
     fn seal_sources(
@@ -153,11 +170,12 @@ impl SourceVault for Vault<'_> {
         tag: [u8; 32],
     ) -> Result<SealedSources, SourceError> {
         self.owner(binding)?;
+        let version = self.write_version()?;
         let key = self
             .store
-            .load(self.profile, KeySlot::Encryption(self.version))?;
+            .load(self.profile, KeySlot::Encryption(version))?;
         list.seal_with(binding, tag, |context, value| {
-            envelope::seal(context, value, self.version, &key)
+            envelope::seal(context, value, version, &key)
         })
     }
 }

@@ -8,11 +8,17 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 |---|---|---|---|
 | 配置、受管配置 | profile, `ManagedProfile`, `ito-profile` | One store, its files, credentials and download sessions assembled and driven by Ito | Network settings belong to an individual profile |
 | 配置客户端 | `ProfileClient` | One principal's entry to an open managed profile | The tracker client serves a different role |
+| 引擎信息 | `EngineInfo`, `info` | Version, included backends and capabilities of this managed build | No current permission to use a capability |
+| 配置错误的处理 | `ErrorAction`, `ProfileError::action` | Next step for a failed call, preserving an unknown outcome | A task obstacle has a separate TaskAction |
+| 每位用户的任务上限 | `set_task_limit` | Limit output claims per principal, including draining removals | Independent of identity reservation limits |
 | 受管配置选项、配置错误 | `ProfileOptions`, `ProfileError` | Host directories, key provider, resolver and the outcome of one blocking call | No session or epoch allocation by the application |
 | 等待预算 | `wait_budget`, `call_until` | One deadline across all retries of a definite refusal. An explicit timeout replaces the default | No deadline authorizes a second uncertain write |
 | 主动取消、已取消 | `cancel`, `ProfileError::Cancelled` | Withdraw one managed subscription or playback reader and interrupt its wait. Repeated calls have no additional effect | `ProfileError::Closed` ends profile admission |
 | 受管配置关停 | `ManagedProfile::shutdown` | Stop admission once and share the final coordinator result across callers with independent timeouts | A timeout never releases ownership |
-| 配置请求 | `ProfileRequest` | One durable request key and its original history-bound window | Changing the key may submit a second create |
+| 内部请求 | `Submission`, `issue_window`, `request_id` | Retain the same history-bound window through certain refusals of one command | A different expected version requires a fresh command |
+| 选中的文件 | `requested_files` | Authorized current, pending or displaced membership in one snapshot | Highest rejected version can differ |
+| 重新核对 | `recheck` | Explicit verification of selected files | Repeating a selection is a no-op |
+| 请求重试 | `Parking::retry`, `take_retry` | Let the original worker consume a retry of a matching space suspension, or clear a retired read suspension | No new run intent or write permission |
 | 任务受阻原因、可用操作 | `TaskBlocker`, `TaskAction` | A current obstacle and what the caller can do to resolve it | Not a durable intent change |
 | 任务视图、任务状态 | `TaskView`, `TaskStatus` | One authorized projection and observations for that intent | An observation cannot grant permission |
 | 当前活动、等待原因 | `Activity`, `WaitReason` | Exactly one current activity, including an automatic wait or a blocker | Not a command or a durable phase |
@@ -80,7 +86,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 重验磁盘请求 | `RecheckTickets`, `service_with_recheck_retry`, `pending_ticket` | The paused picker can wait on one outstanding read, write or flush through the installed pins | Never replay a completed ticket, an uncertain operation or the piece submission |
 | 上传读取被拒 | `service_with_upload_refusal` | A refused read or an unverifiable file closes the upload grant before the empty reply | No bytes reach a peer. A short read through verified pins or a hash mismatch still requires a recheck |
 | 延后报告的磁盘错误 | `tickets::Deferred` | The owner reports a drain error on the next turn. Denied payloads with synced pins and unavailable disk requests retain their distinct causes through retirement | Failed uploads revoke the grant independently |
-| 磁盘作业预算、接收准入 | `JobBudget`, `ReceiveGate`, `ReceiveLimits` | Credits per job kind, checked before the picker writes, with limits verified at construction | A throttle notice does not guarantee that receiving stops |
+| 磁盘作业预算、接收准入 | `JobBudget`, `ReceiveGate`, `ReceiveLimits` | Credits per job kind, checked before the picker writes, with limits verified at construction | A hard refusal precedes picker admission even if the peer ignored pressure |
 | 受管写入、受管载荷组 | `ManagedWrite`, `ManagedPayload` | The writer installs or drops the whole group and accesses it by identity and offset | The driver depends on no concrete file system |
 | 原文件读错 | `Deferred::Unreadable`, `unreadable_at_close` | An ordinary piece read still failed between successful audits of the original pins. The owner preserves the execution through unsealed closure | Counts once at durable handoff. A failed path audit, a busy request and a write failure give no such evidence |
 | 传输中断 | `Transfer::WaitingForFiles`, `Transfer::Interrupted`, `interrupted_transfer` | A failed disk ticket stopped the native worker. Audit the original pins before automatically handing off the same selection. A new unsent choice can leave a missing payload behind | An ordinary retryable file audit leaves the worker usable |

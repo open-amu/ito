@@ -47,6 +47,21 @@ pub use discovery::DiscoveryConfig;
 pub use error::DriverError;
 use error::failure;
 
+fn admission_metadata(
+    metadata: Vec<u8>,
+    queue_limit: usize,
+    validate: fn(&[u8]) -> bool,
+) -> Result<Vec<u8>> {
+    if !(1..=1024).contains(&queue_limit) {
+        return Err(DriverError::Invalid);
+    }
+    let native = crate::sources::native_metadata(metadata.into()).ok_or(DriverError::Invalid)?;
+    if !validate(&native) {
+        return Err(DriverError::Invalid);
+    }
+    Ok(native.into_owned())
+}
+
 /// A single authenticated instance epoch serves one managed execution.
 /// Calls rendezvous with a private worker without queueing other jobs or
 /// waiting for alerts. At most one granted command waits for readiness.
@@ -94,9 +109,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         metadata: Vec<u8>,
         queue_limit: usize,
     ) -> Result<Self> {
-        if !(1..=1024).contains(&queue_limit) || !ito_lt_sys::validate_metainfo(&metadata) {
-            return Err(DriverError::Invalid);
-        }
+        let metadata = admission_metadata(metadata, queue_limit, ito_lt_sys::validate_metainfo)?;
         let slot = TorrentSlot::reserve(queue_limit)?;
         Self::spawn(
             session,

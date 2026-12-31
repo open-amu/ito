@@ -1,10 +1,11 @@
 //! An accepted client edit cannot race the final snapshot of a retirement.
-//! The set is locked only to reserve or return a key, never across I/O.
+//! The edit set only reserves keys. A revocation also invalidates a retained group.
 
 use super::{ProfileError, Shared, StoreFailure, Task, TaskId};
+use crate::PrincipalId;
 use ito_domain::{Creation, Desired};
 use ito_ports::recovery::RecoverySurvey;
-use std::sync::PoisonError;
+use std::sync::{MutexGuard, PoisonError, TryLockError};
 
 pub(crate) struct Edit<'a>(&'a Shared, TaskId);
 
@@ -69,6 +70,41 @@ impl Shared {
             .map_err(|_| ProfileError::Thread)?
             .remove(&task_id.get());
         Ok(())
+    }
+
+    // At most one candidate survives between scans. A revoke serializes
+    // with recording and checking its owner, never with physical work.
+    // This marker can veto reuse. Only the store can authorize a write.
+    fn replacement_owner(&self) -> Result<MutexGuard<'_, Option<PrincipalId>>, ProfileError> {
+        self.replacement_owner
+            .try_lock()
+            .map_err(|error| match error {
+                TryLockError::WouldBlock => StoreFailure::Busy.into(),
+                TryLockError::Poisoned(_) => ProfileError::Thread,
+            })
+    }
+
+    pub(crate) fn begin_replacement(&self, principal: PrincipalId) -> Result<(), ProfileError> {
+        *self.replacement_owner()? = Some(principal);
+        Ok(())
+    }
+
+    pub(crate) fn retains_replacement(&self, principal: PrincipalId) -> Result<bool, ProfileError> {
+        Ok(*self.replacement_owner()? == Some(principal))
+    }
+
+    pub(crate) fn revoke(&self, principal: PrincipalId) -> Result<(), ProfileError> {
+        let mut owner = self.replacement_owner()?;
+        let result = self.store.revoke(principal).map_err(ProfileError::from);
+        if *owner == Some(principal)
+            && matches!(
+                result,
+                Ok(()) | Err(ProfileError::Storage(StoreFailure::OutcomeUnknown))
+            )
+        {
+            *owner = None;
+        }
+        result
     }
 
     pub(crate) fn exclusive(&self, task_id: TaskId) -> Result<Edit<'_>, ProfileError> {

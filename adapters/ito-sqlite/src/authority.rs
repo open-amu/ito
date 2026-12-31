@@ -1,5 +1,8 @@
 //! The host manages grants. Commands can only exercise an existing grant.
 
+mod window;
+pub(crate) use window::Window;
+
 use std::{num::NonZeroU32, sync::Arc};
 
 use ito_domain::TaskId;
@@ -124,6 +127,10 @@ impl SqliteStore {
     /// Issue a window bound to this principal and storage history. The upper
     /// time bound is exclusive. Windows survive ordinary restarts.
     pub fn issue_window(&self, scope: Scope, ttl: NonZeroU32) -> Result<WindowId> {
+        self.window(scope, ttl, Window::Independent)
+    }
+
+    pub(crate) fn window(&self, scope: Scope, ttl: NonZeroU32, kind: Window) -> Result<WindowId> {
         let clock = Arc::clone(&self.clock);
         self.writer.transact(move |db| {
             check(db, scope)?;
@@ -134,16 +141,26 @@ impl SqliteStore {
             let expires = issued
                 .checked_add(i64::from(ttl.get()))
                 .ok_or(StoreError::OutOfRange)?;
-            let id = db.query_row(
-                "INSERT INTO request_windows(principal_id,store_epoch,issued_at,expires_at)
-                 VALUES (?1, ?2, ?3, ?4) RETURNING window_id",
-                params![scope.principal.get(), scope.epoch.get(), issued, expires],
+            let pending = match kind {
+                Window::Independent => false,
+                Window::Add(previous) => {
+                    if let Some(retained) = window::pending_add(db, scope, previous)? {
+                        return Ok(retained);
+                    }
+                    true
+                }
+            };
+            let serial = db.query_row(
+                "INSERT INTO request_windows(principal_id,store_epoch,issued_at,expires_at,pending_add)
+                 VALUES (?1, ?2, ?3, ?4, ?5) RETURNING window_id",
+                params![scope.principal.get(), scope.epoch.get(), issued, expires, pending],
                 |r| r.get(0),
             )?;
-            Ok(WindowId {
-                history: scope.history(),
-                serial: id,
-            })
+            let window = WindowId { history: scope.history(), serial };
+            if pending {
+                window.request_id().map_err(|_| StoreError::OutOfRange)?;
+            }
+            Ok(window)
         })
     }
 }

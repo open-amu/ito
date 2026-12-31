@@ -25,14 +25,15 @@ fn eight_stalled_downloads_give_the_ninth_a_turn_without_changing_intent() {
         }
     }
     advance(599);
-    let (info, sources) = crate::Metainfo::extract(SINGLE).expect("offline piece");
-    let key = || app.request().expect("request");
-    let row = app.create(key(), &info, &sources).expect("ninth");
-    let ninth = row.task;
-    let file = FileId::new(1).expect("payload");
     let accepted = app
-        .select(key(), ninth, row.control_version, &[file])
-        .expect("select");
+        .add(
+            crate::fixture::host_id(),
+            &crate::Torrent::parse(SINGLE).expect("offline piece"),
+            crate::AddOptions::default(),
+        )
+        .expect("add");
+    let ninth = accepted.task;
+    let file = FileId::new(1).expect("payload");
     let waiting = |task| {
         app.task_view(task).expect("status").status.activity
             == Activity::Waiting(WaitReason::Capacity)
@@ -72,7 +73,7 @@ fn eight_stalled_downloads_give_the_ninth_a_turn_without_changing_intent() {
     );
     assert_eq!(output, [b'A'; PIECE]);
     reader.cancel();
-    app.remove(key(), ninth, accepted.control_version)
+    app.remove(ninth, Some(accepted.control_version))
         .expect("free a slot");
     eventually(|| running(&app, first));
     let resumed = app.task(first).expect("resumed in a free slot");

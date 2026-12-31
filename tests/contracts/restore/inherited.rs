@@ -31,7 +31,8 @@ fn an_inherited_ready_execution_cannot_reissue_a_lost_attempt() {
         .backup(&backup.path())
         .expect("backup before dispatch");
     let (_, attempt) = host.dispatch(&ready, 1);
-    let stale = plan_dispatch(&ready, attempt, Claim::held_by(&ready)).expect("pre-restore plan");
+    let stale =
+        plan_dispatch(&ready, attempt, Claim::held_by(&ready), None).expect("pre-restore plan");
     host.close();
 
     let restored = backup.restore();
@@ -40,7 +41,7 @@ fn an_inherited_ready_execution_cannot_reissue_a_lost_attempt() {
     assert_eq!(held.creation(), Creation::Ready);
     assert!(held.is_frozen());
     assert_eq!(
-        plan_dispatch(&held, attempt, Claim::held_by(&held)),
+        plan_dispatch(&held, attempt, Claim::held_by(&held), None),
         Err(DomainError::NotReady.into())
     );
     assert!(matches!(

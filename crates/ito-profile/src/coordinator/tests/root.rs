@@ -35,19 +35,22 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
     assert!(before.checkpoint_serial().is_some());
     let store = &*app.shared.store;
     let claim = store.manifest(store.history(), task).expect("claim");
-    let payload = selected_file(temp.path().join("output").join(claim.name()));
+    let payload = crate::fixture::saved_path(
+        &app,
+        task,
+        FileId::new(2).expect("payload"),
+        temp.path().join("output/x/b"),
+    );
     let away = temp.path().join("moved");
     fs::rename(&payload, &away).expect("move payload");
-    let key = || app.request().expect("request");
-    let pause = app.pause(key(), task, row.control_version).expect("pause");
+
+    let pause = app.pause(task, Some(row.control_version)).expect("pause");
     eventually(|| {
         app.task(task).expect("paused").writers().all_paused()
             && app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });
-    let request = key();
-    let resume = app
-        .resume(request, task, pause.control_version)
-        .expect("resume");
+    let request = crate::fixture::next_window(&app);
+    let resume = app.resume(task, Some(pause)).expect("resume");
     eventually(|| {
         !app.task(task).expect("running").writers().all_paused()
             && app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
@@ -78,25 +81,16 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
     assert_eq!(after, running);
     assert_eq!(after.execution(), before.execution());
     assert_eq!(after.confirmed_selection(), before.confirmed_selection());
-    assert_eq!(app.receipt(request), Ok(Some(resume)));
+    assert_eq!(
+        crate::fixture::receipt(&app, request)
+            .expect("committed")
+            .control_version,
+        resume
+    );
     assert!(store.manifest(store.history(), task) == Ok(claim));
-    app.remove(key(), task, resume.control_version)
-        .expect("remove");
+    app.remove(task, Some(resume)).expect("remove");
     eventually(|| app.task(task).expect("released").is_released());
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
-}
-
-fn selected_file(folder: std::path::PathBuf) -> std::path::PathBuf {
-    fs::read_dir(folder)
-        .expect("task folder")
-        .map(|entry| entry.expect("member").path())
-        .find(|path| {
-            path.file_name()
-                .expect("member")
-                .to_string_lossy()
-                .starts_with("payload-")
-        })
-        .expect("selected file")
 }
 
 #[test]
@@ -127,11 +121,7 @@ fn pause_without_original_root(replace: bool) {
         ito_fs::create_private_directory(&root).expect("empty replacement");
     }
     let paused = app
-        .pause(
-            app.request().expect("request"),
-            task_id,
-            row.control_version,
-        )
+        .pause(task_id, Some(row.control_version))
         .expect("audit paused files");
     wait_for_file_blocker(&app, task_id);
     let blocker = app.task_view(task_id).map(crate::status::obstacle);
@@ -146,19 +136,13 @@ fn pause_without_original_root(replace: bool) {
         app.task(task_id).expect("paused").writers().all_paused()
             && app.task_view(task_id).map(crate::status::obstacle) == Ok(None)
     });
-    let resumed = app
-        .resume(
-            app.request().expect("request"),
-            task_id,
-            paused.control_version,
-        )
-        .expect("resume");
+    let resumed = app.resume(task_id, Some(paused)).expect("resume");
     eventually(|| {
         let current = app.task(task_id).expect("recovered");
         current.checkpoint_serial().is_some() && !current.writers().all_paused()
     });
     let after = app.task(task_id).expect("live writer");
-    assert_eq!(after.control_version(), resumed.control_version);
+    assert_eq!(after.control_version(), resumed);
     assert!(!after.is_released());
     assert_eq!(
         host.shutdown(Duration::from_secs(10)),
@@ -239,25 +223,27 @@ fn park_missing_group(payload_only: bool) {
     }
     let store = &*app.shared.store;
     let base = store.manifest(store.history(), task_id).expect("claim");
-    let folder = temp.path().join("output").join(base.name());
     let group = if payload_only {
-        selected_file(folder)
+        crate::fixture::saved_path(
+            &app,
+            task_id,
+            FileId::new(2).expect("payload"),
+            temp.path().join("output/x/b"),
+        )
     } else {
-        folder
+        temp.path().join("output/.ito").join(base.name())
     };
     let moved = temp.path().join("elsewhere");
     fs::rename(&group, &moved).expect("move selected file or folder");
     // Force an audit and let the writer settle the resume before pressure.
-    let key = || app.request().expect("key");
+
     let paused = app
-        .pause(key(), task_id, first.control_version)
+        .pause(task_id, Some(first.control_version))
         .expect("pause");
     eventually(|| {
         app.task_view(task_id).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });
-    let resumed = app
-        .resume(key(), task_id, paused.control_version)
-        .expect("resume");
+    let resumed = app.resume(task_id, Some(paused)).expect("resume");
     eventually(|| {
         let active = app.task(task_id).expect("running");
         !active.writers().all_paused()
@@ -274,13 +260,13 @@ fn park_missing_group(payload_only: bool) {
     assert_eq!(held.creation(), Creation::Ready);
     assert_eq!(held.desired(), Desired::Run);
     assert!(held.inherited_selection() && held.needs_full_recheck());
-    assert_eq!(held.control_version(), resumed.control_version);
+    assert_eq!(held.control_version(), resumed);
     assert_eq!(
         app.task_view(task_id).map(crate::status::obstacle),
         Ok(Some(crate::status::Files))
     );
     fs::rename(&moved, &group).expect("return original");
-    app.remove(key(), ninth.task, ninth.control_version)
+    app.remove(ninth.task, Some(ninth.control_version))
         .expect("free slot");
     eventually(|| {
         let live = app.task(task_id).expect("rechecked");
@@ -331,8 +317,8 @@ fn close_with_unsent_pause(close_early: bool) {
     let root = temp.path().join("output");
     let moved = temp.path().join("elsewhere");
     fs::rename(&root, &moved).expect("move output root");
-    let key = app.request().expect("request");
-    let paused = app.pause(key, task, row.control_version).expect("pause");
+    let key = crate::fixture::next_window(&app);
+    let paused = app.pause(task, Some(row.control_version)).expect("pause");
     eventually(|| {
         app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });
@@ -355,12 +341,18 @@ fn close_with_unsent_pause(close_early: bool) {
     let held = app.task(task).expect("successor");
     assert_ne!(held.execution(), before.execution());
     assert_eq!(held.desired(), Desired::Paused);
-    assert_eq!(held.control_version(), paused.control_version);
+    assert_eq!(held.control_version(), paused);
     assert_eq!(held.latest_selection(), before.confirmed_selection());
     assert!(held.needs_full_recheck());
     assert_eq!(held.checkpoint_serial(), None);
-    assert_eq!(app.pause(key, task, row.control_version), Ok(paused));
-    app.resume(app.request().expect("resume"), task, held.control_version())
+    assert_eq!(
+        crate::fixture::receipt(&app, key)
+            .expect("original")
+            .control_version,
+        paused
+    );
+    assert_eq!(app.pause(task, None), Ok(paused));
+    app.resume(task, Some(held.control_version()))
         .expect("resume");
     eventually(|| {
         let running = app.task(task).expect("resumed");

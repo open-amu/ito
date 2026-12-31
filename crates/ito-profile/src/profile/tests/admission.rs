@@ -3,39 +3,107 @@
 
 use super::*;
 use crate::{
-    FileId, Metainfo, PrincipalId, StoreFailure,
-    fixture::{TORRENT, profile_with},
+    FileId, PrincipalId, StoreFailure, Torrent,
+    fixture::{TORRENT, next_window, profile_with, receipt, selection_receipt, unselected, window},
 };
 use std::sync::{Arc, mpsc::sync_channel};
 
 const WAIT: Duration = Duration::from_secs(10);
 
 #[test]
+fn repeating_a_paused_queued_choice_never_reserves_another_version() {
+    let (_temp, app, row) = crate::fixture::unscheduled();
+    let file = FileId::new(1).expect("member");
+    let first = app
+        .pause(row.task, Some(row.control_version))
+        .expect("pause");
+    let current = app.select(row.task, Some(first), &[file]).expect("queue");
+    let original = app.task(row.task).expect("queued");
+    let marker = next_window(&app);
+    assert_eq!(app.select(row.task, Some(current), &[file]), Ok(current));
+    assert_eq!(app.select(row.task, None, &[file]), Ok(current));
+    assert_eq!(window(&app), marker);
+    assert_eq!(app.task(row.task), Ok(original));
+    app.shared.stop();
+    app.shared.announcers.join().expect("join");
+}
+
+#[test]
+fn one_resume_can_release_a_read_suspend_without_changing_the_intent() {
+    let (_temp, app, row) = crate::fixture::unscheduled();
+    let original = app.task(row.task).expect("initial task");
+    let now = std::time::Instant::now();
+    for _ in 0..3 {
+        app.shared.parking.damaged(&original, now);
+    }
+    let blocked = crate::coordinator::Report::Waiting(crate::coordinator::Parked::Damaged);
+    assert_eq!(app.shared.parking.get(&original), blocked);
+    assert_eq!(
+        app.resume(row.task, Some(row.control_version)),
+        Ok(row.control_version)
+    );
+    assert_ne!(app.shared.parking.get(&original), blocked);
+    assert_eq!(app.task(row.task), Ok(original));
+    app.shared.stop();
+    app.shared.announcers.join().expect("join");
+}
+
+#[test]
+fn repeated_desired_controls_leave_the_task_and_its_version_alone() {
+    let (_temp, app, row) = crate::fixture::unscheduled();
+    let original = app.task(row.task).expect("initial task");
+    assert_eq!(
+        app.resume(row.task, Some(row.control_version)),
+        Ok(row.control_version)
+    );
+    assert_eq!(app.task(row.task), Ok(original));
+    let paused = app.pause(row.task, None).expect("pause");
+    let marker = next_window(&app);
+    assert_eq!(app.pause(row.task, Some(paused)), Ok(paused));
+    assert_eq!(app.pause(row.task, None), Ok(paused));
+    assert_eq!(window(&app), marker);
+    let removed = app.remove(row.task, Some(paused)).expect("remove");
+    let original = app.task(row.task).expect("removed");
+    assert_eq!(app.remove(row.task, None), Ok(removed));
+    assert_eq!(app.remove(row.task, Some(removed)), Ok(removed));
+    let stale = ito_domain::DomainError::VersionConflict {
+        expected: paused,
+        actual: removed,
+    };
+    assert_eq!(
+        app.remove(row.task, Some(paused)),
+        Err(ito_runtime::ServiceError::from(ito_engine::PlanError::from(stale)).into())
+    );
+    assert_eq!(app.task(row.task), Ok(original));
+    app.shared.stop();
+    app.shared.announcers.join().expect("join");
+}
+
+#[test]
 fn a_store_closed_after_admission_is_visible_as_shutdown_across_the_managed_api() {
     let principal = PrincipalId::new(1).expect("user");
     let file = FileId::new(1).expect("file");
-    let (info, sources) = Metainfo::extract(TORRENT).expect("torrent");
+    let torrent = Torrent::parse(TORRENT).expect("torrent");
     for operation in [
         "task_view",
-        "layout",
-        "receipt",
+        "files",
+        "recheck",
         "client",
         "revoke",
         "backup",
-        "create",
+        "add",
         "pause",
         "resume",
         "remove",
         "select",
         "open_reader",
         "configure_network",
+        "network_settings",
+        "unsupported_network",
     ] {
         let (_sessions, temp, host, app) = profile();
         let host = Arc::new(host);
-        let row = app
-            .create(app.request().expect("request"), &info, &sources)
-            .expect("create");
-        let key = app.request().expect("edit");
+        let row = unselected(&app, TORRENT);
         let closing = Arc::clone(&host);
         let destination = temp.path().join("db/backup.db");
         *app.shared.after_admission.lock().expect("gate") = Some(Box::new(move || {
@@ -43,19 +111,34 @@ fn a_store_closed_after_admission_is_visible_as_shutdown_across_the_managed_api(
         }));
         let error = match operation {
             "task_view" => app.task_view(row.task).err(),
-            "layout" => app.layout(row.task).err(),
-            "receipt" => app.receipt(key).err(),
+            "files" => app.files(row.task).err(),
+            "recheck" => app.recheck(row.task).err(),
             "client" => host.client(principal).err(),
             "revoke" => host.revoke(principal).err(),
             "backup" => host.backup(&destination).err(),
-            "create" => app.create(key, &info, &sources).err(),
-            "pause" => app.pause(key, row.task, row.control_version).err(),
-            "resume" => app.resume(key, row.task, row.control_version).err(),
-            "remove" => app.remove(key, row.task, row.control_version).err(),
+            "add" => app
+                .add(
+                    crate::fixture::host_id(),
+                    &torrent,
+                    crate::AddOptions::default(),
+                )
+                .err(),
+            "pause" => app.pause(row.task, Some(row.control_version)).err(),
+            "resume" => app.resume(row.task, Some(row.control_version)).err(),
+            "remove" => app.remove(row.task, Some(row.control_version)).err(),
             "select" => app
-                .select(key, row.task, row.control_version, &[file])
+                .select(row.task, Some(row.control_version), &[file])
                 .err(),
             "open_reader" => app.open_reader(row.task, file, WAIT).err(),
+            "network_settings" => host.network_settings().err(),
+            "unsupported_network" => {
+                let settings = crate::NetworkSettings::new(
+                    crate::NetworkCapabilities::ALL,
+                    crate::NetworkLimits::new(1, 1, 1).expect("limits"),
+                )
+                .expect("settings");
+                host.configure_network(settings, Default::default()).err()
+            }
             "configure_network" => host
                 .configure_network(crate::NetworkSettings::CLOSED, Default::default())
                 .err(),
@@ -69,36 +152,29 @@ fn a_store_closed_after_admission_is_visible_as_shutdown_across_the_managed_api(
 #[test]
 fn no_wait_leaves_the_request_unused_and_a_later_call_accepts_it_once() {
     let (_sessions, _temp, host, app) = profile_with(|o| o.wait_budget(Duration::ZERO));
-    let (info, sources) = Metainfo::extract(TORRENT).expect("torrent");
-    let row = app
-        .create(app.request().expect("request"), &info, &sources)
-        .expect("create");
-    let key = app.request().expect("edit");
+    let row = unselected(&app, TORRENT);
+    let key = next_window(&app);
     let prior = app.task(row.task).expect("prior");
     let edit = app.shared.exclusive(row.task).expect("hold");
-    let pause = || app.pause(key, row.task, row.control_version);
+    let pause = || app.pause(row.task, Some(row.control_version));
     let files = [FileId::new(1).expect("file"); ito_ports::files::MAX_TARGETS + 1];
     for invalid in [&files[..0], files.as_slice()] {
         assert_eq!(
-            app.select(key, row.task, row.control_version, invalid),
+            app.select(row.task, Some(row.control_version), invalid),
             Err(StoreFailure::OutOfRange.into())
         );
     }
-    let mut wrong = key.window();
-    wrong.history.epoch = crate::StoreEpoch::new(wrong.history.epoch.get() + 1).expect("epoch");
-    let wrong = crate::ProfileRequest::from_window(wrong).expect("request in another history");
-    assert_eq!(
-        app.pause(wrong, row.task, row.control_version),
-        Err(StoreFailure::WrongEpoch.into())
-    );
     assert_eq!(pause(), Err(StoreFailure::Busy.into()));
-    assert_eq!(app.receipt(key), Ok(None));
+    assert_eq!(receipt(&app, key), None);
     assert_eq!(app.task(row.task), Ok(prior));
     drop(edit);
-    let receipt = pause().expect("retry once");
-    assert_eq!(pause(), Ok(receipt));
-    assert_eq!(app.receipt(key), Ok(Some(receipt)));
-    assert_eq!(receipt.control_version.get(), row.control_version.get() + 1);
+    let control_version = pause().expect("retry once");
+    assert_eq!(app.pause(row.task, None), Ok(control_version));
+    assert_eq!(
+        receipt(&app, key).expect("one receipt").control_version,
+        control_version
+    );
+    assert_eq!(control_version.get(), row.control_version.get() + 1);
     assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
 }
 
@@ -109,14 +185,12 @@ fn a_busy_edit_must_recheck_the_grant_version_and_profile_before_acceptance() {
         Pause,
         Close,
     }
-    let (info, sources) = Metainfo::extract(TORRENT).expect("torrent");
     let principal = PrincipalId::new(1).expect("user");
     for change in [Change::Revoke, Change::Pause, Change::Close] {
         let (_sessions, temp, host, app) = profile();
-        let row = app
-            .create(app.request().expect("request"), &info, &sources)
-            .expect("create");
-        let key = app.request().expect("edit");
+        let row = unselected(&app, TORRENT);
+        let other = window(&app);
+        let key = next_window(&app);
         let edit = app.shared.exclusive(row.task).expect("hold");
         let (refused, wait) = sync_channel(0);
         let (retry, resume) = sync_channel(0);
@@ -126,7 +200,7 @@ fn a_busy_edit_must_recheck_the_grant_version_and_profile_before_acceptance() {
         }));
         let mut actual = row.control_version;
         thread::scope(|threads| {
-            let pending = threads.spawn(|| app.pause(key, row.task, row.control_version));
+            let pending = threads.spawn(|| app.pause(row.task, Some(row.control_version)));
             wait.recv_timeout(WAIT).expect("first refusal");
             drop(edit);
             let error = match change {
@@ -135,9 +209,19 @@ fn a_busy_edit_must_recheck_the_grant_version_and_profile_before_acceptance() {
                     StoreFailure::Unauthorized.into()
                 }
                 Change::Pause => {
-                    let other = app.request().expect("competing key");
+                    use ito_ports::acceptance::{Command, EngineService, Pause, Request};
                     actual = app
-                        .pause(other, row.task, row.control_version)
+                        .shared
+                        .service
+                        .submit(Request {
+                            window: other,
+                            scope: app.scope,
+                            command: Command::Pause(Pause {
+                                request: other.request_id().expect("request"),
+                                task: row.task,
+                                expected: row.control_version,
+                            }),
+                        })
                         .expect("competing pause")
                         .control_version;
                     let conflict = ito_domain::DomainError::VersionConflict {
@@ -167,7 +251,7 @@ fn a_busy_edit_must_recheck_the_grant_version_and_profile_before_acceptance() {
             host
         };
         let next = host.client(principal).expect("fresh grant");
-        assert_eq!(next.receipt(key), Ok(None));
+        assert_eq!(receipt(&next, key), None);
         assert_eq!(
             next.task(row.task).expect("latest").control_version(),
             actual
@@ -196,14 +280,12 @@ fn an_unrepresentable_wait_is_rejected_before_creating_the_database() {
 fn a_removed_task_never_waits_for_a_new_selection_but_retains_the_previous_receipt() {
     use ito_ports::files::{FileStore, PayloadRoot};
     let (_sessions, _temp, host, app) = profile();
-    let (info, sources) = Metainfo::extract(TORRENT).expect("torrent");
-    let row = app
-        .create(app.request().expect("request"), &info, &sources)
-        .expect("create");
+    let row = unselected(&app, TORRENT);
     let file = FileId::new(2).expect("file");
-    let select = app.request().expect("choice");
-    let choose = || app.select(select, row.task, row.control_version, &[file]);
-    let accepted = choose().expect("choice");
+    let select = next_window(&app);
+    let accepted = app
+        .select(row.task, Some(row.control_version), &[file])
+        .expect("choice");
     eventually(|| {
         app.task(row.task)
             .expect("sealed")
@@ -218,24 +300,49 @@ fn a_removed_task_never_waits_for_a_new_selection_but_retains_the_previous_recei
         .expect("root")
         .guard_payloads(&group)
         .expect("pin");
-    let removed = app
-        .remove(
-            app.request().expect("remove"),
-            row.task,
-            accepted.control_version,
-        )
-        .expect("remove");
-    let retry = app.request().expect("new choice");
+    let removed = app.remove(row.task, Some(accepted)).expect("remove");
+    let retry = next_window(&app);
     *app.shared.before_retry.lock().expect("gate") = Some(Box::new(|| {
         panic!("a removed task cannot receive a new selection")
     }));
     assert_eq!(
-        app.select(retry, row.task, removed.control_version, &[file]),
+        app.select(row.task, Some(removed), &[file]),
         Err(StoreFailure::StalePlan.into())
     );
-    assert_eq!(app.receipt(retry), Ok(None));
-    assert_eq!(choose(), Ok(accepted));
+    assert_eq!(receipt(&app, retry), None);
+    assert_eq!(
+        selection_receipt(&app, select, row.task, row.control_version, &[file]),
+        Ok(accepted)
+    );
     pin.close();
     eventually(|| app.task(row.task).expect("released").is_released());
     assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn an_identical_choice_must_still_check_admission_and_the_latest_grant() {
+    let (_sessions, _temp, host, app) = profile();
+    let file = FileId::new(2).expect("byte");
+    let torrent = Torrent::parse(TORRENT).expect("torrent");
+    let options = crate::AddOptions::new(crate::FileChoice::Only(vec![file])).paused();
+    let row = app
+        .add(crate::fixture::host_id(), &torrent, options)
+        .expect("add");
+    let before = app.task(row.task).expect("queued");
+    let marker = next_window(&app);
+    assert_eq!(app.select(row.task, None, &[file]), Ok(row.control_version));
+    let next = host.client(app.scope.principal).expect("new grant");
+    assert_eq!(
+        app.select(row.task, None, &[file]),
+        Err(StoreFailure::Unauthorized.into())
+    );
+    assert_eq!(window(&next), marker);
+    assert_eq!(next.task(row.task), Ok(before));
+    assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
+    for files in [&[file][..], &[]] {
+        assert_eq!(
+            next.select(row.task, None, files),
+            Err(ProfileError::Closed)
+        );
+    }
 }

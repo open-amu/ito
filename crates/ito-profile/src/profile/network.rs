@@ -5,7 +5,10 @@
 mod tests;
 
 use super::ManagedProfile;
-use crate::{NetworkConditions, NetworkSettings, ProfileError, Shared, shared::NetworkShares};
+use crate::{
+    NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkSettings, ProfileError,
+    Shared, shared::NetworkShares,
+};
 use ito_ports::{store::StoreFailure, watch::WatchStore};
 use ito_runtime::{Network, NetworkSnapshot};
 use std::{
@@ -14,10 +17,22 @@ use std::{
 };
 
 impl ManagedProfile {
+    /// Read the last committed profile totals. Reading them never confirms
+    /// the environment for this open or grants a session network access.
+    pub fn network_settings(&self) -> Result<NetworkSettings, ProfileError> {
+        let shared = &self.shared;
+        shared.call(|| {
+            let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
+            Ok(network.policy()?.policy().settings())
+        })
+    }
+
     /// Explicitly confirm the host's current network conditions. Concurrent
     /// callers wait their turn and each replaces the preceding policy.
     /// A queued caller is refused once shutdown starts. A stale policy needs
     /// a fresh call. A gate opens only after physical readback.
+    /// An unsupported request leaves every setting and condition intact.
+    /// Use [crate::info()] to see which features this build supports.
     /// Pass profile totals. This open redistributes them as eligible
     /// sessions change, issuing a new policy version if the divisor changes.
     /// The returned snapshot can therefore become stale without another call.
@@ -44,6 +59,16 @@ impl Shared {
         settings: NetworkSettings,
         conditions: NetworkConditions,
     ) -> Result<NetworkSnapshot, ProfileError> {
+        let supported = crate::info::supported_network();
+        let requested = settings.capabilities();
+        let missing = NetworkCapability::ALL
+            .into_iter()
+            .filter(|&feature| requested.contains(feature) && !supported.contains(feature))
+            .collect();
+        if missing != NetworkCapabilities::NONE {
+            self.check_admission()?;
+            return Err(ProfileError::UnsupportedNetwork(missing));
+        }
         let mut members = self.configuring()?;
         self.check_admission()?;
         let network = Network::new(&*self.store, self.store.history(), &self.scheduler);

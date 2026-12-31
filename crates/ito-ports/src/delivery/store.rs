@@ -21,6 +21,10 @@ pub struct DeliverySnapshot {
     /// A finished queued task still needs a picker for a sharing goal.
     /// A fresh verified grant is always required before uploading.
     pub sharing_due: bool,
+    /// A named group refused before a priority grant, with no effective
+    /// fallback or superseding choice. Probe its files before handing the
+    /// group to the first dispatch of a fresh execution.
+    pub displaced: Option<ito_domain::ManifestId>,
 }
 
 /// Storage responsibilities for transaction B, transaction C and read-only inventory.

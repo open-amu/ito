@@ -81,7 +81,10 @@ impl WorkerSlot {
 /// can serve without a session. Profile shutdown wakes all workers and the
 /// coordinator joins direct owners, including cancelled opens and failures.
 #[derive(Default)]
-pub(crate) struct Readers(Mutex<BTreeMap<u64, PlaybackRegistration>>);
+pub(crate) struct Readers(
+    Mutex<BTreeMap<u64, PlaybackRegistration>>,
+    #[cfg(test)] Mutex<Option<Box<dyn FnOnce() + Send>>>,
+);
 
 impl Readers {
     pub(crate) fn has_sessions(&self) -> bool {

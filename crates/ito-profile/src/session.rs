@@ -69,6 +69,7 @@ impl<'a> SessionWorker<'a> {
         let mut schedule = DriveSchedule::default();
         let mut previous = None;
         let mut previous_intent = None;
+        let mut last_probe = None;
         let mut pressure = pressure::Eligibility::default();
         loop {
             *self
@@ -87,18 +88,24 @@ impl<'a> SessionWorker<'a> {
             let control_version = task.control_version();
             if previous_intent.replace(control_version) != Some(control_version) {
                 self.sharing = None;
+                last_probe = None;
             }
             self.retain_sample(&task);
-            if self.hold.changed(control_version) {
-                self.network.invalidate();
-            }
+            #[cfg(test)]
+            self.inject_output_full(control_version, binding)?;
+            self.review_hold(&task, pending);
             let closing = shared.closing.load(Ordering::Acquire);
             // A superseded create has no writer to stop. Let the
             // coordinator retry a busy drain while it is still scanning.
             if task.is_released()
                 || (!closing && task.creation() == Creation::Superseded)
                 || (task.creation() == Creation::Ready
-                    && (closing || task.desired() == Desired::Paused || task.selection().is_none()))
+                    && (closing
+                        || (task.desired() == Desired::Paused && !task.recheck_requested())
+                        || (task.selection().is_none()
+                            && reread(shared, || shared.delivery_snapshot(self.task_id))?
+                                .displaced
+                                .is_none())))
             {
                 return Ok(());
             }
@@ -114,7 +121,14 @@ impl<'a> SessionWorker<'a> {
                 && matches!(task.selection(), Some(SelectionStatus::Pending(_)))
                 && self.root.identity().is_ok();
             let retiring = closing
+                || task.recheck()==ito_domain::Recheck::Retiring
+                // A selected file can disappear between the exclusive
+                // inspection and the next pin or hash. Only a successor
+                // may reconsider the displaced choice or replace it.
+                || (task.recheck()==ito_domain::Recheck::Scanning
+                    && self.hold.files() && !self.hold.full() && !self.waiting_for_root())
                 || changing
+                || self.files_returned(&task, &mut last_probe)?
                 || (task.desired() == Desired::Paused
                     && task.completion().is_some_and(Completion::wanted_complete)
                     && shared.demand.reader_pending(&task, shared.demand.now())
@@ -150,14 +164,7 @@ impl<'a> SessionWorker<'a> {
                 }
                 return self.retire(&task);
             }
-            shared.parking.set(
-                &task,
-                Report::Live(
-                    self.hold,
-                    self.network.fact(shared, &task),
-                    self.observation(&task, pending),
-                ),
-            );
+            shared.parking.set(&task, self.report(&task, pending));
             match plan_drive(
                 &schedule,
                 control_version,

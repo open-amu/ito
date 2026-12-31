@@ -6,7 +6,7 @@ use ito_domain::{ControlVersion, ExecutionId, SelectionKey};
 use ito_ports::sharing::SharingReply;
 use ito_runtime::{PickerSample, VerifiedBytes};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Flow {
     binding: Binding,
     selection: SelectionKey,
@@ -71,10 +71,10 @@ impl Flow {
             selection,
             intent: task.control_version(),
             at,
-            sample,
             peers,
             received: rate(|s| s.downloaded_bytes),
             sent: rate(|s| s.uploaded_bytes),
+            sample,
         })
     }
 }
@@ -82,10 +82,23 @@ impl Flow {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Observation {
     pub(crate) execution: ExecutionId,
+    pub(crate) network: Option<crate::EffectiveNetwork>,
     pub(crate) flow: Option<Arc<Flow>>,
     pub(crate) checking: Option<VerifiedBytes>,
     pub(crate) sharing: bool,
     pub(crate) pending: bool,
+}
+
+impl Observation {
+    // One check for the total and every file derived from this picker.
+    pub(crate) fn sample(&self, task: &Task) -> Option<&PickerSample> {
+        if self.execution != task.execution().id {
+            return None;
+        }
+        let flow = self.flow.as_ref()?;
+        flow.verified(task)?;
+        Some(&flow.sample)
+    }
 }
 
 impl SessionWorker<'_> {
@@ -109,6 +122,7 @@ impl SessionWorker<'_> {
             });
         Observation {
             execution: task.execution().id,
+            network: None,
             flow: self.flow.clone().filter(|flow| flow.applies(task)),
             checking,
             sharing: self.sharing == Some(SharingReply::Active),
@@ -125,6 +139,7 @@ mod tests {
         pub(crate) fn transferring(task: &Task, binding: Binding, at: Instant) -> Self {
             Self {
                 execution: task.execution().id,
+                network: None,
                 flow: Some(Arc::new(Flow {
                     binding,
                     intent: task.control_version(),
@@ -149,6 +164,11 @@ mod tests {
         PickerSample {
             progress: ito_domain::SelectionProgress::new(Completion::Incomplete, 0, 1)
                 .expect("initial"),
+            files: [ito_domain::FileProgress {
+                file_id: ito_domain::FileId::new(1).expect("file"),
+                verified_bytes: Some(0),
+            }]
+            .into(),
             serial: None,
             downloaded_bytes: 8192,
             uploaded_bytes: 128,
@@ -157,23 +177,55 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_retains_file_counts_only_until_a_new_seal_or_removal() {
+        let (pending, task, binding) = crate::fixture::confirmed(1);
+        let task_id = task.execution().task;
+        let reports = crate::coordinator::Parking::default();
+        let current = Observation::transferring(&task, binding, Instant::now());
+        let live = Report::Live(Hold::default(), RouteFact::Active(None), current);
+        assert_eq!(live.file_progress(&pending), None);
+        assert_eq!(live.file_progress(&task), Some(initial().files));
+        reports.set(&task, live.clone());
+        let pause = task.pause(task_id, task.control_version()).expect("pause");
+        let retained = reports.get(&pause);
+        assert_eq!(retained.file_progress(&pause), Some(initial().files));
+        let sealed = pause
+            .observed_pause(binding, true)
+            .expect("paused")
+            .checkpoint(
+                binding,
+                pause.confirmed_selection().expect("selection"),
+                ito_domain::CheckpointSerial::new(1).expect("first"),
+                ito_domain::SelectionProgress::new(Completion::AllVerified, 1, 1).expect("sealed"),
+            )
+            .expect("new seal");
+        let removed = task
+            .remove(task_id, task.control_version())
+            .expect("remove")
+            .0;
+        for report in [live, retained] {
+            assert_eq!(report.file_progress(&sealed), None);
+            assert_eq!(report.file_progress(&removed), None);
+        }
+    }
+
+    #[test]
     fn rates_use_elapsed_time_and_never_count_the_initial_baseline() {
         let (_, task, binding) = crate::fixture::confirmed(1);
         let t = Instant::now();
-        let sample = initial();
-        let first = Flow::next(&task, binding, None, t, sample, None).expect("first");
+        let first = Flow::next(&task, binding, None, t, initial(), None).expect("first");
         assert_eq!((first.received, first.sent), (0, 0));
         let current = PickerSample {
             downloaded_bytes: 8448,
             uploaded_bytes: 160,
-            ..sample
+            ..initial()
         };
         let next = Flow::next(
             &task,
             binding,
             Some(&first),
             t + Duration::from_millis(250),
-            current,
+            current.clone(),
             Some(2),
         )
         .expect("next");

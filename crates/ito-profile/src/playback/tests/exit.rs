@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-    Receipt, ShutdownState,
+    AddReceipt, ShutdownState,
     fixture::{add, eventually, profile},
 };
 
@@ -11,7 +11,7 @@ fn payload() -> FileId {
     FileId::new(2).expect("one byte file")
 }
 
-fn failed_worker(app: &ProfileClient, failure: fn() -> Result<(), ProfileError>) -> Receipt {
+fn failed_worker(app: &ProfileClient, failure: fn() -> Result<(), ProfileError>) -> AddReceipt {
     let row = add(app, payload().get());
     eventually(|| {
         let task = app.task(row.task).expect("live task");
@@ -72,12 +72,8 @@ fn busy_is_reported_once_then_the_same_session_accepts_and_releases_a_reader() {
 fn a_playback_error_without_another_open_does_not_block_removal() {
     let (_sessions, _temp, host, app) = profile();
     let removed = failed_worker(&app, || Err(StoreFailure::Unavailable.into()));
-    app.remove(
-        app.request().expect("key"),
-        removed.task,
-        removed.control_version,
-    )
-    .expect("remove");
+    app.remove(removed.task, Some(removed.control_version))
+        .expect("remove");
     eventually(|| app.task(removed.task).expect("task").is_released());
     assert_eq!(
         host.shutdown(Duration::from_secs(15)),

@@ -28,8 +28,8 @@ pub enum TaskAction {
     Select,
     /// Confirm settings and current connectivity.
     ConfigureNetwork,
-    /// Supply the matching original torrent.
-    SupplyMetainfo,
+    /// Remove this legacy task and add its original torrent with a new application key.
+    AddAgain,
     /// Check the existing data and the supplied identity.
     VerifyFiles,
     /// Unlock the original credential provider.
@@ -86,6 +86,8 @@ impl TaskBlocker {
     fn after_failure(desired: Desired, error: ProfileError) -> Self {
         match error {
             ProfileError::Missing => Self::MissingMetainfo,
+            ProfileError::UnsupportedNetwork(_) => Self::NetworkConditions,
+            ProfileError::UnsupportedLayout => Self::Files,
             ProfileError::Storage(StoreFailure::Full | StoreFailure::OutputFull) => Self::DiskFull,
             ProfileError::Storage(StoreFailure::Unauthorized | StoreFailure::Unavailable)
                 if desired == Desired::Removed =>
@@ -114,7 +116,7 @@ impl TaskBlocker {
         match self {
             Self::Selection => TaskAction::Select,
             Self::NetworkConfirmation | Self::NetworkConditions => TaskAction::ConfigureNetwork,
-            Self::MissingMetainfo => TaskAction::SupplyMetainfo,
+            Self::MissingMetainfo => TaskAction::AddAgain,
             Self::MetainfoUnconfirmed | Self::Damaged => TaskAction::VerifyFiles,
             Self::Keys => TaskAction::UnlockKeys,
             Self::Restore => TaskAction::VerifyRestore,
@@ -132,14 +134,50 @@ impl ProfileClient {
     /// concurrent change. A status never grants file or network access.
     pub fn task_view(&self, task_id: TaskId) -> Result<TaskView, ProfileError> {
         self.shared.call(|| {
-            let view = read_view(&self.shared.parking, task_id, || {
+            let mut view = read_view(&self.shared.parking, task_id, || {
                 ito_runtime::Watch::new(&*self.shared.store)
                     .current(self.scope, task_id)?
                     .ok_or(ProfileError::Missing)
             })?;
+            titles(
+                &self.shared,
+                self.scope,
+                std::slice::from_mut(&mut view),
+                || Ok(()),
+            )?;
+            current_network(&self.shared, std::slice::from_mut(&mut view));
             self.shared.ensure_open()?;
             Ok(view)
         })
+    }
+}
+
+// A new policy need not change a task revision or wake its worker yet.
+// Check the publication again after the last read on both delivery paths.
+pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
+    let current = shared.network.lock().ok().and_then(|policy| {
+        policy
+            .as_ref()
+            .map(|snapshot| snapshot.policy().network_version())
+    });
+    for row in rows {
+        let status = &mut row.status;
+        if status
+            .network
+            .is_some_and(|review| Some(review.network_version()) != current)
+        {
+            status.network = None;
+            status.discovery = Discovery::Off;
+            if matches!(
+                status.activity,
+                Activity::Transferring | Activity::Blocked(TaskBlocker::NetworkConditions)
+            ) {
+                status.activity = Activity::Starting;
+            }
+        } else if status.discovery == Discovery::Failed(DiscoveryIssue::Keys) {
+            // Reauthenticate the entire source inventory on unlock.
+            status.network = None;
+        }
     }
 }
 
@@ -161,5 +199,31 @@ fn read_view(
     let report = parking.observe(task_id);
     let (task, record) = current()?;
     let status = reason::status(&task, report(&task), std::time::Instant::now());
-    Ok(TaskView { record, status })
+    Ok(TaskView {
+        title: None,
+        record,
+        status,
+    })
+}
+
+// Titles are immutable across edits and release. Bound the lookup scratch
+// space independently of the full list, and recheck the grant on every page.
+pub(crate) fn titles(
+    shared: &crate::Shared,
+    scope: crate::Scope,
+    rows: &mut [TaskView],
+    check: impl Fn() -> Result<(), ProfileError>,
+) -> Result<(), ProfileError> {
+    for page in rows.chunks_mut(ito_ports::watch::STATUS_ROWS) {
+        check()?;
+        let ids: Vec<_> = page.iter().map(|row| row.record.task).collect();
+        let titles = shared.store.task_titles(scope, &ids)?;
+        if titles.len() != page.len() {
+            return Err(StoreFailure::Corrupt.into());
+        }
+        for (row, title) in page.iter_mut().zip(titles) {
+            row.title = title;
+        }
+    }
+    Ok(())
 }

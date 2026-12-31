@@ -1,7 +1,7 @@
 //! Startup and reconnection share the same facts as live reconciliation.
 //! Recovery never schedules another create from a missing response.
 
-use ito_domain::{Creation, Desired, Session};
+use ito_domain::{Creation, Desired, Recheck, Session};
 use ito_ports::{delivery::DeliverySnapshot, store::Claim};
 
 /// Scheduling hint after a single pass. This never grants dispatch authority.
@@ -29,13 +29,13 @@ pub fn classify(snapshot: &DeliverySnapshot) -> RecoveryState {
         RecoveryState::Frozen
     } else if task.is_released() {
         RecoveryState::Released
-    } else if task.creation() == Creation::Ready
-        && task.desired() == Desired::Run
+    } else if task.is_dispatchable()
         && snapshot.claim == Claim::held_by(task)
         && snapshot.next.is_some()
     {
         RecoveryState::ReadyToCreate
-    } else if task.desired() == Desired::Run
+    } else if matches!(task.creation(), Creation::Bound(..))
+        && (task.desired() == Desired::Run || task.recheck() == Recheck::Scanning)
         && matches!(
             task.selection(),
             Some(ito_domain::SelectionStatus::Pending(_))

@@ -1,15 +1,15 @@
 # Managed profile
 
 Use the [example](../../crates/ito-profile/examples/managed_profile.rs) for a complete caller.
-The [host tests](../../crates/ito-profile/tests/host.rs) name settings, file IDs,
-completion and errors and build an independent inventory with live writers
-using the [profile exports](../../crates/ito-profile/src/lib.rs) alone.
+The [host tests](../../crates/ito-profile/tests/host.rs) use [profile exports](../../crates/ito-profile/src/lib.rs) alone.
+[Error actions](../../crates/ito-profile/src/error/action.rs) preserve the original refusal or uncertain outcome.
+[Task limits](../../crates/ito-profile/src/profile/quota.rs) use [claim limits](../../adapters/ito-sqlite/src/quota.rs) under exclusive metainfo admission.
 The [profile](../../crates/ito-profile/src/profile.rs) owns one database, root, process lock
 and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) distinguishes create, open and restore.
 [Shared state](../../crates/ito-profile/src/shared.rs) supplies the same store and scheduler
 to every runtime entry. No runtime entry depends on this crate.
 
-The application owns `ManagedProfile`, `ProfileClient`, [`Subscription`](watch.md) and
+Inspect a [torrent](../../crates/ito-profile/src/torrent.rs) before admission. The application owns `ManagedProfile`, `ProfileClient`, [`Subscription`](watch.md) and
 [`PlaybackReader`](playback.md). Their methods take `&self`. The [compile-time checks](../../crates/ito-profile/tests/host.rs)
 require `Send + Sync + 'static` for all four and for each delivered `ListUpdate`. Share a handle
 through `Arc` or clone a client to keep its grant. Calling `client` again for the same
@@ -39,10 +39,10 @@ during recheck or without a live sample. Rates require the same intent too.
 
 ## Follow one task
 
-1. [Request](../../crates/ito-profile/src/client/request.rs) encodes one window. The
-   [client](../../crates/ito-profile/src/client.rs) submits the original command under a
-   current grant. [Selection](../../crates/ito-profile/src/client/selection.rs) compares
-   membership on replay even after handoff or release.
+1. [Addition](commands.md) commits the first selection under the application key.
+   [Commands](../../crates/ito-profile/src/client/intent.rs) keep their windows internal.
+   [Selection](../../crates/ito-profile/src/client/selection.rs) compares authorized
+   membership before changing versions. Only an explicit recheck can repeat a choice.
 2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) ranks [session requests](scheduler.md) across all bounded pages.
    [Admission](../../crates/ito-profile/src/coordinator/admission.rs) sees the task and
    restore barrier together. A busy task read leaves the other tasks on that page eligible.

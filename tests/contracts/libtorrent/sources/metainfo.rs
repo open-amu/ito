@@ -6,6 +6,9 @@ use ito_ports::sources::{ContentId, MAX_SOURCE_BYTES, MAX_SOURCES};
 
 const INFO: &str = "d6:lengthi3e4:name1:x12:piece lengthi16384e6:pieces20:12345678901234567890e";
 
+#[path = "metainfo/names.rs"]
+mod names;
+
 #[test]
 fn a_list_without_a_usable_tracker_yields_to_the_single_announce() {
     let raw = format!(

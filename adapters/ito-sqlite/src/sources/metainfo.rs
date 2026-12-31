@@ -1,6 +1,9 @@
 //! Metainfo follows the task across executions and survives release only
 //! as replay evidence. Admission never guesses an identity from a layout.
 
+mod names;
+pub(crate) use names::missing_names;
+pub(crate) use names::validate_names;
 mod record;
 mod registration;
 mod supply;
@@ -63,6 +66,7 @@ pub(crate) fn check_replay(
 }
 
 pub(crate) fn retire(db: &Connection, task: TaskId) -> Result<()> {
+    names::retire(db, task)?;
     let retired = db.execute(
         "UPDATE task_metainfo SET envelope=NULL WHERE task_id=?1 AND envelope IS NOT NULL",
         [task.get()],
@@ -80,6 +84,15 @@ pub(crate) fn retire(db: &Connection, task: TaskId) -> Result<()> {
 }
 
 impl MetainfoStore for SqliteStore {
+    fn file_listing(
+        &self,
+        scope: Scope,
+        task: TaskId,
+    ) -> std::result::Result<Option<ito_ports::sources::FileListing>, StoreFailure> {
+        self.read(|db| names::listing(db, scope, task))
+            .map_err(Into::into)
+    }
+
     fn load_metainfo(
         &self,
         scope: Scope,

@@ -2,17 +2,21 @@
 //! roots. Unrelated siblings can register concurrently. Never lock filesystem /.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::{File, TryLockError},
+    os::unix::ffi::OsStrExt,
     path::{Component, Path, PathBuf},
 };
 
-use ito_ports::store::StoreFailure;
+use ito_ports::{files::MAX_PATH_BYTES, store::StoreFailure};
 pub(crate) use ito_volume_sys::VolumeId;
-use rustix::fs::{AtFlags, Dir, Stat, fstat, statat};
+use rustix::fs::{AtFlags, Dir, Mode, Stat, fstat, mkdirat, statat};
 
-use super::{create_directory, directory, entry_exists, failure, lock_error, reopen_directory};
-use crate::Result;
+use super::{
+    Errno, StampKind, check_identity, check_private, check_stamp_absent, directory, failure,
+    identity, lock_error, reopen_directory, sync_directory,
+};
+use crate::{Result, os::Registration};
 
 const MAX_DIRECTORIES: usize = 128;
 
@@ -30,15 +34,67 @@ pub(crate) struct Lineage {
     root: File,
 }
 
+impl Lineage {
+    // Pinned relative opens retain their original budget after a move.
+    pub(crate) fn payload_units(&self) -> usize {
+        MAX_PATH_BYTES
+    }
+
+    // An external player opens one absolute path. Count the pinned names
+    // (including any expanded system prefix) and one slash per component.
+    // PATH_MAX also includes the terminating NUL.
+    pub(crate) fn payload_bytes(&self) -> usize {
+        #[cfg(target_os = "macos")]
+        const SYSTEM: usize = 1024;
+        #[cfg(target_os = "linux")]
+        const SYSTEM: usize = 4096;
+        self.path
+            .iter()
+            .fold(SYSTEM - 2, |left, (_, name, _)| {
+                left.saturating_sub(name.len()).saturating_sub(1)
+            })
+            .min(MAX_PATH_BYTES)
+    }
+}
+
 pub(crate) fn open_lineage(path: &Path, marker: &str) -> Result<Lineage> {
-    traverse(path, marker, false)
+    traverse(path, marker, directory)
 }
 
 pub(crate) fn create_lineage(path: &Path, marker: &str) -> Result<Lineage> {
-    traverse(path, marker, true)
+    traverse(path, marker, |parent, name| create_directory(parent, name))
 }
 
-fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
+pub(crate) fn register_lineage(path: &Path, marker: &str) -> Result<Lineage> {
+    traverse(path, marker, |parent, name| {
+        if entry_exists(parent, name)? {
+            directory(parent, name)
+        } else {
+            create_directory(parent, name)
+        }
+    })
+}
+
+// Keep the first pin across the blocking parent flush. A replacement
+// during the flush must never receive a new stamp or a child.
+pub(crate) fn create_directory(parent: &File, name: impl AsRef<OsStr>) -> Result<File> {
+    let name = name.as_ref();
+    mkdirat(parent, name, Mode::RWXU).map_err(failure)?;
+    let created = directory(parent, name)?;
+    check_private(&created, identity(parent)?.device())?;
+    sync_directory(parent)?;
+    check_identity(&directory(parent, name)?, identity(&created)?)?;
+    check_empty(&created)?;
+    check_stamp_absent(&created, StampKind::Root)?;
+    check_stamp_absent(&created, StampKind::Artifact)?;
+    Ok(created)
+}
+
+fn traverse(
+    path: &Path,
+    marker: &str,
+    open_leaf: impl Fn(&File, &OsStr) -> Result<File>,
+) -> Result<Lineage> {
     let mut chain = Vec::new();
     let mut parent = File::open("/").map_err(|_| StoreFailure::Unavailable)?;
     let path = system_path(path);
@@ -55,16 +111,18 @@ fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
             return Err(StoreFailure::OutOfRange);
         }
         let last = names.peek().is_none();
-        if last && create {
-            create_directory(&parent, name)?;
-        }
-        let child = directory(&parent, name)?;
+        let child = if last {
+            open_leaf(&parent, name)?
+        } else {
+            directory(&parent, name)?
+        };
         let pinned = fstat(&child).map_err(failure)?;
         if !last {
             child.try_lock_shared().map_err(lock_error)?;
             if entry_exists(&child, marker)? {
                 return Err(StoreFailure::Unauthorized);
             }
+            check_stamp_absent(&child, StampKind::Root)?;
         }
         chain.push((parent, name.to_owned(), pinned));
         parent = child;
@@ -78,15 +136,15 @@ fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
     })
 }
 
-pub(crate) fn registration(lineage: &Lineage) -> Result<File> {
-    // Open a distinct file description. Cloning lineage.root would retain
-    // the registration lock in surviving readers and writers.
-    let file = reopen_directory(&lineage.root)?;
-    file.try_lock().map_err(lock_error)?;
+pub(crate) fn registration(lineage: &Lineage) -> Result<Registration> {
+    // Give only the host a distinct lock to release across a concurrent fork.
+    // Surviving readers and writers keep their original lineage and leases.
+    let registration =
+        Registration::acquire(reopen_directory(&lineage.root)?).map_err(lock_error)?;
     // Some filesystems accept advisory lock requests without enforcing
     // them. A second, independent open must actually conflict.
     match lineage.root.try_lock_shared() {
-        Err(TryLockError::WouldBlock) => Ok(file),
+        Err(TryLockError::WouldBlock) => Ok(registration),
         Ok(()) | Err(TryLockError::Error(_)) => Err(StoreFailure::Unavailable),
     }
 }
@@ -103,10 +161,38 @@ pub(crate) fn verified_root(lineage: &Lineage) -> Result<&File> {
     Ok(&lineage.root)
 }
 
+pub(crate) fn entry_exists(parent: &File, name: impl AsRef<OsStr>) -> Result<bool> {
+    match statat(parent, name.as_ref(), AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => Ok(true),
+        Err(Errno::NOENT) => Ok(false),
+        Err(error) => Err(failure(error)),
+    }
+}
+
 pub(crate) fn check_empty(root: &File) -> Result<()> {
-    for entry in Dir::read_from(root).map_err(failure)? {
-        if !matches!(entry.map_err(failure)?.file_name().to_bytes(), b"." | b"..") {
-            return Err(StoreFailure::Unauthorized);
+    entries(root, 1, |_, _| Err(StoreFailure::Unauthorized))
+}
+
+// Own one independent cursor until return, including visitor error or early
+// stop. Never open a child. Enumeration supplies candidates, not ownership.
+pub(crate) fn entries(
+    parent: &File,
+    limit: usize,
+    mut visit: impl FnMut(&OsStr, u128) -> Result<bool>,
+) -> Result<()> {
+    if limit == 0 {
+        return Ok(());
+    }
+    let dir = Dir::new(reopen_directory(parent)?).map_err(failure)?;
+    let children = dir.filter(|item| match item {
+        Ok(entry) => !matches!(entry.file_name().to_bytes(), b"." | b".."),
+        Err(_) => true,
+    });
+    for item in children.take(limit) {
+        let entry = item.map_err(failure)?;
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if visit(name, entry.ino().into())? {
+            break;
         }
     }
     Ok(())

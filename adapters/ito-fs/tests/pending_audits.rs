@@ -95,7 +95,9 @@ fn audit(outage: Outage) {
         ])
         .expect("base");
     let file_id = FileId::new(1).expect("file");
-    let files = root.prepare_payloads(&group, &[file_id]).expect("payloads");
+    let files = root
+        .prepare_payloads(&group, &[file_id], None)
+        .expect("payloads");
     let pins = || root.pin_payloads(&group, &files).expect("candidate");
     let writer = root.write_handle(&group).expect("writer");
     let lease = path.join(format!(".ito-lease-{}", group.name()));

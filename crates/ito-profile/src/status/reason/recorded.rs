@@ -15,6 +15,8 @@ impl TaskView {
             Activity::Idle
         } else if record.frozen {
             Activity::Blocked(TaskBlocker::Frozen)
+        } else if record.recheck_requested {
+            Activity::Starting
         } else {
             resting(
                 record.desired,
@@ -25,11 +27,16 @@ impl TaskView {
         };
         let status = TaskStatus {
             activity,
+            network: None,
             discovery: Discovery::Off,
             verified: record.progress.map(Into::into),
             traffic: None,
         };
-        Self { record, status }
+        Self {
+            title: None,
+            record,
+            status,
+        }
     }
 }
 

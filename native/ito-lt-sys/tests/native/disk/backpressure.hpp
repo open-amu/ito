@@ -142,4 +142,61 @@ inline void throttle_subscriptions_do_not_retain_peers_or_wake_a_retired_session
     }
     verify(!next->wakes && !pressure.blocked(), "retired peer rearmed");
 }
+
+inline void a_hundred_receivers_recheck_the_watermark_when_a_wake_refills_the_disk()
+{
+    using ito::native::disk::DownloadPressure;
+    constexpr auto mark = DownloadPressure::watermark;
+    constexpr unsigned limit = 100;
+    struct Peer final : lt::disk_observer {
+        DownloadPressure* disk = nullptr;
+        std::weak_ptr<Peer> self;
+        int bytes = 0;
+        int notifications = 0;
+        int resumed = 0;
+        void on_disk() override { ++notifications; }
+        static void wake(lt::disk_observer& observer, int remaining, bool choked)
+        {
+            auto& peer = static_cast<Peer&>(observer);
+            verify(remaining == peer.bytes && choked, "late subscription replaced the suffix");
+            auto& pressure = *peer.disk;
+            if (pressure.blocked()) {
+                verify(pressure.subscribe(peer.self, limit, remaining, choked, wake),
+                       "second burst lost a waiting peer");
+                return;
+            }
+            ++peer.resumed;
+            if (remaining == 1)
+                for (unsigned i = 0; i < mark; ++i) pressure.accepted();
+        }
+    };
+    DownloadPressure pressure;
+    std::array<std::shared_ptr<Peer>, limit> peers;
+    auto const extra = std::make_shared<Peer>();
+    verify(!pressure.subscribe(extra, limit, 0, false, Peer::wake) && !pressure.blocked(),
+           "empty disk stranded a waiter");
+    for (unsigned i = 0; i < mark; ++i) pressure.accepted();
+    int bytes = 0;
+    for (auto& peer : peers) {
+        peer = std::make_shared<Peer>();
+        peer->self = peer;
+        peer->disk = &pressure;
+        peer->bytes = ++bytes;
+        verify(pressure.subscribe(peer, limit)
+               && pressure.subscribe(peer, limit, peer->bytes, true, Peer::wake)
+               && pressure.subscribe(peer, limit, 0, false, Peer::wake)
+               && pressure.subscribe(peer, limit), "duplicate peer consumed a slot");
+    }
+    verify(!pressure.subscribe(extra, limit), "extra peer took a control slot");
+    for (unsigned i = 0; i < mark; ++i) pressure.completed(false);
+    verify(pressure.blocked() && peers.front()->resumed == 1, "first peer did not refill the queue");
+    for (auto const& peer : peers) {
+        verify(peer->notifications == 1, "lost or duplicated an existing write notification");
+        verify(peer->resumed == int(peer == peers.front()), "reentrant burst passed the watermark");
+    }
+    for (unsigned i = 0; i < mark; ++i) pressure.completed(false);
+    for (auto const& peer : peers)
+        verify(peer->resumed == 1 && peer->notifications == 1, "missing or repeated resume");
+    verify(!pressure.blocked(), "last wake left a stale subscription");
+}
 }

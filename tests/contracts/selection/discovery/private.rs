@@ -32,6 +32,56 @@ fn site(t: &Trial, ordinal: u16) -> TrackerTarget {
 }
 
 #[test]
+fn a_pending_resolution_keeps_the_private_slot_and_needs_no_failure_backoff() {
+    let t = Trial::new();
+    let policy = setup_with(
+        &t,
+        SourcePrivacy::Private,
+        [OutboundTcp, HttpsTracker].into(),
+    );
+    let worker = t.host.network().with_drivers(&t.driver);
+    let calls = RefCell::new(Vec::new());
+    let send = |slot, time, result: Result<TrackerReply, TrackerError>| {
+        let response = RefCell::new(Some(result));
+        worker.announce(
+            &policy,
+            site(&t, slot),
+            &Site(|ordinal| {
+                calls.borrow_mut().push(ordinal);
+                response.borrow_mut().take().expect("one call")
+            }),
+            &Clock(time),
+            false,
+        )
+    };
+    for tick in 0..8 {
+        assert_eq!(
+            send(1, tick, Err(TrackerError::Busy)),
+            Err(WorkerError::Tracker(TrackerError::Busy))
+        );
+        assert_eq!(
+            send(2, tick, Ok(reply())),
+            Err(WorkerError::Tracker(TrackerError::Forbidden))
+        );
+        assert_eq!(t.driver.failed_site.get(), None);
+        assert_eq!(t.driver.peers.get(), 0);
+        assert_eq!(t.host.scheduler.usage(), Ok(Default::default()));
+    }
+    assert!(matches!(
+        send(1, 8, Ok(reply())),
+        Ok(AnnounceProgress::Sent { offered: 1, .. })
+    ));
+    assert!(matches!(
+        send(1, 9, Err(TrackerError::Busy)),
+        Ok(AnnounceProgress::Deferred(_))
+    ));
+    assert_eq!(calls.into_inner(), [1; 9]);
+    assert_eq!(t.driver.peers.get(), 1);
+    assert!(!t.driver.inhibited.get());
+    assert_eq!(t.host.scheduler.usage(), Ok(Default::default()));
+}
+
+#[test]
 fn a_private_writer_cannot_contact_a_second_site_during_an_announcement() {
     let t = Trial::new();
     let policy = setup_with(

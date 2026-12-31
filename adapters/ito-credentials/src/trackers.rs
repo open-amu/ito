@@ -73,21 +73,21 @@ impl TrackerClient for Trackers<'_> {
             return Err(TrackerError::Cancelled);
         }
         let mut selected = None;
-        self.vault
-            .verify_trackers(sources, |position, text| {
-                if position == ordinal {
-                    selected = Some(Zeroizing::new(text.to_owned()));
-                }
-            })
-            .map_err(|error| match error {
-                SourceError::KeyUnavailable => TrackerError::KeyUnavailable,
-                SourceError::Invalid | SourceError::ProtectionFailed => TrackerError::Forbidden,
-                SourceError::Limit => TrackerError::Limit,
-            })?;
-        let endpoint = selected.ok_or(TrackerError::Invalid)?;
+        let verified = self.vault.verify_trackers(sources, |position, text| {
+            if position == ordinal {
+                selected = Some(Zeroizing::new(text.to_owned()));
+            }
+        });
+        // A late provider failure cannot mark a withdrawn route as locked.
         if !current() {
             return Err(TrackerError::Cancelled);
         }
+        verified.map_err(|error| match error {
+            SourceError::KeyUnavailable => TrackerError::KeyUnavailable,
+            SourceError::Invalid | SourceError::ProtectionFailed => TrackerError::Forbidden,
+            SourceError::Limit => TrackerError::Limit,
+        })?;
+        let endpoint = selected.ok_or(TrackerError::Invalid)?;
         self.transport.announce(&endpoint, request, current)
     }
 }

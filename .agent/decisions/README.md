@@ -5,11 +5,21 @@ decided, why, and what would justify opening it again.
 
 | Page | In one line |
 |---|---|
+| [linux-replays](linux-replays.md) | Give each core replay its own runner and overlap independent native suites within a mount |
 | [exit-needs-independent-proof](exit-needs-independent-proof.md) | Only a qualified process-lifetime lock can replace the independent process survey for an in-process writer |
 | [recorded-completion](recorded-completion.md) | Record the last seal for the effective choice and carry it only across a valid handoff |
+| [requested-recheck](requested-recheck.md) | A receipt requests fresh evidence for the current selection without changing download intent |
+| [replacing-missing-files](replacing-missing-files.md) | Preserve physical custody until a missing member has a fresh durable identity |
+| [recovery-reviews](recovery-reviews.md) | A managed caller may return reviewed facts only with independent verification |
 | [full-recheck-after-restart](full-recheck-after-restart.md) | Every restart hashes all candidate pieces again |
+| [host-feedback](host-feedback.md) | Explain failed calls and network exclusions without changing grants or retrying work |
+| [managed-keys](managed-keys.md) | Publish a profile write version only after a confirmed insertion |
+| [system-dns](system-dns.md) | Query absolute names off the announcement path, keep pending lookups out of site failover |
+| [host-task-id](host-task-id.md) | One scoped application key and immutable receipt for an addition with a pending first choice |
 | [metainfo-with-claim](metainfo-with-claim.md) | Admit routing-free metainfo with the files and bind future writers to the recorded content |
 | [retire-changed-paths](retire-changed-paths.md) | Changed names can deny a seal without keeping a joined writer alive |
+| [saved-files](saved-files.md) | Keep private support files and pinned visible names under one root and one claim |
+| [torrent-names](torrent-names.md) | Bind portable names to native slots and retain only the title on release |
 | [list-updates](list-updates.md) | One managed list position through paging, pruning and transient observations |
 | [managed-waits](managed-waits.md) | One deadline per managed call, renewable custody only on verified delivery |
 | [no-direct-reads](no-direct-reads.md) | Read alerts for live writers and verified, pinned groups after retirement |
@@ -24,6 +34,7 @@ decided, why, and what would justify opening it again.
 | [session-queue](session-queue.md) | Retire one eligible writer per waiting task and protect playback through handoff |
 | [hosts-wait](hosts-wait.md) | Hosts wait on a hint instead of calling `pump` in a loop |
 | [network-budget-shares](network-budget-shares.md) | Version the divisor for running sessions and keep aggregate activation checks |
+| [session-connections](session-connections.md) | Choose the single-session ceiling with a mixed-source test. Stop at the disk watermark even inside a receive |
 | [throughput-claims](throughput-claims.md) | No public throughput claim before the judged comparison |
 | [private-tracker-switch](private-tracker-switch.md) | Keep one site per private writer through verified withdrawal and a fresh grant |
 | [tracker-renewal](tracker-renewal.md) | A disconnected replacement route can request fresh candidates after the station minimum and a local floor |

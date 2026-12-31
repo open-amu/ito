@@ -5,7 +5,9 @@ mod queue;
 use std::sync::Arc;
 
 use ito_domain::{RequestId, Session, Task, TaskId};
-use ito_engine::{PlanError, plan_create, plan_pause, plan_remove, plan_resume};
+use ito_engine::{
+    PlanError, plan_create, plan_pause, plan_remove, plan_request_recheck, plan_resume,
+};
 use ito_ports::{
     acceptance::{
         AcceptanceStore, Admission, Assignment, Command, EngineService, Receipt, Request, Scope,
@@ -64,6 +66,7 @@ impl<S: AcceptanceStore> Service<S> {
                 (
                     Command::Create(_)
                     | Command::Pause(_)
+                    | Command::Recheck(_)
                     | Command::Resume(_)
                     | Command::Remove(_),
                     Admission::Replay(receipt),
@@ -90,6 +93,9 @@ impl<S: AcceptanceStore> Service<S> {
                 }
                 (Command::Pause(command), Admission::Intent(task)) => {
                     plan_pause(command, task.as_ref())?
+                }
+                (Command::Recheck(command), Admission::Intent(task)) => {
+                    plan_request_recheck(command, task.as_ref())?
                 }
                 (Command::Resume(command), Admission::Intent(task)) => {
                     plan_resume(command, task.as_ref())?

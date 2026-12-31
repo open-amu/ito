@@ -4,8 +4,10 @@
 mod history;
 mod outcome;
 
-use super::{Creation, DomainError, Task};
-use crate::{ControlVersion, Selection, SelectionKey, SelectionVersion, TaskId};
+use super::{Creation, DomainError, Download, Phase, Start, Task};
+use crate::{
+    ControlVersion, ExecutionId, Selection, SelectionKey, SelectionVersion, Session, TaskId,
+};
 pub use history::SelectionHistory;
 
 /// Compact status for task snapshots. The potentially large manifest and
@@ -134,6 +136,24 @@ impl Head {
 }
 
 impl Task {
+    /// Record the initial intent and files with the create. The writer
+    /// still owes a complete readback before any payload can be used.
+    pub fn add(
+        task: TaskId,
+        execution: ExecutionId,
+        session: Session,
+        download: Download,
+        start: Start,
+        choice: &Selection,
+    ) -> Result<Self, DomainError> {
+        let initial = Self::new(task, execution, session, download);
+        Ok(Self {
+            phase: Phase::Claimed(start.desired()),
+            selection: Some(Head::request(&initial, choice.key())?),
+            ..initial
+        })
+    }
+
     /// Pending choice, or the effective confirmation after a refusal.
     /// No effective choice does not imply that version one is available.
     pub fn selection(&self) -> Option<SelectionStatus> {
@@ -175,6 +195,7 @@ impl Task {
         Ok(Self {
             selection: Some(Head::request(self, choice.key())?),
             checkpoint: self.checkpoint.after_choice(),
+            recheck: super::Recheck::Idle,
             control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
             ..self.next_revision()?
         })

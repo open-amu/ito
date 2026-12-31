@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use crate::{Result, SqliteStore, StoreError, authority};
 
-fn clean_at_watermark(db: &Connection) -> Result<bool> {
+pub(crate) fn clean_at_watermark(db: &Connection) -> Result<bool> {
     let (clean, last, current): (u64, u64, u64) = db
         .query_row(
             "SELECT s.clean, s.high_water, e.high_water FROM shutdown_marker s

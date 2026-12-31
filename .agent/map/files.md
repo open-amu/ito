@@ -8,6 +8,9 @@
 - [files/metainfo.rs](../../crates/ito-runtime/src/files/metainfo.rs) loads a live envelope or attaches one trusted extraction to a legacy claim.
 - Adapter: [root.rs](../../adapters/ito-fs/src/root.rs) (`Root::register`), [guard.rs](../../adapters/ito-fs/src/guard.rs) (`Drain`, `PayloadGuard`), [write_handle.rs](../../adapters/ito-fs/src/write_handle.rs), [pin.rs](../../adapters/ito-fs/src/pin.rs), [stamp.rs](../../adapters/ito-fs/src/stamp.rs)
 - [`create_private_directory`](../../adapters/ito-fs/src/root.rs) creates the last component for application state or a future root. It uses the same pinned ancestors as registration and leaves the child unsealed. The [fixture](../../tests/src/directory.rs) delegates to this entry on both platforms.
+- [Unix root registration](../../adapters/ito-fs/src/os/unix/lineage.rs) owns a separate
+  host lock. [Closing a root](../../adapters/ito-fs/src/root/tests.rs) hands off that
+  lock even across a fork. Keep ancestor, writer and reader locks independent.
 - [os.rs](../../adapters/ito-fs/src/os.rs) selects the backend at compile time. Both backends pin ancestors and recheck names. The [Unix backend](../../adapters/ito-fs/src/os/unix.rs) uses [extended attributes](../../adapters/ito-fs/src/os/unix/attributes.rs).
 - The [Windows backend](../../adapters/ito-fs/src/os/windows.rs) uses [relative opens](../../adapters/ito-winfs-sys/src/open.rs), [protected ACLs](../../adapters/ito-winfs-sys/src/privacy.rs), [identity locks](../../adapters/ito-fs/src/os/windows/locks.rs) and [named streams](../../adapters/ito-winfs-sys/src/open/stream.rs). `Root::create_and_register` creates only the last component.
 - [Managed paths](../../adapters/ito-fs/src/os/windows/lineage.rs) check [cloud membership](../../adapters/ito-winfs-sys/src/open/cloud.rs)
@@ -43,6 +46,27 @@ lazy worker and at most one extra file, independently opened, verified and locke
 owner. The [writeback open](../evidence/windows-writeback-open.md) omits data read
 access. Only this handle may cross the worker channel. The [pin](../../adapters/ito-fs/src/pin.rs)
 checks the original identity on both audit and writeback reopens.
+
+## Visible payloads
+
+The managed [startup](../../crates/ito-profile/src/profile/startup.rs) checks the
+[root marker](../../adapters/ito-fs/src/root/owner.rs) before opening an existing store.
+Keep both root and internal directory pinned. A shared lease survives loss of a task folder.
+[Selection preparation](../../adapters/ito-sqlite/src/selection/saved.rs) returns names for
+missing IDs and prior reservations. Compare both reads before
+[allocation](../../adapters/ito-fs/src/container/saved/allocate.rs).
+Only a checked [physical group](../../adapters/ito-fs/src/container/saved.rs) may reach commit.
+Use the internal token for checkpoint equality. Verify the native ID and the stamp for a name.
+[Location reads](../../crates/ito-runtime/src/files/metainfo.rs) recheck authority after I/O.
+See the [decision](../decisions/saved-files.md) for the two search bounds.
+The [complete inventory](../../adapters/ito-fs/src/container/saved/search.rs) before
+[replacement](../decisions/replacing-missing-files.md) must resolve each matching file
+number. Never treat an unreadable name, object or stamp as proof of absence.
+[Directory probes](../../adapters/ito-fs/src/container/saved/tests/search/complete.rs)
+also cover a reused number and a second hard link.
+[Admission](../../crates/ito-profile/src/coordinator/admission/recheck.rs)
+may retain exclusive pins across renewal. Check the current grant after the
+[revocation check](../../crates/ito-profile/src/shared/admission.rs) in the write transaction.
 
 ## Physical custody for playback
 
@@ -80,7 +104,7 @@ verification and a fresh [playback](playback.md) decision can authorize delivery
 - The monotonic [lease](../../crates/ito-runtime/src/playback/lease.rs) lasts 30 seconds from open or the last successful owned copy. Expiry never proves a physical close.
 - `request_writeback` only starts writing. It makes no durability promise.
 - On Windows a [full batch](../../adapters/ito-fs/src/write_handle/writeback/worker.rs) blocks I/O until the owner drains it. Join before retiring any selection. A lost reply or join leaves the writer uncertain.
-- Up to 256 base targets and 256 selected payloads, 32 path components, 1,024 path bytes and 128 ancestor directories. On Windows allow 259 UTF-16 units for the whole visible path, including the generated container.
+- Up to 256 base targets and 256 selected payloads, 32 path components, 1,024 path bytes and 128 ancestor directories. On Windows allow 259 UTF-16 units for the whole visible path, including any generated private directory.
 - [New names](../../adapters/ito-fs/src/manifest.rs) use a stricter collision check on both platforms. Stored keys and replay inputs retain their original semantics.
 
 Supported today: APFS and journaled HFS+ on macOS, ext4, XFS and Btrfs on Linux,

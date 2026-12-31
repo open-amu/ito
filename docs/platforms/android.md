@@ -22,7 +22,8 @@
 
 - 用 NDK 27.2 编译，最低 API 24。
 - 把 [SourceKeyStore.java](../../adapters/ito-credentials/android/io/github/openamu/ito/SourceKeyStore.java) 打进应用，并带上[混淆规则](../../adapters/ito-credentials/android/consumer-rules.pro)。密钥保存在应用自己的、不参与备份的目录里。
-- 自行装配时，宿主调用 `ito_tracker::Client::with_platform_tls` 并传入应用上下文。受管入口 `ProfileOptions` 还不能接收该上下文，安卓受管任务无法使用 HTTPS 跟踪器。需要 HTTPS 且没有其他公告成功时，发现状态为 `Discovery::Failed(DiscoveryIssue::Trust)`。
+- 受管入口用 `ProfileOptions::android_context(AndroidContext::new(env, &context)?)` 接收应用上下文。在应用的 JNI 线程构造，保留虚拟机至关停。未传上下文时，系统密钥库和 HTTPS 都不可用，显式传入的密钥库优先。该入口只做过适配器交叉编译，仍需移动引擎验收。
+- 自行装配时，传给 `Client::with_profile_tls` 的是应用上下文提供的 `trust()`。需要 HTTPS 且证书校验器不可用，也没有其他公告成功时，发现状态为 `Discovery::Failed(DiscoveryIssue::Trust)`。
 - 证书检查使用 `rustls-platform-verifier` 的 Android 组件，要保留它自带的清单和网络配置。漏掉时，正常的证书也可能被判为已吊销。
 - 应用自己添加的根证书，Ito 不一定认可。
 - 本地发现需要应用持有 `MulticastLock`。

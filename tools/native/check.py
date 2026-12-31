@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from compilation import audit as audit_compilation
@@ -106,6 +107,33 @@ def rust_suites(common, mounted_data):
     return (*packages, contracts)
 
 
+def run_suite(suite: list[str]) -> None:
+    env = suite_environment(suite)
+    run("cargo", "test", *suite, *harness_arguments(suite), env=env)
+    ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list", env=env)
+    require(not any(line.endswith(": test") for line in ignored.splitlines()),
+            "ignored native Rust test")
+
+
+def run_rust_suites(common, mounted_data):
+    suites = rust_suites(common, mounted_data)
+    if sys.platform != "linux" or not mounted_data:
+        for suite in suites:
+            run_suite(suite)
+        return
+
+    # Separate binaries own separate native tables and temporary profiles.
+    # Overlap the two long replays within one mount. Join both before the
+    # driver-free fixture can be removed or the mount returned, even on error.
+    bridge, driver, profile, contracts = suites
+    run_suite(bridge)
+    run_suite(driver)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = [pool.submit(run_suite, suite) for suite in (profile, contracts)]
+        for future in pending:
+            future.result()
+
+
 def run_profile_examples(profile):
     """Cargo test builds examples without exercising their main functions."""
     report = capture("cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1")
@@ -178,12 +206,7 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
         for name in ("SEED", "ADDRESS"):
             path = build / "probe" / executable_name("probe_" + name.lower())
             os.environ["ITO_LT_" + name] = str(path.resolve(strict=True))
-        for suite in rust_suites(common, mounted_data):
-            env = suite_environment(suite)
-            run("cargo", "test", *suite, *harness_arguments(suite), env=env)
-            ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list", env=env)
-            require(not any(line.endswith(": test") for line in ignored.splitlines()),
-                    "ignored native Rust test")
+        run_rust_suites(common, mounted_data)
         run_profile_examples(profile)
 
 

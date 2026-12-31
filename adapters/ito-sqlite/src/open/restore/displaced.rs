@@ -24,6 +24,14 @@ pub(super) struct Displaced {
 }
 
 pub(super) fn inspect(path: &Path, profile: ProfileId) -> Result<Option<Displaced>> {
+    inspect_original(path, profile, |_| {})
+}
+
+pub(super) fn inspect_original(
+    path: &Path,
+    profile: ProfileId,
+    inspect: impl FnOnce(&rusqlite::Connection),
+) -> Result<Option<Displaced>> {
     if !archive::present(path)? {
         return Ok(None);
     }
@@ -41,6 +49,7 @@ pub(super) fn inspect(path: &Path, profile: ProfileId) -> Result<Option<Displace
     #[cfg(not(windows))]
     let copy = directory.path().join("db");
     copy_file(path, &copy)?;
+    let mut intact = true;
     for suffix in ["-wal", "-journal", "-shm"] {
         let source = archive::sibling(path, suffix);
         if archive::present(&source)? {
@@ -53,12 +62,19 @@ pub(super) fn inspect(path: &Path, profile: ProfileId) -> Result<Option<Displace
                 if suffix == "-wal" && unsupported_wal(&journal)? {
                     // Inspect the last main-file identity. SQLite reports
                     // CANTOPEN for this format and also for real I/O errors.
+                    intact = false;
                     std::fs::remove_file(journal)?;
                 }
             }
         }
     }
-    let result = file::inspect_copy(&copy).and_then(|db| identity::read(&db, profile));
+    let result = file::inspect_copy(&copy).and_then(|db| {
+        let result = identity::read(&db, profile)?;
+        if intact && result.is_some() {
+            inspect(&db);
+        }
+        Ok(result)
+    });
     directory.close()?;
     let store_epoch = match result {
         Ok(value) => value,

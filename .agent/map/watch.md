@@ -44,6 +44,8 @@
    pruned event. Require the principal, filter, active execution, control version,
    revision and unreleased claim. Defer only the keys ahead of replay. Match the
    final changed row of that task or deliver its current row. Observations may expire.
+   Check the [network version](network.md#managed-confirmation) before exposing either
+   list. Charge the denial set inline in both row budgets.
 
 ## Cancellation and shutdown
 
@@ -61,6 +63,9 @@ discard results after any running query. Shutdown takes precedence over cancella
   takes one to four credits by row width. No second retained replica.
 - Sixteen streams each reserve 1 MiB. Bound page input, replay queues and managed
   change delivery separately. Managed pulls queue at most one durable batch.
+- Join [immutable titles](../../adapters/ito-sqlite/src/sources/metainfo/names/titles.rs)
+  in pages of 64 with a fresh authorization. Charge each maximum title inline.
+  The final snapshot check still covers cancellation, revocation and age.
 - Borrowed hosts [apply](../../crates/ito-runtime/src/watch/replay.rs) and save even
   empty filtered batches before acknowledging in order. A receipt is no cursor.
   Four batches fit. A fifth disconnects the stream. Resume from the paired view and

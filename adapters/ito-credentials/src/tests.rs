@@ -142,3 +142,20 @@ fn an_interrupted_first_provision_can_finish_without_replacing_the_replay_key() 
     assert_eq!(vault.rotate(), Ok(()));
     assert_eq!(keys.attempts.get(), 2);
 }
+
+#[test]
+fn reading_an_old_batch_needs_no_current_write_version_and_cannot_create_a_slot() {
+    let keys = Keys::default();
+    let list = input();
+    let batch = attach(&Vault::new(&keys, OWNER.profile, NEXT), &list);
+    let reader = Vault::reader(&keys, OWNER.profile);
+    reader.verify(&batch).expect("authenticated version");
+    let tag = reader.tag(OWNER, &list).expect("stable replay");
+    assert_eq!(&tag, batch.tag());
+    assert_eq!(reader.rotate(), Err(SourceError::KeyUnavailable));
+    assert_eq!(reader.provision(), Err(SourceError::KeyUnavailable));
+    assert_eq!(
+        reader.seal_sources(OWNER, &list, tag).err(),
+        Some(SourceError::KeyUnavailable)
+    );
+}

@@ -27,10 +27,23 @@ def torrent(path, count=COUNT):
     return hashlib.sha1(info).digest()
 
 
-def verify(path, count=COUNT):
-    files = [item for item in path.rglob("*") if item.is_file() and item.stat().st_size == count * PIECE]
+def payload(path, length, *, managed):
+    """Only a manual host can count an internal file as the finished download."""
+    files = [item for item in path.rglob("*") if item.is_file() and item.stat().st_size == length]
     require(len(files) == 1, "expected one complete file")
-    with files[0].open("rb") as stream:
+    member = files[0]
+    if managed:
+        # The supervisor owns TMPDIR. The worker retains one fresh output
+        # root beneath it and both controlled torrents name a single file x.
+        root = member.parent
+        require(root.parent == path and member.name == "x" and not member.is_symlink()
+                and member.stat().st_nlink == 1 and (root / ".ito-owner").is_file()
+                and (root / ".ito").is_dir(), "expected the visible managed file")
+    return member
+
+
+def verify(path, count=COUNT, *, managed=True):
+    with payload(path, count * PIECE, managed=managed).open("rb") as stream:
         for index in range(count):
             require(stream.read(PIECE) == piece(index), "incorrect file content")
         require(not stream.read(1), "extra file content")

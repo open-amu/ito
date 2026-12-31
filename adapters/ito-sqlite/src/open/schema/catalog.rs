@@ -1,9 +1,11 @@
 //! One append-only entry per SQLite user_version. Preflight replays the
 //! installed prefix, while upgrades apply the remaining suffix in order.
 
+mod add_windows;
 mod apply;
 mod exits;
 mod invalidations;
+mod recheck;
 mod retirement;
 
 pub(super) use apply::{reference, upgrade, validate};
@@ -188,14 +190,35 @@ const SCHEMA: &[Migration] = &[
     },
     Migration {
         schema_version: 17,
-        scripts: &[include_str!(
-            "../../../migrations/040_completion_invalidations.sql"
-        )],
+        scripts: &[
+            include_str!("../../../migrations/040_completion_invalidations.sql"),
+            include_str!("../../../migrations/041_torrent_names.sql"),
+            include_str!("../../../migrations/042_saved_files.sql"),
+            include_str!("../../../migrations/043_host_tasks.sql"),
+            include_str!("../../../migrations/044_source_keys.sql"),
+            include_str!("../../../migrations/045_recheck.sql"),
+            include_str!("../../../migrations/046_replacement.sql"),
+            include_str!("../../../migrations/047_exit_reviews.sql"),
+        ],
         before: None,
-        after: Some(|db, _| invalidations::validate(db)),
-        validate: Some(invalidations::validate),
+        after: Some(|db, _| {
+            crate::keys::initialize(db)?;
+            validate_current(db)
+        }),
+        validate: Some(validate_current),
     },
 ];
+
+fn validate_current(db: &Connection) -> Result<()> {
+    exits::validate_reviews(db)?;
+    crate::keys::validate(db)?;
+    add_windows::validate(db)?;
+    invalidations::validate(db)?;
+    recheck::validate(db)?;
+    crate::sources::metainfo::validate_names(db)?;
+    crate::selection::validate_add(db)?;
+    crate::selection::saved::validate(db)
+}
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;
 

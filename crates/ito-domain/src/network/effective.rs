@@ -89,7 +89,7 @@ impl NetworkContext {
 /// fn check(snapshot: &EffectiveNetwork) { let _ = snapshot.settings(); }
 /// fn forge(snapshot: &mut EffectiveNetwork) { snapshot.denials.fill(None); }
 /// ```
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EffectiveNetwork {
     network_version: NetworkVersion,
     privacy: SourcePrivacy,
