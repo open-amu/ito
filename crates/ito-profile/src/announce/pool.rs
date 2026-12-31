@@ -19,7 +19,7 @@ use std::{
 };
 
 const WORKERS: usize = 4;
-const TASKS: usize = 8;
+const TASKS: usize = crate::SESSIONS.get() as usize;
 
 type Work = Box<dyn FnOnce(&AtomicBool, usize) -> usize + Send>;
 

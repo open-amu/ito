@@ -75,6 +75,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | libtorrent 驱动 | `Libtorrent` | Dispatch, inventory and control owned by the original session | A native ID does not replace the binding lifetime |
+| 下载名额 | `Session::MAX_DOWNLOADS`, `ITO_LT_MAX_SESSIONS` | Shared bound for download sessions, writer registrations and active download announcements | A read-only owner cannot register a writer |
+| 做种会话 | `SessionKind::seeding` | One reserved native place per process for a read-only owner of completed public torrents | No access from a download handle and no writer authority |
 | 原生会话、原生告警、告警页 | `NativeSession`, `NativeAlert`, `AlertPage` | One native session in the process, alerts copied by page, loss epochs reported | A handle slot is not a task identity. Hold no upstream borrow |
 | 原生错误 | `NativeError` | Error of one bridge operation, translated by the driver | Never crosses an engine port |
 | 原生槽位 | `TorrentSlot` | Registration holds an empty session. Dispatch loads the torrent into it | No create call without capacity |

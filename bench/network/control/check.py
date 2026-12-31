@@ -31,6 +31,13 @@ def check(condition):
         raise ValueError("invalid control evidence")
 
 
+def download_slots():
+    path = Path(__file__).resolve().parents[3] / "limits/bt_session_slots.inc"
+    active = int(path.read_text(encoding="ascii"))
+    check(1 <= active <= 255)
+    return active
+
+
 def line(source, tag, count):
     fields = source.readline(160).split(b" ")
     check(len(fields) == count + 1 and fields[0] == tag and fields[-1].endswith(b"\n"))
@@ -45,7 +52,7 @@ def motion(source, mode, smoke):
     Zero latency is reserved for missing measurements. A late but applied
     command still has a receipt, readback and notification.
     """
-    active = 100 if mode == "fake" else 8
+    active = 100 if mode == "fake" else download_slots()
     offered = 200 if smoke else 60000
     raw = {key: [] for key in RAW}
     next_pause = [1] * active

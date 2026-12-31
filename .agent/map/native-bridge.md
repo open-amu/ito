@@ -74,6 +74,9 @@ discards both. See [receive checks](../evidence/receive-pressure.md).
   [Piece verification](../../native/ito-lt-sys/src/ffi/torrent/metainfo.rs) accepts at most one whole logical piece.
   The [MSVC map](../../tools/native/pe.py) requires both entries in the metainfo object.
   It opens no session and establishes no possession.
+- [Slots](../../native/ito-lt-sys/cpp/session/slots.hpp) derives the index width from the
+  [download limit](../../limits/bt_session_slots.inc). Decode before checking the role's
+  capacity, generation and admission phase. See [session roles](../decisions/session-slots.md).
 - The ABI version (22 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
 - No C++ exception crosses the ABI. No pointer outlives its call.
 - Both transport setups must finish their synchronous worker checks

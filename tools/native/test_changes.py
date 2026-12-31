@@ -14,7 +14,7 @@ class SelectionTests(unittest.TestCase):
                      "crates/ito-domain/src/task.rs", "adapters/ito-fs/src/lib.rs",
                      "crates/ito-profile/src/lib.rs", "crates/ito-profile/examples/managed_profile.rs",
                      "tests/contracts/libtorrent/profile.rs",
-                     "limits/bt_session_connections.inc",
+                     "limits/bt_session_slots.inc", "limits/bt_session_connections.inc",
                      "tests/contracts/libtorrent.rs", "tests/contracts/libtorrent/formats.rs",
                      "tests/contracts/libtorrent_peer.rs", "tests/contracts/libtorrent_peer/seed.rs",
                      "tests/faults/checkpoint.rs", "tests/faults/checkpoint/process.rs",
@@ -43,7 +43,7 @@ class SelectionTests(unittest.TestCase):
                      "adapters/ito-wintrust-sys/build.rs",
                      "adapters/ito-wintrust-sys/third_party/rustls-platform-verifier/windows.rs",
                      "crates/ito-ports/src/sources.rs", "crates/ito-domain/src/network/settings.rs",
-                     "limits/bt_session_connections.inc", "tools/network/platforms.py",
+                     "limits/bt_session_slots.inc", "limits/bt_session_connections.inc", "tools/network/platforms.py",
                      "tools/network/store_android.py", "tools/check.sh", "tools/check.py",
                      ".github/workflows/ci.yml", ".cargo/config.toml",
                      "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):

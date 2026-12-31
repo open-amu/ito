@@ -72,6 +72,49 @@ fn only_clean_shutdown_and_returning_every_registration_allow_reopening() -> Res
 }
 
 #[test]
+fn returning_an_old_epoch_twice_never_reclaims_the_replacement_or_a_ninth_place() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("capacity.db");
+    let (store, lock) = ProcessLock::create(&path, Fixed)?;
+    let limit = u64::from(Session::MAX_DOWNLOADS.get());
+    assert_eq!(limit, 8);
+    for number in 1..=limit {
+        lock.register(session(number))?;
+    }
+    let old = session(1);
+    let next = Session {
+        epoch: InstanceEpoch::new(2).expect("next session"),
+        ..old
+    };
+    assert!(matches!(lock.register(next), Err(StoreError::Busy)));
+    lock.retire(old)?;
+    lock.register(next)?;
+    for _ in 0..2 {
+        assert!(matches!(
+            lock.retire(old),
+            Err(StoreError::UnmatchedBinding)
+        ));
+        assert!(matches!(
+            lock.register(session(limit + 1)),
+            Err(StoreError::Busy)
+        ));
+    }
+    for number in 2..=limit {
+        lock.retire(session(number))?;
+    }
+    finish(&store);
+    assert!(matches!(lock.close(), Err(StoreError::Busy)));
+    assert!(matches!(lock.cancel_startup(), Err(StoreError::Busy)));
+    lock.retire(next)?;
+    lock.close()?;
+    let (reopened, owner) = ProcessLock::open(&path, None, Fixed)?;
+    assert!(reopened.previously_clean());
+    assert_eq!(reopened.history(), store.history());
+    finish(&reopened);
+    owner.close()
+}
+
+#[test]
 fn an_inherited_owner_value_cannot_register_or_close_for_the_parent() -> Result<()> {
     let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("host.db");

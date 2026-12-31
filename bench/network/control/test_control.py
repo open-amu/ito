@@ -1,12 +1,16 @@
 """Pressure, missing observations and late successes must survive reporting."""
 
 from io import BytesIO
+from pathlib import Path
 from unittest import TestCase
+from unittest.mock import patch
 
-from check import FIELDS, parse, percentiles
+from check import FIELDS, download_slots, parse, percentiles
 
 
-def fixed(active=8, smoke=True, failures=0, timed=False, admission=15):
+def fixed(active=None, smoke=True, failures=0, timed=False, admission=15):
+    if active is None:
+        active = download_slots()
     offered = 200 if smoke else 60000
     paused = [1] * active
     sample = BytesIO()
@@ -28,10 +32,32 @@ def fixed(active=8, smoke=True, failures=0, timed=False, admission=15):
 
 
 class Control(TestCase):
+    def test_real_control_uses_every_download_slot_and_rejects_a_reserved_slot(self):
+        with patch.object(Path, "read_text", return_value="7\n"):
+            evidence = fixed(7)
+            data = parse(BytesIO(evidence), "real", True)
+            self.assertEqual((data["active"], data["stop_ns"]), (7, [23] * 7))
+            # Cycling four uneven lanes independently resumed slot seven here.
+            wrong = evidence.replace(b"motion 14 1 1 ", b"motion 14 1 0 ", 1)
+            with self.assertRaises(ValueError):
+                parse(BytesIO(wrong), "real", True)
+            for other in (6, 8):
+                with self.assertRaises(ValueError):
+                    parse(BytesIO(fixed(other)), "real", True)
+            self.assertEqual(parse(BytesIO(fixed(100)), "fake", True)["active"], 100)
+
+    def test_real_control_rejects_a_slot_limit_outside_the_native_range(self):
+        evidence = fixed()
+        for invalid in ("0", "-1", "256"):
+            with patch.object(Path, "read_text", return_value=invalid), self.assertRaises(ValueError):
+                parse(BytesIO(evidence), "real", True)
+
     def test_smoke_cannot_claim_p99_or_a_baseline_pass(self):
-        for active, mode in ((8, "real"), (100, "fake")):
+        self.assertEqual(download_slots(), 8)
+        for active, mode in ((download_slots(), "real"), (100, "fake")):
             data = parse(BytesIO(fixed(active)), mode, True)
             self.assertLessEqual(set(data), FIELDS)
+            self.assertEqual((data["active"], data["records"], len(data["stop_ns"])), (active,) * 3)
             self.assertEqual((data["offered"], data["completed"]), (200, 200))
             self.assertEqual(data["paused_p95_ns"], 20)
             self.assertEqual(data["stop_p95_ns"], 23)

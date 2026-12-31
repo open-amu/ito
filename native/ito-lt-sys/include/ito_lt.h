@@ -30,10 +30,12 @@ enum {
 enum { ITO_LT_STATS = 1, ITO_LT_DROPPED = 2 };
 
 enum {
-    ITO_LT_MAX_SESSIONS = 8,
     ITO_LT_MAX_QUEUE = 1024,
     ITO_LT_MAX_REQUESTS = 64,
-    ITO_LT_MAX_PAGE = 64
+    ITO_LT_MAX_PAGE = 64,
+    /* Writer slots. Standalone C consumers use the same limit as Rust. */
+    ITO_LT_MAX_SESSIONS =
+#include "../../../limits/bt_session_slots.inc"
 };
 
 typedef struct ito_lt_alert {

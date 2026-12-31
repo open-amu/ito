@@ -94,7 +94,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### Sharing
 
-- Uploading is off until the host grants it.
+- Uploading is off until the host grants it. Reserve the seeding slot separately. A download cannot take it and a seed cannot register as a writer.
 - Divide by actual downloaded bytes, never selection size. An unresolved counter gap blocks ratio-based uploading and success.
 - Only proven active time counts. Pauses, sleep and time after a crash do not.
 

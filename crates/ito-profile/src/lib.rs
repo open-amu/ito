@@ -65,6 +65,6 @@ pub use status::{
 };
 pub use subscription::{Filter, ListUpdate, Subscription};
 
-const SESSIONS: std::num::NonZeroU8 = std::num::NonZeroU8::new(8).expect("eight sessions");
+const SESSIONS: std::num::NonZeroU8 = Session::MAX_DOWNLOADS;
 
 type Driver = ito_libtorrent::Libtorrent<ito_fs::WriteHandle>;

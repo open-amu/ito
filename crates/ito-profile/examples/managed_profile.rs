@@ -4,7 +4,7 @@
 use ito_profile::{
     Activity, AddOptions, ErrorAction, Filter, HostTaskId, ListUpdate, ManagedProfile,
     NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings, PrincipalId,
-    ProfileError, ProfileOptions, ReadStatus, ShutdownState, Torrent, WaitReason,
+    ProfileError, ProfileOptions, ReadStatus, Session, ShutdownState, Torrent, WaitReason,
     create_private_directory, info,
 };
 use std::{
@@ -22,7 +22,12 @@ const TORRENT: &[u8] = b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pie
 fn main() -> Result<(), Box<dyn Error>> {
     let build = info();
     assert!(build.network.contains(NetworkCapability::HttpTracker));
-    println!("Ito {} with {:?}", build.engine_version, build.backends);
+    println!(
+        "Ito {} with {:?}, up to {} downloads per process",
+        build.engine_version,
+        build.backends,
+        Session::MAX_DOWNLOADS
+    );
     let workspace = tempfile::tempdir()?;
     let database = workspace.path().join("database");
     let downloads = workspace.path().join("downloads");

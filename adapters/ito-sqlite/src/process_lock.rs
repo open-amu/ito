@@ -40,7 +40,8 @@ pub(crate) fn clear(db: &rusqlite::Connection) -> Result<()> {
 /// after joining all calls, threads and handles. External or independently
 /// surviving backends must use the ordinary [`SqliteStore`] entry instead.
 ///
-/// The owner holds one separate file and up to eight active registrations.
+/// The owner holds a separate file and up to [`Session::MAX_DOWNLOADS`]
+/// active writer registrations. Read-only seeding uses none.
 /// [`Self::close`] releases it after certified shutdown. Dropping a live
 /// guard leaves the descriptor with the kernel until process exit. A forked
 /// child must close inherited descriptors without unlocking them.
@@ -131,16 +132,17 @@ impl ProcessLock {
         ))
     }
 
-    /// Reserve one of the eight local sessions. Retry a busy reservation
-    /// after retirement. A session seen here cannot receive an exit proof,
-    /// including after a failed registration or later retirement.
+    /// Reserve a writer. Retry Busy after retirement. Even failed construction
+    /// or retirement cannot restore exit-proof eligibility on this open.
     pub fn register(&self, session: Session) -> Result<()> {
         self.check()?;
         self.with_owner(|owner| {
             if !matches!(owner.store, Store::Open) {
                 return Err(StoreError::Closed);
             }
-            if owner.active.len() >= 8 || owner.active.contains(&session) {
+            if owner.active.len() >= usize::from(Session::MAX_DOWNLOADS.get())
+                || owner.active.contains(&session)
+            {
                 return Err(StoreError::Busy);
             }
             owner.prior.exclude(session);
