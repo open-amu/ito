@@ -437,3 +437,44 @@ fn a_repaired_writer_earns_fresh_retries_only_after_a_continuous_healthy_minute(
         })
     );
 }
+
+#[test]
+fn space_retries_belong_only_to_the_reported_writer_and_coalesce_before_consumption() {
+    let reports = Parking::default();
+    let (task, _) = register(&ready());
+    let writer = task.execution();
+    let control_version = task.control_version();
+    let space = |id| {
+        Report::Live(
+            Hold::Space(control_version, Local::Files),
+            RouteFact::Pending,
+            Observation {
+                execution: id,
+                flow: None,
+                checking: None,
+                sharing: false,
+                pending: false,
+            },
+        )
+    };
+    reports.set(
+        &task,
+        space(ExecutionId::new(writer.id.get() + 1).expect("different writer")),
+    );
+    assert!(!reports.retry(&task));
+    reports.set(&task, space(writer.id));
+    assert!(reports.retry(&task));
+    assert!(!reports.retry(&task));
+    reports.set(&task, space(writer.id));
+    assert!(reports.take_retry(&task));
+    assert!(!reports.take_retry(&task));
+    reports.set(&task, space(writer.id));
+    assert!(reports.retry(&task));
+    let paused = task.pause(writer.task, control_version).expect("pause");
+    assert!(!reports.retry(&paused));
+    assert!(!reports.take_retry(&paused));
+    reports.set(&paused, Report::Idle);
+    assert!(!reports.take_retry(&task));
+    reports.lost_worker(writer.task, Some(&task));
+    assert!(!reports.retry(&task));
+}

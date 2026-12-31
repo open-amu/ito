@@ -8,6 +8,7 @@ decided, why, and what would justify opening it again.
 | [exit-needs-independent-proof](exit-needs-independent-proof.md) | Only a qualified process-lifetime lock can replace the independent process survey for an in-process writer |
 | [recorded-completion](recorded-completion.md) | Record the last seal for the effective choice and carry it only across a valid handoff |
 | [full-recheck-after-restart](full-recheck-after-restart.md) | Every restart hashes all candidate pieces again |
+| [host-task-id](host-task-id.md) | One scoped application key and immutable receipt for an addition with a pending first choice |
 | [metainfo-with-claim](metainfo-with-claim.md) | Admit routing-free metainfo with the files and bind future writers to the recorded content |
 | [retire-changed-paths](retire-changed-paths.md) | Changed names can deny a seal without keeping a joined writer alive |
 | [saved-files](saved-files.md) | Keep private support files and pinned visible names under one root and one claim |

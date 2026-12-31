@@ -241,7 +241,7 @@ fn rebuilding_an_ordinary_choice_cannot_overwrite_an_existing_pending_head() {
     let history =
         SelectionHistory::rebuild(key, None, Some(key.selection_version), 1, 0).expect("history");
     assert_eq!(
-        pending.rebuild_selection(history, 0),
+        pending.rebuild_selection(history, 0, None),
         Err(DomainError::InvalidSelection)
     );
 }

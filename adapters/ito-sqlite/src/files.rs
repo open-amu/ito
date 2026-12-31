@@ -81,6 +81,7 @@ impl SqliteStore {
         self.writer
             .transact(move |db| {
                 let files = commit::ManagedFiles {
+                    payloads: None,
                     manifest: &manifest,
                     sources: sources.as_ref(),
                     metainfo: record.as_ref(),

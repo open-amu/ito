@@ -5,7 +5,7 @@ use super::*;
 #[cfg(unix)]
 use crate::{Filter, ListUpdate, Projection, Subscription};
 use crate::{
-    ManagedProfile, Metainfo, PrincipalId, ProfileOptions, ShutdownState,
+    ManagedProfile, PrincipalId, ProfileOptions, ShutdownState,
     fixture::{eventually, profile},
 };
 use ito_ports::files::FileStore;
@@ -94,16 +94,14 @@ fn close_during_a_failed_payload_write_waits_for_the_root_and_releases_the_regis
 #[cfg(unix)]
 fn write_during_outage(close_early: bool) {
     let (_sessions, temp, host, app) = profile();
-    let (input, sources) = Metainfo::extract(METAINFO).expect("two pieces");
-    let request = || app.request().expect("key");
-    let row = app.create(request(), &input, &sources).expect("create");
-    let task = row.task;
+    let torrent = crate::Torrent::parse(METAINFO).expect("two pieces");
+    let host_id = crate::fixture::host_id();
+    let selected = app
+        .add(host_id, &torrent, crate::AddOptions::default())
+        .expect("add both");
+    let task = selected.task;
     let first = FileId::new(1).expect("first");
     let second = FileId::new(2).expect("second");
-    let key = request();
-    let selected = app
-        .select(key, task, row.control_version, &[first, second])
-        .expect("both");
     eventually(|| {
         app.task_view(task)
             .map(|view| view.record.completion())
@@ -197,7 +195,7 @@ fn write_during_outage(close_early: bool) {
     );
     assert_eq!(reopened.control_version(), selected.control_version);
     assert_eq!(
-        app.select(key, task, row.control_version, &[first, second]),
+        app.add(host_id, &torrent, crate::AddOptions::default()),
         Ok(selected)
     );
     let mut bytes = vec![0; PIECE];

@@ -24,7 +24,7 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
     let sequence = NonZeroU64::new(u64::try_from(seq)?).ok_or(StoreError::Corrupt)?;
     let projection = Projection::from_task(plan.next(), sequence);
     let kind = match plan.write() {
-        Write::Create(_) => "create",
+        Write::Create(..) => "create",
         Write::Pause(_) => "pause",
         Write::Resume(_) => "resume",
         Write::Select(..) => "select",

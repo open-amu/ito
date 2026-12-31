@@ -118,7 +118,7 @@ fn eight_unfinished_tasks_with_missing_folders_let_a_ninth_task_run() {
     assert_eq!(db.totals().claims, 9);
     let held = &parked[0];
     let task_id = held.task;
-    app.remove(request(&app), task_id, held.control_version)
+    app.remove(task_id, Some(held.control_version))
         .expect("remove parked task");
     eventually(|| app.task_view(task_id).expect("removed").record.released);
     assert_eq!(db.totals().claims, 8);

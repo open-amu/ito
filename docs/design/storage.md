@@ -56,7 +56,7 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 
 元信息按任务单独存放，普通任务查询不读取这部分字节。打开时只核对记录是否齐全、字段长度和空值是否正确。释放任务时一并清掉元信息的字节，留下摘要和内容标识，以便核对旧回执。
 
-提交时断电或报错，可能分不清到底有没有写进去。Ito 会先读回来确认，确认不了才返回 `OutcomeUnknown`。这时用原来的请求编号查回执，不要换一个新编号重做。
+提交时断电或报错，可能分不清到底有没有写进去。Ito 会先读回来确认，确认不了才返回 `OutcomeUnknown`。受管配置用原应用任务编号重试添加，其他操作重新核对目标。自行装配时用原来的请求编号查回执。
 
 打开数据库时，Ito 同时打开两个只读连接。普通查询共用一个，看到的总是某次提交后的完整状态。另一个专供[备份](#备份和还原)，空闲时不持有事务。即使原路径上的文件被替换，备份仍从打开的库读取。
 
@@ -81,8 +81,8 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 - 打开旧版本的库时自动升级。升级前先在旁边留一份备份，名字以 `.before-v<旧版本>.bak` 结尾，已有同名文件就加序号。
 - 所有步骤在一个事务里完成，失败就回到原样。
 - 升级后旧版程序打不开新库。需要退回时，用升级前的那份备份走还原流程。不能靠修改版本号降级。
-- 当前格式是第 17 版，共有 41 个迁移脚本。已经发布的脚本不再修改，摘要见 [migrations.sha256](../../adapters/ito-sqlite/migrations.sha256)。
-- 从第 16 版升级时，[040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql) 增加空表 `completion_invalidations`，记录[直接播放](playback.md)时发现的损坏。[041](../../adapters/ito-sqlite/migrations/041_torrent_names.sql) 增加任务标题和文件名。[042](../../adapters/ito-sqlite/migrations/042_saved_files.sql) 记录[保存位置](file-ownership.md#文件被改名或移走)。数据库升级保留原进度，不推测旧任务的名字。受管配置在打开或还原数据库前先核对保存目录。旧式目录返回 `UnsupportedLayout`，保留原配置和文件，另建配置重新添加。
+- 当前格式是第 17 版，共有 43 个迁移脚本。已经发布的脚本不再修改，摘要见 [migrations.sha256](../../adapters/ito-sqlite/migrations.sha256)。
+- 从第 16 版升级时，[040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql) 增加空表 `completion_invalidations`，记录[直接播放](playback.md)时发现的损坏。[041](../../adapters/ito-sqlite/migrations/041_torrent_names.sql) 增加任务标题和文件名。[042](../../adapters/ito-sqlite/migrations/042_saved_files.sql) 记录[保存位置](file-ownership.md#文件被改名或移走)。[043](../../adapters/ito-sqlite/migrations/043_host_tasks.sql) 保存应用任务编号，重建任务和事件表，让首次选集与创建共用回执。旧任务保留原进度，不推测原先的名字或编号。受管配置在打开或还原数据库前先核对保存目录。旧式目录返回 `UnsupportedLayout`，保留原配置和文件，另建配置重新添加。
 - 从第 15 版升级时，[039](../../adapters/ito-sqlite/migrations/039_process_lock.sql) 增加只有一行的 `process_lock` 表。`mark` 保存与 `.ito-life` 配对的 16 字节非全零随机标记，初值为空。旧锁记录不再沿用。升级前的执行保留文件占用，不能从新锁记录取得退出证明。
 - 从第 14 版升级时，[038](../../adapters/ito-sqlite/migrations/038_completion.sql) 给任务和事件加上选集进度。旧任务在下次封存检查点前进度未知。
 - 试用期间创建的第 15 版数据库如果只有完成度、缺少两项字节数，必须重新建库。
@@ -130,7 +130,7 @@ Ito 在备份副本上完成校验和还原事务，再把现有库连同日志�
 
 ## 清理
 
-事件只是给订阅者补课用的历史，宿主定期调用 `Watch::prune` 按时间和大小清理最旧的部分。回执、请求窗口和已释放任务的记录目前不会清理。
+事件只是给订阅者补课用的历史，宿主定期调用 `Watch::prune` 按时间和大小清理最旧的部分。回执、已经受理的请求窗口和已释放任务的记录会保留。每位用户至多有一个未完成的内部添加窗口，下一次添加会收回这个窗口和未用的预留。还原也清除这些未完成的窗口。自行装配宿主的窗口另行保留。
 
 ## 关闭
 

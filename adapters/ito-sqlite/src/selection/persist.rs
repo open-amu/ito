@@ -25,9 +25,26 @@ pub(crate) fn persist(
     payloads: &[Payload],
     receipt: Receipt,
 ) -> Result<()> {
-    let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
-    check_owner(db, history, task, input)?;
     let choice = input.choice();
+    let task = if let Some(task) = plan.expected() {
+        check_owner(db, history, task, input)?;
+        task
+    } else {
+        // The task was just created in this transaction. No earlier
+        // selection exists to replace, even for an immediate start.
+        let SelectionOrigin::Metainfo(content) = input.origin() else {
+            return Err(StoreError::InvalidPlan);
+        };
+        let next = plan.next();
+        if next.latest_selection() != Some(choice.key())
+            || choice.selection_version() != ito_domain::SelectionVersion::INITIAL
+        {
+            return Err(StoreError::InvalidPlan);
+        }
+        crate::sources::metainfo::check_registration(db, receipt.task, Some(content))?;
+        crate::sources::check_layout(db, receipt.task, choice.manifest())?;
+        next
+    };
     if payloads
         .iter()
         .map(|item| item.file_id)

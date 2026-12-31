@@ -36,10 +36,12 @@ fn removing_an_unsent_create_after_registration_returns_the_slot_during_a_busy_d
     });
     assert!(owner.slots.active(task));
     assert_eq!(client.task(task), Ok(ready.clone()));
-    let request = client.request().expect("request");
-    let receipt = client
-        .remove(request, task, chosen.control_version)
+    let request = crate::fixture::next_window(&client);
+    let control_version = client
+        .remove(task, Some(chosen.control_version))
         .expect("remove");
+    let receipt = crate::fixture::receipt(&client, request).expect("removal");
+    assert_eq!(receipt.control_version, control_version);
     let removed = client.task(task).expect("removed");
     assert_eq!(removed.creation(), Creation::Superseded);
     assert_eq!(removed.execution(), ready.execution());
@@ -82,10 +84,7 @@ fn removing_an_unsent_create_after_registration_returns_the_slot_during_a_busy_d
         store.manifest(history, task),
         Err(StoreFailure::StalePlan)
     ));
-    assert_eq!(
-        client.remove(request, task, chosen.control_version),
-        Ok(receipt)
-    );
+    assert_eq!(client.remove(task, None), Ok(control_version));
     shared.stop();
     shared.announcers.join().expect("announcers");
     finish::certify(shared, &mut owner.slots).expect("no writer");

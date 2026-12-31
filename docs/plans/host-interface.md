@@ -1,6 +1,6 @@
 # 宿主接口
 
-让应用只说“要什么”，由受管配置负责做到。现在的 `ito-profile` 能用，但请求编号和域名解析仍要应用自己处理。Kotlin SDK 和后台程序都建在这一层上，所以要先改好它。
+让应用只说“要什么”，由受管配置负责做到。应用保存自己的任务编号，Ito 负责受理和重试。域名解析仍要应用提供。Kotlin SDK 和后台程序都建在这一层上，所以要先改好它。
 
 细节分五页：[调用与规定](host-interface/calls.md)、[保存的文件](host-interface/saved-files.md)、[受阻之后](host-interface/unblocking.md)、[重新打开](host-interface/reopening.md)、[找到对端](host-interface/network.md)。手机上的编译和目录问题见[移动端引擎](mobile-engine.md)。
 
@@ -27,7 +27,7 @@
 
 ## 步骤
 
-每一步都能单独合并。新词先进[命名规则](../../.agent/rules/naming.md)的术语表，再写代码。
+按[路线图](roadmap.md)的大步骤合并，每个勾选项分别验证。新词先进[命名规则](../../.agent/rules/naming.md)的术语表，再写代码。
 
 先修两个底层问题，再扩大退出证明的平台范围。
 
@@ -46,7 +46,7 @@
 - [x] **订阅管理自己的位置。** [配置订阅](../design/subscriptions.md)负责视图、游标、确认和重新取快照。
 - [x] **标题、文件名和单个文件的进度。** 名字从种子里取出，清理并限制长度，见[标题和文件名](host-interface/calls.md#标题和文件名)。
 - [x] **用正常的名字保存文件。** 单文件种子直接放在保存目录里，多文件种子保留自己的文件夹，内部文件隐藏起来。用户改名后仍能认出，见[保存的文件](host-interface/saved-files.md)。
-- [ ] **一次提交的 `add`。** 编号由应用起，标题和首次选集同时存盘。这是最大的一步，要改领域规则、端口、数据库和[请求约定](../../.agent/rules/behaviour.md#requests)，见[添加任务](host-interface/calls.md#添加任务)。
+- [x] **一次提交的 `add`。** [请求约定](../../.agent/rules/behaviour.md#requests)接受应用任务编号，首次选集和运行意图只用一条创建回执。见[添加任务](host-interface/calls.md#添加任务)。
 - [ ] **默认的域名解析和密钥库。** 使用系统提供的能力，可以更换密钥，见[默认能力](host-interface/calls.md#默认能力)。
 - [ ] **错误和引擎信息。** 每个错误对应一个明确的下一步。增加 `info()`，列出支持的联网能力。`configure_network` 不再忽略不支持的能力，见[告诉应用](host-interface/network.md#告诉应用)。能读回已保存的联网设置，也能限制每个用户的任务数。
 - [ ] **受阻后能解开。** 应用可以确认旧程序已退出、完成还原后的核对，也可以主动重新核对一个任务，见[受阻之后](host-interface/unblocking.md)。
@@ -64,7 +64,7 @@
 | 备份期间可以查询、拉取、确认、播放和取消。关停超时仍持锁，备份结束后可正常关停并重开 | [在发布前停住备份](../../crates/ito-profile/src/playback/tests/completion/cancellation/backup.rs)，核对读取、取消和还原结果，验证[超时后重试](../../adapters/ito-sqlite/src/shutdown/tests.rs) |
 | 并发确认网络策略以最后一次提交为准，同时关停各有时限 | 阻止[发布策略](../../crates/ito-profile/src/profile/network/tests.rs)或[完成关停](../../crates/ito-profile/src/profile/tests.rs)，核对并发结果 |
 | 示例程序里没有重试循环、请求编号、游标和确认 | 示例随原生检查编译和运行 |
-| 在 `add` 的每个提交点强行结束，用同一编号重试后只有一个任务，选集也正确 | 故障测试逐点结束进程 |
+| 在 `add` 的每个提交点强行结束，用同一编号重试后只有一个任务，选集也正确 | [提交前后强退](../../tests/faults/profile/add.rs)和[逐处取消写入](../../adapters/ito-sqlite/src/commit/tests/sources/metainfo/names/saved/atomic.rs) |
 | 同一编号换了内容或文件时报冲突，不改动已有任务 | 契约测试 |
 | 连续读取超过 30 秒不用重开读者，空闲的读者不妨碍移除 | 受控时钟 |
 | 名字含 `../`、保留名、超长、重名或旧编码时，三个平台都能保存，不写到目录外面，也不覆盖已有文件 | 契约测试，三个平台得到相同的名字 |
@@ -88,11 +88,11 @@
 
 [复检提速](../../.agent/evidence/engine-recheck.md)已完成。[换容器接手未封存任务](host-interface/reopening.md#容器重启)已在 Linux arm64 的 Btrfs 和 Linux x64 的三种文件系统上验证。Windows 11 x64 在本地 NTFS 上的[实测范围](../../.agent/evidence/windows-exit-proof.md)单独记录。联网仍然只用跟踪器和主动连出的 IPv4 TCP。
 
-应用已经可以持有并共享四个对象。Ito 负责在时限内重试短暂的拒绝，空闲后再读时重新核对权限和文件。配置订阅从完整列表开始，每次拉取都确认上一份更新。
+应用已经可以持有并共享四个对象。Ito 负责在时限内重试短暂的拒绝，空闲后再读时重新核对权限和文件。配置订阅从完整列表开始，每次拉取都确认上一份更新。[应用提交任务](../guides/embedding.md#提交操作)时指定最初的选集，暂停、继续、改选和移除可以按目标状态重复调用。
 
 2026-12-29 完成可行性研究后，维护者确定了以下四项安排。
 
-1. 任务编号由应用自己起，取代现在签发的请求编号。
+1. 任务编号由应用自己起。请求编号由 Ito 内部管理。
 2. 默认使用系统的域名解析。
 3. 任务移除并放开文件后仍保留标题，不保留文件名。
 4. 从受管配置里删掉 `supply_metainfo`。它只服务旧格式的任务。

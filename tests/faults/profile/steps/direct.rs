@@ -106,7 +106,7 @@ fn a_kill_discards_a_queued_read_but_preserves_a_committed_failure() {
         assert_eq!(invalidations(), u64::from(damaged));
         let profile = reopen(&db.path(), root.path());
         let app = client(&profile);
-        verify_receipt(&app, &barrier);
+        verify_receipt(&db, &app, &barrier);
         let timeout = Duration::from_secs(10);
         let reader = app.open_reader(task, file(2), timeout).expect("new reader");
         let mut output = [9; 3];

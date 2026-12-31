@@ -2,15 +2,64 @@
 //! Only its immutable identity may survive release for receipt replay.
 
 use super::*;
-use ito_domain::{FileId, FileManifest, LayoutEntry, ManifestId};
+use ito_domain::{
+    Attempt, Binding, BindingId, CreateAttempt, FileId, FileManifest, Generation, LayoutEntry,
+    ManifestId, RetirementCompletion,
+};
 use ito_ports::{
     acceptance::{Pause, Select},
+    checkpoint::CheckpointStore,
     files::{Payload, SavedFile, SelectionAdmission, SelectionInput, SelectionStore},
     sources::{MetainfoLayout, SourceError},
 };
 
+mod add;
+mod atomic;
 mod damage;
 mod displaced;
+
+fn attempt(task: &Task) -> CreateAttempt {
+    CreateAttempt {
+        execution: task.execution(),
+        number: Attempt::new(1).expect("first"),
+    }
+}
+
+fn issue(store: &SqliteStore, plan: CommitPlan) -> Result<()> {
+    store
+        .writer
+        .transact(move |db| dispatch_files(db, &plan, &manifest(), Some(ORIGINAL)))
+}
+
+fn bind(store: &SqliteStore, dispatched: &Task) -> Result<Task> {
+    let binding = Binding {
+        id: BindingId::new(dispatched.execution().id.get()).expect("binding"),
+        attempt: attempt(dispatched),
+    };
+    let bound = CommitPlan::bind(dispatched, binding).expect("bind");
+    store.commit_transition(store.history(), bound.clone())?;
+    let task = bound.next().clone();
+    store
+        .writer
+        .transact(move |db| control_reply(db, &task, binding, true))?;
+    current(store, bound.next())
+}
+
+fn current(store: &SqliteStore, prior: &Task) -> Result<Task> {
+    let task = prior.execution().task;
+    store.read(|db| crate::projection::task(db, task)?.ok_or(StoreError::Corrupt))
+}
+
+fn retire_writer(store: &SqliteStore, bound: &Task) -> Result<Task> {
+    let mut next = bound.execution();
+    next.id = store.next_execution(store.history()).expect("next");
+    next.generation = Generation::new(next.generation.get() + 1).expect("generation");
+    next.session.epoch = InstanceEpoch::new(next.session.epoch.get() + 1).expect("session");
+    let retirement =
+        CommitPlan::retire(bound, next, RetirementCompletion::Discard).expect("retire");
+    store.writer.transact(move |db| retire(db, &retirement))?;
+    current(store, bound)
+}
 
 struct Layout(u64);
 

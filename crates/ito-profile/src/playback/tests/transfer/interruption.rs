@@ -41,16 +41,14 @@ enum Change {
 
 fn interrupt(change: Change) {
     let (_sessions, temp, host, app) = profile();
-    let (input, sources) = Metainfo::extract(METAINFO).expect("two pieces");
-    let key = || app.request().expect("key");
-    let row = app.create(key(), &input, &sources).expect("create");
-    let task = row.task;
+    let torrent = crate::Torrent::parse(METAINFO).expect("two pieces");
+    let host_id = crate::fixture::host_id();
+    let selection = app
+        .add(host_id, &torrent, crate::AddOptions::default())
+        .expect("add both");
+    let task = selection.task;
     let first = FileId::new(1).expect("first");
     let second = FileId::new(2).expect("second");
-    let request = key();
-    let selection = app
-        .select(request, task, row.control_version, &[first, second])
-        .expect("select");
     eventually(|| {
         app.task_view(task)
             .map(|view| view.record.completion())
@@ -103,7 +101,7 @@ fn interrupt(change: Change) {
     );
     let pause = if matches!(change, Change::Folder | Change::Replaced) {
         Some(
-            app.pause(key(), task, selection.control_version)
+            app.pause(task, Some(selection.control_version))
                 .expect("pause"),
         )
     } else {
@@ -129,7 +127,7 @@ fn interrupt(change: Change) {
             reselect(&app, &held, first, second, changes, latest);
             assert!(claim == manifest());
             let current = app.task(task).expect("rechecked");
-            app.remove(key(), task, current.control_version())
+            app.remove(task, Some(current.control_version()))
                 .expect("remove");
             eventually(|| app.task(task).expect("drain").is_released());
             if matches!(change, Change::Deleted) {
@@ -151,12 +149,11 @@ fn interrupt(change: Change) {
     if let Some(paused) = pause {
         let successor = app.task(task).expect("paused successor");
         assert_eq!(successor.desired(), Desired::Paused);
-        assert_eq!(successor.control_version(), paused.control_version);
+        assert_eq!(successor.control_version(), paused);
         assert_eq!(successor.creation(), Creation::Ready);
         assert!(successor.needs_full_recheck());
         assert_eq!(successor.latest_selection(), original.confirmed_selection());
-        app.resume(key(), task, paused.control_version)
-            .expect("resume");
+        app.resume(task, Some(paused)).expect("resume");
     }
     eventually(|| running(&app, task));
     let current = app.task(task).expect("new picker");
@@ -168,7 +165,7 @@ fn interrupt(change: Change) {
     );
     assert!(claim == manifest());
     assert_eq!(
-        app.select(request, task, row.control_version, &[first, second]),
+        app.add(host_id, &torrent, crate::AddOptions::default()),
         Ok(selection)
     );
     let writer = current.writers().bindings().next().expect("new binding");
@@ -195,27 +192,33 @@ fn reselect(
     mut latest: Projection,
 ) {
     let task = held.execution().task;
-    let key = || app.request().expect("key");
+
     let expected = held.control_version();
     // An accepted pause alone does not authorize a same-group recheck.
-    let same = key();
     assert_eq!(
-        app.select(same, task, expected, &[first, second]),
+        app.select(task, Some(expected), &[first, second]),
+        Ok(expected)
+    );
+    let same = crate::fixture::next_window(app);
+    assert_eq!(
+        app.recheck(task),
         Err(ProfileError::Storage(StoreFailure::InvalidPlan))
     );
-    assert_eq!(app.receipt(same), Ok(None));
-    let missing = key();
+    assert_eq!(crate::fixture::receipt(app, same), None);
+    let missing = crate::fixture::next_window(app);
     assert_eq!(
-        app.select(missing, task, expected, &[second]),
+        app.select(task, Some(expected), &[second]),
         Err(ProfileError::Storage(StoreFailure::Unauthorized))
     );
-    assert_eq!(app.receipt(missing), Ok(None));
+    assert_eq!(crate::fixture::receipt(app, missing), None);
     assert_eq!(app.task(task).expect("unchanged"), *held);
 
-    let request = key();
-    let accepted = app
-        .select(request, task, expected, &[first])
+    let request = crate::fixture::next_window(app);
+    let control_version = app
+        .select(task, Some(expected), &[first])
         .expect("survivor");
+    let accepted = crate::fixture::receipt(app, request).expect("receipt");
+    assert_eq!(control_version, accepted.control_version);
     assert_eq!(accepted.revision.get(), held.revision().get() + 1);
     assert!(
         (0..10).any(|_| {
@@ -231,7 +234,7 @@ fn reselect(
     if held.desired() == Desired::Paused {
         assert_eq!(successor.creation(), Creation::Ready);
         assert!(successor.inherited_selection() && successor.needs_full_recheck());
-        app.resume(key(), task, accepted.control_version)
+        app.resume(task, Some(accepted.control_version))
             .expect("resume");
     }
     eventually(|| running(app, task));
@@ -241,5 +244,9 @@ fn reselect(
     let binding = current.writers().bindings().next().expect("new writer");
     assert_eq!(driver(app, task).have(binding, 0), Ok(true));
     assert_eq!(driver(app, task).have(binding, 1), Ok(false));
-    assert_eq!(app.select(request, task, expected, &[first]), Ok(accepted));
+    assert_eq!(crate::fixture::receipt(app, request), Some(accepted));
+    assert_eq!(
+        app.select(task, None, &[first]),
+        Ok(current.control_version())
+    );
 }

@@ -20,8 +20,9 @@ mod saved;
 mod survivors;
 use super::{ManagedDir, file, pieces};
 use ito_profile::{
-    Activity, CreationStage, Desired, ManagedProfile, Metainfo, PrincipalId, ProfileClient,
-    ProfileOptions, Projection, SelectionStatus, ShutdownState, TaskBlocker, TaskView,
+    Activity, AddOptions, AddReceipt, CreationStage, Desired, FileChoice, HostTaskId,
+    ManagedProfile, PrincipalId, ProfileClient, ProfileOptions, Projection, SelectionStatus,
+    ShutdownState, TaskBlocker, TaskView, Torrent,
 };
 use std::time::{Duration, Instant};
 
@@ -57,8 +58,18 @@ fn client(profile: &ManagedProfile) -> ProfileClient {
         .expect("grant")
 }
 
-fn request(client: &ProfileClient) -> ito_profile::ProfileRequest {
-    client.request().expect("issue request")
+fn host_id() -> HostTaskId {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    HostTaskId::from_bytes(u128::from(NEXT.fetch_add(1, Ordering::Relaxed)).to_be_bytes())
+}
+
+fn torrent() -> Torrent {
+    Torrent::parse(&pieces::metadata()).expect("torrent")
+}
+
+fn only(index: u64) -> AddOptions {
+    AddOptions::new(FileChoice::Only(vec![file(index)]))
 }
 
 #[test]
@@ -68,49 +79,100 @@ fn the_profile_drives_a_queued_choice_pause_resume_and_removal_without_host_turn
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
     let profile = ManagedProfile::create(options).expect("open");
     let client = client(&profile);
-    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-    let create = request(&client);
-    let first = client.create(create, &info, &sources).expect("commit");
+    let key = host_id();
+    let torrent = torrent();
+    let first = client.add(key, &torrent, only(2)).expect("commit");
     let task = || client.task_view(first.task).expect("snapshot");
-    let choose = request(&client);
-    let accepted = client
-        .select(choose, first.task, first.control_version, &[file(2)])
-        .expect("queued");
     eventually(|| running(&task()));
     assert_eq!(task().record.creation, CreationStage::Bound);
+    assert_eq!(client.add(key, &torrent, only(2)), Ok(first));
     assert_eq!(
-        client.create(create, &info, &sources).expect("replay"),
-        first
+        client.select(first.task, Some(first.control_version), &[file(2)]),
+        Ok(first.control_version)
     );
+    let conflict = Err(ito_profile::ProfileError::Storage(
+        ito_profile::StoreFailure::RequestConflict,
+    ));
+    assert_eq!(client.add(key, &torrent, only(1)), conflict);
     assert_eq!(
-        client
-            .select(choose, first.task, first.control_version, &[file(2)])
-            .expect("replay"),
-        accepted
-    );
-    assert!(
-        client
-            .select(choose, first.task, first.control_version, &[file(1)])
-            .is_err()
+        client.add(
+            key,
+            &Torrent::parse(&pieces::different_content()).expect("different piece"),
+            only(2)
+        ),
+        conflict
     );
     let paused = client
-        .pause(request(&client), first.task, accepted.control_version)
+        .pause(first.task, Some(first.control_version))
         .expect("pause");
+    assert_eq!(client.pause(first.task, None), Ok(paused));
+    assert_eq!(client.add(key, &torrent, only(2)), Ok(first));
     eventually(|| {
         let view = task();
         view.record.desired == Desired::Paused && view.status.activity == Activity::Idle
     });
-    let resumed = client
-        .resume(request(&client), first.task, paused.control_version)
-        .expect("resume");
+    let resumed = client.resume(first.task, Some(paused)).expect("resume");
     eventually(|| running(&task()));
-    client
-        .remove(request(&client), first.task, resumed.control_version)
-        .expect("remove");
+    client.remove(first.task, Some(resumed)).expect("remove");
     eventually(|| task().record.released);
+    let tombstone = task().record;
+    assert_eq!(
+        client.remove(first.task, None),
+        Ok(tombstone.control_version)
+    );
+    assert_eq!(client.add(key, &torrent, only(2)), Ok(first));
+    assert_eq!(client.add(key, &torrent, only(1)), conflict);
+    assert_eq!(task().record, tombstone);
+    let later = client
+        .add(host_id(), &torrent, only(2).paused())
+        .expect("new intent");
+    assert_ne!(later.task, first.task);
     assert_eq!(
         profile.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
     );
     assert!(client.task_view(first.task).is_err());
+}
+
+#[test]
+fn the_original_choice_preserves_all_or_explicit_but_ignores_member_order() {
+    use ito_contracts::{Database, Totals};
+    use ito_profile::{ProfileError, StoreFailure};
+    let db = Database::temporary();
+    let root = ManagedDir::new().expect("root");
+    let profile =
+        ManagedProfile::create(ProfileOptions::new(db.path(), root.path())).expect("create");
+    let app = client(&profile);
+    let key = host_id();
+    let torrent = torrent();
+    let add = |members| {
+        app.add(
+            key,
+            &torrent,
+            AddOptions::new(FileChoice::Only(members)).paused(),
+        )
+    };
+    for invalid in [vec![file(1), file(1)], vec![file(4)]] {
+        assert_eq!(
+            add(invalid),
+            Err(ProfileError::Storage(StoreFailure::InvalidPlan))
+        );
+        assert_eq!(db.totals(), Totals::default());
+        assert!(!root.path().join("test").exists());
+    }
+    let original = add(vec![file(3), file(1), file(2)]).expect("three files");
+    assert_eq!(add(vec![file(1), file(2), file(3)]), Ok(original));
+    assert_eq!(
+        app.add(key, &torrent, AddOptions::default().paused()),
+        Err(ProfileError::Storage(StoreFailure::RequestConflict))
+    );
+    assert_eq!(
+        app.select(original.task, None, &[file(2), file(3), file(1)]),
+        Ok(original.control_version)
+    );
+    assert_eq!(db.totals(), Totals::created(1));
+    assert_eq!(
+        profile.shutdown(Duration::from_secs(10)),
+        Ok(ShutdownState::Clean)
+    );
 }

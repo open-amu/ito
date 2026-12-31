@@ -2,10 +2,10 @@
 //! the admitted spelling even if a later extractor would decode it differently.
 
 use crate::{
-    FileId, FileName, Metainfo, ProfileClient, ProfileError, SourceError, SourceList, StoreFailure,
-    TaskId,
+    FileId, FileName, Metainfo, ProfileClient, ProfileError, SourceError, StoreFailure, TaskId,
 };
-use ito_ports::sources::TorrentNames;
+use ito_domain::{FileManifest, ManifestId};
+use ito_ports::sources::{MetainfoBytes, MetainfoLayout, SourceList, TorrentNames};
 use std::sync::Arc;
 
 /// One parsed torrent, including its discovery inputs. They remain private
@@ -20,15 +20,37 @@ use std::sync::Arc;
 /// fn change(t: &mut Torrent, other: Torrent) { t.info = other.info; }
 /// ```
 pub struct Torrent {
-    pub(crate) info: Metainfo,
+    pub(crate) info: Original,
     pub(crate) sources: SourceList,
     pub(crate) names: Arc<TorrentNames>,
 }
 
+// The application owns this index. Every clone waiting for a permit
+// shares exactly one layout even at the slot ceiling.
+pub(crate) struct Original {
+    pub(crate) bytes: MetainfoBytes,
+    layout: FileManifest,
+}
+
+impl MetainfoLayout for Original {
+    fn for_manifest(
+        &self,
+        manifest: ManifestId,
+    ) -> Result<(MetainfoBytes, FileManifest), SourceError> {
+        if self.layout.manifest_id() != manifest {
+            return Err(SourceError::Invalid);
+        }
+        Ok((self.bytes.clone(), self.layout.clone()))
+    }
+}
+
+// A manifest is local to its execution. There is exactly one initial mapping.
+pub(crate) const FIRST: ManifestId = ManifestId::new(1).expect("initial manifest");
+
 impl std::fmt::Debug for Torrent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Torrent")
-            .field("bytes", &self.info.metainfo_bytes().bytes().len())
+            .field("bytes", &self.info.bytes.bytes().len())
             .field("sources", &self.sources.entries().len())
             .field("files", &self.files().len())
             .finish_non_exhaustive()
@@ -39,12 +61,10 @@ impl Torrent {
     /// Reject incomplete v2 proof material before asking the host to select files.
     pub fn parse(input: &[u8]) -> Result<Self, ProfileError> {
         let (info, sources) = Metainfo::extract(input)?;
-        if !info.has_required_piece_layers() {
-            return Err(SourceError::Invalid.into());
-        }
+        let (bytes, layout) = info.for_manifest(FIRST)?;
         let names = Arc::new(info.names()?);
         Ok(Self {
-            info,
+            info: Original { bytes, layout },
             sources,
             names,
         })

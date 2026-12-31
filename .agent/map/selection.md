@@ -49,6 +49,9 @@ Replacing the default withdraws that authority even if both versions are one.
 
 ## Must not break
 
+- [An addition](commands.md) binds selection one to its create receipt. [Rebuild](../../adapters/ito-sqlite/src/selection/add.rs)
+  authenticates the first intent and its members after trimming, including on a released task.
+  Never count the initial choice or pause as another command. Independent creates can have no selection.
 - [Queued choices](../../adapters/ito-sqlite/src/selection/preselection.rs) authenticate the stored
   content before pinning and at commit. Replacing a pending explicit choice requires a paused
   task and no dispatch attempt in this execution. [History](../../adapters/ito-sqlite/src/selection/validate/history.rs)

@@ -73,7 +73,7 @@ fn killing_the_new_writer_before_selection_readback_keeps_the_original_seal() {
     for _ in 0..2 {
         let host = reopen(&db.path(), root.path());
         let app = client(&host);
-        verify_receipt(&app, &barrier);
+        verify_receipt(&db, &app, &barrier);
         eventually(|| {
             let view = app.task_view(task).expect("inherited view");
             assert_eq!(view.record.completion(), Some(Completion::AllVerified));

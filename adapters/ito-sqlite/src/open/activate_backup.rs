@@ -42,9 +42,18 @@ pub(super) fn begin_epoch(
         return Err(StoreError::Corrupt);
     }
     db.execute("DELETE FROM identity_reservations", [])?;
+    // An abandoned internal addition has no receipt and cannot be
+    // retried in the restored epoch. Independent windows stay intact.
+    db.execute(
+        "DELETE FROM request_windows WHERE pending_add=1 AND store_epoch=?1",
+        [old_epoch],
+    )?;
     if db
         .prepare("SELECT 1 FROM identity_reservations")?
         .exists([])?
+        || db
+            .prepare("SELECT 1 FROM request_windows WHERE pending_add=1")?
+            .exists([])?
         || db.execute(
             "UPDATE identity_sequence SET store_epoch=?1,serial=0 WHERE store_epoch=?2",
             [new_epoch, old_epoch],

@@ -8,9 +8,17 @@ use ito_domain::{Desired, SelectionStatus, TaskId};
 use rusqlite::Connection;
 
 pub(crate) fn validate(db: &Connection) -> Result<()> {
-    for query in [
+    let host = db.table_exists(Some("main"), "host_tasks")?;
+    let commands = if host {
         "SELECT 1 FROM operations o LEFT JOIN selections s USING(operation_id)
-            WHERE (o.kind='select')!=(s.operation_id IS NOT NULL)",
+           LEFT JOIN host_tasks h USING(operation_id)
+         WHERE (o.kind='select' OR h.task_id IS NOT NULL)!=(s.operation_id IS NOT NULL)"
+    } else {
+        "SELECT 1 FROM operations o LEFT JOIN selections s USING(operation_id)
+         WHERE (o.kind='select')!=(s.operation_id IS NOT NULL)"
+    };
+    for query in [
+        commands,
         "SELECT 1 FROM selections s WHERE s.member_count!=(SELECT count(*) FROM selection_members m
             WHERE m.execution_id=s.execution_id AND m.selection_version=s.selection_version)",
         "SELECT 1 FROM payloads p LEFT JOIN payload_claims c USING(execution_id,file_token)
@@ -31,7 +39,7 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
             return Err(StoreError::Corrupt);
         }
     }
-    history::validate(db)?;
+    history::validate(db, host)?;
     let mut stmt = db.prepare(
         "SELECT x.task_id,l.binding_id FROM content_layouts l JOIN executions x USING(execution_id) WHERE x.active=1",
     )?;

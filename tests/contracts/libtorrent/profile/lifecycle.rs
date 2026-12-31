@@ -23,14 +23,10 @@ fn shutdown_before_or_after_first_confirmation_keeps_the_same_receipts_and_inten
         let opts = options(&db, &root);
         let first = ManagedProfile::create(opts.clone()).expect("create");
         let old = client(&first);
-        let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-        let add = request(&old);
-        let create = old.create(add, &info, &sources).expect("create");
-        let key = request(&old);
+        let torrent = torrent();
+        let key = host_id();
+        let create = old.add(key, &torrent, only(2)).expect("create");
         let task_id = create.task;
-        let selected = old
-            .select(key, task_id, create.control_version, &[file(2)])
-            .expect("select");
         if wait {
             eventually(|| running(&old.task_view(task_id).expect("snapshot")));
         }
@@ -39,10 +35,10 @@ fn shutdown_before_or_after_first_confirmation_keeps_the_same_receipts_and_inten
         for _ in 0..2 {
             let next = ManagedProfile::open(opts.clone()).expect("reopen");
             let current = client(&next);
-            assert_eq!(current.receipt(add), Ok(Some(create)));
+            assert_eq!(current.add(key, &torrent, only(2)), Ok(create));
             assert_eq!(
-                current.select(key, task_id, create.control_version, &[file(2)]),
-                Ok(selected)
+                current.select(task_id, Some(create.control_version), &[file(2)]),
+                Ok(create.control_version)
             );
             eventually(|| {
                 let view = current.task_view(task_id).expect("checked");
@@ -73,23 +69,19 @@ fn a_paused_reselection_is_delivered_without_a_resume_and_survives_close() {
     let opts = options(&db, &root);
     let profile = ManagedProfile::create(opts.clone()).expect("profile");
     let app = client(&profile);
-    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-    let first = app.create(request(&app), &info, &sources).expect("task");
+    let first = app.add(host_id(), &torrent(), only(2)).expect("task");
     let task_id = first.task;
     let task = || app.task_view(task_id).expect("snapshot");
-    let selected = app
-        .select(request(&app), task_id, first.control_version, &[file(2)])
-        .expect("choose");
     eventually(|| running(&task()));
     let pause = app
-        .pause(request(&app), task_id, selected.control_version)
+        .pause(task_id, Some(first.control_version))
         .expect("pause");
     eventually(|| {
         let view = task();
         view.record.desired == Desired::Paused && view.status.activity == Activity::Idle
     });
     let changed = app
-        .select(request(&app), task_id, pause.control_version, &[file(1)])
+        .select(task_id, Some(pause), &[file(1)])
         .expect("change");
     eventually(|| {
         let record = task().record;
@@ -103,8 +95,7 @@ fn a_paused_reselection_is_delivered_without_a_resume_and_survives_close() {
         app.task_view(task_id).expect("task").record.desired,
         Desired::Paused
     );
-    app.resume(request(&app), task_id, changed.control_version)
-        .expect("resume");
+    app.resume(task_id, Some(changed)).expect("resume");
     eventually(|| running(&app.task_view(task_id).expect("checked")));
     close(&reopened);
 }
@@ -133,8 +124,11 @@ fn losing_the_process_lock_stops_every_client_and_cannot_certify_shutdown() {
         record.set_len(0).expect("truncate local record");
         assert_eq!(record.metadata().expect("lost record").len(), 0);
     }
-    let key = app.request();
-    assert!(key.is_err(), "lost lock must reject a new request window");
-    assert_eq!(app.request(), key);
+    let key = host_id();
+    let value = torrent();
+    let denied = app.add(key, &value, only(2));
+    assert!(denied.is_err(), "lost lock must reject a new admission");
+    assert_eq!(app.add(key, &value, only(2)), denied);
+    assert!(!root.path().join("test").exists());
     assert!(profile.shutdown(Duration::from_secs(10)).is_err());
 }

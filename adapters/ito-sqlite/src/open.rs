@@ -99,3 +99,5 @@ pub(crate) fn reader(path: &Path) -> Result<Connection> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::interruption::{TARGET, interrupt_test, wait_for_kill};

@@ -37,13 +37,14 @@ fn reopen(temp: &tempfile::TempDir) -> (ManagedProfile, ProfileClient) {
 }
 
 fn complete(app: &ProfileClient) -> TaskId {
-    let (info, sources) = crate::Metainfo::extract(SINGLE).expect("one v2 piece");
-    let request = || app.request().expect("request");
-    let row = app.create(request(), &info, &sources).expect("create");
-    let id = row.task;
-    let file = FileId::new(1).expect("one file");
-    app.select(request(), id, row.control_version, &[file])
-        .expect("select");
+    let id = app
+        .add(
+            crate::fixture::host_id(),
+            &crate::Torrent::parse(SINGLE).expect("one v2 piece"),
+            crate::AddOptions::default(),
+        )
+        .expect("add")
+        .task;
     eventually(|| running(app, id));
     let task = app.task(id).expect("running");
     assert_eq!(task.completion(), Some(Incomplete));
@@ -118,25 +119,24 @@ fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
     );
     parked(&app, &finished, last);
 
-    let request = || app.request().expect("request");
     let id = finished[1].0;
     let before = app.task(id).expect("complete");
     let paused = app
-        .pause(request(), id, before.control_version())
+        .pause(id, Some(before.control_version()))
         .expect("pause");
     assert_eq!(
         app.task_view(id).map(|view| view.record.completion()),
         Ok(Some(AllVerified))
     );
-    let resumed = app
-        .resume(request(), id, paused.control_version)
-        .expect("resume");
+    let key = crate::fixture::next_window(&app);
+    let control_version = app.resume(id, Some(paused)).expect("resume");
+    let resumed = crate::fixture::receipt(&app, key).expect("resume receipt");
+    assert_eq!(resumed.control_version, control_version);
 
     // Releasing a later task witnesses another admission scan, without a
     // clock assumption about how quickly the coordinator handles resume.
-    let (info, sources) = crate::Metainfo::extract(TORRENT).expect("metainfo");
-    let tail = app.create(request(), &info, &sources).expect("later task");
-    app.remove(request(), tail.task, tail.control_version)
+    let tail = crate::fixture::unselected(&app, TORRENT);
+    app.remove(tail.task, Some(tail.control_version))
         .expect("remove");
     eventually(|| app.task(tail.task).expect("tail").is_released());
     parked(&app, &finished, last);
@@ -228,15 +228,11 @@ fn pausing_a_live_picker_drops_the_previous_intents_traffic() {
     let before = app.task_view(task).expect("complete");
     assert!(before.status.traffic.is_some());
     let paused = app
-        .pause(
-            app.request().expect("request"),
-            task,
-            before.record.control_version,
-        )
+        .pause(task, Some(before.record.control_version))
         .expect("pause");
     eventually(|| app.task_view(task).expect("paused").status.activity == crate::Activity::Idle);
     let after = app.task_view(task).expect("settled");
-    assert_eq!(after.record.control_version, paused.control_version);
+    assert_eq!(after.record.control_version, paused);
     assert_eq!(after.status.traffic, None);
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
@@ -246,12 +242,8 @@ fn reopening_a_paused_task_preserves_verified_bytes_without_a_session() {
     let (_sessions, temp, host, app) = profile();
     let task = complete(&app);
     let before = app.task_view(task).expect("complete");
-    app.pause(
-        app.request().expect("pause request"),
-        task,
-        before.record.control_version,
-    )
-    .expect("pause");
+    app.pause(task, Some(before.record.control_version))
+        .expect("pause");
     eventually(|| app.task_view(task).expect("paused").status.activity == crate::Activity::Idle);
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
     let (host, app) = reopen(&temp);
@@ -274,9 +266,7 @@ fn an_unfinished_task_keeps_its_seal_after_reopen_while_waiting_for_a_slot() {
     let row = add(&app, 2);
     let task = row.task;
     eventually(|| running(&app, task));
-    let paused = app
-        .pause(app.request().expect("request"), task, row.control_version)
-        .expect("pause");
+    let paused = app.pause(task, Some(row.control_version)).expect("pause");
     eventually(|| app.task_view(task).expect("paused").status.activity == crate::Activity::Idle);
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 
@@ -294,12 +284,7 @@ fn an_unfinished_task_keeps_its_seal_after_reopen_while_waiting_for_a_slot() {
         let active = add(&app, 2).task;
         eventually(|| running(&app, active));
     }
-    app.resume(
-        app.request().expect("request"),
-        task,
-        paused.control_version,
-    )
-    .expect("resume");
+    app.resume(task, Some(paused)).expect("resume");
     eventually(|| {
         app.task_view(task).expect("queued").status.activity
             == crate::Activity::Waiting(crate::WaitReason::Capacity)

@@ -7,6 +7,11 @@ const URL: &str = "https://tracker.invalid/a/secret?token=%2f";
 
 #[test]
 fn validate_each_role_before_a_secret_can_be_submitted() {
+    let mut sources = SourceList::new();
+    assert_eq!(
+        sources.push(SourceKind::Tracker, 0, ""),
+        Err(SourceError::Invalid)
+    );
     for (kind, endpoint) in [
         (Tracker, URL),
         (Tracker, "udp://[2001:db8::1]:65535/announce"),

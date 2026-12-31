@@ -12,7 +12,10 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 等待预算 | `wait_budget`, `call_until` | One deadline across all retries of a definite refusal. An explicit timeout replaces the default | No deadline authorizes a second uncertain write |
 | 主动取消、已取消 | `cancel`, `ProfileError::Cancelled` | Withdraw one managed subscription or playback reader and interrupt its wait. Repeated calls have no additional effect | `ProfileError::Closed` ends profile admission |
 | 受管配置关停 | `ManagedProfile::shutdown` | Stop admission once and share the final coordinator result across callers with independent timeouts | A timeout never releases ownership |
-| 配置请求 | `ProfileRequest` | One durable request key and its original history-bound window | Changing the key may submit a second create |
+| 内部请求 | `Submission`, `issue_window`, `request_id` | Retain the same history-bound window through certain refusals of one command | A different expected version requires a fresh command |
+| 选中的文件 | `requested_files` | Authorized current, pending or displaced membership in one snapshot | Highest rejected version can differ |
+| 重新核对 | `recheck` | Explicit verification of selected files | Repeating a selection is a no-op |
+| 请求重试 | `Parking::retry`, `take_retry` | Let the original worker consume a retry of a matching space suspension, or clear a retired read suspension | No new run intent or write permission |
 | 任务受阻原因、可用操作 | `TaskBlocker`, `TaskAction` | A current obstacle and what the caller can do to resolve it | Not a durable intent change |
 | 任务视图、任务状态 | `TaskView`, `TaskStatus` | One authorized projection and observations for that intent | An observation cannot grant permission |
 | 当前活动、等待原因 | `Activity`, `WaitReason` | Exactly one current activity, including an automatic wait or a blocker | Not a command or a durable phase |

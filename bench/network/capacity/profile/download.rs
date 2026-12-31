@@ -5,11 +5,13 @@ mod manual;
 mod playback;
 
 use super::*;
+use ito_domain::FileId;
 use ito_domain::{
     NetworkCapability::{HttpTracker, OutboundTcp},
     NetworkLimits, NetworkSettings,
 };
-use ito_ports::sources::{SourceError, SourceKind};
+use ito_libtorrent::sources::Metainfo;
+use ito_ports::sources::{SourceError, SourceList};
 use ito_profile::{KeySlot, KeyStore, KeyVersion, ProfileId, SecretKey};
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -47,6 +49,7 @@ impl KeyStore for Keys {
 
 struct Workload {
     root: PathBuf,
+    torrent: Torrent,
     info: Metainfo,
     sources: SourceList,
     keys: Arc<Keys>,
@@ -78,18 +81,19 @@ pub(crate) fn run(mode: &str) {
     let port: u16 = input().parse().expect("tracker port");
     assert!(port >= 1024);
     let bytes = std::fs::read("sample.torrent").expect("controlled input");
-    let (info, mut sources) = Metainfo::extract(&bytes).expect("fixture");
-    assert!(sources.entries().is_empty() && !info.is_private());
-    sources
-        .push(
-            SourceKind::Tracker,
-            0,
-            &format!("http://11.0.0.1:{port}/announce"),
-        )
-        .expect("one tracker");
+    let (plain, original) = Metainfo::extract(&bytes).expect("fixture");
+    assert!(original.entries().is_empty() && !plain.is_private());
+    let tracker = format!("http://11.0.0.1:{port}/announce");
+    let mut input = format!("d8:announce{}:{tracker}", tracker.len()).into_bytes();
+    input.extend_from_slice(bytes.strip_prefix(b"d").expect("dictionary"));
+    let (info, sources) = Metainfo::extract(&input).expect("isolated fixture");
+    assert_eq!(info.metainfo_bytes(), plain.metainfo_bytes());
+    assert_eq!(sources.entries().len(), 1);
+    let torrent = Torrent::parse(&input).expect("managed input");
     let download_mib = if mode == "limited" { 8 } else { 512 };
     let workload = Workload {
         root: tempfile::tempdir().expect("managed root").keep(),
+        torrent,
         info,
         sources,
         keys: Arc::new(Keys::default()),
@@ -114,7 +118,7 @@ fn managed(work: Workload, mode: &str) {
         .keys(work.keys, work.key_version);
     let profile = ManagedProfile::create(options).expect("create");
     let owner = client(&profile);
-    let task_id = select(&owner, &work.info, &work.sources);
+    let task_id = add(&owner, &work.torrent, 1);
     ready(&owner, &[task_id]);
     profile
         .configure_network(work.settings, Default::default())

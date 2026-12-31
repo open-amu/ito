@@ -12,16 +12,9 @@ use std::{fs, process::Stdio};
 const TIMEOUT: Duration = Duration::from_secs(10);
 const PREFIX: usize = 16_381;
 
-fn add(app: &ProfileClient) -> Receipt {
-    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-    let created = app.create(request(app), &info, &sources).expect("create");
-    app.select(
-        request(app),
-        created.task,
-        created.control_version,
-        &[file(2)],
-    )
-    .expect("select")
+fn add(app: &ProfileClient) -> AddReceipt {
+    app.add(host_id(), &torrent(), only(2))
+        .expect("admit with choice")
 }
 
 fn check(view: &TaskView, selected: Receipt) {
@@ -78,7 +71,7 @@ pub(super) fn compete(database: &Path, path: &Path, selected: Receipt, reassigne
     }
     if reassigned {
         reader.cancel();
-        app.pause(request(&app), ninth.task, ninth.control_version)
+        app.pause(ninth.task, Some(ninth.control_version))
             .expect("return slot");
         eventually(|| running(&view()));
         read(&app, task);
@@ -126,9 +119,12 @@ fn recover(
         let prior = active_execution(&db.path(), task);
         let profile = reopen(&db.path(), root.path());
         let app = client(&profile);
-        let original = verify_receipt(&app, barrier);
+        let original = verify_receipt(db, &app, barrier);
         assert_eq!(*receipt.get_or_insert(original), original);
-        assert_eq!(owner::replay(&app, Cut::Selected, original), Ok(original));
+        assert_eq!(
+            owner::replay(&app, Cut::Selected, original),
+            Ok(original.control_version)
+        );
         let other = profile
             .client(PrincipalId::new(2).expect("second"))
             .expect("grant");
@@ -165,7 +161,7 @@ fn damage_boundary(db: &Database, root: &ManagedDir, barrier: &Barrier) {
     fs::write(edge, b"XY!").expect("change boundary while closed");
     let profile = reopen(&db.path(), root.path());
     let app = client(&profile);
-    let selected = verify_receipt(&app, barrier);
+    let selected = verify_receipt(db, &app, barrier);
     let task = selected.task;
     let reader = app.open_reader(task, file(2), TIMEOUT).expect("repair");
     let mut bytes = [9; 3];
@@ -273,7 +269,7 @@ fn a_proven_exit_behind_eight_new_downloads_can_play_on_a_fresh_writer() {
         assert_eq!((before.tasks, before.claims, before.executions), (9, 9, 9));
         let profile = reopen(&db.path(), root.path());
         let app = client(&profile);
-        let selected = verify_receipt(&app, &barrier);
+        let selected = verify_receipt(&db, &app, &barrier);
         let reader = app
             .open_reader(task, file(2), TIMEOUT)
             .expect("settle exit and play");

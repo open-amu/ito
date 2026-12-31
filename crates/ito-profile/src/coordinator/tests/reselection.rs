@@ -42,24 +42,24 @@ fn recheck_shortened(remove: bool) {
     // establish the piece that the next selection will try to retain.
     fs::write(&path, b"a").expect("complete payload");
     let (host, app) = reopen(&temp);
-    let request = || app.request().expect("request");
+
     // The recheck seals while physically paused. Wait for its resume
     // before asking for a distinct, confirmed pause for reselection.
     eventually(|| {
         let current = app.task(task).expect("replacement");
         current.completion() == Some(Completion::AllVerified) && !current.writers().all_paused()
     });
-    let pause = app
-        .pause(request(), task, row.control_version)
-        .expect("pause");
+    let pause = app.pause(task, Some(row.control_version)).expect("pause");
     eventually(|| app.task(task).expect("paused").writers().all_paused());
     let before = app.task(task).expect("confirmed");
     let binding = before.writers().bindings().next().expect("binding");
     fs::write(&path, []).expect("shorten the verified payload");
-    let key = request();
-    let choice = app
-        .select(key, task, pause.control_version, &[payload])
-        .expect("same files");
+    assert_eq!(app.select(task, Some(pause), &[payload]), Ok(pause));
+    assert_eq!(app.task(task), Ok(before.clone()));
+    let key = crate::fixture::next_window(&app);
+    let control_version = app.recheck(task).expect("same files");
+    let choice = crate::fixture::receipt(&app, key).expect("recheck receipt");
+    assert_eq!(choice.control_version, control_version);
     let expected = app.task(task).expect("requested").latest_selection();
     assert!(expected.is_some());
     assert_ne!(expected, before.confirmed_selection());
@@ -72,7 +72,7 @@ fn recheck_shortened(remove: bool) {
     assert_eq!(after.writers().binding_paused(binding), Some(true));
     assert_eq!(after.desired(), Desired::Paused);
     assert_eq!(after.control_version(), choice.control_version);
-    assert_eq!(app.receipt(key), Ok(Some(choice)));
+    assert_eq!(crate::fixture::receipt(&app, key), Some(choice));
     let store = &*app.shared.store;
     assert!(store.manifest(store.history(), task) == Ok(claim));
     if !remove {
@@ -82,14 +82,13 @@ fn recheck_shortened(remove: bool) {
     assert!(after.revision().get() > choice.revision.get());
     if remove {
         let resumed = app
-            .resume(request(), task, choice.control_version)
+            .resume(task, Some(choice.control_version))
             .expect("resume");
         eventually(|| {
             app.task_view(task).map(|view| view.record.completion())
                 == Ok(Some(Completion::Incomplete))
         });
-        app.remove(request(), task, resumed.control_version)
-            .expect("remove");
+        app.remove(task, Some(resumed)).expect("remove");
         eventually(|| app.task(task).expect("removed").is_released());
         assert!(matches!(
             store.manifest(store.history(), task),
@@ -112,10 +111,7 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
             .checkpoint_serial()
             .is_some()
     });
-    let paused = app
-        .pause(app.request().expect("pause"), task, row.control_version)
-        .expect("pause")
-        .control_version;
+    let paused = app.pause(task, Some(row.control_version)).expect("pause");
     eventually(|| app.task(task).expect("writer").writers().all_paused());
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
     let (host, app) = reopen(&temp);
@@ -124,23 +120,23 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
     assert!(before.latest_selection().is_some());
     let replacement = FileId::new(1).expect("empty file");
     let old = FileId::new(2).expect("old selection");
-    let key = app.request().expect("select");
+    let key = crate::fixture::next_window(&app);
     let choice = app
-        .select(key, task, paused, &[replacement])
+        .select(task, Some(paused), &[replacement])
         .expect("replace the inherited choice while paused");
     let queued = app.task(task).expect("pending");
     assert_eq!(queued.desired(), Desired::Paused);
     assert_eq!(queued.creation(), Creation::Ready);
     assert_eq!(queued.last_attempt(), None);
     assert_eq!(queued.confirmed_selection(), None);
-    assert_eq!(queued.control_version(), choice.control_version);
-    let second_key = app.request().expect("second change");
+    assert_eq!(queued.control_version(), choice);
+    let second_key = crate::fixture::next_window(&app);
     let second = app
-        .select(second_key, task, choice.control_version, &[old])
+        .select(task, Some(choice), &[old])
         .expect("replace an unsent choice while paused");
-    let third_key = app.request().expect("third change");
+    let third_key = crate::fixture::next_window(&app);
     let third = app
-        .select(third_key, task, second.control_version, &[replacement])
+        .select(task, Some(second), &[replacement])
         .expect("choose the new file again");
     let queued = app.task(task).expect("pending");
     assert_eq!(
@@ -152,29 +148,44 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
         3
     );
     assert_eq!(queued.revision().get(), before.revision().get() + 3);
-    assert_eq!(queued.control_version(), third.control_version);
+    assert_eq!(queued.control_version(), third);
     assert_eq!(queued.last_attempt(), None);
     assert_eq!(queued.desired(), Desired::Paused);
     assert_eq!(queued.confirmed_selection(), None);
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 
+    let replay = |app: &ProfileClient| {
+        use crate::fixture::selection_receipt;
+        assert_eq!(
+            selection_receipt(app, key, task, paused, &[replacement]),
+            Ok(choice)
+        );
+        assert_eq!(
+            selection_receipt(app, second_key, task, choice, &[old]),
+            Ok(second)
+        );
+        assert_eq!(
+            selection_receipt(app, third_key, task, second, &[replacement]),
+            Ok(third)
+        );
+        assert_eq!(
+            selection_receipt(app, key, task, paused, &[old]),
+            Err(ProfileError::Storage(StoreFailure::RequestConflict))
+        );
+    };
     let (host, app) = reopen(&temp);
     assert_eq!(app.task(task).expect("recovered"), queued);
-    assert_eq!(app.select(key, task, paused, &[replacement]), Ok(choice));
+    replay(&app);
+    assert_eq!(app.select(task, None, &[replacement]), Ok(third));
+    let conflict = ito_domain::DomainError::VersionConflict {
+        expected: paused,
+        actual: third,
+    };
     assert_eq!(
-        app.select(second_key, task, choice.control_version, &[old]),
-        Ok(second)
+        app.select(task, Some(paused), &[replacement]),
+        Err(ito_runtime::ServiceError::from(ito_engine::PlanError::from(conflict)).into())
     );
-    assert_eq!(
-        app.select(third_key, task, second.control_version, &[replacement]),
-        Ok(third)
-    );
-    assert_eq!(
-        app.select(key, task, paused, &[old]),
-        Err(ProfileError::Storage(StoreFailure::RequestConflict))
-    );
-    app.resume(app.request().expect("resume"), task, third.control_version)
-        .expect("resume");
+    app.resume(task, Some(third)).expect("resume");
     eventually(|| {
         let current = app.task(task).expect("rechecked");
         current.confirmed_selection().is_some()
@@ -195,14 +206,6 @@ fn a_paused_successor_can_queue_a_new_selection_across_clean_reopens() {
     );
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
     let (host, app) = reopen(&temp);
-    assert_eq!(app.select(key, task, paused, &[replacement]), Ok(choice));
-    assert_eq!(
-        app.select(second_key, task, choice.control_version, &[old]),
-        Ok(second)
-    );
-    assert_eq!(
-        app.select(third_key, task, second.control_version, &[replacement]),
-        Ok(third)
-    );
+    replay(&app);
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }

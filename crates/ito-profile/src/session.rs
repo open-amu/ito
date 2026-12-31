@@ -91,9 +91,9 @@ impl<'a> SessionWorker<'a> {
                 last_probe = None;
             }
             self.retain_sample(&task);
-            if self.hold.changed(control_version) {
-                self.network.invalidate();
-            }
+            #[cfg(test)]
+            self.inject_output_full(control_version, binding)?;
+            self.review_hold(&task, pending);
             let closing = shared.closing.load(Ordering::Acquire);
             // A superseded create has no writer to stop. Let the
             // coordinator retry a busy drain while it is still scanning.

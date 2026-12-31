@@ -103,7 +103,7 @@ fn finish_changed(change: Change, finish: Finish) {
         }
         Finish::PauseThenRemove => {
             let app = client(&profile);
-            app.pause(request(&app), task_id, before.control_version)
+            app.pause(task_id, Some(before.control_version))
                 .expect("pause");
             eventually(|| {
                 let view = app.task_view(task_id).expect("blocker");

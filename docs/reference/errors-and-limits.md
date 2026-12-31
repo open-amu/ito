@@ -12,7 +12,7 @@
 |---|---|---|
 | 暂时的 | `Busy` | 等一会儿再试，每次多等一些 |
 | 情况变了 | `StalePlan`、`CursorExpired` | 重新读取，再决定。配置订阅自动处理游标过期 |
-| 不知道结果 | `OutcomeUnknown` | 用原来的请求重试，或先查询。不能当作失败 |
+| 不知道结果 | `OutcomeUnknown` | 用原应用任务编号重试添加，其他操作先核对状态。不能当作失败 |
 | 超出能力 | `OutOfRange`、`QuotaExceeded` | 重试没用。缩小请求，或先释放占用 |
 | 不允许 | `Unauthorized` | 检查授权、目录或当前状态 |
 | 数据有问题 | `Corrupt`、`InvalidPlan` | 停下来，保留现场 |
@@ -21,8 +21,8 @@
 
 | 错误 | 含义 | 做法 |
 |---|---|---|
-| `WrongEpoch` | 数据库换过版本，例如从备份恢复过 | 重新取快照，不使用旧编号 |
-| `RequestExpired` | 请求窗口已过期，而且没有回执 | 重新读取状态，确认没做过再用新编号提交 |
+| `WrongEpoch` | 数据库换过版本，例如从备份恢复过 | 重新授权并核对备份中的任务。保留应用任务编号 |
+| `RequestExpired` | 请求窗口已过期，而且没有回执 | 受管配置仍用原应用任务编号，独立宿主先查回执 |
 | `RequestConflict` | 同一个编号用在了不同内容上 | 宿主有错误，换新编号前先检查 |
 | `ClockRegression` | 系统时间倒退到窗口开始之前 | 等时间恢复，用原来的请求重试 |
 | `UnmatchedEvidence`、`UnmatchedBinding`、`UnmatchedReply` | 后端的答复对不上任何记录 | 查询原来的操作，不要重发 |

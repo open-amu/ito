@@ -2,9 +2,9 @@
 //! any driver calls. This example uses only private temporary files.
 
 use ito_profile::{
-    Activity, FileEntry, Filter, ListUpdate, ManagedProfile, Metainfo, NetworkCapability,
+    Activity, AddOptions, Filter, HostTaskId, ListUpdate, ManagedProfile, NetworkCapability,
     NetworkConditions, NetworkLimits, NetworkSettings, PrincipalId, ProfileError, ProfileOptions,
-    ProfileRequest, ReadStatus, ShutdownState, WaitReason, create_private_directory,
+    ReadStatus, ShutdownState, Torrent, WaitReason, create_private_directory,
 };
 use std::{
     error::Error,
@@ -70,26 +70,15 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     let wait = Duration::from_secs(1);
     assert_eq!(list.next(wait)?, Some(ListUpdate::Full(Vec::new())));
 
-    let (info, sources) = Metainfo::extract(TORRENT).map_err(ProfileError::from)?;
-    let create = client.request()?;
-    save(&database.join("create"), create, TORRENT)?;
-    let receipt = client.create(create, &info, &sources)?;
-    let entries = client.files(receipt.task)?;
-    let [FileEntry { file_id, .. }] = entries.as_slice() else {
+    let torrent = Torrent::parse(TORRENT)?;
+    let [file] = torrent.files() else {
         return Err("expected one selectable file".into());
     };
-    let select = client.request()?;
-    let choice = format!(
-        "{} {} {}",
-        receipt.task.get(),
-        receipt.control_version.get(),
-        file_id.get()
-    );
-    save(&database.join("select"), select, choice.as_bytes())?;
-    let chosen = client.select(select, receipt.task, receipt.control_version, &[*file_id])?;
-    if client.receipt(select)? != Some(chosen) {
-        return Err("missing selection receipt".into());
-    }
+    // This example has one download. A real app chooses a fresh UUID for
+    // each addition and persists it with its own download record.
+    let key: HostTaskId = "54de75d0-3a58-4ca5-bbaf-189ebcc324f4".parse()?;
+    save(&database.join("download"), key, TORRENT)?;
+    let receipt = client.add(key, &torrent, AddOptions::default())?;
 
     // The next call confirms the previous update. Replace the whole
     // list on Full, then overwrite by task in delivery order.
@@ -108,7 +97,7 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     let current = tasks
         .get(&receipt.task.get())
         .ok_or("creation absent from the list")?;
-    assert_eq!(current.record.control_version, chosen.control_version);
+    assert_eq!(current.record.control_version, receipt.control_version);
     assert_eq!(current.title.as_deref(), Some("a"));
     let files = client.files(receipt.task)?;
     assert_eq!(files[0].path, "a");
@@ -126,13 +115,13 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
 
     // A queued download still has run intent. Opening a selected file
     // requests priority without pausing or resuming any other task.
-    if client.task_view(chosen.task)?.status.activity == Activity::Waiting(WaitReason::Capacity) {
+    if client.task_view(receipt.task)?.status.activity == Activity::Waiting(WaitReason::Capacity) {
         println!("Waiting for a download session");
     }
     // The same calls read a completed selection offline, even while paused.
     // Here the selection is new and no peer can supply this missing byte.
     // A timeout must leave the caller's destination unchanged.
-    let reader = client.open_reader(chosen.task, *file_id, Duration::from_secs(10))?;
+    let reader = client.open_reader(receipt.task, file.file_id, Duration::from_secs(10))?;
     let mut byte = [7];
     if reader.read_at(0, &mut byte, Duration::from_millis(20))? != ReadStatus::TimedOut
         || byte != [7]
@@ -145,7 +134,7 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     // activity. A fresh selection may still be waiting for its first seal.
     // Cumulative payload includes duplicate blocks. Use verified bytes
     // for progress even when the payload count exceeds the file size.
-    let task = client.task_view(chosen.task)?;
+    let task = client.task_view(receipt.task)?;
     println!(
         "activity {:?}, discovery {:?}, verified {:?}, last completion {:?}",
         task.status.activity,
@@ -156,9 +145,7 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     Ok(())
 }
 
-// This single-user example has two fixed operations. A real host saves the
-// same key, user and exact input together in its own durable command log.
-fn save(path: &Path, key: ProfileRequest, input: &[u8]) -> io::Result<()> {
+fn save(path: &Path, key: HostTaskId, input: &[u8]) -> io::Result<()> {
     let mut file = File::create_new(path)?;
     file.write_all(&key.to_bytes())?;
     file.write_all(input)?;

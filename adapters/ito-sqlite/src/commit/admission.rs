@@ -71,7 +71,7 @@ pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Res
 pub(super) fn verify(db: &Connection, input: Request, plan: &CommitPlan) -> Result<()> {
     let next = plan.next();
     let (target, version, request) = match (input.command, plan.write()) {
-        (Command::Create(c), Write::Create(id))
+        (Command::Create(c), Write::Create(id, _))
             if c.request == *id && c.download == next.download() =>
         {
             return allocation::consume(db, input, next);

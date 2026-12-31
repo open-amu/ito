@@ -86,9 +86,9 @@ fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses()
                     .is_some()
             });
             let before = app.task(task).expect("running");
-            let key = app.request().expect("request");
+            let key = crate::fixture::next_window(&app);
             let held = exhaust();
-            let paused = app.pause(key, task, row.control_version).expect("pause");
+            let paused = app.pause(task, Some(row.control_version)).expect("pause");
             wait_for_file_blocker(&app, task);
             let blocker = app.task_view(task).map(crate::status::obstacle);
             let waiting = app.task(task).expect("waiting");
@@ -103,8 +103,14 @@ fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses()
             });
             let after = app.task(task).expect("same writer");
             assert_eq!(after.execution(), before.execution());
-            assert_eq!(after.control_version(), paused.control_version);
-            assert_eq!(app.pause(key, task, row.control_version), Ok(paused));
+            assert_eq!(after.control_version(), paused);
+            assert_eq!(
+                crate::fixture::receipt(&app, key)
+                    .expect("original")
+                    .control_version,
+                paused
+            );
+            assert_eq!(app.pause(task, None), Ok(paused));
             assert_eq!(
                 host.shutdown(Duration::from_secs(10)),
                 Ok(ShutdownState::Clean)
@@ -147,8 +153,7 @@ fn a_granted_start_without_descriptors_recovers_its_selection_and_releases() {
             assert_eq!(after.control_version(), row.control_version);
             assert_eq!(after.confirmed_selection(), before.latest_selection());
             assert!(!after.is_released());
-            app.remove(app.request().expect("request"), task, row.control_version)
-                .expect("remove");
+            app.remove(task, Some(row.control_version)).expect("remove");
             eventually(|| app.task(task).expect("released").is_released());
             assert_eq!(
                 host.shutdown(Duration::from_secs(10)),
@@ -167,32 +172,32 @@ fn eight_starts_near_the_descriptor_limit_keep_their_choices_and_release() {
             use crate::{ManagedProfile, ProfileOptions};
 
             let (_sessions, temp, host, app) = profile();
-            let key = || app.request().expect("request");
-            let (info, sources) = Metainfo::extract(TORRENT).expect("torrent");
+            let torrent = crate::Torrent::parse(TORRENT).expect("torrent");
             let file = FileId::new(1).expect("empty file");
             // Queue the choices while paused so no worker can open its
             // native session before all eight tasks are ready to start.
             let mut starts = Vec::new();
             for _ in 0..8 {
-                let created = app.create(key(), &info, &sources).expect("create");
-                let task = created.task;
-                let paused = app
-                    .pause(key(), task, created.control_version)
-                    .expect("pause");
                 let row = app
-                    .select(key(), task, paused.control_version, &[file])
-                    .expect("selection");
-                starts.push((key(), row, app.task(task).expect("queued")));
+                    .add(
+                        crate::fixture::host_id(),
+                        &torrent,
+                        crate::AddOptions::new(crate::FileChoice::Only(vec![file])).paused(),
+                    )
+                    .expect("add paused");
+                starts.push((None, row, app.task(row.task).expect("queued")));
             }
             // On macOS three descriptors can let the session open but leave
             // none for interface enumeration. Other systems can refuse it
             // earlier. Wait for every task without assuming which layer did.
             let mut held = exhaust();
             held.truncate(held.len().checked_sub(3).expect("descriptor budget"));
-            for (request, row, _) in &mut starts {
-                *row = app
-                    .resume(*request, row.task, row.control_version)
+            for (control, row, _) in &mut starts {
+                let request = crate::fixture::next_window(&app);
+                let control_version = app
+                    .resume(row.task, Some(row.control_version))
                     .expect("start");
+                *control = Some((request, control_version));
             }
             eventually(|| {
                 starts.iter().all(|(_, row, _)| {
@@ -220,18 +225,24 @@ fn eight_starts_near_the_descriptor_limit_keep_their_choices_and_release() {
                     std::thread::yield_now();
                 }
             }
-            for (request, row, queued) in starts {
+            for (control, row, queued) in starts {
+                let (request, control_version) = control.expect("resumed");
                 let after = app.task(row.task).expect("recovered");
-                assert_eq!(after.control_version(), row.control_version);
+                assert_eq!(after.control_version(), control_version);
+                assert_eq!(control_version.get(), row.control_version.get() + 1);
                 assert_eq!(after.desired(), Desired::Run);
                 assert!(
                     matches!(after.creation(), Creation::Bound(attempt, _) if attempt.get() == 1)
                 );
                 assert_eq!(after.execution(), queued.execution());
                 assert_eq!(after.confirmed_selection(), queued.latest_selection());
-                assert_eq!(app.receipt(request), Ok(Some(row)));
-                app.remove(key(), row.task, row.control_version)
-                    .expect("remove");
+                assert_eq!(
+                    crate::fixture::receipt(&app, request)
+                        .expect("receipt")
+                        .control_version,
+                    control_version
+                );
+                app.remove(row.task, Some(control_version)).expect("remove");
                 eventually(|| app.task(row.task).expect("released").is_released());
             }
             assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));

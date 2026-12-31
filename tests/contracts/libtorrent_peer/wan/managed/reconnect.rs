@@ -108,12 +108,10 @@ fn reconnect(change: Change, candidate: Candidate) {
             quiet(queue);
         }
     };
-    let request = || app.request().expect("request");
     let current = match change {
         Change::Pause => {
-            let pause = request();
             let paused = app
-                .pause(pause, task, selected.control_version)
+                .pause(task, Some(selected.control_version))
                 .expect("pause");
             poll("confirmed pause", || {
                 let view = app.task_view(task).expect("pause");
@@ -121,9 +119,7 @@ fn reconnect(change: Change, candidate: Candidate) {
                     .then_some(())
             });
             withdrawn();
-            let resume = request();
-            app.resume(resume, task, paused.control_version)
-                .expect("resume")
+            app.resume(task, Some(paused)).expect("resume")
         }
         Change::Switch => {
             host.configure_network(
@@ -137,7 +133,7 @@ fn reconnect(change: Change, candidate: Candidate) {
             withdrawn();
             host.configure_network(policy, Default::default())
                 .expect("return");
-            selected
+            selected.control_version
         }
         Change::Limits | Change::Rates => {
             let limits = if matches!(change, Change::Rates) {
@@ -149,7 +145,7 @@ fn reconnect(change: Change, candidate: Candidate) {
             let settings = NetworkSettings::new(policy.capabilities(), limits).expect("limits");
             host.configure_network(settings, Default::default())
                 .expect("change");
-            selected
+            selected.control_version
         }
     };
     poll("old peer detached", || partial.disconnected().then_some(()));
@@ -198,7 +194,7 @@ fn reconnect(change: Change, candidate: Candidate) {
         execution
     );
     assert_eq!(before.selection, after.selection);
-    assert_eq!(after.control_version, current.control_version);
+    assert_eq!(after.control_version, current);
     assert_eq!(host.shutdown(WAIT), Ok(ShutdownState::Clean));
     assert_eq!(seed.finish_resume(), (bytes.len() - PARTIAL, 0));
     tracker.quiet();

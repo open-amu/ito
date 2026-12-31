@@ -15,11 +15,11 @@ use ito_domain::{
     NetworkCapability::{HttpTracker, OutboundTcp},
     NetworkLimits,
 };
-use ito_ports::sources::{SourceError, SourceKind};
+use ito_ports::sources::SourceError;
 use ito_profile::{
-    Activity, CreationStage, Discovery, FileId, KeySlot, KeyStore, KeyVersion, ManagedProfile,
-    Metainfo, NetworkSettings, PrincipalId, ProfileClient, ProfileId, ProfileOptions, ReadStatus,
-    Receipt, SecretKey, SelectionStatus, ShutdownState, TaskBlocker,
+    Activity, AddOptions, AddReceipt, CreationStage, Discovery, FileId, HostTaskId, KeySlot,
+    KeyStore, KeyVersion, ManagedProfile, NetworkSettings, PrincipalId, ProfileClient, ProfileId,
+    ProfileOptions, ReadStatus, SecretKey, SelectionStatus, ShutdownState, TaskBlocker, Torrent,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -84,24 +84,30 @@ fn file() -> FileId {
     FileId::new(1).expect("single file")
 }
 
-fn select(client: &ProfileClient, tracker: &Tracker) -> Receipt {
+fn select(client: &ProfileClient, tracker: &Tracker) -> AddReceipt {
     select_from(client, &peer::metainfo(), &tracker.url())
 }
 
-fn select_from(client: &ProfileClient, metadata: &[u8], endpoint: &str) -> Receipt {
-    let (info, mut sources) = Metainfo::extract(metadata).expect("torrent");
-    sources
-        .push(SourceKind::Tracker, 0, endpoint)
-        .expect("only source");
-    let add = client.request().expect("create key");
-    let first = client.create(add, &info, &sources).expect("create");
-    let select = client.request().expect("select key");
+fn select_from(client: &ProfileClient, metadata: &[u8], endpoint: &str) -> AddReceipt {
+    let mut bytes = format!("d8:announce{}:{endpoint}", endpoint.len()).into_bytes();
+    bytes.extend_from_slice(&metadata[1..]);
+    add(client, &bytes)
+}
+
+fn add(client: &ProfileClient, bytes: &[u8]) -> AddReceipt {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let key =
+        HostTaskId::from_bytes(u128::from(NEXT.fetch_add(1, Ordering::Relaxed)).to_be_bytes());
+    let torrent = Torrent::parse(bytes).expect("source and layout");
+    assert_eq!(torrent.files().len(), 1);
+    assert_eq!(torrent.files()[0].file_id, file());
     client
-        .select(select, first.task, first.control_version, &[file()])
+        .add(key, &torrent, AddOptions::default())
         .expect("select")
 }
 
-fn ready(client: &ProfileClient, accepted: Receipt) {
+fn ready(client: &ProfileClient, accepted: AddReceipt) {
     poll("local verification without a network grant", || {
         let view = client.task_view(accepted.task).expect("task");
         let task = view.record;
@@ -279,11 +285,7 @@ fn silent_announces(remove_first: bool) {
     if remove_first {
         let first = accepted[0];
         owner
-            .remove(
-                owner.request().expect("remove key"),
-                first.task,
-                first.control_version,
-            )
+            .remove(first.task, Some(first.control_version))
             .expect("remove");
         poll("release under four outstanding requests", || {
             assert!(started.elapsed() < WAIT, "removal waited for the tracker");

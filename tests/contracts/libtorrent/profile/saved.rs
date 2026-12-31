@@ -9,11 +9,13 @@ const SINGLE: &[u8] =
     b"d4:infod6:lengthi1e4:name5:x.mkv12:piece lengthi16384e6:pieces20:01234567890123456789ee";
 
 fn choose(app: &ProfileClient, bytes: &[u8], index: u64) -> ito_profile::TaskId {
-    let (info, sources) = Metainfo::extract(bytes).expect("metadata");
-    let row = app.create(request(app), &info, &sources).expect("admit");
-    app.select(request(app), row.task, row.control_version, &[file(index)])
-        .expect("reserve");
-    row.task
+    app.add(
+        host_id(),
+        &Torrent::parse(bytes).expect("metadata"),
+        only(index),
+    )
+    .expect("reserve")
+    .task
 }
 
 #[test]
@@ -156,21 +158,15 @@ fn a_later_choice_cannot_reuse_a_vacated_collision_spelling() {
     let profile = ManagedProfile::create(options.clone()).expect("register");
     let app = client(&profile);
     let bytes = b"d4:infod5:filesld6:lengthi1e4:pathl1:aeed6:lengthi1e4:pathl1:beed6:lengthi1e4:pathl4:b(1)eee4:name4:test12:piece lengthi16384e6:pieces20:01234567890123456789ee";
-    let (info, sources) = Metainfo::extract(bytes).expect("three names");
-    let row = app.create(request(&app), &info, &sources).expect("admit");
-    let paused = app
-        .pause(request(&app), row.task, row.control_version)
-        .expect("pause");
-    let select = |previous: ito_profile::Receipt, index| {
-        app.select(
-            request(&app),
-            row.task,
-            previous.control_version,
-            &[file(index)],
-        )
-        .expect("reserve next file")
+    let torrent = Torrent::parse(bytes).expect("three names");
+    let row = app
+        .add(host_id(), &torrent, only(1).paused())
+        .expect("paused selection");
+    let select = |previous, index| {
+        app.select(row.task, Some(previous), &[file(index)])
+            .expect("reserve next file")
     };
-    let first = select(paused, 1);
+    let first = row.control_version;
     let base = root.path().join("test");
     fs::write(base.join("b"), b"stranger").expect("occupy");
     let second = select(first, 2);
@@ -179,7 +175,14 @@ fn a_later_choice_cannot_reuse_a_vacated_collision_spelling() {
     assert_eq!(profile.shutdown(CLOSE), Ok(ShutdownState::Clean));
     let profile = ManagedProfile::open(options).expect("reopen");
     let app = client(&profile);
-    let entries = app.files(third.task).expect("stable paths");
+    assert_eq!(
+        app.task_view(row.task)
+            .expect("last selection")
+            .record
+            .control_version,
+        third
+    );
+    let entries = app.files(row.task).expect("stable paths");
     assert_eq!(entries.len(), 3);
     for (entry, name) in entries.iter().zip(["a", "renamed", "b(1)(1)"]) {
         assert_eq!(entry.saved_path.as_deref(), Some(base.join(name).as_path()));
@@ -206,5 +209,56 @@ fn repeated_separators_in_the_save_directory_do_not_multiply_the_listing() {
     assert_eq!(actual.as_os_str().len(), expected.as_os_str().len());
     assert_eq!(actual, &expected);
     assert!(actual.is_file());
+    assert_eq!(profile.shutdown(CLOSE), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn replay_recognizes_equivalent_encoding_labels_but_rejects_a_changed_title() {
+    use ito_profile::{ProfileError, StoreFailure};
+    let db = ito_contracts::Database::temporary();
+    let root = ManagedDir::new().expect("root");
+    let opts = ProfileOptions::new(db.path(), root.path());
+    let profile = ManagedProfile::create(opts.clone()).expect("create");
+    let app = client(&profile);
+    let key = host_id();
+    let encoded = |label: &str| {
+        let mut metadata = format!("d8:encoding{}:{label}", label.len()).into_bytes();
+        metadata.extend_from_slice(
+            b"4:infod6:lengthi3e4:name6:\xd6\xd0.mkv\
+            12:piece lengthi16384e6:pieces20:12345678901234567890ee",
+        );
+        Torrent::parse(&metadata).expect("layout")
+    };
+    let original = encoded("gb2312");
+    let equivalent = encoded("GBK");
+    let different = encoded("windows-1252");
+    assert_eq!(original.title(), "中.mkv");
+    assert_eq!(original.title(), equivalent.title());
+    assert_ne!(original.title(), different.title());
+    let row = app.add(key, &original, only(1).paused()).expect("admit");
+    let verify = |client: &ProfileClient| {
+        let before = db.totals();
+        assert_eq!(client.add(key, &equivalent, only(1).paused()), Ok(row));
+        assert_eq!(
+            client.add(key, &different, only(1).paused()),
+            Err(ProfileError::Storage(StoreFailure::RequestConflict))
+        );
+        assert_eq!(db.totals(), before);
+        assert_eq!(
+            client
+                .task_view(row.task)
+                .expect("original")
+                .title
+                .as_deref(),
+            Some("中.mkv")
+        );
+    };
+    verify(&app);
+    app.remove(row.task, Some(row.control_version))
+        .expect("remove");
+    eventually(|| app.task_view(row.task).expect("tombstone").record.released);
+    assert_eq!(profile.shutdown(CLOSE), Ok(ShutdownState::Clean));
+    let profile = ManagedProfile::open(opts).expect("reopen tombstone");
+    verify(&client(&profile));
     assert_eq!(profile.shutdown(CLOSE), Ok(ShutdownState::Clean));
 }

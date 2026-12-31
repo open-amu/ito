@@ -28,8 +28,7 @@ fn prepare<const N: usize>(db: &Database, root: &Path, info: &Metainfo) -> [Rece
     let files = ito_runtime::Files::per_task(&*host.store, host.history, &output, &host.scheduler);
     let selected = std::array::from_fn(|_| {
         let creator = host.client(1);
-        let key = ProfileRequest::from_window(creator.window).expect("create key");
-        let number = key.request_id().get();
+        let number = creator.window.request_id().expect("request").get();
         let accepted = files
             .create_with_metainfo(
                 creator.create(number, number, number),
@@ -38,12 +37,11 @@ fn prepare<const N: usize>(db: &Database, root: &Path, info: &Metainfo) -> [Rece
             )
             .expect("admit without names");
         let chooser = host.client(1);
-        let key = ProfileRequest::from_window(chooser.window).expect("select key");
         let request = Request {
             scope: chooser.scope,
             window: chooser.window,
             command: Command::Select(Select {
-                request: key.request_id(),
+                request: chooser.window.request_id().expect("request"),
                 task: accepted.task,
                 expected: accepted.control_version,
             }),
@@ -119,7 +117,10 @@ fn a_clean_close_during_recheck_preserves_the_claim_until_verified_playback_and_
         app.task_view(task).expect("status").status.activity
             == Activity::Blocked(TaskBlocker::MissingMetainfo)
     });
-    app.supply_metainfo(task, &info).expect("attach");
+    close_twice(&profile);
+    attach(&db, root.path(), task, &info).expect("attach");
+    let profile = ManagedProfile::open(options.clone()).expect("reopen supplied");
+    let app = client(&profile);
     eventually(|| {
         app.task_view(task).expect("status").status.activity
             == Activity::Blocked(TaskBlocker::MetainfoUnconfirmed)
@@ -167,7 +168,7 @@ fn a_clean_close_during_recheck_preserves_the_claim_until_verified_playback_and_
     );
     assert_eq!(byte, *b"x");
     reader.cancel();
-    app.remove(request(&app), task, selected.control_version)
+    app.remove(task, Some(selected.control_version))
         .expect("remove");
     eventually(|| app.task_view(task).expect("tombstone").record.released);
     close_twice(&profile);

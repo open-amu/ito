@@ -1,7 +1,7 @@
 //! A released task retains just the title. Displaying it confers no right to the files.
 
 use crate::{
-    PrincipalId, ProfileError, ShutdownState, Torrent,
+    AddOptions, FileChoice, HostTaskId, PrincipalId, ProfileError, ShutdownState, Torrent,
     fixture::{TORRENT, eventually, profile},
 };
 use std::time::Duration;
@@ -15,10 +15,9 @@ fn the_title_outlives_the_file_names_but_only_for_the_owner() {
     assert_eq!(files.len(), 2);
     assert_eq!((files[0].path.as_str(), files[0].bytes), ("a", 0));
     assert_eq!((files[1].path.as_str(), files[1].bytes), ("b", 1));
-    let key = app.request().expect("create key");
-    let row = app
-        .create(key, &torrent.info, &torrent.sources)
-        .expect("create");
+    let key = HostTaskId::from_bytes([5; 16]);
+    let options = AddOptions::new(FileChoice::Only(vec![files[0].file_id])).paused();
+    let row = app.add(key, &torrent, options.clone()).expect("create");
     let visible = app.files(row.task).expect("authorized");
     assert_eq!(visible.len(), 2);
     assert_eq!(visible[1].file_id, files[1].file_id);
@@ -29,19 +28,15 @@ fn the_title_outlives_the_file_names_but_only_for_the_owner() {
         .expect("authorize");
     assert_eq!(other.files(row.task).err(), Some(ProfileError::Missing));
     assert_eq!(other.task_view(row.task).err(), Some(ProfileError::Missing));
-    app.remove(
-        app.request().expect("remove"),
-        row.task,
-        row.control_version,
-    )
-    .expect("accepted");
+    app.remove(row.task, Some(row.control_version))
+        .expect("accepted");
     eventually(|| app.task_view(row.task).expect("tombstone").record.released);
     assert_eq!(
         app.task_view(row.task).expect("released").title.as_deref(),
         Some("x")
     );
     assert_eq!(app.files(row.task).expect("released names").len(), 0);
-    assert_eq!(app.create(key, &torrent.info, &torrent.sources), Ok(row));
+    assert_eq!(app.add(key, &torrent, options.clone()), Ok(row));
     assert!(app.files(row.task).expect("no resurrection").is_empty());
     assert_eq!(
         host.shutdown(Duration::from_secs(20)),
@@ -70,12 +65,16 @@ fn every_slot_can_be_listed_without_choosing_or_opening_a_file() {
     let torrent = Torrent::parse(raw.as_bytes()).expect("layout");
     assert_eq!(torrent.title(), title);
     let parsed = start.elapsed();
-    let key = app.request().expect("request");
+    // All concurrent choices borrow the single application-owned index.
+    // There is no second mapping to rebuild while waiting for admission.
+    use ito_ports::sources::{MetainfoLayout, SourceError};
+    let other = ito_domain::ManifestId::new(2).expect("different mapping");
+    assert_eq!(
+        torrent.info.for_manifest(other).err(),
+        Some(SourceError::Invalid)
+    );
     let start = Instant::now();
-    let task = app
-        .create(key, &torrent.info, &torrent.sources)
-        .expect("admit")
-        .task;
+    let task = crate::fixture::unselected(&app, raw.as_bytes()).task;
     let admission = start.elapsed();
     let start = Instant::now();
     let files = app.files(task).expect("all payloads");
@@ -115,29 +114,33 @@ fn a_full_selection_lists_every_renamed_member_and_refuses_one_more_before_alloc
     }
     raw.push_str("e4:name4:Show12:piece lengthi16384e6:pieces20:01234567890123456789ee");
     let torrent = Torrent::parse(raw.as_bytes()).expect("all slots");
-    let request = || app.request().expect("request");
-    let created = app
-        .create(request(), &torrent.info, &torrent.sources)
-        .expect("task");
-    let task = created.task;
-    let paused = app
-        .pause(request(), task, created.control_version)
-        .expect("hold in queue");
     let folder = temp.path().join("output/Show");
     let ids: Vec<_> = torrent.files().iter().map(|file| file.file_id).collect();
-    let extra = request();
+    let key = HostTaskId::from_bytes([3; 16]);
+    let next = crate::fixture::next_window(&app);
+    for choice in [FileChoice::All, FileChoice::Only(ids.clone())] {
+        assert_eq!(
+            app.add(key, &torrent, AddOptions::new(choice)),
+            Err(ProfileError::Storage(StoreFailure::OutOfRange))
+        );
+        assert_eq!(crate::fixture::receipt(&app, next), None);
+        assert!(!folder.exists());
+    }
+    let options = AddOptions::new(FileChoice::Only(ids[..MAX_TARGETS].to_vec())).paused();
+    let begin = Instant::now();
+    let accepted = app.add(key, &torrent, options.clone()).expect("maximum");
+    let task = accepted.task;
     assert_eq!(
-        app.select(extra, task, paused.control_version, &ids),
+        crate::fixture::receipt(&app, next)
+            .expect("no earlier window")
+            .task,
+        task
+    );
+    let prepare = begin.elapsed();
+    assert_eq!(
+        app.select(task, Some(accepted.control_version), &ids),
         Err(ProfileError::Storage(StoreFailure::OutOfRange))
     );
-    assert_eq!(app.receipt(extra), Ok(None));
-    assert!(!folder.exists());
-    let key = request();
-    let begin = Instant::now();
-    let accepted = app
-        .select(key, task, paused.control_version, &ids[..MAX_TARGETS])
-        .expect("maximum");
-    let prepare = begin.elapsed();
     for index in 0..MAX_TARGETS {
         fs::rename(
             folder.join(format!("{index:04}.mkv")),
@@ -159,10 +162,9 @@ fn a_full_selection_lists_every_renamed_member_and_refuses_one_more_before_alloc
     }
     let extra = &files[MAX_TARGETS];
     assert!(extra.saved_path.is_none() && !extra.missing && !extra.selected);
-    assert_eq!(
-        app.select(key, task, paused.control_version, &ids[..MAX_TARGETS]),
-        Ok(accepted)
-    );
+    let begin = Instant::now();
+    assert_eq!(app.add(key, &torrent, options), Ok(accepted));
+    let replay = begin.elapsed();
     assert_eq!(
         fs::read_dir(&folder).expect("unchanged").count(),
         MAX_TARGETS
@@ -171,5 +173,5 @@ fn a_full_selection_lists_every_renamed_member_and_refuses_one_more_before_alloc
         host.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
-    eprintln!("selected={MAX_TARGETS} prepare={prepare:?} listing={listing:?}");
+    eprintln!("selected={MAX_TARGETS} prepare={prepare:?} listing={listing:?} replay={replay:?}");
 }

@@ -21,10 +21,13 @@ fn old_writers(database: &Path, path: &Path, unanswered: bool) -> ! {
     let files = ito_runtime::Files::per_task(&*host.store, host.history, &root, &host.scheduler);
     for number in 1..=9 {
         let creator = host.client(1);
-        let key = ProfileRequest::from_window(creator.window).expect("request");
         let receipt = files
             .create(
-                creator.create(key.request_id().get(), number, number),
+                creator.create(
+                    creator.window.request_id().expect("request").get(),
+                    number,
+                    number,
+                ),
                 &managed::boundary_targets(),
             )
             .expect("old admission");
@@ -142,7 +145,7 @@ fn close_with_ninth(test: &str, unanswered: bool) {
     assert_eq!(after.effects, before.effects + 9);
     let next = reopen(&db.path(), root.path());
     let app = client(&next);
-    verify_receipt(&app, &last);
+    verify_receipt(&db, &app, &last);
     let current = app.task_view(last.task).expect("retired").record;
     assert_eq!(current.creation, CreationStage::Ready);
     assert_ne!(active_execution(&db.path(), last.task), last.writer);
@@ -182,7 +185,7 @@ fn immediate_close_after_a_kill_requires_the_original_exit_proof() {
         assert_eq!(result, Ok(ShutdownState::Clean));
         let next = reopen(&db.path(), root.path());
         let app = client(&next);
-        verify_receipt(&app, &last);
+        verify_receipt(&db, &app, &last);
         let task = app.task_view(last.task).expect("still owned").record;
         assert_eq!(task.creation, CreationStage::Ready);
         assert!(task.latest_selection.is_some());

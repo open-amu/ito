@@ -15,12 +15,12 @@ const SINGLE: &[u8] = b"d4:infod6:lengthi1e4:name5:x.mkv12:piece lengthi16384e6:
 fn seal(database: &Path, root: &Path) -> Receipt {
     let profile = ManagedProfile::create(ProfileOptions::new(database, root)).expect("create");
     let app = client(&profile);
-    let (info, sources) = Metainfo::extract(SINGLE).expect("one file");
-    let created = app.create(request(&app), &info, &sources).expect("task");
-    let task = created.task;
-    let selected = app
-        .select(request(&app), task, created.control_version, &[file(1)])
+    let torrent = Torrent::parse(SINGLE).expect("one file");
+    let row = app
+        .add(HostTaskId::from_bytes([11; 16]), &torrent, only(1))
         .expect("reserve file");
+    let task = row.task;
+    let selected = committed(database, task, row.control_version);
     eventually(|| running(&app.task_view(task).expect("first writer")));
     assert_eq!(
         app.task_view(task).expect("empty").record.completion(),
@@ -85,12 +85,18 @@ fn play(
 fn hold(database: &Path, root: &Path) -> ! {
     let profile = reopen(database, root);
     let app = client(&profile);
-    let key = ProfileRequest::from_window(WindowId {
-        history: app.scope().history(),
-        serial: env::var(CASE).expect("window").parse().expect("serial"),
-    })
-    .expect("original key");
-    let selected = app.receipt(key).expect("receipt").expect("selection");
+    let key = HostTaskId::from_bytes([11; 16]);
+    let row = app
+        .add(key, &Torrent::parse(SINGLE).expect("torrent"), only(1))
+        .expect("original add");
+    let selected = committed(database, row.task, row.control_version);
+    assert_eq!(
+        selected.window.serial.get(),
+        env::var(CASE)
+            .expect("window")
+            .parse::<u64>()
+            .expect("serial")
+    );
     let _reader = play(&profile, &app, selected.task, root);
     owner::publish(selected, 0)
 }
@@ -134,7 +140,7 @@ fn a_kill_after_reading_a_renamed_file_keeps_the_original_claim_and_spares_its_r
             before.operations,
             before.receipts
         ),
-        (1, 1, 2, 2)
+        (1, 1, 1, 1)
     );
     let claim = inventory(&db, selected.task);
     let old = root.path().join("x.mkv");
@@ -155,7 +161,7 @@ fn a_kill_after_reading_a_renamed_file_keeps_the_original_claim_and_spares_its_r
     for _ in 0..2 {
         let profile = reopen(&db.path(), root.path());
         let app = client(&profile);
-        assert_eq!(verify_receipt(&app, &barrier), selected);
+        assert_eq!(verify_receipt(&db, &app, &barrier), selected);
         let reader = play(&profile, &app, selected.task, root.path());
         assert_eq!(
             app.task_view(selected.task)
@@ -186,12 +192,9 @@ fn a_kill_with_the_choice_refused_never_reuses_the_old_priority_grant() {
         let root = Path::new(&root);
         let profile = ManagedProfile::create(ProfileOptions::new(database, root)).expect("new");
         let app = client(&profile);
-        let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-        let created = app.create(request(&app), &info, &sources).expect("task");
-        let task = created.task;
-        let selected = app
-            .select(request(&app), task, created.control_version, &[file(2)])
-            .expect("selected");
+        let row = app.add(host_id(), &torrent(), only(2)).expect("task");
+        let task = row.task;
+        let selected = committed(database, task, row.control_version);
         eventually(|| running(&app.task_view(task).expect("first writer")));
         assert_eq!(profile.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
         fs::rename(root.join("test/b"), root.join("away")).expect("move aside");
@@ -218,7 +221,7 @@ fn a_kill_with_the_choice_refused_never_reuses_the_old_priority_grant() {
         let before = db.totals();
         assert_eq!(
             (before.operations, before.receipts, before.claims),
-            (2, 2, 1)
+            (1, 1, 1)
         );
         let original = root.path().join("test/b");
         fs::write(&original, b"untouched").expect("replacement");
@@ -226,7 +229,7 @@ fn a_kill_with_the_choice_refused_never_reuses_the_old_priority_grant() {
         for _ in 0..2 {
             let profile = reopen(&db.path(), root.path());
             let app = client(&profile);
-            verify_receipt(&app, &barrier);
+            verify_receipt(&db, &app, &barrier);
             eventually(|| running(&app.task_view(task).expect("returned")));
             assert_ne!(active_execution(&db.path(), task), barrier.writer);
             let files = app.files(task).expect("same choice");
@@ -237,7 +240,7 @@ fn a_kill_with_the_choice_refused_never_reuses_the_old_priority_grant() {
             );
             assert_eq!(profile.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
             let after = db.totals();
-            assert_eq!((after.operations, after.receipts, after.claims), (2, 2, 1));
+            assert_eq!((after.operations, after.receipts, after.claims), (1, 1, 1));
             let evidence: (u64,u64) = db.reader().query_row(
                 "SELECT (SELECT count(*) FROM selection_rejections WHERE execution_id=?1 AND reason='pin_failed'),
                         (SELECT count(*) FROM control_actions WHERE execution_id=?1 AND kind='select' AND state!='unpublished')",

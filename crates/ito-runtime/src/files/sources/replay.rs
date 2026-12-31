@@ -9,7 +9,7 @@ use ito_ports::{
 };
 
 impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
-    pub(super) fn seal(
+    pub(in crate::files) fn seal(
         &self,
         owner: SourceBinding,
         sources: &SourceList,
@@ -29,7 +29,7 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
         Ok(sealed)
     }
 
-    pub(super) fn replay(
+    pub(in crate::files) fn replay(
         &self,
         scope: Scope,
         receipt: Receipt,

@@ -170,9 +170,7 @@ fn check_reopened_network(move_root: bool) {
                 .expect("ready")
                 .is_some()
         });
-        let paused = app
-            .pause(app.request().expect("pause"), task, row.control_version)
-            .expect("paused");
+        let paused = app.pause(task, Some(row.control_version)).expect("paused");
         eventually(|| app.task(task).expect("paused").writers().all_paused());
         assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 
@@ -208,8 +206,7 @@ fn check_reopened_network(move_root: bool) {
         if move_root {
             fs::rename(&root, &away).expect("move root");
         }
-        app.resume(app.request().expect("resume"), task, paused.control_version)
-            .expect("resume");
+        app.resume(task, Some(paused)).expect("resume");
         if move_root {
             eventually(|| {
                 app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))

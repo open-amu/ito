@@ -47,8 +47,8 @@ fn release_without_original_root(replace: bool) {
     // Begin shutdown with the stop outstanding. The original session
     // must still own the drain when the second outage starts.
     fs::rename(&root, &saved).expect("defer stop");
-    let key = app.request().expect("key");
-    let removed = app.remove(key, task, row.control_version).expect("remove");
+    let key = crate::fixture::next_window(&app);
+    let removed = app.remove(task, Some(row.control_version)).expect("remove");
     // Stopping can be visible before the worker has even tried the
     // original root. Wait for the failed stop attempt on this intent.
     eventually(|| {
@@ -91,7 +91,13 @@ fn release_without_original_root(replace: bool) {
     let released = app.task(task).expect("removed");
     assert!(released.is_released());
     assert_eq!(released.execution(), stopped.task.execution());
-    assert_eq!(released.control_version(), removed.control_version);
-    assert_eq!(app.remove(key, task, row.control_version), Ok(removed));
+    assert_eq!(released.control_version(), removed);
+    assert_eq!(
+        crate::fixture::receipt(&app, key)
+            .expect("original")
+            .control_version,
+        removed
+    );
+    assert_eq!(app.remove(task, None), Ok(removed));
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 }

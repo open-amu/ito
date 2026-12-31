@@ -1,6 +1,6 @@
 //! Blocking host entry for one local database and its private save tree.
-//! Enable `native` to build the managed libtorrent host. Applications persist
-//! each request before submission and call `ManagedProfile::shutdown` explicitly.
+//! Enable `native` to build the managed libtorrent host. Applications choose a stable
+//! key before adding a task and call `ManagedProfile::shutdown` explicitly.
 //! Neither opening a profile nor creating a client authorizes networking.
 #![forbid(unsafe_code)]
 #![cfg(feature = "native")]
@@ -22,25 +22,27 @@ mod subscription;
 mod torrent;
 pub use torrent::{FileEntry, Torrent};
 
-pub use client::{ProfileClient, ProfileRequest};
+pub use client::{AddOptions, AddReceipt, FileChoice, ProfileClient};
 pub use error::ProfileError;
 pub use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey};
 use ito_domain::Task;
 pub use ito_domain::{
     Attempt, Binding, BindingId, Completion, ControlVersion, CreateAttempt, Desired, DomainError,
     Execution, ExecutionId, FileId, Generation, InstanceEpoch, InstanceId, NetworkCapabilities,
-    NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings, OutputId, RequestId,
+    NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings, OutputId,
     SelectionProgress, SelectionStatus, Session, TaskId,
 };
 pub use ito_engine::PlanError;
 pub use ito_fs::create_private_directory;
-pub use ito_libtorrent::sources::Metainfo;
+use ito_libtorrent::sources::Metainfo;
+#[cfg(test)]
+use ito_ports::acceptance::Receipt;
 pub use ito_ports::watch::{CreationStage, Projection, TaskRange};
 pub use ito_ports::{
-    acceptance::{PrincipalId, Receipt, Scope, WindowId},
+    acceptance::{HostTaskId, PrincipalId, Scope},
     network::TrackerError,
     recovery::{LiveWriter, PayloadCustody, ProfileInventory, RecoverySurvey},
-    sources::{FileName, SourceError, SourceKind, SourceList, TaskTitle},
+    sources::{FileName, SourceError, TaskTitle},
     store::{History, ProfileId, StoreEpoch, StoreFailure},
 };
 pub use ito_runtime::VerifiedBytes;

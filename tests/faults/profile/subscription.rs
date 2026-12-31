@@ -26,8 +26,9 @@ fn receive(database: &Path, root: &Path) -> ! {
     let app = client(&profile);
     let updates = app.subscribe(Filter::All).expect("subscribe");
     assert!(full(&updates).is_empty());
-    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-    let first = app.create(request(&app), &info, &sources).expect("task");
+    let torrent = torrent();
+    let key = HostTaskId::from_bytes([27; 16]);
+    let first = app.add(key, &torrent, only(1).paused()).expect("task");
     let Some(ListUpdate::Changed(rows)) = updates.next(Duration::ZERO).expect("creation") else {
         panic!("creation must follow the initial list");
     };
@@ -38,28 +39,26 @@ fn receive(database: &Path, root: &Path) -> ! {
     assert_eq!(created.record.task, first.task);
     assert_eq!(created.record.sequence, first.sequence);
     assert_eq!(created.record.revision, first.revision);
-    assert_eq!(created.record.desired, Desired::Run);
-    assert_eq!(created.record.selection, None);
+    assert_eq!(created.record.desired, Desired::Paused);
+    assert!(matches!(
+        created.record.selection,
+        Some(SelectionStatus::Pending(_))
+    ));
 
     // Never call next again. Neither the hidden creation nor the later
     // choice was in the change delivered before these three commits.
     let other = profile
         .client(PrincipalId::new(2).expect("other"))
         .expect("grant");
-    other
-        .create(request(&other), &info, &sources)
-        .expect("hidden");
-    let paused = app
-        .pause(request(&app), first.task, first.control_version)
-        .expect("pause");
-    let chosen = app
-        .select(
-            request(&app),
-            first.task,
-            paused.control_version,
-            &[file(2)],
-        )
+    let hidden = other.add(key, &torrent, only(1).paused()).expect("hidden");
+    assert_ne!(hidden.task, first.task);
+    let intermediate = app
+        .select(first.task, Some(first.control_version), &[file(3)])
+        .expect("intermediate choice");
+    let selected = app
+        .select(first.task, Some(intermediate), &[file(2)])
         .expect("choose before dispatch");
+    let chosen = committed(database, first.task, selected);
     assert_eq!(chosen.revision.get(), created.record.revision.get() + 2);
     assert_eq!(
         app.task_view(first.task).expect("queued").record.creation,
@@ -87,8 +86,22 @@ fn a_kill_after_delivery_rebuilds_the_latest_authorized_list() {
     for _ in 0..2 {
         let host = reopen(&db.path(), root.path());
         let app = client(&host);
-        let receipt = verify_receipt(&app, &barrier);
-        assert_eq!(owner::replay(&app, Cut::Queued, receipt), Ok(receipt));
+        let receipt = verify_receipt(&db, &app, &barrier);
+        assert_eq!(
+            owner::replay(&app, Cut::Queued, receipt),
+            Ok(receipt.control_version)
+        );
+        let original = app
+            .add(
+                HostTaskId::from_bytes([27; 16]),
+                &torrent(),
+                only(1).paused(),
+            )
+            .expect("replay before later choices");
+        assert_eq!(original.task, receipt.task);
+        assert_eq!(original.control_version, ControlVersion::INITIAL);
+        assert_eq!(original.revision.get(), 1);
+        assert_eq!(original.sequence.get(), 1);
         let latest = app.task_view(receipt.task).expect("latest");
         assert_eq!(latest.title.as_deref(), Some("test"));
         let files = app.files(receipt.task).expect("committed names");

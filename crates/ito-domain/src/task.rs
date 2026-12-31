@@ -48,6 +48,24 @@ pub enum Desired {
     Removed,
 }
 
+/// Initial intent is part of admission. It cannot include removal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Start {
+    /// Allow the first writer to be dispatched.
+    Run,
+    /// Wait for a resume without giving up the initial choice.
+    Paused,
+}
+
+impl Start {
+    fn desired(self) -> Desired {
+        match self {
+            Self::Run => Desired::Run,
+            Self::Paused => Desired::Paused,
+        }
+    }
+}
+
 /// Immutable snapshot. The only initial state is a new task with a pending create.
 ///
 /// A caller cannot replace the writer set on an existing snapshot.

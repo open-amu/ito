@@ -6,7 +6,7 @@ use ito_profile::{
     Completion, ControlVersion, DomainError, History, KeySlot, KeyStore, MAX_DNS_ANSWERS,
     NetworkCapabilities, NetworkCapability, NetworkLimits, NetworkSettings, PlanError,
     ProfileError, ProfileId, ProfileInventory, RecoverySurvey, Resolver, SecretKey, ServiceError,
-    SourceError, SourceKind, SourceList, StoreEpoch, StoreFailure, TrackerError,
+    SourceError, StoreEpoch, StoreFailure, TrackerError,
 };
 use std::net::Ipv4Addr;
 
@@ -61,10 +61,10 @@ fn the_host_can_request_finite_limits_and_reject_an_invalid_tracker() {
     ]);
     let settings = NetworkSettings::new(capabilities, limits).expect("requested network");
     assert_eq!(settings.limits(), Some(limits));
-    let mut sources = SourceList::new();
+    let invalid = b"d13:announce-listi1e4:infod6:lengthi1e4:name1:x12:piece lengthi16384e6:pieces20:01234567890123456789ee";
     assert_eq!(
-        sources.push(SourceKind::Tracker, 0, ""),
-        Err(SourceError::Invalid)
+        ito_profile::Torrent::parse(invalid).err(),
+        Some(ProfileError::Source(SourceError::Invalid))
     );
 }
 
@@ -134,9 +134,9 @@ fn the_host_can_report_a_live_writer_from_an_independent_restore_survey() {
 #[test]
 fn a_host_can_observe_the_same_task_view_in_a_full_list_and_in_changed_rows() {
     use ito_profile::{
-        Activity, CreationStage, Discovery, Filter, ListUpdate, ManagedProfile, Metainfo,
-        PrincipalId, ProfileOptions, Projection, ShutdownState, TaskAction, TaskBlocker, TaskRange,
-        TaskStatus, TaskView, create_private_directory,
+        Activity, AddOptions, CreationStage, Discovery, Filter, HostTaskId, ListUpdate,
+        ManagedProfile, PrincipalId, ProfileOptions, Projection, ShutdownState, TaskAction,
+        TaskBlocker, TaskRange, TaskStatus, TaskView, Torrent, create_private_directory,
     };
     use std::time::Duration;
 
@@ -150,7 +150,7 @@ fn a_host_can_observe_the_same_task_view_in_a_full_list_and_in_changed_rows() {
     let app = profile
         .client(PrincipalId::new(1).expect("owner"))
         .expect("grant");
-    let (info, sources) = Metainfo::extract(
+    let info = Torrent::parse(
         b"d4:infod6:lengthi1e4:name1:x12:piece lengthi16384e6:pieces20:01234567890123456789ee",
     )
     .expect("one file");
@@ -160,7 +160,11 @@ fn a_host_can_observe_the_same_task_view_in_a_full_list_and_in_changed_rows() {
         Ok(Some(ListUpdate::Full(Vec::new())))
     );
     let row = app
-        .create(app.request().expect("request"), &info, &sources)
+        .add(
+            HostTaskId::from_bytes([1; 16]),
+            &info,
+            AddOptions::default().paused(),
+        )
         .expect("create");
     let view: TaskView = app.task_view(row.task).expect("task");
     assert_eq!(view.title.as_deref(), Some("x"));
@@ -168,7 +172,7 @@ fn a_host_can_observe_the_same_task_view_in_a_full_list_and_in_changed_rows() {
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path, "x");
     assert_eq!(files[0].bytes, 1);
-    assert!(!files[0].selected);
+    assert!(files[0].selected && files[0].saved_path.is_some());
     let record: Projection = view.record.clone();
     let status: TaskStatus = view.status;
     assert_eq!(record.creation, CreationStage::Ready);
@@ -192,7 +196,7 @@ fn a_host_can_observe_the_same_task_view_in_a_full_list_and_in_changed_rows() {
         other.next(Duration::ZERO),
         Ok(Some(ListUpdate::Full(Vec::new())))
     );
-    assert_eq!(status.activity, Activity::Blocked(TaskBlocker::Selection));
+    assert_eq!(status.activity, Activity::Idle);
     assert_eq!(TaskBlocker::Selection.action(), TaskAction::Select);
     assert_eq!(status.discovery, Discovery::Off);
     assert!(status.verified.is_none() && status.traffic.is_none());
@@ -213,4 +217,79 @@ fn managed_objects_and_list_updates_are_owned_and_shareable() {
     owned::<ListUpdate>();
     owned::<ito_profile::Torrent>();
     owned::<ito_profile::FileEntry>();
+}
+
+#[test]
+fn adding_a_paused_torrent_owns_the_first_selection_in_one_visible_change() {
+    use ito_profile::{
+        AddOptions, Desired, FileChoice, Filter, HostTaskId, ListUpdate, ManagedProfile,
+        PrincipalId, ProfileOptions, SelectionStatus, ShutdownState, Torrent,
+        create_private_directory,
+    };
+    use std::time::Duration;
+    let workspace = tempfile::tempdir().expect("private");
+    let db = workspace.path().join("db");
+    let root = workspace.path().join("downloads");
+    create_private_directory(&db).expect("database directory");
+    let options = ProfileOptions::new(db.join("tasks.db"), root.clone());
+    let host = ManagedProfile::create(options).expect("host");
+    let owner = PrincipalId::new(1).expect("first principal");
+    let app = host.client(owner).expect("grant");
+    let original = "12345678-9ABC-1234-5678-ABCDEF012345";
+    let key: HostTaskId = original.parse().expect("host UUID");
+    assert_eq!(key.to_string(), original.to_ascii_lowercase());
+    assert_eq!(HostTaskId::from_bytes(key.to_bytes()), key);
+    let torrent = Torrent::parse(
+        b"d4:infod6:lengthi1e4:name1:x12:piece lengthi16384e6:pieces20:01234567890123456789ee",
+    )
+    .expect("one file");
+    let choice = AddOptions::default().paused();
+    let accepted = app
+        .add(key, &torrent, choice.clone())
+        .expect("first acceptance");
+    let before = app.task_view(accepted.task).expect("view");
+    assert_eq!(before.record.desired, Desired::Paused);
+    assert_eq!(before.record.control_version, ControlVersion::INITIAL);
+    assert_eq!(before.record.revision.get(), 1);
+    assert_eq!(before.record.sequence.get(), 1);
+    assert!(matches!(
+        before.record.selection,
+        Some(SelectionStatus::Pending(_))
+    ));
+    assert!(root.join("x").is_file());
+    assert_eq!(app.add(key, &torrent, choice.clone()), Ok(accepted));
+    for other in [
+        AddOptions::default(),
+        AddOptions::new(FileChoice::Only(vec![torrent.files()[0].file_id])).paused(),
+    ] {
+        assert_eq!(
+            app.add(key, &torrent, other),
+            Err(ProfileError::Storage(StoreFailure::RequestConflict))
+        );
+    }
+    let list = app.subscribe(Filter::All).expect("subscribe");
+    assert_eq!(
+        list.next(Duration::ZERO),
+        Ok(Some(ListUpdate::Full(vec![before])))
+    );
+    let renewed = host.client(owner).expect("replace grant");
+    assert_eq!(
+        app.add(key, &torrent, choice.clone()),
+        Err(ProfileError::Storage(StoreFailure::Unauthorized))
+    );
+    assert_eq!(renewed.add(key, &torrent, choice.clone()), Ok(accepted));
+    let second = host
+        .client(PrincipalId::new(2).expect("second principal"))
+        .expect("second grant");
+    let other = second
+        .add(key, &torrent, choice.clone())
+        .expect("independent namespace");
+    assert_ne!(accepted.task, other.task);
+    assert!(root.join("x(1)").is_file());
+    assert!(!root.join("x(2)").exists());
+    assert_eq!(
+        host.shutdown(Duration::from_secs(20)),
+        Ok(ShutdownState::Clean)
+    );
+    assert_eq!(second.add(key, &torrent, choice), Err(ProfileError::Closed));
 }

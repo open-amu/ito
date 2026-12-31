@@ -62,7 +62,10 @@ fn eight_retiring_writers_keep_their_claims_across_shutdown_timeout_retry_and_re
         .collect();
     drop(waiting);
     assert_eq!(host.shutdown(Duration::ZERO), Ok(ShutdownState::TimedOut));
-    assert_eq!(app.request(), Err(ProfileError::Closed));
+    assert_eq!(
+        app.resume(crate::TaskId::new(1).expect("task"), None),
+        Err(ProfileError::Closed)
+    );
     app.shared.lock.check().expect("still owns the profile");
     for (task, files) in &writers {
         let task_id = task.execution().task;
@@ -102,4 +105,61 @@ fn eight_retiring_writers_keep_their_claims_across_shutdown_timeout_retry_and_re
         assert!(claim(&next, old.task) == files);
     }
     assert_eq!(reopened.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+}
+
+// Inject only the observation that an output write failed, not a
+// successful sync. The real worker still has to close the original pins.
+#[test]
+fn one_resume_after_full_output_must_drain_the_old_writer_before_rechecking() {
+    let (_sessions, _temp, host, app) = profile();
+    let added = add(&app, 2);
+    let task_id = added.task;
+    let original = running(&app, task_id);
+    let files = claim(&app, task_id);
+    let (entered, waiting) = mpsc::channel();
+    app.shared
+        .before_retire
+        .set(entered)
+        .expect("retirement gate");
+    *app.shared.output_full.lock().expect("output fault") = Some(task_id);
+    eventually(|| {
+        app.task_view(task_id).map(crate::status::obstacle) == Ok(Some(crate::status::DiskFull))
+    });
+    assert_eq!(waiting.try_recv().err(), Some(mpsc::TryRecvError::Empty));
+    let control_version = original.control_version();
+    assert_eq!(
+        app.resume(task_id, Some(control_version)),
+        Ok(control_version)
+    );
+    let (closing, release) = waiting.recv_timeout(TIMEOUT).expect("old writer closing");
+    assert_eq!(closing, task_id);
+    let held = app.task(task_id).expect("held writer");
+    assert_eq!(held.execution(), original.execution());
+    assert_eq!(held.writers(), original.writers());
+    assert_eq!(held.control_version(), control_version);
+    assert_eq!(held.desired(), Desired::Run);
+    assert!(claim(&app, task_id) == files);
+    release.send(()).expect("permit sync");
+    eventually(|| app.task(task_id).expect("retiring").execution() != original.execution());
+    let current = running(&app, task_id);
+    assert_eq!(
+        current.execution().generation.get(),
+        original.execution().generation.get() + 1
+    );
+    assert_eq!(current.control_version(), control_version);
+    assert_eq!(
+        current.confirmed_selection(),
+        original.confirmed_selection()
+    );
+    assert_eq!(
+        current.completion(),
+        Some(ito_domain::Completion::Incomplete)
+    );
+    assert!(current.revision().get() > original.revision().get());
+    assert!(claim(&app, task_id) == files);
+    assert_eq!(app.resume(task_id, None), Ok(control_version));
+    app.remove(task_id, Some(control_version)).expect("remove");
+    eventually(|| app.task(task_id).expect("drain").is_released());
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+    assert!(waiting.try_recv().is_err());
 }

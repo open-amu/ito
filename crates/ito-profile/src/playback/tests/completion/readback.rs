@@ -178,12 +178,11 @@ fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
             .expect("registrations")
             .contains_key(&id.get())
     );
-    let request = || app.request().expect("request");
+
     // A later release proves that the next scan did not give this task
     // another registration. No timer or reader should be needed to stop.
-    let (info, sources) = crate::Metainfo::extract(TORRENT).expect("metainfo");
-    let other = app.create(request(), &info, &sources).expect("later task");
-    app.remove(request(), other.task, other.control_version)
+    let other = crate::fixture::unselected(&app, TORRENT);
+    app.remove(other.task, Some(other.control_version))
         .expect("remove");
     eventually(|| {
         app.shared
@@ -205,11 +204,11 @@ fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
     );
     assert_eq!(app.shared.task(id), Ok(parked.clone()));
     assert!(blocked());
-    let pause = app
-        .pause(request(), id, parked.control_version())
-        .expect("pause");
-    app.resume(request(), id, pause.control_version)
-        .expect("retry");
+    assert_eq!(
+        app.resume(id, Some(parked.control_version())),
+        Ok(parked.control_version())
+    );
+    assert_eq!(app.resume(id, None), Ok(parked.control_version()));
     eventually(|| running(&app, id));
     let fresh = app.shared.task(id).expect("new intent");
     assert_eq!(fresh.execution(), parked.execution());

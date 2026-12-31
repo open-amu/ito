@@ -7,6 +7,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 种子、种子标题 | `Torrent`, `TaskTitle` | Parsed input and the bounded display name retained after release | No authority over a path |
+| 文件选择、首次选集 | `FileChoice`, `InitialSelection` | All payloads or explicit file IDs in canonical order, admitted with creation | The first group is pending until read back |
 | 清理后的文件名 | `TorrentNames`, `FileName`, `names`, `clean`, `canonical_encoding` | Portable title and relative names in native payload order, decoded from the canonical charset label when needed | Padding has no user file |
 | 保存名、实际位置 | `SavedFile`, `saved_path`, `missing`, `PayloadNames` | A relative spelling and native object number under the registered output root. The application sees the absolute path | Never an alternative to the stamp or permission to follow a new writer |
 | 保存目录 | `register_lineage`, `register_downloads`, `open_downloads`, `UnsupportedLayout`, `create_hidden_file`, `create_hidden_directory`, `payload_units` | Create only the final private component on first use. The output root bounds the usable path length | A lost registered root must not be replaced |

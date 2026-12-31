@@ -46,7 +46,11 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
     let mut query = db.prepare_cached(
         "SELECT t.*, x.execution_id, x.generation, x.instance_id, x.instance_epoch,
                 o.state, o.binding_id, o.rejection_code, o.last_attempt, a.dispatch_revision,
-                a.dispatch_control_version, a.was_uncertain, q.recorded_id, q.observed_id
+                a.dispatch_control_version, a.was_uncertain, q.recorded_id, q.observed_id,
+                CASE WHEN x.generation=1 THEN (
+                    SELECT p.operation_id FROM selections s JOIN operations p USING(operation_id)
+                     WHERE s.execution_id=x.execution_id AND s.selection_version=1
+                       AND p.kind='create') END AS initial_operation
          FROM tasks t
          LEFT JOIN executions x ON x.task_id=t.task_id AND x.active=1
          LEFT JOIN outbox o ON o.execution_id=x.execution_id AND o.kind='create'
@@ -64,6 +68,12 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         output: decode(row.get("output_id")?, OutputId::new)?,
     };
     let retirement = retirement::load(db, owner)?;
+    // Preflight from v7 can read the first operation. Only an add has
+    // an initial choice on create, so only that path needs the v17 table.
+    let start = row
+        .get::<_, Option<u64>>("initial_operation")?
+        .map(|operation| crate::selection::start(db, owner.task, operation))
+        .transpose()?;
     let mut task = match row.get::<_, Option<i64>>("last_attempt")? {
         None => match retirement {
             Some(edge) => edge.ready(db, download, owner)?,
@@ -108,6 +118,7 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         desired,
         row.get("pause_requests")?,
         row.get("resume_requests")?,
+        start,
     ))?;
     let released = row.get::<_, bool>("released")?;
     let witnessed = released && matches!(task.creation(), Creation::Uncertain(_));
@@ -136,6 +147,7 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         row.get("verified_cycles")?,
         row.get("pause_requests")?,
         row.get("resume_requests")?,
+        start,
     )?;
     // v7 preflight reads the old schema before running the v8 migration.
     if row.as_ref().column_index("checkpoint_serial").is_ok()

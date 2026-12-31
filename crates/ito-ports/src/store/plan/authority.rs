@@ -43,7 +43,7 @@ impl Write {
         use WriteAuthority as A;
 
         match self {
-            Self::Create(_)
+            Self::Create(..)
             | Self::Select(..)
             | Self::Pause(_)
             | Self::Resume(_)

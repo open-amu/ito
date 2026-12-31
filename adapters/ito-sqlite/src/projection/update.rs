@@ -42,7 +42,7 @@ impl Change {
             | Write::Select(..)
             | Write::SelectionConfirmed(..)
             | Write::SelectionRejected(..)
-            | Write::Create(_)
+            | Write::Create(..)
             | Write::Remove(..)
             | Write::Bind(_)
             | Write::Reject(_)

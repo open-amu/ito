@@ -1,6 +1,9 @@
 //! Reject incompatible metadata and stale edits before reserving even an
 //! unclaimed file. A replay must match the entire original request.
 
+#[path = "admission/add.rs"]
+mod add;
+
 use super::*;
 use ito_domain::{Attempt, DomainError, InstanceEpoch, InstanceId, SelectionVersion};
 use ito_engine::PlanError;

@@ -156,7 +156,7 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
 
 // Charge the bounded input alongside its sealed representation. Replay
 // reads only the ordered roles and the keyed tag.
-fn batch_bytes(sources: &SourceList) -> Result<usize, SourceAdmissionError> {
+pub(super) fn batch_bytes(sources: &SourceList) -> Result<usize, SourceAdmissionError> {
     if sources.entries().is_empty() {
         return Err(SourceError::Invalid.into());
     }

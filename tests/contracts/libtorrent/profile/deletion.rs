@@ -43,10 +43,9 @@ fn internal(db: &ManagedDir, root: &ManagedDir, execution: u64) -> PathBuf {
 
 fn selected(profile: &ManagedProfile, root: &ManagedDir) -> (Projection, PathBuf) {
     let app = client(profile);
-    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-    let first = app.create(request(&app), &info, &sources).expect("task");
-    app.select(request(&app), first.task, first.control_version, &[file(2)])
-        .expect("selection");
+    let first = app
+        .add(host_id(), &torrent(), only(2))
+        .expect("admit and select");
     let snapshot = || app.task_view(first.task).expect("task");
     eventually(|| running(&snapshot()));
     let files = app.files(first.task).expect("files");
@@ -72,13 +71,13 @@ fn remove(profile: &ManagedProfile, task: &Projection) {
     let app = client(profile);
     let task_id = task.task;
     let accepted = app
-        .remove(request(&app), task_id, task.control_version)
+        .remove(task_id, Some(task.control_version))
         .expect("remove");
     let released = crate::wait(|| {
         let view = app.task_view(task_id).expect("release");
         view.record.released.then_some(view)
     });
-    assert_eq!(released.record.control_version, accepted.control_version);
+    assert_eq!(released.record.control_version, accepted);
     assert_eq!(released.record.desired, Desired::Removed);
     assert_eq!(released.status.activity, Activity::Idle);
     close(profile);
@@ -205,7 +204,7 @@ fn deletion_before_pause_keeps_the_writer_available_for_removal() {
     let app = client(&profile);
     let original = checkpoint(&db, task_id);
     fs::remove_file(&path).expect("unlink open file");
-    app.pause(request(&app), task_id, task.control_version)
+    app.pause(task_id, Some(task.control_version))
         .expect("pause");
     eventually(|| {
         let reason = app.task_view(task_id).expect("reason").status.activity;

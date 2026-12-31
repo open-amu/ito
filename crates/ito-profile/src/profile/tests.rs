@@ -23,7 +23,10 @@ fn a_short_shutdown_can_time_out_while_another_caller_waits_for_the_same_clean_r
                 super::CoordinatorState::Waiting
             )
         });
-        assert_eq!(client.request(), Err(ProfileError::Closed));
+        assert_eq!(
+            client.resume(crate::TaskId::new(1).expect("task"), None),
+            Err(ProfileError::Closed)
+        );
         assert_eq!(
             host.shutdown(Duration::from_millis(10)),
             Ok(ShutdownState::TimedOut)
@@ -45,7 +48,10 @@ fn dropping_an_unfinished_shutdown_still_signals_abandonment() {
     assert!(!client.shared.abandoned.load(Ordering::Acquire));
     drop(host);
     assert!(client.shared.abandoned.load(Ordering::Acquire));
-    assert_eq!(client.request(), Err(ProfileError::Closed));
+    assert_eq!(
+        client.resume(crate::TaskId::new(1).expect("task"), None),
+        Err(ProfileError::Closed)
+    );
     drop(root);
     eventually(|| client.shared.failure.lock().expect("failure").is_some());
 }
@@ -59,5 +65,8 @@ fn shutdown_after_admission_returns_profile_closed_for_a_refused_request() {
             Ok(ShutdownState::Clean)
         );
     }));
-    assert_eq!(client.request(), Err(ProfileError::Closed));
+    assert_eq!(
+        client.resume(crate::TaskId::new(1).expect("task"), None),
+        Err(ProfileError::Closed)
+    );
 }

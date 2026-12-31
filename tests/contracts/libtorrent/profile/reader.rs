@@ -2,8 +2,8 @@
 //! subscription or wait for a missing piece.
 
 use super::{
-    Activity, Desired, ManagedDir, ManagedProfile, Metainfo, ProfileOptions, ShutdownState, client,
-    eventually, file, pieces, request, running,
+    Activity, Desired, ManagedDir, ManagedProfile, ProfileOptions, ShutdownState, client,
+    eventually, file, host_id, only, running, torrent,
 };
 use ito_ports::store::StoreFailure;
 use ito_profile::{
@@ -31,9 +31,8 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
     let other = profile
         .client(PrincipalId::new(2).expect("other"))
         .expect("grant");
-    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
     let accepted = client
-        .create(request(&client), &info, &sources)
+        .add(host_id(), &torrent(), only(1).paused())
         .expect("commit");
     let Some(ListUpdate::Changed(created)) = stream.next(Duration::ZERO).expect("creation") else {
         panic!("missing creation");
@@ -57,14 +56,16 @@ fn a_snapshot_replays_a_later_creation_and_close_invalidates_the_stream() {
     ));
 
     // The next call consumes the creation before delivering the new revision.
-    let paused = client
-        .pause(request(&client), accepted.task, accepted.control_version)
-        .expect("pause");
-    let Some(ListUpdate::Changed(changed)) = stream.next(Duration::ZERO).expect("pause") else {
-        panic!("missing pause");
+    let selected = client
+        .select(accepted.task, Some(accepted.control_version), &[file(2)])
+        .expect("change paused selection");
+    assert_eq!(client.pause(accepted.task, Some(selected)), Ok(selected));
+    let Some(ListUpdate::Changed(changed)) = stream.next(Duration::ZERO).expect("selection") else {
+        panic!("missing selection");
     };
     let latest = client.task_view(accepted.task).expect("paused");
-    assert_eq!(latest.record.sequence, paused.sequence);
+    assert_eq!(latest.record.sequence.get(), accepted.sequence.get() + 1);
+    assert_eq!(latest.record.control_version, selected);
     assert_eq!(latest.record.desired, Desired::Paused);
     assert_eq!(changed, [latest]);
     assert_eq!(
@@ -89,20 +90,14 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
     let profile = ManagedProfile::create(options).expect("create");
     let client = client(&profile);
-    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-    let row = client
-        .create(request(&client), &info, &sources)
-        .expect("commit");
-    let selected = client
-        .select(request(&client), row.task, row.control_version, &[file(2)])
-        .expect("select");
+    let row = client.add(host_id(), &torrent(), only(2)).expect("commit");
     let task = || client.task_view(row.task).expect("profile remains open");
     eventually(|| running(&task()));
     let reader = client
         .open_reader(row.task, file(2), Duration::from_secs(10))
         .expect("reader");
     let paused = client
-        .pause(request(&client), row.task, selected.control_version)
+        .pause(row.task, Some(row.control_version))
         .expect("pause");
     let mut output = [7; 3];
     eventually(|| match reader.read_at(0, &mut output, Duration::ZERO) {
@@ -118,9 +113,7 @@ fn pausing_ends_only_the_reader_and_the_same_client_can_resume() {
         let view = task();
         view.record.desired == Desired::Paused && view.status.activity == Activity::Idle
     });
-    client
-        .resume(request(&client), row.task, paused.control_version)
-        .expect("resume");
+    client.resume(row.task, Some(paused)).expect("resume");
     eventually(|| running(&task()));
     client
         .open_reader(row.task, file(2), Duration::from_secs(10))
@@ -139,9 +132,10 @@ fn shutdown_with_a_live_client_subscription_and_reader_allows_reopening() {
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
     let profile = ManagedProfile::create(options.clone()).expect("create");
     let client = client(&profile);
-    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
+    let key = host_id();
+    let original = torrent();
     let first = client
-        .create(request(&client), &info, &sources)
+        .add(key, &original, only(2).paused())
         .expect("commit");
     let changes = client
         .subscribe(Filter::Task(first.task))
@@ -152,13 +146,8 @@ fn shutdown_with_a_live_client_subscription_and_reader_allows_reopening() {
         client.task_view(first.task).expect("current").record
     );
     client
-        .select(
-            request(&client),
-            first.task,
-            first.control_version,
-            &[file(2)],
-        )
-        .expect("select");
+        .resume(first.task, Some(first.control_version))
+        .expect("start queued selection");
     let started = Instant::now();
     loop {
         let task = client.task_view(first.task).expect("snapshot");
@@ -210,7 +199,10 @@ fn shutdown_with_a_live_client_subscription_and_reader_allows_reopening() {
         profile.shutdown(Duration::from_secs(10)).expect("close"),
         ShutdownState::Clean
     );
-    assert_eq!(client.request(), Err(ProfileError::Closed));
+    assert_eq!(
+        client.add(key, &original, only(2).paused()),
+        Err(ProfileError::Closed)
+    );
     assert_eq!(
         changes.next(Duration::MAX).err(),
         Some(ProfileError::Closed)

@@ -1,5 +1,7 @@
 //! Business commands, independent of transport, storage and ID allocation.
 
+mod host;
+pub use host::HostTaskId;
 mod request;
 mod store;
 

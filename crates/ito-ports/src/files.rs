@@ -1,6 +1,8 @@
 //! Managed output contracts carry object identities across the storage
 //! boundary. The driver receives a live write handle only after dispatch commits.
 
+mod add;
+pub use add::{AddStore, InitialSelection};
 mod exchange;
 mod identity;
 mod lease;

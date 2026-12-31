@@ -186,9 +186,8 @@ fn pausing_revoking_and_returning_writers_redistribute_the_same_profile_limits()
     let three = settled(&app, &[a, b, c], &[]);
     assert!(three > two);
 
-    let key = || app.request().expect("key");
     let pause = app
-        .pause(key(), third.task, third.control_version)
+        .pause(third.task, Some(third.control_version))
         .expect("pause");
     eventually(|| app.task(third.task).expect("paused").writers().all_paused());
     let paused = settled(&app, &[a, b], &[c]);
@@ -205,14 +204,11 @@ fn pausing_revoking_and_returning_writers_redistribute_the_same_profile_limits()
     let returned = settled(&app, &[a, b], &[c]);
     assert!(returned > revoked);
 
-    let resumed = app
-        .resume(key(), third.task, pause.control_version)
-        .expect("resume");
+    let resumed = app.resume(third.task, Some(pause)).expect("resume");
     assert_eq!(running(&app, third.task), c);
     let resumed_version = settled(&app, &[a, b, c], &[]);
     assert!(resumed_version > returned);
-    app.remove(key(), third.task, resumed.control_version)
-        .expect("remove");
+    app.remove(third.task, Some(resumed)).expect("remove");
     eventually(|| app.task(third.task).expect("removed").is_released());
     let last = settled(&app, &[a, b], &[]);
     assert!(last > resumed_version);
@@ -237,11 +233,7 @@ fn pausing_revoking_and_returning_writers_redistribute_the_same_profile_limits()
     assert_eq!(after.confirmed_selection(), before.confirmed_selection());
     assert_eq!(after.download(), before.download());
     second_owner
-        .pause(
-            second_owner.request().expect("pause key"),
-            second.task,
-            second.control_version,
-        )
+        .pause(second.task, Some(second.control_version))
         .expect("pause before confirmation");
     eventually(|| {
         second_owner
@@ -299,21 +291,18 @@ fn late_exit(
 
 #[test]
 fn an_idle_completion_and_a_transport_without_a_peer_source_take_no_network_share() {
-    use crate::{FileId, Metainfo, fixture::SINGLE};
+    use crate::fixture::SINGLE;
     let (_sessions, _temp, host, app) = profile();
     let _close = CloseOnPanic(&host);
     let active = running(&app, add(&app, 2).task);
     let idle = running(&app, add(&app, 1).task);
-    let (info, sources) = Metainfo::extract(SINGLE).expect("pure v2");
-    let key = || app.request().expect("request");
-    let added = app.create(key(), &info, &sources).expect("offline");
-    app.select(
-        key(),
-        added.task,
-        added.control_version,
-        &[FileId::new(1).expect("first")],
-    )
-    .expect("file");
+    let added = app
+        .add(
+            crate::fixture::host_id(),
+            &crate::Torrent::parse(SINGLE).expect("pure v2"),
+            crate::AddOptions::default(),
+        )
+        .expect("add");
     let bare = running(&app, added.task);
     let store = &app.shared.store;
     host.configure_network(share(1), Default::default())

@@ -232,7 +232,7 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
         };
         let profile = reopen(&db.path(), root.path());
         let app = client(&profile);
-        verify_receipt(&app, &barrier);
+        verify_receipt(&db, &app, &barrier);
         if step == Step::BeforeSeal && !crash::temp_exit_proof() {
             eventually(|| {
                 app.task_view(barrier.task).expect("status").status.activity
@@ -259,7 +259,7 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
         );
         let again = reopen(&db.path(), root.path());
         let app = client(&again);
-        verify_receipt(&app, &barrier);
+        verify_receipt(&db, &app, &barrier);
         assert_eq!(
             app.task_view(barrier.task)
                 .expect("second reopen")
@@ -317,7 +317,7 @@ fn a_kill_after_an_empty_seal_preserves_later_writes_in_both_boundary_pieces() {
     for _ in 0..2 {
         let profile = reopen(&db.path(), root.path());
         let app = client(&profile);
-        verify_receipt(&app, &barrier);
+        verify_receipt(&db, &app, &barrier);
         verify_read(&db, &app, &barrier, Completion::AllVerified);
         let writer = active_execution(&db.path(), barrier.task);
         let view = app.task_view(barrier.task).expect("current source");

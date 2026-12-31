@@ -8,12 +8,13 @@ use super::*;
 const PROMPT: Duration = Duration::from_secs(2);
 
 fn missing(app: &ProfileClient) -> TaskId {
-    let (info, sources) = crate::Metainfo::extract(SINGLE).expect("one v2 piece");
-    let request = || app.request().expect("key");
-    let row = app.create(request(), &info, &sources).expect("create");
-    let file = FileId::new(1).expect("payload");
-    app.select(request(), row.task, row.control_version, &[file])
-        .expect("select");
+    let row = app
+        .add(
+            crate::fixture::host_id(),
+            &crate::Torrent::parse(SINGLE).expect("one v2 piece"),
+            crate::AddOptions::default(),
+        )
+        .expect("add");
     eventually(|| running(app, row.task));
     row.task
 }

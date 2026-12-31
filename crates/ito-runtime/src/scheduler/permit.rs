@@ -78,6 +78,10 @@ impl Permit {
         })
     }
 
+    pub(crate) fn belongs_to(&self, scheduler: &Scheduler) -> bool {
+        std::sync::Arc::ptr_eq(&self.scheduler.0, &scheduler.0)
+    }
+
     pub(crate) fn check_open(&self) -> Result<(), StoreFailure> {
         self.scheduler.check_open()
     }

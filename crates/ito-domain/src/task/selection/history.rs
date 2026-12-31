@@ -2,7 +2,7 @@
 //! A restore may reopen one confirmed choice or invalidate a pending fallback.
 
 use super::{Creation, DomainError, Head, SelectionKey, SelectionVersion, Stage, Task};
-use crate::{CreateOutcome, Desired, Revision};
+use crate::{CreateOutcome, Desired, Generation, Revision, Start};
 
 /// Bounded reconstruction facts. Storage must independently verify the
 /// command chain, manifest and binding before rebuilding a task.
@@ -118,7 +118,12 @@ impl SelectionHistory {
 impl Task {
     /// Reconstruct the last queued request before a writer has answered.
     /// Its commands already advanced both versions. No readback is possible.
-    pub fn rebuild_preselection(mut self, key: SelectionKey) -> Result<Self, DomainError> {
+    /// An initial choice shares the creating command with its start.
+    pub fn rebuild_preselection(
+        mut self,
+        key: SelectionKey,
+        start: Option<Start>,
+    ) -> Result<Self, DomainError> {
         let inherited = match self.last_attempt() {
             None => Head::retired(key.manifest_id),
             Some(_) => Head::restart(key.manifest_id),
@@ -128,7 +133,7 @@ impl Task {
             .is_some_and(|head| !self.needs_full_recheck() || head != inherited)
             || (self.execution().generation != crate::Generation::FIRST
                 && !self.needs_full_recheck())
-            || key.selection_version.get() >= self.control_version.get()
+            || !self.accepted_versions(key, start)
             || matches!(
                 self.creation(),
                 Creation::Bound(..)
@@ -157,6 +162,7 @@ impl Task {
         mut self,
         history: SelectionHistory,
         verified_cycles: u64,
+        start: Option<Start>,
     ) -> Result<Self, DomainError> {
         let head = history.head;
         let held = self.frozen_after_restore();
@@ -169,12 +175,11 @@ impl Task {
                     ..
                 }
         );
-        let commands = self.control_version.get() - u64::from(self.desired() != Desired::Run);
         if (self.selection.is_some()
             && (self.execution().generation == crate::Generation::FIRST
                 || self.selection != Some(Head::restart(head.latest.manifest_id))))
             || !bound
-            || head.latest.selection_version.get() >= commands
+            || !self.accepted_versions(head.latest, start)
             || history.required_holds.saturating_sub(u64::from(unverified)) > verified_cycles
             || (held && head.confirmed().is_some())
         {
@@ -188,5 +193,30 @@ impl Task {
             .ok_or(DomainError::VersionExhausted)?;
         self.selection = Some(head);
         Ok(self)
+    }
+
+    // A terminal remove, a pause after a running start or a resume before
+    // dispatch consumes a command that cannot stand in for a file choice.
+    fn accepted_versions(&self, key: SelectionKey, start: Option<Start>) -> bool {
+        let intent = self.desired();
+        let reserved = match start {
+            // A successor can inherit an initial choice accepted at version one.
+            None if self.selection.is_some()
+                && self.execution().generation != Generation::FIRST =>
+            {
+                u64::from(intent != Desired::Run)
+            }
+            None => 1 + u64::from(intent != Desired::Run),
+            Some(_) if self.execution().generation != Generation::FIRST => return false,
+            Some(Start::Run) => u64::from(intent != Desired::Run),
+            Some(Start::Paused) if self.last_attempt().is_some() => {
+                1 + u64::from(intent != Desired::Run)
+            }
+            Some(Start::Paused) => u64::from(intent != Desired::Paused),
+        };
+        self.control_version
+            .get()
+            .checked_sub(reserved)
+            .is_some_and(|count| key.selection_version.get() <= count)
     }
 }

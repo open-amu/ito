@@ -6,7 +6,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 | ID | Always true | A violation looks like |
 |---|---|---|
-| I1 | One request ID accepts at most one business intent within its profile and principal | A retry creates a second task, or changed input under the same ID is swallowed |
+| I1 | One application task ID or internal request ID accepts at most one intent per profile and principal | A retry creates a second task, or changed input under the same ID is swallowed |
 | I2 | A managed output has at most one execution generation that may write | A new writer gets a directory while the old one has not stopped |
 | I3 | A late result is evidence. It never overrides a newer user intent | A removed task shows as running again |
 | I4 | Every confirmed key change can be found again in the log or in a consistent snapshot | A client loses a completion, failure or removal after a disconnect |
@@ -23,8 +23,8 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - A managed call retries only definite refusals within one budget. Exhaustion returns `Busy` without accepting the change.
 - For an unknown outcome look up the receipt or replay the identical request and window. Shutdown cannot turn it into a refusal.
 - Authorization is checked on every access, before replay. The host supplies the caller, a command never does.
-- A managed create records the original metainfo or its deliberate absence with the receipt. Replay compares
-  the original full info-hashes, including both for hybrid torrents. A later supply leaves that request intact.
+- [Add](../decisions/host-task-id.md) commits the key, first intent, metainfo, sources, names, pinned choice and receipt together. Match the original even after release or restore.
+- Creation checks the original info-hashes, both for hybrid torrents, or recorded absence for independent hosts. A later supply leaves that request intact.
 
 ### External actions
 
@@ -54,8 +54,8 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### Restart
 
-- Opening starts no transfer. Resolve open questions first. Reconfirm managed network settings and conditions on every open.
-- Managed commands use the same durable requests and receipts. Blockers are transient. Missing exit proof can block network expansion and clean shutdown.
+- Opening starts no transfer. Resolve open questions first. Reconfirm managed network settings and conditions on every open. Missing exit proof can block network expansion and clean shutdown.
+- Use durable requests and receipts for managed commands. Blockers are transient. Check an explicit version before any no-op. Matching intent or files change no version. A running retry can lift only its own local suspension.
 - A managed list starts or rebuilds at one position. Each pull confirms the prior update. Live observations cannot precede replay of their revision.
 - A concurrent pull or read on the same managed handle returns `Busy`. Shutdown takes precedence, rejects calls, wakes waiters with `Closed` and stops announcements.
 - `cancel` is repeatable, returns immediately and wakes callers waiting for events or playback replies. A queued or running database read must finish, even on a stalled disk.

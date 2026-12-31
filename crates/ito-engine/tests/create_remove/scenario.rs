@@ -37,7 +37,7 @@ impl Scenario {
         let free = Claim::Free(command.download.output);
         let create = plan_create(command, assignment, None, free).expect("unused slot");
         assert!(create.matches(None, free));
-        assert_eq!(create.write(), &Write::Create(command.request));
+        assert_eq!(create.write(), &Write::Create(command.request, None));
 
         let ready = create.next();
         let remove = Remove {

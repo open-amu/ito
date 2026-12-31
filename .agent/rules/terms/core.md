@@ -5,6 +5,9 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 任务 | `Task`, `TaskId` | One user goal. IDs are never reused | |
+| 应用任务编号 | `HostTaskId` | Application-chosen UUID scoped to a profile and principal, retained through release and restore | Independent of the engine task ID and internal request |
+| 添加、添加选项 | `add`, `AddOptions`, `AddReceipt`, `AddInput`, `AddStore` | One admitted creation with original file choice and starting intent, identified by the host | No separate select or pause command |
+| 初始意图 | `Start` | Run or remain paused on creation | A pause command is a later change |
 | 执行 | `Execution` | One ownership period of a task, with generation and session | |
 | 会话 | `Session` | One session of a backend instance: instance plus instance epoch | Not "instance" |
 | 配置编号、配置标识 | `ProfileId`, `ProfileIdentity` | The same profile owns its database and registered root. Startup can require an expected identity | Not a grant |

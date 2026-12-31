@@ -2,13 +2,15 @@
 //! step one registration at a time can also begin without a coordinator.
 
 pub(crate) mod backup;
+mod commands;
+pub(crate) use commands::{host_id, next_window, receipt, selection_receipt, unselected, window};
 #[cfg(unix)]
 mod dispatch;
 #[cfg(unix)]
 pub(crate) use dispatch::Dispatch;
 
 use crate::{
-    FileId, ManagedProfile, Metainfo, PrincipalId, ProfileClient, ProfileOptions, Receipt, Shared,
+    AddReceipt, FileId, ManagedProfile, PrincipalId, ProfileClient, ProfileOptions, Receipt, Shared,
 };
 use ito_fs::create_private_directory;
 use std::{
@@ -34,13 +36,15 @@ pub(crate) fn eventually(mut check: impl FnMut() -> bool) {
     }
 }
 
-pub(crate) fn add(app: &ProfileClient, file_id: u64) -> Receipt {
-    let (input, sources) = Metainfo::extract(TORRENT).expect("single byte");
-    let new = || app.request().expect("key");
-    let row = app.create(new(), &input, &sources).expect("create");
+pub(crate) fn add(app: &ProfileClient, file_id: u64) -> AddReceipt {
+    let torrent = crate::Torrent::parse(TORRENT).expect("single byte");
     let file = FileId::new(file_id).expect("payload");
-    app.select(new(), row.task, row.control_version, &[file])
-        .expect("selection")
+    app.add(
+        host_id(),
+        &torrent,
+        crate::AddOptions::new(crate::FileChoice::Only(vec![file])),
+    )
+    .expect("add")
 }
 
 // Faults must affect the expected user file, never an internal group member
@@ -129,10 +133,7 @@ pub(crate) fn unscheduled() -> (tempfile::TempDir, ProfileClient, Receipt) {
     let client = ProfileClient { shared, scope };
     let input =
         b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:12345678901234567890ee";
-    let (info, sources) = Metainfo::extract(input).expect("metainfo");
-    let row = client
-        .create(client.request().expect("key"), &info, &sources)
-        .expect("create");
+    let row = unselected(&client, input);
     (temp, client, row)
 }
 

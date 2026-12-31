@@ -30,17 +30,11 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
     let options = ProfileOptions::new(&path, root.path());
     let profile = ManagedProfile::create(options.clone()).expect("create");
     let app = client(&profile);
-    let (info, sources) = Metainfo::extract(&independent_files()).expect("torrent");
-    let first = app.create(request(&app), &info, &sources).expect("task");
-    let task = first.task;
+    let torrent = Torrent::parse(&independent_files()).expect("torrent");
     let choice = app
-        .select(
-            request(&app),
-            task,
-            first.control_version,
-            &[file(1), file(2), file(3)],
-        )
+        .add(host_id(), &torrent, AddOptions::default())
         .expect("all files");
+    let task = choice.task;
     eventually(|| running(&app.task_view(task).expect("snapshot")));
     let files = app.files(task).expect("saved files");
     assert_eq!(files.len(), 3);
@@ -80,12 +74,7 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
     assert_eq!(refused.completion(), None);
     let execution = active_execution(&path, task);
     let next = app
-        .select(
-            request(&app),
-            task,
-            choice.control_version,
-            &[file(1), file(2)],
-        )
+        .select(task, Some(choice.control_version), &[file(1), file(2)])
         .expect("survivors");
     eventually(|| {
         let view = app.task_view(task).expect("snapshot");
@@ -93,7 +82,7 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
     });
     let sealed = app.task_view(task).expect("sealed").record;
     assert_eq!(active_execution(&path, task), execution);
-    assert_eq!(sealed.control_version, next.control_version);
+    assert_eq!(sealed.control_version, next);
     assert!(
         matches!(sealed.selection, Some(SelectionStatus::Confirmed(key)) if key.selection_version.get() == 2)
     );

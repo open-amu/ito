@@ -31,7 +31,10 @@ pub enum SelectionRejection {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Write {
     /// Reserve the output and enqueue one pending create, saving receipt and event.
-    Create(RequestId),
+    Create(
+        RequestId,
+        Option<alloc::boxed::Box<crate::files::InitialSelection>>,
+    ),
     /// Reserve the complete selection, store its fingerprint and queue control.
     Select(RequestId, Selection),
     /// Record a correlated effective priority vector with its selection key.
@@ -115,7 +118,7 @@ impl Write {
             | Self::SelectionRejected(..)
             | Self::ObservedPause(..)
             | Self::Release
-            | Self::Create(_)
+            | Self::Create(..)
             | Self::Pause(_)
             | Self::Resume(_)
             | Self::Remove(
@@ -154,7 +157,7 @@ impl Write {
             | Self::SelectionRejected(..)
             | Self::ObservedPause(..)
             | Self::Release
-            | Self::Create(_)
+            | Self::Create(..)
             | Self::Pause(_)
             | Self::Resume(_)
             | Self::Remove(

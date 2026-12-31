@@ -1,6 +1,7 @@
 //! One append-only entry per SQLite user_version. Preflight replays the
 //! installed prefix, while upgrades apply the remaining suffix in order.
 
+mod add_windows;
 mod apply;
 mod exits;
 mod invalidations;
@@ -192,6 +193,7 @@ const SCHEMA: &[Migration] = &[
             include_str!("../../../migrations/040_completion_invalidations.sql"),
             include_str!("../../../migrations/041_torrent_names.sql"),
             include_str!("../../../migrations/042_saved_files.sql"),
+            include_str!("../../../migrations/043_host_tasks.sql"),
         ],
         before: None,
         after: Some(|db, _| validate_current(db)),
@@ -200,8 +202,10 @@ const SCHEMA: &[Migration] = &[
 ];
 
 fn validate_current(db: &Connection) -> Result<()> {
+    add_windows::validate(db)?;
     invalidations::validate(db)?;
     crate::sources::metainfo::validate_names(db)?;
+    crate::selection::validate_add(db)?;
     crate::selection::saved::validate(db)
 }
 

@@ -16,10 +16,22 @@ pub(crate) struct Record {
 impl Record {
     pub(crate) fn new(metainfo: MetainfoBytes) -> Self {
         Self {
-            digest: Sha256::digest(metainfo.bytes()).into(),
+            digest: Self::digest_of(&metainfo),
             names: metainfo.names().map(super::names::Digests::new),
             metainfo,
         }
+    }
+
+    pub(crate) fn digest_of(input: &MetainfoBytes) -> [u8; 32] {
+        Sha256::digest(input.bytes()).into()
+    }
+
+    pub(crate) fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+
+    pub(crate) fn matches(&self, proposed: &MetainfoBytes) -> bool {
+        self.metainfo == *proposed
     }
 
     pub(crate) fn content_id(&self) -> ContentId {

@@ -1,6 +1,7 @@
 //! The current selection is a bounded projection. The physical mappings
 //! and exact operation fingerprints remain immutable across reselection.
 
+mod add;
 mod displaced;
 mod inherited;
 mod layout;
@@ -8,6 +9,7 @@ mod persist;
 mod preselection;
 mod projection;
 mod read;
+mod requested;
 pub(crate) mod saved;
 mod validate;
 
@@ -26,6 +28,7 @@ use ito_ports::{
 };
 use rusqlite::Connection;
 
+pub(crate) use add::{host_digest, start, validate as validate_add};
 pub(crate) use displaced::{displaced, displaced_choice};
 pub(crate) use inherited::{inherited_base, inherited_group};
 pub(crate) use layout::{decode as decode_layout, encode as encode_layout, slot_count};

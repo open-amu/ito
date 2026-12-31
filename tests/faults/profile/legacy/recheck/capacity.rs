@@ -7,16 +7,13 @@ use std::process::{Command, Stdio};
 const CHILD: &str = "ITO_PROFILE_LEGACY_CAPACITY";
 const TEST: &str = "profile::faults::legacy::recheck::capacity::eight_unconfirmed_tasks_let_another_download_start_without_repeated_scans";
 
-fn add(app: &ProfileClient) -> Receipt {
-    let (info, sources) = Metainfo::extract(ONE_BYTE).expect("one byte");
-    let accepted = app.create(request(app), &info, &sources).expect("create");
-    app.select(
-        request(app),
-        accepted.task,
-        accepted.control_version,
-        &[file(1)],
+fn add(app: &ProfileClient) -> AddReceipt {
+    app.add(
+        host_id(),
+        &Torrent::parse(ONE_BYTE).expect("one byte"),
+        only(1),
     )
-    .expect("select")
+    .expect("admit with choice")
 }
 
 #[test]
@@ -41,18 +38,25 @@ fn eight_unconfirmed_tasks_let_another_download_start_without_repeated_scans() {
     for &task in &tasks {
         legacy_payload(&db, root.path(), task);
     }
-    let profile = ManagedProfile::open(options).expect("reopen");
+    let profile = ManagedProfile::open(options.clone()).expect("reopen");
+    let app = client(&profile);
+    for &task in &tasks {
+        eventually(|| {
+            app.task_view(task).expect("status").status.activity
+                == Activity::Blocked(TaskBlocker::MissingMetainfo)
+        });
+    }
+    close_twice(&profile);
+    for &task in &tasks {
+        attach(&db, root.path(), task, &info).expect("attach");
+    }
+    let profile = ManagedProfile::open(options).expect("reopen supplied");
     let app = client(&profile);
     let blocked = |task| {
         app.task_view(task).expect("status").status.activity
             == Activity::Blocked(TaskBlocker::MetainfoUnconfirmed)
     };
     for &task in &tasks {
-        eventually(|| {
-            app.task_view(task).expect("status").status.activity
-                == Activity::Blocked(TaskBlocker::MissingMetainfo)
-        });
-        app.supply_metainfo(task, &info).expect("attach");
         eventually(|| blocked(task));
         let scanned = app.task_view(task).expect("unconfirmed").record;
         assert!(scanned.paused && matches!(scanned.selection, Some(SelectionStatus::Confirmed(_))));
@@ -72,7 +76,7 @@ fn eight_unconfirmed_tasks_let_another_download_start_without_repeated_scans() {
     let second = tasks[1];
     let current = app.task_view(second).expect("second writer").record;
     let paused = app
-        .pause(request(&app), second, current.control_version)
+        .pause(second, Some(current.control_version))
         .expect("pause");
     eventually(|| blocked(second));
     let tenth = add(&app);
@@ -84,11 +88,10 @@ fn eight_unconfirmed_tasks_let_another_download_start_without_repeated_scans() {
 
     // A free slot and another full admission scan must not retry the same
     // failed verification. Removal of a parked task needs no session.
-    app.remove(request(&app), ninth.task, ninth.control_version)
+    app.remove(ninth.task, Some(ninth.control_version))
         .expect("free slot");
     eventually(|| app.task_view(ninth.task).expect("released").record.released);
-    app.remove(request(&app), second, paused.control_version)
-        .expect("remove parked");
+    app.remove(second, Some(paused)).expect("remove parked");
     eventually(|| app.task_view(second).expect("released").record.released);
     assert_eq!(app.task_view(first).expect("same choice").record, parked);
     assert!(blocked(first));

@@ -16,7 +16,7 @@ pub(super) fn effects(
 ) -> Result<()> {
     let execution = number(next.execution().id.get())?;
     match write {
-        Write::Create(_) => Err(StoreError::Corrupt),
+        Write::Create(..) => Err(StoreError::Corrupt),
         Write::RestoreVerified => pause::replace(db, next),
         Write::ObservedPause(binding, paused) => pause::save(db, *binding, *paused),
         Write::Remove(_, Removal::SupersedeCreate) => required(db.execute(

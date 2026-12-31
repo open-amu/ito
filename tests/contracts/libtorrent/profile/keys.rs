@@ -1,6 +1,8 @@
 //! A locked vault blocks discovery for its own tracker only. The cache
 //! never supplies an address, including after the original key is unlocked.
 
+#[path = "keys/add.rs"]
+mod add;
 #[cfg(target_os = "linux")]
 #[path = "keys/trust.rs"]
 mod trust;
@@ -10,10 +12,7 @@ use ito_domain::{
     NetworkCapability::{HttpTracker, OutboundTcp},
     NetworkLimits, NetworkSettings, TaskId,
 };
-use ito_ports::{
-    network::TrackerError,
-    sources::{SourceError, SourceKind},
-};
+use ito_ports::{network::TrackerError, sources::SourceError};
 use ito_profile::{
     Discovery, DiscoveryIssue, KeySlot, KeyStore, KeyVersion, ProfileId, Resolver, SecretKey,
     TaskAction,
@@ -76,19 +75,19 @@ impl Resolver for Keys {
     }
 }
 
+fn with_tracker(bytes: &[u8], address: &str) -> Torrent {
+    let mut input = format!("d8:announce{}:{address}", address.len()).into_bytes();
+    input.extend_from_slice(&bytes[1..]);
+    Torrent::parse(&input).expect("torrent with tracker")
+}
+
 fn create(app: &ProfileClient, tracker: bool) -> TaskId {
-    let (info, mut sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-    if tracker {
-        sources
-            .push(SourceKind::Tracker, 0, "http://tracker.invalid/announce")
-            .expect("tracker");
-    }
-    let add = request(app);
-    let created = app.create(add, &info, &sources).expect("create");
-    let select = request(app);
-    app.select(select, created.task, created.control_version, &[file(2)])
-        .expect("select");
-    created.task
+    let value = if tracker {
+        with_tracker(&pieces::metadata(), "http://tracker.invalid/announce")
+    } else {
+        torrent()
+    };
+    app.add(host_id(), &value, only(2)).expect("create").task
 }
 
 #[test]

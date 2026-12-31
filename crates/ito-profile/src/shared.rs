@@ -43,6 +43,8 @@ pub(crate) struct Shared {
     #[cfg(test)]
     pub(crate) before_retire: OnceLock<Sender<(TaskId, Sender<()>)>>,
     #[cfg(test)]
+    pub(crate) output_full: Mutex<Option<TaskId>>,
+    #[cfg(test)]
     pub(crate) after_admission: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     pub(crate) before_retry: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -92,6 +94,8 @@ impl Shared {
             before_selection: Mutex::default(),
             #[cfg(test)]
             before_retire: OnceLock::new(),
+            #[cfg(test)]
+            output_full: Mutex::default(),
             #[cfg(test)]
             after_admission: Mutex::default(),
             #[cfg(test)]

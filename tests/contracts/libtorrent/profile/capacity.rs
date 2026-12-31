@@ -6,17 +6,14 @@ mod folders;
 
 use super::*;
 use ito_contracts::Database;
-use ito_profile::Receipt;
 use std::{
     env, fs,
     process::{Command, Stdio},
 };
 
-fn add(app: &ProfileClient) -> Receipt {
-    let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-    let first = app.create(request(app), &info, &sources).expect("task");
-    app.select(request(app), first.task, first.control_version, &[file(2)])
-        .expect("selection")
+fn add(app: &ProfileClient) -> AddReceipt {
+    app.add(host_id(), &torrent(), only(2))
+        .expect("admit with choice")
 }
 
 fn selected_path(
@@ -127,12 +124,12 @@ fn eight_refused_choices_yield_one_writer_for_a_ninth_download() {
     let held = &parked[0];
     let task = held.task;
     assert_eq!(db.totals().claims, 9);
-    app.remove(request(&app), ninth.task, ninth.control_version)
+    app.remove(ninth.task, Some(ninth.control_version))
         .expect("free slot");
     eventually(|| app.task_view(ninth.task).expect("removed").record.released);
     assert_eq!(&app.task_view(task).expect("unchanged").record, held);
     assert!(refused(task));
-    app.select(request(&app), task, held.control_version, &[file(1)])
+    app.select(task, Some(held.control_version), &[file(1)])
         .expect("change intent");
     eventually(|| running(&app.task_view(task).expect("active")));
     assert!(!refused(task));

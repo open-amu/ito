@@ -39,10 +39,10 @@ during recheck or without a live sample. Rates require the same intent too.
 
 ## Follow one task
 
-1. [Request](../../crates/ito-profile/src/client/request.rs) encodes one window. The
-   [client](../../crates/ito-profile/src/client.rs) submits the original command under a
-   current grant. [Selection](../../crates/ito-profile/src/client/selection.rs) compares
-   membership on replay even after handoff or release.
+1. [Addition](commands.md) commits the first selection under the application key.
+   [Commands](../../crates/ito-profile/src/client/intent.rs) keep their windows internal.
+   [Selection](../../crates/ito-profile/src/client/selection.rs) compares authorized
+   membership before changing versions. Only an explicit recheck can repeat a choice.
 2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) ranks [session requests](scheduler.md) across all bounded pages.
    [Admission](../../crates/ito-profile/src/coordinator/admission.rs) sees the task and
    restore barrier together. A busy task read leaves the other tasks on that page eligible.

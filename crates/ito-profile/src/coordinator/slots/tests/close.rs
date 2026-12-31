@@ -32,16 +32,18 @@ fn a_superseded_create_during_close_waits_for_the_original_root_before_release()
     assert!(!worker.is_finished());
     assert_eq!(client.task(task), Ok(ready.clone()));
     fs::rename(&root, &moved).expect("move root");
-    let request = client.request().expect("request");
-    let receipt = client
-        .remove(request, task, chosen.control_version)
+    let request = crate::fixture::next_window(&client);
+    let control_version = client
+        .remove(task, Some(chosen.control_version))
         .expect("remove");
+    let receipt = crate::fixture::receipt(&client, request).expect("removal");
+    assert_eq!(receipt.control_version, control_version);
     let removed = client.task(task).expect("removed");
     assert_eq!(removed.creation(), Creation::Superseded);
     assert_eq!(removed.last_attempt(), None);
     assert_eq!(removed.execution(), ready.execution());
     assert_eq!(removed.revision(), receipt.revision);
-    assert_eq!(client.receipt(request), Ok(Some(receipt)));
+    assert_eq!(crate::fixture::receipt(&client, request), Some(receipt));
     shared.stop();
     drop(barrier);
 

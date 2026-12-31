@@ -19,14 +19,21 @@ pub(crate) const LAYOUT_SLOT_BYTES: usize = 128;
 
 // Two copies of both physical groups plus the indexed and serialized layout.
 pub(crate) fn selection_bytes() -> Result<usize, StoreFailure> {
-    group_bytes(MAX_TARGETS)?
+    // Two snapshots of prior spelling digests overlap during revalidation.
+    let prior = MAX_SLOTS
+        .checked_mul(2 * size_of::<[u8; 32]>())
+        .ok_or(StoreFailure::OutOfRange)?;
+    initial_bytes(MAX_TARGETS, MAX_SLOTS)?
+        .checked_add(prior)
+        .ok_or(StoreFailure::OutOfRange)
+}
+
+// The first choice has no earlier files or reservations. Its immutable
+// membership and layout already bound every candidate through readback.
+pub(super) fn initial_bytes(members: usize, slots: usize) -> Result<usize, StoreFailure> {
+    group_bytes(members)?
         .checked_mul(4)
-        // Two ordered snapshots of prior spelling digests can overlap
-        // while rechecking admission under the original group guard.
-        .and_then(|groups| {
-            groups
-                .checked_add(MAX_SLOTS.checked_mul(LAYOUT_SLOT_BYTES + 2 * size_of::<[u8; 32]>())?)
-        })
+        .and_then(|groups| groups.checked_add(slots.checked_mul(LAYOUT_SLOT_BYTES)?))
         .ok_or(StoreFailure::OutOfRange)
 }
 

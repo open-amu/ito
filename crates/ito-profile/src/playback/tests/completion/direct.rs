@@ -68,12 +68,8 @@ fn a_paused_completion_can_be_read_offline_without_replacing_the_writer() {
     let (_sessions, temp, host, app) = profile();
     let task = complete(&app);
     let writer = app.task(task).expect("running");
-    app.pause(
-        app.request().expect("pause"),
-        task,
-        writer.control_version(),
-    )
-    .expect("paused");
+    app.pause(task, Some(writer.control_version()))
+        .expect("paused");
     eventually(|| app.task_view(task).expect("view").status.activity == crate::Activity::Idle);
     let file = FileId::new(1).expect("file");
     let read = |app: &ProfileClient| {
@@ -101,12 +97,8 @@ fn a_damaged_paused_file_withdraws_completion_once_without_starting_repair() {
     let (_sessions, temp, host, app) = profile();
     let task = complete(&app);
     let current = app.task(task).expect("writer");
-    app.pause(
-        app.request().expect("pause"),
-        task,
-        current.control_version(),
-    )
-    .expect("paused");
+    app.pause(task, Some(current.control_version()))
+        .expect("paused");
     let file = FileId::new(1).expect("file");
     let readers = [(); 2].map(|()| app.open_reader(task, file, TIMEOUT).expect("reader"));
     let before = app.task(task).expect("completed and paused");

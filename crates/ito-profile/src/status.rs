@@ -28,8 +28,8 @@ pub enum TaskAction {
     Select,
     /// Confirm settings and current connectivity.
     ConfigureNetwork,
-    /// Supply the matching original torrent.
-    SupplyMetainfo,
+    /// Remove this legacy task and add its original torrent with a new application key.
+    AddAgain,
     /// Check the existing data and the supplied identity.
     VerifyFiles,
     /// Unlock the original credential provider.
@@ -115,7 +115,7 @@ impl TaskBlocker {
         match self {
             Self::Selection => TaskAction::Select,
             Self::NetworkConfirmation | Self::NetworkConditions => TaskAction::ConfigureNetwork,
-            Self::MissingMetainfo => TaskAction::SupplyMetainfo,
+            Self::MissingMetainfo => TaskAction::AddAgain,
             Self::MetainfoUnconfirmed | Self::Damaged => TaskAction::VerifyFiles,
             Self::Keys => TaskAction::UnlockKeys,
             Self::Restore => TaskAction::VerifyRestore,

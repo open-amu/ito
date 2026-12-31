@@ -100,8 +100,8 @@ fn sample(switching: bool) -> Samples {
         let selecting = restrict(&app, worker, binding);
         select(worker, binding);
         let selected = status(&app, worker, binding);
-        let key = || app.request().expect("request");
-        let pause = app.pause(key(), task, row.control_version).expect("pause");
+
+        let pause = app.pause(task, Some(row.control_version)).expect("pause");
         let controls = Controls::new(
             &*shared.store,
             shared.store.history(),
@@ -117,8 +117,7 @@ fn sample(switching: bool) -> Samples {
             .progress
             .expect("coverage");
         assert_eq!((saved.verified_bytes(), saved.wanted_bytes()), (0, 1));
-        app.resume(key(), task, pause.control_version)
-            .expect("resume");
+        app.resume(task, Some(pause)).expect("resume");
         assert!(app.task(task).expect("paused").writers().all_paused());
         let resuming = restrict(&app, worker, binding);
         eventually(|| controls.drive(binding).expect("resume") == Progress::Applied);

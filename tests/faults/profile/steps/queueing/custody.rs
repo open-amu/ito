@@ -44,7 +44,8 @@ pub(super) fn retirement(db: &Database, barrier: &Barrier, reassigned: bool) {
 pub(super) fn claims(db: &Database, root: &ManagedDir, barrier: &Barrier, reassigned: bool) {
     let totals = db.totals();
     assert_eq!((totals.tasks, totals.claims), (9, 9));
-    let edits = 18 + u64::from(reassigned);
+    // One independent create and choice, eight atomic adds, optional pause.
+    let edits = 10 + u64::from(reassigned);
     assert_eq!((totals.operations, totals.receipts), (edits, edits));
     let held: u64 = db.reader().query_row(
         "SELECT count(*) FROM claims k JOIN executions x USING(task_id,execution_id)
