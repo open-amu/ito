@@ -43,7 +43,9 @@ The [decision](../decisions/saved-files.md) covers compatibility and rollback.
   previously advertised an unusable path after a move. Only that spelling is
   now absent. Both original identities survive and the bytes are intact
   after return. Local debug checks passed 28 filesystem tests and one
-  managed test. Linux exercises the corresponding 4,095-byte boundary in CI.
+  managed test. At e73de50c on Linux arm64 Btrfs, 25 debug cases
+  passed including the 4,095-byte boundary. No external network.
+  Windows x64 adapter Clippy passed with warnings denied on a cross build.
 
 ## Release check
 

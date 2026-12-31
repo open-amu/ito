@@ -51,3 +51,14 @@ See the [decision](../decisions/requested-recheck.md), [complete files](direct-r
 
 No actual disk-full condition, abrupt power loss, public peers, external
 storage removal or mobile device was part of these probes.
+
+## Release checks
+
+Quiet macOS arm64 release at e73de50c, one test thread. All 28 profile
+checks, 12 managed contracts and the two extra reauthorization and root
+move checks passed. Eight download sessions retained their pickers, a
+ninth direct group waited for one of eight places, and eight windows
+held all 64 MiB. Returning one window let the same worker proceed.
+One sparse selection covered 49,152 logical bytes. Three terminations
+of a paused check and two post-restore cuts preserved the expected
+versions, file identities and barrier on both reopens. No live transfer.
