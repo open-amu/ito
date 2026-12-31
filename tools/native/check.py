@@ -8,6 +8,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import asio_build
 from compilation import audit as audit_compilation
 from descriptor_tests import suite_environment
 from missing_driver import driver_free_host
@@ -177,9 +178,7 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
     audit_compilation(build, sanitizer, messages)
     run("cmake", "--build", str(build), "--target", "ito_lt_checks",
         "--parallel", os.environ["CARGO_BUILD_JOBS"])
-    if sys.platform == "win32":
-        import windows_build
-        windows_build.check_asio(build, probes=True)
+    asio_build.check_dependencies(build, probes=True)
     audit = [sys.executable, "-B", "tools/native/linkage.py"]
     if sanitizer:
         audit.extend(["--sanitizer", sanitizer])

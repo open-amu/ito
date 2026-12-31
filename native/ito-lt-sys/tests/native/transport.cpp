@@ -14,9 +14,7 @@
 #include "../../cpp/torrent/owner.hpp"
 #include <cstddef>
 #include <iostream>
-#ifdef _WIN32
 #include "transport/inheritance.hpp"
-#endif
 
 namespace contract::torrent {
 static_assert(sizeof(ito_lt_transport) == 12 && offsetof(ito_lt_transport, upload) == 8);
@@ -117,8 +115,8 @@ try {
     if (argc == 5)
         return contract::listener_test::exclusive::contender(argv[1], argv[2], argv[3], argv[4]);
     if (argc != 1) return 1;
-    contract::inheritance::parent_releases_ports_while_child_lives();
 #endif
+    contract::inheritance::network_sockets_stay_with_the_parent();
     contract::torrent::startup::only_the_swarm_class_gets_one_initial_credit_before_connecting();
     contract::torrent::startup::low_rates_and_uncapped_metadata_keep_the_original_scheduler();
     contract::torrent::startup::reapplying_or_reopening_a_grant_cannot_mint_more_bandwidth();

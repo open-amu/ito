@@ -106,7 +106,7 @@ class BuildBoundaryTests(unittest.TestCase):
 
     def test_native_build_tracks_both_compiler_selections_even_when_unset(self):
         result, _ = self.invoke(CARGO_FEATURE_NATIVE="1")
-        self.assertNotIn("asio_source.py", result.stdout)
+        self.assertIn("cargo::rerun-if-changed=../../tools/native/asio_source.py", result.stdout.splitlines())
         for name in ("CC", "CXX"):
             self.assertIn(f"cargo::rerun-if-env-changed={name}", result.stdout.splitlines())
 

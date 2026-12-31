@@ -1,4 +1,4 @@
-"""Keep the Windows Asio socket factory private to the creating process."""
+"""A child process must not keep a retired Asio route open across exec."""
 
 from pathlib import Path
 import stat
@@ -42,8 +42,60 @@ def private_sockets(source: bytes, iocp: bytes) -> bytes:
     require(source.count(create) == source.count(b"WSASocket") == source.count(b"WSA_FLAG_OVERLAPPED") == 1
             and b"WSA_FLAG_NO_HANDLE_INHERIT" not in source,
             "unexpected Asio socket factory")
-    return source.replace(create, create.replace(
+    source = source.replace(create, create.replace(
         b"WSA_FLAG_OVERLAPPED", b"WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT"))
+    return _posix(source)
+
+
+def _posix(source: bytes) -> bytes:
+    # The Linux kernel does not copy FD_CLOEXEC from the listening socket.
+    # Ask for it at both allocation sites, including on Android. Never retry
+    # a failed atomic allocation with the unprotected call.
+    accept = b"""  socket_type result = ::accept(s,
+      static_cast<socket_addr_type*>(addr),
+      addrlen ? &tmp_addrlen : 0);"""
+    create = b"""  int s = ::socket(af, type, protocol);
+  get_last_error(ec, s < 0);
+  return s;"""
+    require(source.count(accept) == 1 and source.count(b"::accept(") == 3
+            and source.count(create) == 1 and source.count(b"::socket(") == 2
+            and b"::accept4(" not in source and b"CLOEXEC" not in source,
+            "unexpected POSIX Asio socket allocation")
+    for call, atomic in (
+        (accept, accept.replace(b"::accept(", b"::accept4(").replace(b": 0);", b": 0, SOCK_CLOEXEC);")),
+        (create, create.replace(b"type, protocol", b"type | SOCK_CLOEXEC, protocol")),
+    ):
+        source = source.replace(call, b"#if defined(__linux__)\n" + atomic + b"\n#else\n" + call + b"\n#endif")
+
+    # Darwin has neither SOCK_CLOEXEC nor accept4. Mark each descriptor
+    # before Asio can publish it. A concurrent fork before fcntl can still
+    # inherit the descriptor on this platform.
+    apple = b"defined(__MACH__) && defined(__APPLE__) || defined(__FreeBSD__)"
+    start = {
+        b"new_s": b"  if (new_s == invalid_socket)\n    return new_s;\n\n#if " + apple,
+        b"s": b"#elif " + apple + b"""
+  socket_type s = ::socket(af, type, protocol);
+  get_last_error(ec, s == invalid_socket);
+  if (s == invalid_socket)
+    return s;
+""",
+    }
+    for fd, anchor in start.items():
+        sigpipe = b"""  int optval = 1;
+  int result = ::setsockopt(%s, SOL_SOCKET,
+      SO_NOSIGPIPE, &optval, sizeof(optval));""" % fd
+        mark = b"""  int const flags = ::fcntl(%s, F_GETFD, 0);
+  if (flags < 0 || ::fcntl(%s, F_SETFD, flags | FD_CLOEXEC) < 0)
+  {
+    get_last_error(ec, true);
+    ::close(%s);
+    return invalid_socket;
+  }
+""" % (fd, fd, fd)
+        require(source.count(anchor + b"\n" + sigpipe) == source.count(sigpipe) == 1,
+                "unexpected Darwin Asio socket setup")
+        source = source.replace(sigpipe, mark + sigpipe)
+    return source
 
 
 def _regular(path: Path, directory: bool) -> None:
