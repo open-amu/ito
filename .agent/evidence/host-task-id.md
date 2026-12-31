@@ -46,3 +46,11 @@ a queued selection advanced the control version from three to four.
 No platform vault, actual full disk, power loss, device, ejection or public
 traffic in these checks. Killing a process does not model lost disk writes.
 Empty unclaimed candidates may remain after interruption.
+
+At 1277f9ac, quiet macOS arm64 release, single thread, 3 profile tests
+and 7 contracts passed, including the process cuts. One paused addition
+of 256 files from 257 took 1,134 ms. Listing after 256 renames took
+19.69 ms and replay took 0.65 ms. At 128 encrypted sources of 4096 bytes
+and 256 selected files, addition took 1,199 ms and replay 2.04 ms.
+Listing all 8192 files took 12.59 ms. Single observations with synthetic
+keys, no transfer. All 426 SQLite unit tests passed in debug.
