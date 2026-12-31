@@ -155,6 +155,8 @@ impl Client {
             None | Some(Names::Direct(_)) => None,
         };
         let address = origin.resolve(cache).map_err(|error| match error {
+            // A stale cache refusal cannot count against this route or site.
+            _ if !current() => TrackerError::Cancelled,
             TrackerError::Forbidden => site_error(request, error),
             _ => route_error(request.privacy, error),
         })?;

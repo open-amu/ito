@@ -74,6 +74,37 @@ fn request() -> Announce {
 }
 
 #[test]
+fn withdrawal_during_a_failed_key_lookup_discards_the_failure() {
+    struct Locked(Cell<bool>);
+    impl KeyStore for Locked {
+        fn load(&self, _: ProfileId, _: KeySlot) -> Result<SecretKey, SourceError> {
+            self.0.set(false);
+            Err(SourceError::KeyUnavailable)
+        }
+
+        fn insert(&self, _: ProfileId, _: KeySlot, _: &SecretKey) -> Result<(), SourceError> {
+            panic!("a reader cannot insert keys")
+        }
+    }
+    let batch = attach(
+        &Vault::new(&Keys::default(), OWNER.profile, VERSION),
+        &input(),
+    );
+    let keys = Locked(Cell::new(true));
+    let vault = Vault::reader(&keys, OWNER.profile);
+    let client = ito_tracker::Client::new(Duration::from_secs(1)).expect("client");
+    let route = vault.trackers(&client);
+    let send = |current: &dyn Fn() -> bool| {
+        route
+            .announce(TrackerSources::Initial(&batch), 1, &request(), current)
+            .err()
+    };
+    assert_eq!(send(&|| keys.0.get()), Some(TrackerError::Cancelled));
+    assert!(!keys.0.get());
+    assert_eq!(send(&|| true), Some(TrackerError::KeyUnavailable));
+}
+
+#[test]
 fn only_a_verified_tracker_can_reach_the_client_and_unlock_may_lose_authority() {
     let keys = Keys::default();
     let vault = Vault::new(&keys, OWNER.profile, VERSION);

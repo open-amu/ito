@@ -26,7 +26,9 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
 
 - Only the credentials adapter sees plaintext, and hands it straight to the concrete client. No URL, passkey, address or remote text leaves the call.
 - [Managed announcement status](../../crates/ito-profile/src/announce/status.rs) belongs to one
-  [network and control version](../../crates/ito-profile/src/session/network.rs). Keep the last
+  [network and control version](../../crates/ito-profile/src/session/network.rs).
+  [Renewing the owner's grant](../../crates/ito-profile/src/announce/tests/authorization.rs)
+  may change neither version. Check that grant again before publishing lookup or tracker results. Keep the last
   definite result per authenticated slot, including its source batch. Locked keys take precedence.
 - [Route renewal](../decisions/tracker-renewal.md) requires a newer grant and zero connections
   observed during [inspection](../../crates/ito-runtime/src/network/session/inspection.rs).
@@ -51,6 +53,9 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
 - [System DNS](../decisions/system-dns.md) keeps two [calls](../../crates/ito-profile/src/resolver/lookup.rs)
   per options family and a [cache](../../crates/ito-profile/src/resolver.rs) per open.
   [Pending DNS](../../crates/ito-runtime/src/network/discovery.rs) does not count as an attempt.
+- Recheck the grant after [vault access](../../adapters/ito-credentials/src/trackers.rs)
+  and [resolution](../../adapters/ito-tracker/src/lib.rs), even on failure.
+  Withdrawal cancels the result before classifying a key, route or site error.
 - [Resolve](../../adapters/ito-tracker/src/endpoint.rs) checks the complete answer set before pinning
   one address. Keep [an empty set distinct from a cache miss](../../tests/contracts/selection/discovery/private.rs).
   [SOCKS5](../../adapters/ito-tracker/src/http/proxy.rs) separates destination failures from local

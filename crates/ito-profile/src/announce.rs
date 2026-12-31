@@ -53,15 +53,10 @@ impl Announcers {
                 &mut cursor,
                 &status,
             );
-            if let Err(error) = result {
-                if Shared::terminal(&error) {
-                    shared.fail(error);
-                } else if matches!(error, ProfileError::Source(SourceError::KeyUnavailable))
-                    && !shared.closing.load(Ordering::Acquire)
-                    && !cancel.load(Ordering::Acquire)
-                {
-                    status.locked();
-                }
+            if let Err(error) = result
+                && Shared::terminal(&error)
+            {
+                shared.fail(error);
             }
             cursor
         })
@@ -86,6 +81,23 @@ fn announce(
     let Some(scope) = store.owner_scope(policy.history(), task)? else {
         return Ok(());
     };
+    // Reauthorization need not change the policy or control version.
+    // Neither a warning nor a successful lookup may cross that boundary.
+    let current = || -> Result<bool, ProfileError> {
+        if !running() {
+            return Ok(false);
+        }
+        Ok(store.owner_scope(policy.history(), task)? == Some(scope) && running())
+    };
+    let protocols = |batch: TrackerSources<'_>| -> Result<_, ProfileError> {
+        let result = shared
+            .vault()
+            .and_then(|vault| vault.tracker_protocols(batch));
+        if matches!(result, Err(SourceError::KeyUnavailable)) && current()? {
+            status.locked();
+        }
+        Ok(result?)
+    };
     let mut slots = Vec::new();
     // Authenticate one batch at a time. No sealed batch survives into the
     // runtime call, which reloads the exact source under its own budget.
@@ -95,8 +107,7 @@ fn announce(
             .iter()
             .any(|entry| entry.kind() == SourceKind::Tracker)
     {
-        let vault = shared.vault()?;
-        for (ordinal, protocol) in vault.tracker_protocols(TrackerSources::Initial(&batch))? {
+        for (ordinal, protocol) in protocols(TrackerSources::Initial(&batch))? {
             slots.push((TrackerSlot::Initial(ordinal), protocol));
         }
     }
@@ -110,8 +121,7 @@ fn announce(
             .iter()
             .any(|entry| entry.kind() == SourceKind::Tracker)
     {
-        let vault = shared.vault()?;
-        for (ordinal, protocol) in vault.tracker_protocols(TrackerSources::Metadata(&batch))? {
+        for (ordinal, protocol) in protocols(TrackerSources::Metadata(&batch))? {
             slots.push((TrackerSlot::Metadata(ordinal), protocol));
         }
     }
@@ -119,7 +129,7 @@ fn announce(
     if private {
         slots.retain(|(_, protocol)| *protocol == TrackerProtocol::Https);
     }
-    if !running() {
+    if !current()? {
         return Ok(());
     }
     // Authentication can clear a key warning before the transport returns.
@@ -147,6 +157,11 @@ fn announce(
         .with_drivers(driver)
         .announce(policy, target, &client, &shared.clock, false);
     if running() {
+        // Only tracker responses can update observations. Propagate local
+        // failures, especially terminal store errors, without another read.
+        if matches!(result, Ok(_) | Err(WorkerError::Tracker(_))) && !current()? {
+            return Ok(());
+        }
         status.record(slot, &result);
         if rotate(private, &result) {
             *cursor = (index + 1) % slots.len();

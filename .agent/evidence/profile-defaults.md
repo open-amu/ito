@@ -42,6 +42,23 @@
   rollback, metadata and released headers. Only one of eight competing
   reservations published. Both documentation examples and 44 digests passed.
 
+## Withdrawal during a failed lookup
+
+The [resolver](../../adapters/ito-tracker/src/tests/withdrawal.rs) and
+[vault](../../adapters/ito-credentials/src/tests/trackers.rs) lost their grant
+inside a controlled lookup. The original errors were `Unavailable` and
+`KeyUnavailable`. Both now return `Cancelled`. With a live grant the same
+fixtures retain the original errors, including separate public and private
+outcomes for pending, unavailable, oversized, empty and non-public answers.
+Five tracker tests, three credential tests and the SOCKS loopback withdrawal
+test passed on macOS arm64 in debug. No live DNS or key store was used.
+
+During [managed authentication](../../crates/ito-profile/src/announce/tests/authorization.rs)
+two new grants superseded a refusal and a success. The next caller originally
+saw `Failed(Keys)`. With no authenticated protocol it now sees `Off`. A current
+refusal still reports `Failed(Keys)`. Unlocking resumes discovery, and shutdown
+is clean. Fifteen focused native debug tests passed with local providers.
+
 ## Platform scope
 
 Linux arm64 in an isolated network. The [default collection](../../adapters/ito-credentials/src/linux/tests.rs)

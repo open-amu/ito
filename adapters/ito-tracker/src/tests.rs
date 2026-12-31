@@ -1,6 +1,8 @@
 //! Only static answers are supplied here. No test can send a discovery
 //! request to a real tracker, even with a stale or malicious cache.
 
+mod withdrawal;
+
 use super::*;
 use endpoint::verify_peer;
 use ito_ports::network::{
