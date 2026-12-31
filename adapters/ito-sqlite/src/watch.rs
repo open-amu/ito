@@ -21,7 +21,10 @@ use rusqlite::Connection;
 
 use crate::{SqliteStore, StoreError, authority};
 
-pub(crate) use event::encode_stage;
+pub(crate) use event::{
+    encode_stage,
+    sharing::{sharing_digest, validate_sharing_events},
+};
 pub(crate) use retention::validate_log;
 pub(crate) use signal::Signal;
 

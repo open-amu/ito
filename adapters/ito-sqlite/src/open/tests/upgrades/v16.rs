@@ -211,5 +211,9 @@ fn failed_recheck_upgrade_preserves_operations_and_the_old_backup() -> Result<()
 
 #[test]
 fn failed_sharing_intent_upgrade_restores_the_original_receipts_and_events() -> Result<()> {
+    failed_upgrade(
+        "guard_rebuilt_invalidation_event_with_sharing",
+        "completion_invalidations",
+    )?;
     failed_upgrade("guard_sharing_intent", "sharing_intents")
 }

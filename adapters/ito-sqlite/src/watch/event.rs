@@ -1,5 +1,7 @@
 //! Decode historical facts directly. The current task may already be many revisions ahead.
 
+pub(super) mod sharing;
+
 use std::num::NonZeroU64;
 
 use ito_domain::{
@@ -110,7 +112,7 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
     if selection_rejection.map(|(version, _)| version.get()) != row.get("rejected_version")? {
         return Err(StoreError::Corrupt);
     }
-    Ok(Projection {
+    let projection = Projection {
         selection_rejection,
         progress: crate::projection::completion::decode(row)?,
         sequence: NonZeroU64::new(row.get("seq")?).ok_or(StoreError::Corrupt)?,
@@ -126,7 +128,19 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
         recheck_requested: row.get("recheck_requested")?,
         paused: row.get("paused")?,
         released: row.get("released")?,
-    })
+    };
+    let sharing = row.get_ref("kind")? == rusqlite::types::ValueRef::Text(b"configure_sharing");
+    if sharing != row.get::<_, bool>("sharing_command")? {
+        return Err(StoreError::Corrupt);
+    }
+    if sharing {
+        if sharing::sharing_digest(&projection)? != crate::columns::fixed(row, "sharing_digest")? {
+            return Err(StoreError::Corrupt);
+        }
+    } else if row.get_ref("sharing_digest")? != rusqlite::types::ValueRef::Null {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(projection)
 }
 
 #[cfg(test)]

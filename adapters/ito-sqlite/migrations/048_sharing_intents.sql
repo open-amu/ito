@@ -65,6 +65,8 @@ CREATE TABLE events (
     CHECK(recheck_requested IN (0,1) AND (desired!='removed' OR recheck_requested=0))
     CHECK(kind NOT IN ('recheck','replace_missing') OR recheck_requested=1)
     CHECK(kind!='rechecked' OR recheck_requested=0),
+    sharing_digest BLOB CHECK (length(sharing_digest)=32)
+        CHECK ((kind='configure_sharing')=(sharing_digest IS NOT NULL)),
     CHECK(kind!='configure_sharing' OR (desired!='removed' AND recheck_requested=0 AND control_version>1)),
     CHECK ((latest_selection_version IS NULL) = (manifest_id IS NULL)),
     CHECK (selection_version IS NULL OR manifest_id IS NOT NULL),
@@ -82,27 +84,28 @@ CREATE TABLE events (
         AND (latest_selection_version IS NULL OR (latest_selection_version=1 AND selection_status IS 'pending')))),
     UNIQUE (task_id, revision)
 ) STRICT;
-INSERT INTO events SELECT * FROM previous_events;
+INSERT INTO events SELECT *,NULL FROM previous_events;
 DROP TABLE temp.previous_events;
 
+-- Dropping the table removed all six event triggers installed by 043.
+-- Restore them under distinct names in the same migration version.
 CREATE INDEX unstamped_events ON events(seq) WHERE recorded_at=0;
-CREATE TRIGGER advance_retention AFTER DELETE ON events
+CREATE TRIGGER advance_retention_with_sharing AFTER DELETE ON events
 BEGIN
     UPDATE event_cursor SET retained_after=max(retained_after,OLD.seq) WHERE singleton=1;
 END;
 
-CREATE TRIGGER guard_completion_event AFTER INSERT ON events
+CREATE TRIGGER guard_completion_event_with_sharing AFTER INSERT ON events
 WHEN EXISTS (SELECT 1 FROM conflicting_completions WHERE task_id=NEW.task_id)
 BEGIN SELECT RAISE(ABORT,'inconsistent completion event'); END;
 
-CREATE TRIGGER protect_completion_event BEFORE UPDATE OF completion,verified_bytes,wanted_bytes ON events
+CREATE TRIGGER protect_completion_event_with_sharing BEFORE UPDATE OF completion,verified_bytes,wanted_bytes ON events
 WHEN (NEW.completion,NEW.verified_bytes,NEW.wanted_bytes)
      IS NOT (OLD.completion,OLD.verified_bytes,OLD.wanted_bytes)
 BEGIN SELECT RAISE(ABORT,'immutable completion event'); END;
 
--- Rebuilding events drops the guard created by 040 along with the
--- old table. Ready checkpoints still require a matching invalidation.
-CREATE TRIGGER guard_rebuilt_invalidation_event AFTER INSERT ON events
+-- Ready checkpoints still require a matching invalidation.
+CREATE TRIGGER guard_rebuilt_invalidation_event_with_sharing AFTER INSERT ON events
 WHEN (NEW.kind='checkpoint' AND NEW.creation='ready') OR
      EXISTS (SELECT 1 FROM completion_invalidations WHERE event_seq=NEW.seq)
 BEGIN
@@ -117,7 +120,7 @@ BEGIN
           AND NEW.frozen=0 AND NEW.released=0 AND NEW.desired!='removed');
 END;
 
-CREATE TRIGGER guard_host_event BEFORE INSERT ON events
+CREATE TRIGGER guard_host_event_with_sharing BEFORE INSERT ON events
 WHEN NEW.kind='create' AND (NEW.desired='paused' OR NEW.selection_version IS NOT NULL
      OR EXISTS (SELECT 1 FROM host_tasks h WHERE h.task_id=NEW.task_id))
 BEGIN
@@ -133,7 +136,7 @@ BEGIN
           AND s.selection_version=p.pending_version AND p.pending_version=1
           AND (h.all_files=0 OR s.member_count=n.file_count));
 END;
-CREATE TRIGGER guard_event_choice BEFORE INSERT ON events
+CREATE TRIGGER guard_event_choice_with_sharing BEFORE INSERT ON events
 WHEN NEW.latest_selection_version=NEW.control_version AND NOT EXISTS (
     SELECT 1 FROM host_tasks WHERE task_id=NEW.task_id)
 BEGIN SELECT RAISE(ABORT,'unearned selection version'); END;
@@ -199,6 +202,17 @@ WHEN NEW.kind='configure_sharing' AND NOT EXISTS (
      WHERE i.task_id=NEW.task_id AND i.control_version=NEW.control_version
        AND r.revision=NEW.revision AND r.seq=NEW.seq)
 BEGIN SELECT RAISE(ABORT,'missing sharing intent'); END;
+
+CREATE TRIGGER protect_sharing_event BEFORE UPDATE OF kind,sharing_digest ON events
+WHEN NEW.kind IS NOT OLD.kind OR NEW.sharing_digest IS NOT OLD.sharing_digest
+BEGIN SELECT RAISE(ABORT,'immutable event identity'); END;
+
+-- A row that lost both the kind and its proof still belongs to the
+-- original command. Receipts have a unique index on the sequence.
+CREATE VIEW watch_events AS
+SELECT e.*,EXISTS(SELECT 1 FROM receipts r JOIN operations o USING(operation_id)
+                   WHERE r.seq=e.seq AND o.kind='configure_sharing') AS sharing_command
+FROM events e;
 
 CREATE TRIGGER check_sharing_policy BEFORE INSERT ON sharing_settings
 WHEN (NEW.enabled=1 AND (SELECT stop_seq FROM sharing_intents

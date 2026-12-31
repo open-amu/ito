@@ -2,6 +2,7 @@
 //! of the current writer, grant or checkpoint serial.
 
 mod checkpoint;
+mod event;
 mod interruption;
 
 use super::*;
