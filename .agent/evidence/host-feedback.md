@@ -39,3 +39,15 @@ external endpoints. No schema change.
   visible. Check the published version again on single, full and changed
   deliveries. Keep physical readbacks and allocation independent of
   source availability.
+
+Quiet macOS arm64 release at d6f0dab7, one test thread. Passed eleven
+profile tests, five contracts including four kills and two restores,
+and three application checks. All sixteen subscriptions delivered
+65 rows and returned all slots. Each status occupied 144 bytes, the
+projection 120 and a task view 520. The four 1 MiB credits hold 8,065
+such rows by arithmetic. A maximum changed vector takes 565,760 bytes.
+No payload transfer, RSS, live site, device or other-platform timing.
+[Inline charges](../../crates/ito-profile/src/subscription/tests/replay.rs)
+and [exact capacity plus one](../../crates/ito-runtime/src/watch/subscription/reservation/pages/tests.rs)
+use the existing budgets. Reproduce with the native profile, host and
+libtorrent tests in release mode, one thread, with output capture disabled.
