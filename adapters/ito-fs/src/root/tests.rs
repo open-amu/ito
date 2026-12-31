@@ -5,6 +5,15 @@ use super::*;
 use ito_ports::{files::FileKind, store::StoreFailure};
 use std::{fs, path::PathBuf};
 
+impl Root {
+    pub(crate) fn use_relative_limit(&mut self) {
+        // Exercise the independent portable limit even on a short-path host.
+        Arc::get_mut(&mut self.anchor)
+            .expect("before pinning")
+            .payload_bytes = ito_ports::files::MAX_PATH_BYTES;
+    }
+}
+
 struct Scratch(PathBuf);
 
 impl Scratch {

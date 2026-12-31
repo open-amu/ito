@@ -1,6 +1,8 @@
 //! An existing name can force a different spelling, never a different
 //! owner. A later selection must recognize a directory it already owns.
 
+#[cfg(unix)]
+mod absolute;
 mod replacement;
 pub(super) mod search;
 
@@ -186,7 +188,8 @@ fn preflight_rejects_an_unsafe_leaf_before_creating_its_parent() {
 #[cfg(unix)]
 #[test]
 fn a_short_leaf_at_the_path_limit_can_still_receive_a_collision_suffix() {
-    let (_scratch, base, root) = output();
+    let (_scratch, base, mut root) = output();
+    root.use_relative_limit();
     let paths_at_limit = format!(
         "{}/{}/{}/{}/a",
         "x".repeat(255),

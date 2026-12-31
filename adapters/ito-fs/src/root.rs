@@ -120,12 +120,20 @@ impl Root {
 
     /// Release registration. Outstanding child leases retain their own locks.
     pub fn close(self) {}
+
+    /// Is there room for this verified relative spelling in an external
+    /// absolute path? A length check confers no authority over the file.
+    pub fn fits_output(&self, path: &str) -> bool {
+        path.len() <= self.anchor.payload_bytes
+            && path.encode_utf16().count() <= self.anchor.payload_units()
+    }
 }
 
 // A pinned descriptor keeps its identity, so the root's and the seal's
 // are read once. The seal stays open to keep its inode from being reused.
 pub(super) struct Anchor {
     lineage: Lineage,
+    pub(super) payload_bytes: usize,
     profile: ProfileId,
     root: Object,
     _seal: File,
@@ -154,6 +162,7 @@ impl Anchor {
             None
         };
         Ok(Arc::new(Self {
+            payload_bytes: lineage.payload_bytes(),
             root: object,
             internal,
             sealed: identity(&seal)?,

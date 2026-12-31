@@ -35,6 +35,15 @@ The [decision](../decisions/saved-files.md) covers compatibility and rollback.
   [The maximum selection](../../crates/ito-profile/src/client/names.rs)
   lists all renamed members and rejects a 257th before creating a directory.
   A long run of separators no longer multiplies the output prefix.
+- A 1,024-byte relative spelling passed the file pin but macOS rejected
+  an external read with OS error 63. [Absolute path tests](../../adapters/ito-fs/src/container/saved/tests/absolute.rs)
+  now open both a UTF-8 name and its suffixed sibling at exactly 1,023 bytes.
+  They cover expanded aliases, repeated separators, decomposition and a
+  root with only ten bytes left. [Managed reopening](../../crates/ito-profile/src/client/names.rs)
+  previously advertised an unusable path after a move. Only that spelling is
+  now absent. Both original identities survive and the bytes are intact
+  after return. Local debug checks passed 28 filesystem tests and one
+  managed test. Linux exercises the corresponding 4,095-byte boundary in CI.
 
 ## Release check
 

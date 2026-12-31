@@ -40,7 +40,6 @@ impl Container {
             SavedFile::check_path(&file.path)?;
         }
         let root = output.anchor.downloads()?;
-        let max_units = output.anchor.payload_units();
         let folder = match (&names.folder, title) {
             (Some(name), Some(title)) => {
                 TaskTitle::new(name).map_err(|_| StoreFailure::InvalidPlan)?;
@@ -49,7 +48,15 @@ impl Container {
                 Some(name.clone())
             }
             (None, Some(title)) => {
-                let room = Room::new("", max_units, 16)?;
+                // Keep room for a leaf and its collision suffix. A deep
+                // root may leave only the separator and a short leaf.
+                let bytes = output.anchor.payload_bytes;
+                let reserve = if first.path.len() <= bytes {
+                    bytes.saturating_sub(title.len()).min(16)
+                } else {
+                    bytes.saturating_sub(1).clamp(2, 16)
+                };
+                let room = output.room("", reserve)?;
                 let name = available(root, title, room)?;
                 output.create_folder(root, &name, title)?;
                 Some(name)
@@ -69,6 +76,15 @@ impl Container {
 }
 
 impl Output<'_> {
+    fn room(&self, prefix: &str, reserve: usize) -> Result<Room> {
+        Room::new(
+            prefix,
+            self.anchor.payload_bytes,
+            self.anchor.payload_units(),
+            reserve,
+        )
+    }
+
     fn create_folder(&self, parent: &File, name: &str, component: &str) -> Result<File> {
         let folder = os::create_directory(parent, name)?;
         self.folder_stamp(parent)?
@@ -108,7 +124,7 @@ impl Output<'_> {
         prior: &[[u8; 32]],
         own: Option<&str>,
     ) -> Result<String> {
-        let room = Room::new(prefix, self.anchor.payload_units(), 0)?;
+        let room = self.room(prefix, 0)?;
         let reserved = |candidate: &str| {
             if own == Some(candidate) {
                 return false;
@@ -138,7 +154,6 @@ impl Output<'_> {
         let mut parent = self.folder(root, folder, Some(title))?;
         let mut prefix = format!("{folder}/");
         let leaf = parts.next_back().ok_or(StoreFailure::InvalidPlan)?;
-        let units = self.anchor.payload_units();
         // A relocated root or collision suffix can reduce available space.
         // Discard excess ancestors before shortening the leaf extension.
         let reserve = leaf
@@ -147,7 +162,7 @@ impl Output<'_> {
             .checked_add(1)
             .ok_or(StoreFailure::OutOfRange)?;
         for part in parts {
-            let Ok(room) = Room::new(&prefix, units, reserve) else {
+            let Ok(room) = self.room(&prefix, reserve) else {
                 break;
             };
             if !room.fits(part) {

@@ -6,6 +6,66 @@ use crate::{
 };
 use std::time::Duration;
 
+#[cfg(unix)]
+#[test]
+fn a_root_move_hides_only_the_unusable_absolute_path_without_losing_the_file() {
+    use crate::{ManagedProfile, ProfileOptions};
+    use std::fs;
+    let (_sessions, temp, host, app) = profile();
+    let task = app
+        .add(
+            HostTaskId::from_bytes([8; 16]),
+            &Torrent::parse(TORRENT).expect("parse"),
+            AddOptions::default().paused(),
+        )
+        .expect("add")
+        .task;
+    let output = temp.path().join("output");
+    let longer = output.join("x/long-filename-after-moving-the-root.mkv");
+    assert_eq!(
+        host.shutdown(Duration::from_secs(20)),
+        Ok(ShutdownState::Clean)
+    );
+    fs::rename(output.join("x/b"), &longer).expect("rename");
+    fs::write(&longer, b"a").expect("original");
+    let mut deep = temp.path().canonicalize().expect("system prefix");
+    let limit = if cfg!(target_os = "macos") {
+        1024
+    } else {
+        4096
+    };
+    let mut extra = limit - deep.as_os_str().len() - 18;
+    while extra > 220 {
+        deep.push("d".repeat(199));
+        fs::create_dir(&deep).expect("parent");
+        extra -= 200;
+    }
+    deep.push("r".repeat(extra - 1));
+    let reopen = |root| {
+        let host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
+            .expect("reopen");
+        let app = host
+            .client(PrincipalId::new(1).expect("owner"))
+            .expect("client");
+        let files = app.files(task).expect("list originals");
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().all(|file| file.selected && !file.missing));
+        assert_eq!(
+            host.shutdown(Duration::from_secs(20)),
+            Ok(ShutdownState::Clean)
+        );
+        files
+    };
+    fs::rename(&output, &deep).expect("move");
+    let files = reopen(deep.clone());
+    assert_eq!(files[0].saved_path, Some(deep.join("x/a")));
+    assert!(files[1].saved_path.is_none(), "overlong path");
+    fs::rename(&deep, &output).expect("return");
+    let files = reopen(output);
+    assert_eq!(files[1].saved_path.as_ref(), Some(&longer));
+    assert_eq!(fs::read(longer).expect("unchanged"), b"a");
+}
+
 #[test]
 fn the_title_outlives_the_file_names_but_only_for_the_owner() {
     let (_sessions, _temp, host, app) = profile();

@@ -42,7 +42,8 @@ fn only_a_verified_equivalent_original_survives_filesystem_decomposition_over_th
     ]
     .join("/");
     for (directory, letters) in [("Album", 86), (&deep, 80)] {
-        let (scratch, base, root) = output();
+        let (scratch, base, mut root) = output();
+        root.use_relative_limit();
         let leaf = "é".repeat(letters);
         let decomposed: String = leaf.nfd().collect();
         let path = format!("{directory}/{leaf}");

@@ -1,48 +1,40 @@
 # Keep the admitted name and the observed name separate
 
-**Decision.** A named group has one pinned output root and one hidden directory.
-Open the latter under the root on every ordinary group audit. The lease must survive
-the loss of the group's private directory. Never infer consent to convert an old
-layout from an empty task list. A historical unmanaged test fixture can still register
-a private artifact group through the independent host.
+**Decision.** Reopen the hidden directory under the pinned output root on
+each group audit. The lease survives loss of a private task directory.
+A stamp binds root, task directory, parent, file ID, object token and
+native identity independently of the leaf name. A directory also binds its
+logical component to prevent collisions when a later choice adds files.
+Always reserve the first spellings. Two temporary snapshots can each
+exclude up to 8,192 SHA-256 digests. They cannot grant access.
 
-The visible object keeps its own token. Its stamp binds the root, task directory
-token, parent, file ID, token and native identity without a filename. A directory
-also records a digest of its logical component. That extra check prevents reuse
-of one task's suffixed directory for a distinct subtree when a later choice adds
-files. Keep the first spelling with the claim. Each later allocation reserves those
-spellings even if a user vacated one. Store up to 8,192 SHA-256 digests in each of
-two temporary selection snapshots. Digests can exclude a spelling, never admit one.
+Allocate in one directory at a time, inspecting at most 16,384 entries
+and one overflow check. Shorten before suffixing under a near-limit parent.
+Always create exclusively. Find same-parent renames within 4,096 entries.
+Reject copies, links, changed parents and unsafe names. A driver keeps its
+original pins until [retirement](retire-changed-paths.md). Reserve space
+for the root in external paths. If a move makes one too long on Unix,
+omit that absolute name while preserving the verified relative identity.
+Length alone cannot establish that a file is missing.
 
-Use one directory at a time. Allocation inspects at most 16,384 entries plus one
-overflow check. This leaves room for an entire slot set and prior occupants.
-Exclusive creation still decides the race. If the suffix no longer fits under a
-near-limit directory, shorten the remaining relative path before creating a file.
-A lookup can find a changed leaf in the first 4,096 entries of the original
-directory. Reject a copied file, a link, a replacement parent or an unsafe name.
-The driver still owns the original pins and never receives a replacement path.
+Preserve a refusal before a priority grant. Keep the selected IDs visible
+without coverage. On return, retire, probe under spare capacity and recheck
+the refusal under the current claim. A fresh execution can inherit those IDs
+at version one only if no edit superseded them. Resolve lost replies by
+inspection. Rebuild across pruning. Require fresh readback and recheck.
 
-**Why.** A user rename persists in the directory. A second write to a different
-database could race another rename or a crash. A listing returns the verified
-spelling at observation time. A live writer cannot switch files on this evidence.
-Acquire fresh pins after handoff. The [retirement rule](retire-changed-paths.md)
-continues to apply if a live path stops matching.
+**Why.** A directory already persists a rename. Database updates could
+race a second rename or a crash. Listing reflects the verified spelling
+at observation time. Switching the driver in place could misdirect writes.
 
-**Before the first priority grant.** Missing files can leave a writer with a
-refused choice and no effective fallback. Keep the refusal immutable. Report
-the selected IDs with unknown counts. Verify their return, retire the writer
-and probe the full group under spare capacity. Use the ordinary dispatch
-transaction to inherit the original IDs as version one on a fresh execution.
-Recheck the exact refusal and absence of a superseding request under the claim.
-On a lost dispatch reply inspect the existing grant. Rebuild the same choice
-even after event pruning. Require fresh priority readback and recheck.
+**Rejected.** An automatic command fabricates a receipt. Resending an old
+choice risks a second action. A recursive search could cross parents and
+stall control. A name or inode alone could identify an unrelated object.
+Never infer consent to convert a historical layout from an empty task list.
 
-**Rejected.** An automatic user command would fabricate a receipt. Resending the
-old choice could duplicate a driver call. Inferring the file from the name or
-the inode alone could adopt a replacement. A recursive search would accept
-changes of parent and would put directory traversal on the control path.
+**Rollback.** Keep the old store with its private root. Managed open refuses
+the older layout before opening the database. Use separate paths for a new
+profile. Never downgrade v17 or mix the root with another backup.
 
-**Rollback.** Keep the old store and private root together. Opening a managed
-profile on the earlier layout fails before opening the store. Use separate paths
-to create a new profile and add the tasks again. Never downgrade the v17 store
-or mix its root with another backup. See [evidence](../evidence/saved-files.md).
+**Open again when** durable evidence permits tracking a change of parent
+without weakening [identity checks](../evidence/saved-files.md).

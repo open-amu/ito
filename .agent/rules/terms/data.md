@@ -9,8 +9,9 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 种子、种子标题 | `Torrent`, `TaskTitle` | Parsed input and the bounded display name retained after release | No authority over a path |
 | 文件选择、首次选集 | `FileChoice`, `InitialSelection` | All payloads or explicit file IDs in canonical order, admitted with creation | The first group is pending until read back |
 | 清理后的文件名 | `TorrentNames`, `FileName`, `names`, `clean`, `canonical_encoding` | Portable title and relative names in native payload order, decoded from the canonical charset label when needed | Padding has no user file |
-| 保存名、实际位置 | `SavedFile`, `saved_path`, `missing`, `PayloadNames` | A relative spelling and native object number under the registered output root. The application sees the absolute path | Never an alternative to the stamp or permission to follow a new writer |
+| 保存名、实际位置 | `SavedFile`, `saved_path`, `missing`, `PayloadNames` | A relative spelling and native object number under the registered output root. The application sees the absolute path when it fits | Never an alternative to the stamp or permission to follow a new writer |
 | 保存目录 | `register_lineage`, `register_downloads`, `open_downloads`, `UnsupportedLayout`, `create_hidden_file`, `create_hidden_directory`, `payload_units` | Create only the final private component on first use. The output root bounds the usable path length | A lost registered root must not be replaced |
+| 外部路径长度 | `Root::fits_output` | An observed relative name fits the native absolute path limit with the current root | No permission to open or replace an object. An overlong path does not prove absence |
 | 同目录查找 | `entries`, `locate` | Walk one pinned directory for a renamed member, checking the original identity | No recursive search or trust in the name |
 | 重名 | `collision_key` | Conservative component comparison before assigning suffixes | The filesystem can admit fewer names |
 | 文件条目、文件进度 | `FileListing`, `LocatedFiles`, `file_listing`, `FileEntry`, `FileProgress`, `file_progress` | Display metadata and verified bytes in each selected file | Absence of a sample is different from measured zero |

@@ -38,6 +38,11 @@ impl Lineage {
         paths::check_target(self.root_units, path)
     }
 
+    pub(crate) fn payload_bytes(&self) -> usize {
+        // The drive prefix counts against UTF-16 units only.
+        ito_ports::files::MAX_PATH_BYTES
+    }
+
     pub(crate) fn payload_units(&self) -> usize {
         // Reserve the separator after the registered drive path.
         (paths::MAX_UNITS - 1).saturating_sub(self.root_units)

@@ -35,9 +35,25 @@ pub(crate) struct Lineage {
 }
 
 impl Lineage {
-    // Relative opens never have to assemble an absolute path.
+    // Pinned relative opens retain their original budget after a move.
     pub(crate) fn payload_units(&self) -> usize {
         MAX_PATH_BYTES
+    }
+
+    // An external player opens one absolute path. Count the pinned names
+    // (including any expanded system prefix) and one slash per component.
+    // PATH_MAX also includes the terminating NUL.
+    pub(crate) fn payload_bytes(&self) -> usize {
+        #[cfg(target_os = "macos")]
+        const SYSTEM: usize = 1024;
+        #[cfg(target_os = "linux")]
+        const SYSTEM: usize = 4096;
+        self.path
+            .iter()
+            .fold(SYSTEM - 2, |left, (_, name, _)| {
+                left.saturating_sub(name.len()).saturating_sub(1)
+            })
+            .min(MAX_PATH_BYTES)
     }
 }
 

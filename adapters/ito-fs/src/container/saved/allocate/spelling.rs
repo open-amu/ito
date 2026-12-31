@@ -3,7 +3,7 @@
 
 use super::{File, Result, StoreFailure, os};
 use crate::manifest::collision_key;
-use ito_ports::files::{MAX_COMPONENT_BYTES, MAX_PATH_BYTES, MAX_SLOTS, device_name};
+use ito_ports::files::{MAX_COMPONENT_BYTES, MAX_SLOTS, device_name};
 use unicode_normalization::UnicodeNormalization;
 
 const ENTRIES: usize = 2 * MAX_SLOTS;
@@ -18,10 +18,8 @@ pub(super) struct Room {
 }
 
 impl Room {
-    pub(super) fn new(prefix: &str, units: usize, reserve: usize) -> Result<Self> {
-        let bytes = MAX_PATH_BYTES
-            .saturating_sub(prefix.len())
-            .saturating_sub(reserve);
+    pub(super) fn new(prefix: &str, bytes: usize, units: usize, reserve: usize) -> Result<Self> {
+        let bytes = bytes.saturating_sub(prefix.len()).saturating_sub(reserve);
         let units = units
             .saturating_sub(prefix.encode_utf16().count())
             .saturating_sub(reserve);

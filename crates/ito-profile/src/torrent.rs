@@ -89,8 +89,8 @@ pub struct FileEntry {
     pub file_id: FileId,
     /// Single file title or path within the multi-file directory.
     pub path: String,
-    /// Absolute path observed under this grant. Never hand an unverified
-    /// replacement or an unallocated spelling to another application.
+    /// Verified absolute path under this grant. Absent for an unallocated
+    /// or missing file, or if a move leaves no usable absolute spelling.
     pub saved_path: Option<std::path::PathBuf>,
     /// The file was allocated but its original identity was not found.
     pub missing: bool,
@@ -129,11 +129,14 @@ impl ProfileClient {
                 }
                 let location = locations.next_if(|(id, _)| *id == file.file_id);
                 let missing = matches!(location, Some((_, None)));
-                let saved_path = location.and_then(|(_, path)| path).map(|path| {
-                    let mut output = self.shared.output.clone();
-                    output.extend(path.split('/'));
-                    output
-                });
+                let saved_path = location
+                    .and_then(|(_, path)| path)
+                    .filter(|path| root.fits_output(path))
+                    .map(|path| {
+                        let mut output = self.shared.output.clone();
+                        output.extend(path.split('/'));
+                        output
+                    });
                 files.push(FileEntry {
                     saved_path,
                     missing,

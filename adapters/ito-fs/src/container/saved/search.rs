@@ -2,7 +2,7 @@
 //! across members, never their stamps, handles or output slots.
 
 use super::{File, OpenMode, Output, Payload, Result, SavedFile, StoreFailure, identity, os};
-use ito_ports::files::{MAX_COMPONENT_BYTES, MAX_PATH_BYTES};
+use ito_ports::files::MAX_COMPONENT_BYTES;
 use std::ffi::OsStr;
 use unicode_normalization::UnicodeNormalization;
 
@@ -52,7 +52,7 @@ impl<'a> Wanted<'a> {
         let path = format!("{}{leaf}", self.prefix());
         // Decomposition by the filesystem can expand a valid UTF-8 name.
         // Never open that oversized spelling or substitute a case alias.
-        if (leaf.len() > MAX_COMPONENT_BYTES || path.len() > MAX_PATH_BYTES)
+        if (leaf.len() > MAX_COMPONENT_BYTES || path.len() > output.anchor.payload_bytes)
             && self.saved.path.nfd().eq(path.nfd())
         {
             self.verify(output, &self.saved.path)?;
