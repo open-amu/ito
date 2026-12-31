@@ -4,16 +4,23 @@
 
 #include "pex.hpp"
 #include <libtorrent/extensions.hpp>
+#include <libtorrent/peer_connection.hpp>
 #include <libtorrent/peer_connection_handle.hpp>
 
 namespace ito::native::torrent::tracker {
 class Handshake final : public lt::torrent_plugin {
+    static constexpr lt::string_view name = "ito_handshake";
     std::shared_ptr<Pex> pex_;
     class Peer final : public lt::peer_plugin {
         lt::peer_connection_handle peer_;
         std::shared_ptr<Pex> pex_;
         Pex::Ticket ticket_;
         bool negotiated_ = false;
+
+        bool authorized() const
+        {
+            return ticket_ && pex_->ticket(peer_.remote()) == ticket_;
+        }
 
     public:
         Peer(lt::peer_connection_handle peer, std::shared_ptr<Pex> pex)
@@ -22,10 +29,16 @@ class Handshake final : public lt::torrent_plugin {
             if (pex_ && peer_.is_outgoing()) ticket_ = pex_->ticket(peer_.remote());
         }
 
+        lt::string_view type() const override { return name; }
+
+        bool supplies_pex() const
+        {
+            return negotiated_ && !peer_.is_disconnecting() && authorized();
+        }
+
         void add_handshake(lt::entry& data) override
         {
-            if (ticket_ && pex_->ticket(peer_.remote()) == ticket_)
-                data["m"]["ut_pex"] = Pex::message;
+            if (authorized()) data["m"]["ut_pex"] = Pex::message;
         }
 
         bool on_extension_handshake(lt::bdecode_node const& data) override
@@ -58,6 +71,14 @@ class Handshake final : public lt::torrent_plugin {
     };
 public:
     explicit Handshake(std::shared_ptr<Pex> pex) : pex_(std::move(pex)) {}
+
+    // Session thread only. A reconnect to the same endpoint has its own
+    // negotiation and a replaced grant cannot validate an old connection.
+    static bool supplies_pex(lt::peer_connection& connection)
+    {
+        auto const* peer = dynamic_cast<Peer const*>(connection.find_plugin(name));
+        return peer && peer->supplies_pex();
+    }
 
     std::shared_ptr<lt::peer_plugin> new_connection(lt::peer_connection_handle const& peer) override
     {

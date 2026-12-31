@@ -258,6 +258,8 @@ typedef struct ito_lt_swarm {
     uint32_t upload_limit;
     uint32_t plaintext_peers;
     uint64_t accepted_bytes;
+    /* Outgoing peers with an active ticket and negotiated ut_pex. */
+    uint32_t pex_peers;
 } ito_lt_swarm;
 uint32_t ito_lt_torrent_open_swarm(uint32_t queue_limit, uint16_t const* ports, uint32_t count,
     uint32_t download_limit, uint32_t upload_limit, uint32_t plaintext, uint64_t* session) ITO_LT_NOEXCEPT;
