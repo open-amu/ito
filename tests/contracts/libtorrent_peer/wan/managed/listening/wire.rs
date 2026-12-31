@@ -45,7 +45,7 @@ impl Http {
             .expect("initial identity")
             .0;
         assert_eq!(hash.len(), peer::HASH.len() * 3);
-        for (triplet, byte) in hash.as_bytes().chunks_exact(3).zip(peer::HASH) {
+        for (triplet, byte) in hash.as_bytes().as_chunks::<3>().0.iter().zip(peer::HASH) {
             assert!(triplet == format!("%{byte:02X}").as_bytes());
         }
         assert_eq!(line.matches("&port=").count(), 1);
