@@ -49,7 +49,8 @@ inline void an_old_bind_error_cannot_certify_a_replacement()
                "unsatisfied listener retained its predecessor");
         auto const next = ito_lt_torrent_tracker_route(owner, 4, 128, 256, 1);
         verify(ito_lt_torrent_close(owner) == ITO_LT_OK, "failed to join after refused listener");
-        verify(next == (stale ? ITO_LT_FAILED : ITO_LT_OK),
+        uint32_t const expected = stale ? ITO_LT_FAILED : ITO_LT_OK;
+        verify(next == expected,
                "old bind alert excused or clean interface loss killed the writer");
     }
 }
