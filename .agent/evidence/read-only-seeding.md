@@ -119,3 +119,13 @@ one and 100 senders, one payload open at peak, 32 buffers, 100 queued,
 no remaining sockets, three descriptors and a single thread at exit.
 The second run changed only the shutdown observation. No paired timing
 on the virtual machine.
+
+## Probe checks after review
+
+At db00bb73 require the eight experiment units in the macOS and Linux
+compile list, and the exact enabled disk test in CTest. Previously
+the checks accepted missing units and an absent, disabled, repeated
+or redirected test. A paired trial with seven or nine download places
+also reached the builder. Refuse it before building and check again
+in the executable. Isolation uses no downloads. 52 macOS arm64 Python
+checks passed for compilation, native contracts and network commands.

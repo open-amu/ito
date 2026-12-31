@@ -40,6 +40,10 @@ The last entry of `SCHEMA` is version 17.
 binds a [policy and its first proven stop](sharing.md) to the original
 receipt. After pruning, [check](../../adapters/ito-sqlite/src/checkpoint/sharing/intents/validate.rs)
 both directions, ordering, fingerprint, reason and digest on every open.
+[Retained policy events](../../adapters/ito-sqlite/src/watch/event/sharing.rs)
+carry a separate digest of the public row. Check it and the original
+operation via the receipt sequence on open and delivery
+even when the preceding revision has already expired.
 [Migration 047](../../adapters/ito-sqlite/migrations/047_exit_reviews.sql)
 records each [exit review](recovery.md) without granting a future takeover.
 [Migration 046](../../adapters/ito-sqlite/migrations/046_replacement.sql)

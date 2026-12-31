@@ -74,3 +74,19 @@ No public swarm, key service, private site, power interruption or mobile hardwar
   the bounded page and replay fits the same 1 MiB per stream.
 - These are short correctness and layout checks. No sustained rates,
   RSS, loaded-seed rotation, B05 or physical-device results.
+
+## Retained history review
+
+At b18de678, changing the middle policy edit to desired=paused
+survived opening and also appeared on a live scan. A digest alone
+still allowed changing the kind to pause and clearing that digest.
+The [ten cases](../../adapters/ito-sqlite/src/commit/tests/sources/metainfo/names/saved/add/sharing/event.rs)
+include a pruned predecessor, changed selection and changed completion.
+Even after temporarily removing and restoring the relevant trigger,
+opening and delivery must both refuse a changed record.
+
+The catalog check also caught a repeated `advance_retention` in v17.
+Keep 043 intact. Name all six replacement triggers distinctly in 048.
+At dd934fa9 on macOS arm64, 43 SQLite tests passed including collision
+rollback on either event rebuild, the earlier completion constraints,
+receipt cross-checks, watch replay, forced exits and all ten cases.

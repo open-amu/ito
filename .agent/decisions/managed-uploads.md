@@ -19,6 +19,12 @@ out of scope. Reject both policies that would allow them.
   latest command at the displayed control version applies. An explicit
   disabled command shadows any independent setting. Absent commands leave
   the independent host's existing contract intact.
+- A retained change carries a 32-byte digest of its public projection.
+  The preceding event may already be gone. The receipt still proves
+  the policy but cannot prove the pause, selection or completion at
+  that revision. Resolve the original operation through its receipt
+  and compare the event kind and digest on opening and delivery.
+  Pruning removes it with its event. This detects accidental damage.
 - The same normalized value needs no new version. Check ownership and any
   supplied control version first. A requested recheck owns its version.
   Wait under the usual busy budget for a different policy. Preserve the
