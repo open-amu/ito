@@ -27,4 +27,5 @@
 - 任务视图的 `record.recheck_requested` 表示请求是否尚未完成。重复提交待处理请求不会再发一条命令。处理完后可以主动开始下一次。暂停和移除都能打断它。
 - [直接复检](../../../.agent/evidence/direct-recheck.md)对已完成的选集逐片核对，不占下载名额。损坏时撤销完成记录。其他选集由新写者复检。看 `Activity::Checking` 中的已检字节数。暂停的任务不会下载缺片。
 - 文件移走后想保留原件，先放回原目录。确认要补下才发起复检。须先证明旧写者停止，再在独占原文件组时[补建缺失文件](../../../.agent/decisions/replacing-missing-files.md)。原目录或查找结果无法核实时不补建。旧文件和同名的其他文件都不覆盖。
+- 同一用户再次取得客户端不会多建一份文件。明确撤权后放弃尚未提交的文件，再授权时仍按[主动复检](../../design/task-lifecycle.md#主动复检)处理原请求。
 - 当前测试见[主动复检](../../../.agent/evidence/requested-recheck.md)和[补建后重开](../../../.agent/evidence/replacing-missing-files.md)。

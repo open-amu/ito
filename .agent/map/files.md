@@ -64,6 +64,9 @@ The [complete inventory](../../adapters/ito-fs/src/container/saved/search.rs) be
 number. Never treat an unreadable name, object or stamp as proof of absence.
 [Directory probes](../../adapters/ito-fs/src/container/saved/tests/search/complete.rs)
 also cover a reused number and a second hard link.
+[Admission](../../crates/ito-profile/src/coordinator/admission/recheck.rs)
+may retain exclusive pins across renewal. Check the current grant after the
+[revocation check](../../crates/ito-profile/src/shared/admission.rs) in the write transaction.
 
 ## Physical custody for playback
 

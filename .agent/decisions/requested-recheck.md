@@ -6,7 +6,7 @@ one, as do removal and a change of intent or files. Retire the old writer
 before taking new evidence. Use the [direct worker](no-direct-reads.md)
 for complete inherited groups. Revoke completion on damage. Allow
 [replacement](replacing-missing-files.md) only while the new execution
-is unsent and the original grant and claim still hold.
+is unsent and the original claim and owner remain authorized.
 
 For a partial selection, require a fresh paused picker and a full scan.
 The first generation can have this obligation without an earlier meter.

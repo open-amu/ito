@@ -89,19 +89,32 @@ where
         }))
     }
 
-    /// Recheck the original pins, claim, execution and authorization.
-    /// Retry Busy under the same scheduler, retaining the original lease.
-    pub fn replace_missing(&self, candidate: &Replacement<F>) -> Result<(), StoreFailure> {
-        if !candidate.permit.belongs_to(self.scheduler)
-            || candidate.scope.history() != self.history
-            || candidate.lease.verified().1.root != self.root.identity()?
+    /// Recheck the original pins, claim and execution under the owner's
+    /// current grant. A trusted worker may retain exclusive custody while
+    /// the same owner renews. The host must discard the candidate on
+    /// revocation, even if the owner gets another grant before the retry.
+    /// Grant numbers alone cannot establish continuous authorization.
+    pub fn replace_missing(
+        &self,
+        scope: Scope,
+        candidate: &Replacement<F>,
+    ) -> Result<(), StoreFailure> {
+        if scope.history() != self.history
+            || scope.history() != candidate.scope.history()
+            || scope.principal != candidate.scope.principal
+            || scope.authorization.get() < candidate.scope.authorization.get()
+            || !candidate.permit.belongs_to(self.scheduler)
         {
             return Err(StoreFailure::Unauthorized);
+        }
+        match self.root.identity() {
+            Ok(root) if root == candidate.lease.verified().1.root => {}
+            Ok(_) | Err(StoreFailure::Unauthorized) => return Err(StoreFailure::StalePlan),
+            Err(error) => return Err(error),
         }
         let _admission = self.scheduler.begin_admission()?;
         let plan =
             CommitPlan::replace_missing(candidate.task()).map_err(|_| StoreFailure::StalePlan)?;
-        self.store
-            .replace_missing(candidate.scope, plan, &candidate.lease)
+        self.store.replace_missing(scope, plan, &candidate.lease)
     }
 }

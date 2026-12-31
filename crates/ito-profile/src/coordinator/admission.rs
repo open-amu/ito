@@ -72,7 +72,7 @@ pub(super) fn assign(
                 .is_some_and(|item| item.task() == task)
             {
                 let _edit = shared.exclusive(task_id)?;
-                recheck::commit(slots, shared, task)?;
+                recheck::retry(slots, shared, task)?;
                 return Ok(None);
             }
             if task.recheck_requested()

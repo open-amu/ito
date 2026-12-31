@@ -16,8 +16,11 @@ Sync file and parent, then pin the entire group.
 
 [`Files::prepare_replacement`](../../crates/ito-runtime/src/files/replacement.rs)
 returns one charged `Replacement` for the coordinator to retain while the
-store is busy or full. Retry the same grant, lease and claim. Drop on
-revocation, changed intent or shutdown. The [commit](../../adapters/ito-sqlite/src/commit/recheck.rs)
+store is busy or full. Retry the same lease and claim under the current
+grant of the same continuously authorized owner. The managed host records
+one owner before inspection. Revocation invalidates reuse even across an
+immediate new grant. A different owner, lost pin, edit or shutdown ends
+custody too. The [commit](../../adapters/ito-sqlite/src/commit/recheck.rs)
 checks the original rows, reads back changes, withdraws coverage and records
 one revision atomically. Inspect the snapshot after an uncertain outcome.
 Only a fresh scan restores coverage.

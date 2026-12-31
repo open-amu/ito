@@ -71,6 +71,7 @@ pub(crate) struct Shared {
     pub(crate) root: Mutex<Option<Arc<Root>>>,
     pub(crate) failure: Mutex<Option<ProfileError>>,
     provisional: Mutex<std::collections::BTreeMap<u64, ito_domain::InstanceEpoch>>,
+    replacement_owner: Mutex<Option<crate::PrincipalId>>,
     editing: Mutex<std::collections::BTreeSet<u64>>,
     pub(crate) announcers: Announcers,
     keys: Option<Provider>,
@@ -120,6 +121,7 @@ impl Shared {
             tracker,
             resolver,
             provisional: Mutex::default(),
+            replacement_owner: Mutex::default(),
             editing: Mutex::default(),
             announcers,
             // A verified root has at most 128 components. Discard

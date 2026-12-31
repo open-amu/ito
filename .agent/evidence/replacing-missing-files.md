@@ -40,3 +40,31 @@ and zero verified bytes. The new stamp survives the second open. The original
 file outside its directory and the stranger at its prior spelling retain
 their bytes. This checks process loss. It does not simulate power failure,
 disk removal or a physical Windows volume.
+
+## Renewal during recovery
+
+On 4eace178 the [Linux debug](https://github.com/open-amu/ito/actions/runs/52888179280/job/163733511320)
+and [Windows release](https://github.com/open-amu/ito/actions/runs/52888179280/job/163733511366)
+jobs observed `b(2)` instead of `b(1)` in the same termination test.
+The isolated Linux arm64 release reproduction failed on the first trial.
+An ordinary client obtained on reopen supersedes the previous grant.
+A coordinator already inspecting the group could then lose publication
+and leave its unclaimed first candidate behind. No trace identifies the
+specific instruction ordering on the hosted machines.
+
+- The [managed probes](../../crates/ito-profile/src/coordinator/tests/recheck.rs)
+  initially saw `x(2)` after two renewals. Resolving the owner on each
+  retry alone wrongly published `x(1)` after an explicit revoke and
+  immediate reauthorization. Invalidate this one pending group on revoke.
+  An unrelated revocation does not invalidate it.
+- [Publication probes](../../crates/ito-profile/src/coordinator/admission/tests.rs)
+  first lost the lease between grant lookup and commit. Renewing while
+  substituting a different file then retained invalid pins. A lost pin
+  now invalidates the plan before the grant change can lead to a retry.
+  The original and unrelated scopes remain unauthorized.
+- macOS arm64 debug passed all 12 admission and recheck probes, 13 SQLite
+  replacement cases and the original process cuts. Substitution behind
+  a live pin was exercised on Unix. No schema or wait policy changed.
+- With these changes the unchanged termination test passed 12 consecutive
+  trials on the isolated Linux arm64 Btrfs release build. Both reopens
+  retained the one replacement at every supported interruption point.

@@ -102,7 +102,9 @@ pub trait ReplacementStore {
         task: &ito_domain::Task,
     ) -> Result<ReplacementFiles, StoreFailure>;
 
-    /// Check the claim, current request and grant inside the write transaction.
+    /// Reject lost physical pins with StalePlan, even during a grant
+    /// change. Check the claim, request and current grant in the write
+    /// transaction. A superseded authorization returns Unauthorized.
     fn replace_missing<F: FileRoot>(
         &self,
         scope: crate::acceptance::Scope,

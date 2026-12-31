@@ -188,3 +188,79 @@ fn a_parked_candidate_yields_its_exclusive_lease_to_removal_and_close() {
         assert!(!temp.path().join("output/x(1)").exists());
     }
 }
+
+#[test]
+fn renewing_the_owner_during_replacement_keeps_one_candidate_and_one_receipt() {
+    change_owner_grant(false);
+}
+
+#[test]
+fn revoking_then_reauthorizing_cannot_publish_the_previous_candidate() {
+    change_owner_grant(true);
+}
+
+fn change_owner_grant(revoke: bool) {
+    use std::sync::atomic::Ordering;
+    let (_sessions, temp, host, app) = profile();
+    let one = Torrent::parse(crate::fixture::SINGLE).expect("one file");
+    let id = host_id();
+    let task = app
+        .add(id, &one, AddOptions::default().paused())
+        .expect("add")
+        .task;
+    let original = temp.path().join("output/x");
+    fs::rename(&original, temp.path().join("away")).expect("move");
+    fs::write(&original, b"foreign").expect("occupied");
+    let refused = &app.shared.refuse_replacement;
+    refused.store(usize::MAX, Ordering::Release);
+    let key = next_window(&app);
+    let requested = app.recheck(task).expect("check");
+    eventually(|| refused.load(Ordering::Acquire) < usize::MAX);
+    let first = temp.path().join("output/x(1)");
+    assert!(first.is_file());
+    let accepted = receipt(&app, key).expect("accepted");
+    let principal = app.scope().principal;
+    let other = crate::PrincipalId::new(2).expect("other principal");
+    host.client(other).expect("other");
+    host.revoke(other).expect("unrelated revocation");
+    let middle = host.client(principal).expect("first renewal");
+    if revoke {
+        host.revoke(principal).expect("withdraw");
+    }
+    let current = host.client(principal).expect("second renewal");
+    for stale in [&app, &middle] {
+        assert_eq!(
+            stale.task(task),
+            Err(ProfileError::Storage(StoreFailure::Unauthorized))
+        );
+    }
+    assert_eq!(current.recheck(task), Ok(requested));
+    refused.store(0, Ordering::Release);
+    eventually(|| !current.task(task).expect("pending").recheck_requested());
+    crate::fixture::saved_path(
+        &current,
+        task,
+        FileId::new(1).expect("member"),
+        if revoke {
+            temp.path().join("output/x(2)")
+        } else {
+            first.clone()
+        },
+    );
+    let checked = current.task(task).expect("checked");
+    assert_eq!(checked.desired(), Desired::Paused);
+    assert_eq!(checked.control_version(), requested);
+    assert_eq!(receipt(&current, key), Some(accepted));
+    assert_eq!(
+        host.shutdown(Duration::from_secs(10)),
+        Ok(ShutdownState::Clean)
+    );
+    assert!(fs::read(first).expect("empty").is_empty());
+    assert_eq!(fs::read(original).expect("foreign"), b"foreign");
+    assert_eq!(temp.path().join("output/x(2)").exists(), revoke);
+    assert!(!temp.path().join("output/x(3)").exists());
+    assert_eq!(
+        current.shared.scheduler.usage().expect("drained").messages,
+        0
+    );
+}

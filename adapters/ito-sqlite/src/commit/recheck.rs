@@ -60,7 +60,12 @@ impl ReplacementStore for SqliteStore {
         if profile != scope.profile {
             return Err(StoreFailure::Unauthorized);
         }
-        lease.check_pins()?;
+        // Losing the physical group invalidates this plan even if the
+        // caller also renewed its grant since the previous inspection.
+        match lease.check_pins() {
+            Err(StoreFailure::Unauthorized) => return Err(StoreFailure::StalePlan),
+            checked => checked?,
+        }
         let base = std::sync::Arc::clone(base);
         let before = before.to_vec();
         let after = after.to_vec();

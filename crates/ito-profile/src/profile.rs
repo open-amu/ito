@@ -102,8 +102,7 @@ impl ManagedProfile {
 
     /// Revoke an existing authorization. A later grant has a new version.
     pub fn revoke(&self, principal: PrincipalId) -> Result<(), ProfileError> {
-        self.shared
-            .call(|| Ok(self.shared.store.revoke(principal)?))
+        self.shared.call(|| self.shared.revoke(principal))
     }
 
     /// Initialize the profile keys or replace the encryption key for future

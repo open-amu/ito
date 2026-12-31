@@ -3,6 +3,7 @@
 //! missing members under exclusive custody and the original request.
 
 use super::*;
+use ito_ports::acceptance::Scope;
 
 pub(super) fn direct(shared: &Arc<Shared>, task: &Task) -> Result<Option<Parked>, ProfileError> {
     let store = &shared.store;
@@ -45,10 +46,11 @@ pub(super) fn ready(
         slots.defer(shared, task, Parked::Retry);
         return Ok(false);
     }
+    shared.begin_replacement(scope.principal)?;
     match shared.files(&root).prepare_replacement(scope, task) {
         Ok(Some(candidate)) => {
             slots.replacement = Some(Box::new(candidate));
-            commit(slots, shared, task)?;
+            commit(slots, shared, task, scope)?;
             Ok(false)
         }
         Ok(None) if task.direct_playback().is_some() => {
@@ -64,7 +66,29 @@ pub(super) fn ready(
     }
 }
 
-pub(super) fn commit(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<(), ProfileError> {
+pub(super) fn retry(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<(), ProfileError> {
+    let store = &shared.store;
+    let Some(scope) = store.owner_scope(store.history(), task.execution().task)? else {
+        slots.replacement = None;
+        slots.defer(shared, task, Parked::Unavailable);
+        return Ok(());
+    };
+    commit(slots, shared, task, scope)
+}
+
+pub(super) fn commit(
+    slots: &mut Slots,
+    shared: &Shared,
+    task: &Task,
+    scope: Scope,
+) -> Result<(), ProfileError> {
+    // Check after reading the grant. If a revoke follows this check,
+    // the publication transaction still rejects the superseded grant.
+    if !shared.retains_replacement(scope.principal)? {
+        slots.replacement = None;
+        slots.defer(shared, task, Parked::Unavailable);
+        return Ok(());
+    }
     let root = shared.root()?;
     let candidate = slots.replacement.as_ref().ok_or(ProfileError::Thread)?;
     #[cfg(test)]
@@ -79,7 +103,21 @@ pub(super) fn commit(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<
     {
         return defer(slots, shared, task, StoreFailure::Busy);
     }
-    let result = shared.files(&root).replace_missing(candidate);
+    let result = shared.files(&root).replace_missing(scope, candidate);
+    // A client renewal can land between any grant lookup and the
+    // transaction, even on the first attempt after opening a profile.
+    // A physical refusal under the current grant must release the pins.
+    if result == Err(StoreFailure::Unauthorized) {
+        let store = &shared.store;
+        let Some(current) = store.owner_scope(store.history(), task.execution().task)? else {
+            slots.replacement = None;
+            slots.defer(shared, task, Parked::Unavailable);
+            return Ok(());
+        };
+        if current.principal == scope.principal && current.authorization != scope.authorization {
+            return defer(slots, shared, task, StoreFailure::Busy);
+        }
+    }
     if !matches!(
         result,
         Err(StoreFailure::Busy
