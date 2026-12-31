@@ -1,8 +1,10 @@
 """Exercise one shared session, the wire, storage retirement and process exit."""
 
+import asyncio
 import hashlib
 from pathlib import Path
 import signal
+import sys
 from tempfile import TemporaryDirectory
 
 from bench.network.capacity.resources import open_handles, sample
@@ -22,6 +24,37 @@ def counters(probe):
 def baseline(before, after):
     for key in ("threads", "sockets", "handles"):
         require(before[key] == after[key], "leak after shutdown: " + key)
+
+
+async def retired(directory, pid):
+    """The supervisor's existing deadline includes kernel task removal."""
+    while True:
+        tasks = set(directory.iterdir())
+        leader = directory / str(pid)
+        require(leader in tasks, "missing process at shutdown")
+        tasks.remove(leader)
+        if not tasks:
+            return
+        # Linux can wake pthread_join before dropping the task from procfs.
+        # Refuse any worker still capable of executing application code.
+        for task in tasks:
+            try:
+                fields = (task / "stat").read_bytes().rsplit(b")", 1)[1].split()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            require(int(fields[6]) & 4, "live thread after shutdown")  # PF_EXITING
+        checkpoint = asyncio.Event()
+        asyncio.get_running_loop().call_soon(checkpoint.set)
+        await checkpoint.wait()
+
+
+async def released(probe, before):
+    if sys.platform == "linux":
+        pid = probe.child.pid
+        await retired(Path("/proc") / str(pid) / "task", pid)
+    after = counters(probe)
+    baseline(before, after)
+    return after
 
 
 def fingerprint(root):
@@ -69,7 +102,7 @@ async def stop_blocked(root, binary):
         await probe.call("stop")
         for index in ALL:
             await peers.closed(index)
-        baseline(before, counters(probe))
+        await released(probe, before)
 
 
 async def detach(probe, peers, index, verified, denied, *, bad_hash=0, missing=0):
@@ -160,8 +193,7 @@ async def exercise(root, binary):
         for index in ALL:
             await peers.closed(index)
         await probe.call("stop")
-        after = counters(probe)
-        baseline(before, after)
+        after = await released(probe, before)
         return dict(before=before, one=one, full=full, after=after, simultaneous=success,
                     spread_ns=max(stamps.values()) - min(stamps.values()), faults=rejected, final=final)
 

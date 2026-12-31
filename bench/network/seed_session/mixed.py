@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from . import sources
 from .channel import process
 from .comparison import BLOCK, LENGTH, TASKS, record, require, verify_load
-from .isolation import baseline, counters, fingerprint
+from .isolation import counters, fingerprint, released
 from .receivers import prepare
 
 
@@ -116,6 +116,6 @@ async def arm(binary, enabled):
             before = counters(probe)
             async with seeding(probe, root, enabled) as receiver:
                 results = await run(probe, receiver)
-            baseline(before, counters(probe))
+            await released(probe, before)
         require(fingerprint(root) == original, "modified seed file")
         return results
