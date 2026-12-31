@@ -10,7 +10,7 @@ from typing import Optional
 
 from check import bundle_args, capture, contract_artifacts, executable_name, prepare, run
 from compilation import audit
-from sources import BRIDGE, ROOT
+from sources import BRIDGE, ROOT, require
 
 
 # Keep the process fixture and its native target paired. No user-supplied
@@ -69,6 +69,9 @@ def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[i
 def seed_session(mode: str) -> None:
     from contention import build_probe
 
+    if mode == "paired":
+        slots = (ROOT / "limits/bt_session_slots.inc").read_text(encoding="ascii").strip()
+        require(slots == "8", "paired seed-session requires exactly eight download slots")
     run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "bench/network/seed_session")
     probe = build_probe(Path("seeding/probe_seed_session"))
     run(sys.executable, "-B", "-m", "bench.network.seed_session.trial", str(probe), mode)

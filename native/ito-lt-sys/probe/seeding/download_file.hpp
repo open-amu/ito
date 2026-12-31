@@ -19,7 +19,7 @@ constexpr unsigned width = 256 << 10;
 constexpr unsigned block = ITO_LT_BLOCK;
 constexpr unsigned pieces = length / width;
 constexpr unsigned rate = 2 << 20;
-static_assert(ITO_LT_MAX_SESSIONS == 8 && block == 16384 && ITO_LT_MAX_TRANSFER >= width);
+static_assert(block == 16384 && ITO_LT_MAX_TRANSFER >= width);
 
 inline void check(bool ok, char const* reason)
 {

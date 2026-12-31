@@ -151,6 +151,8 @@ namespace seeding {
 Downloads download(std::filesystem::path const& root, uint16_t port, std::function<uint64_t()> start)
 {
     using namespace transfer;
+    // Isolation uses no writers. Only paired trials require the fixed workload.
+    check(ITO_LT_MAX_SESSIONS == 8, "paired seed-session requires exactly eight download slots");
     check(std::filesystem::is_directory(root) && std::filesystem::is_empty(root) && port,
           "invalid download directory or port");
     Downloads rows;

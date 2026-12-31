@@ -28,22 +28,28 @@ class ArtifactTests(unittest.TestCase):
         with patch("check.sys.platform", "linux"):
             self.assertEqual(harness_arguments(contracts), [])
 
-    @patch("check.sys.platform", "linux")
     def test_native_contracts_must_register_each_distinct_executable_and_run_it(self):
         disk, torrent, transport = [
             {"name": f"managed_{name}_contract",
              "command": [str(self.build / f"tests/native/ito_lt_{name}")]}
             for name in ("disk", "torrent", "transport")
         ]
-        with patch("check.capture") as listing:
-            listing.return_value = json.dumps({"tests": [disk, torrent, transport]})
-            check_contracts(self.build)
-            disabled = dict(transport, properties=[{"name": "DISABLED", "value": True}])
-            for extra in ([], [transport, transport], [dict(transport, command=disk["command"])],
-                          [disabled], [dict(transport, command=[])]):
-                listing.return_value = json.dumps({"tests": [disk, torrent, *extra]})
-                with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "transport"):
-                    check_contracts(self.build)
+        seed = {"name": "seed_disk_contract",
+                "command": [str(self.build / "probe/seeding/probe_seed_disk")]}
+        tests = [disk, torrent, transport, seed]
+        for platform in ("linux", "darwin"):
+            with patch("check.sys.platform", platform), patch("check.capture") as listing:
+                listing.return_value = json.dumps({"tests": tests})
+                check_contracts(self.build)
+                for target in tests:
+                    others = [test for test in tests if test != target]
+                    disabled = dict(target, properties=[{"name": "DISABLED", "value": True}])
+                    for extra in ([], [target, target], [dict(target, command=others[0]["command"])],
+                                  [disabled], [dict(target, command=[])]):
+                        listing.return_value = json.dumps({"tests": [*others, *extra]})
+                        with self.subTest(platform=platform, target=target["name"], extra=extra), \
+                                self.assertRaisesRegex(ValueError, target["name"]):
+                            check_contracts(self.build)
 
     @patch("check.sys.platform", "win32")
     def test_windows_requires_the_udp_protection_test_and_exe_suffix(self):

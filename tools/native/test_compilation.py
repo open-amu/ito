@@ -22,6 +22,21 @@ ASSERTIONS = "-DTORRENT_USE_ASSERTS=1 -DTORRENT_USE_INVARIANT_CHECKS=1"
 
 
 class CompileTests(unittest.TestCase):
+    def test_missing_seed_units_are_reported_only_on_hosts_that_build_the_experiment(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build = Path(folder).resolve()
+            (build / BRIDGE / "vendor/libtorrent/include").mkdir(parents=True)
+            (build / "compile_commands.json").write_text("[]", encoding="utf-8")
+            for platform in ("linux", "darwin", "win32"):
+                with (self.subTest(platform=platform), patch("compilation.sys.platform", platform),
+                      patch("compilation.ROOT", build), patch("compilation.handshake_source.verify_overlay")):
+                    with self.assertRaisesRegex(ValueError, "missing native compilation units") as error:
+                        audit(build, "", [])
+                    missing = str(error.exception)
+                    for unit in ("main.cpp", "session.cpp", "observe.cpp", "download.cpp", "disk.cpp",
+                                 "disk/interface.cpp", "disk/worker.cpp", "disk/test.cpp"):
+                        self.assertEqual(f"probe/seeding/{unit}" in missing, platform != "win32")
+
     def test_public_definitions_are_shared_even_when_upstream_has_private_options(self):
         flags = FLAGS + f" -I{shlex.quote(str(BOOST))} -DBOOST_ASIO_NO_DEPRECATED -std=c++17"
         upstream = flags + (" -DTORRENT_BUILDING_LIBRARY -DBOOST_EXCEPTION_DISABLE"
