@@ -66,3 +66,23 @@ Linux build, with this setting alone and the old serial order, the
 three native suites reported 258.39, 138.96 and 33.49 seconds.
 All 911 Rust cases and 18 CTests passed again. Keep the two
 long groups independent during replay.
+
+## Asynchronous loop release
+
+At `6c742388` on Linux x64, [XFS](https://github.com/open-amu/ito/actions/runs/52959986029/job/163970305688)
+kept the same disk sequence across a lazy unmount. Both lock checks
+passed. After a successful detach request and settle, the backing file
+still existed. The log identifies neither the last reader nor the later
+removal time. No contract had run on the volume yet.
+
+[Controlled replay](../../tools/ci/test_loop_detach.py) of the shell
+function with an empty queue and the original mapping still present
+failed with `is still attached`. A failed detach was sent twice during
+cleanup. An edit to the new observer alone also missed native CI.
+The controlled checks cover delayed release, a lost reply, slot reuse,
+missing sysfs, an unreadable mapping, a failed settle and the deadline
+at exactly ten seconds including settle. An ambiguous attach reached
+image removal. A vanished sysfs attribute raised ENODEV. Retain the
+former image and require fresh proof of absence for the latter. The same 41 CI, selection and
+workflow tool tests passed on macOS arm64 and isolated Linux arm64.
+They require no block devices. Actual remounts remain Linux x64 CI work.

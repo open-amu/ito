@@ -44,17 +44,15 @@ disconnect() {
         admin umount -- "$volume" || return 1
         mounted=no
     fi
+    # A failed or interrupted detach is ambiguous. Preserve the image
+    # for inspection and never send a second detach to a recycled slot.
+    [ -z "$pending" ] || return 1
     if [ -n "$device" ]; then
-        admin losetup --detach "$device" || return 1
-        detached=$device
+        pending=$device
         device=
-        # A udev reader can delay destruction. Never detach a slot again
-        # once it might belong to someone else.
-        admin udevadm settle --timeout=10 || return 1
-        if [ -e "/sys/class/block/${detached##*/}/loop/backing_file" ]; then
-            echo "$detached is still attached" >&2
-            return 1
-        fi
+        admin losetup --detach "$pending" || return 1
+        python3 -I tools/ci/loop_detach.py "$pending" "$image" || return 1
+        pending=
     fi
 }
 
@@ -134,8 +132,10 @@ mount_loop() {
 attach() {
     # Do not claim the slot for cleanup until losetup succeeds. A competing
     # process may have taken it since --find, in which case the job fails.
-    admin losetup "$1" "$image"
+    pending=$1
+    admin losetup "$1" "$image" || return 1
     device=$1
+    pending=
     mount_loop
 }
 
@@ -176,9 +176,12 @@ check_lazy_unmount() {
 }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/ito-remount.XXXXXXXX")
+# sysfs reports the physical absolute name even for a relative TMPDIR.
+work=$(CDPATH= cd -P -- "$work" && pwd -P)
 volume=$work/volume
 root=$volume/downloads
 device=
+pending=
 mounted=no
 check_pid=
 trap cleanup EXIT

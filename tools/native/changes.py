@@ -20,7 +20,8 @@ def affects_native(path: str) -> bool:
                         "tests/faults/restart/peer.rs", "tests/faults/keychain.rs", "tests/faults/wan.rs"}
             or source.name in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
                                ".gitmodules", ".gitattributes"}
-            or path.startswith("tools/native/") or path in CHECK_ENTRIES or path == "tools/ci/remount.sh")
+            or path.startswith("tools/native/") or path in CHECK_ENTRIES
+            or path in {"tools/ci/remount.sh", "tools/ci/loop_detach.py"})
 
 
 def affects_platform(path: str) -> bool:

@@ -40,6 +40,8 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
 
 - On XFS, ext4 and Btrfs the [Linux harness](../../tools/ci/remount.sh) checks lock exclusion after
   lazy unmount and new sequences on reattachment at the same and a different loop number.
+  After one detach, [confirm the mapping has gone](../../tools/ci/loop_detach.py)
+  within the same 10 seconds. Cleanup cannot reissue an uncertain detach.
   The [SQLite fixture](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/remount.rs) covers
   death, `Busy` after lock loss, a hidden live owner on a changed disk and Btrfs snapshot exclusion.
   Core adds [container restart](../../tools/ci/container_restart.py) and [writes after handoff](../../adapters/ito-volume-sys/tests/late-writes.c)
