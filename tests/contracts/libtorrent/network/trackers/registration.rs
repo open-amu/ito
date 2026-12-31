@@ -1,6 +1,9 @@
 //! A registered endpoint never implies authority to open it or choose
 //! a less restricted alternative when the host declines a prerequisite.
 
+#[path = "registration/replacement.rs"]
+mod replacement;
+
 use super::*;
 
 #[test]

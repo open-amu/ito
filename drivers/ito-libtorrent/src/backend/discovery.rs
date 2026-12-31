@@ -216,6 +216,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         if !matches!(self.mode, Mode::Trackers(SourcePrivacy::Public))
             || self.discovery.is_some()
             || self.proxy.is_some()
+            || !self.registering()?
         {
             return Err(DriverError::Unauthorized);
         }

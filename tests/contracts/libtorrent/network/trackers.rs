@@ -65,6 +65,29 @@ fn settings() -> NetworkSettings {
 }
 
 #[test]
+fn a_bound_writer_cannot_reenter_the_registration_builders() {
+    use ito_libtorrent::{DiscoveryConfig, ListenerConfig};
+    use ito_ports::network::ProxyEndpoint;
+    let listener = ListenerConfig::new(Ipv4Addr::new(11, 0, 0, 1), std::num::NonZeroU32::MIN, 3099)
+        .expect("local");
+    let proxy = ProxyEndpoint::new(3022).expect("endpoint");
+    assert!(matches!(
+        tracked(pieces::metadata()).driver.with_listener(listener),
+        Err(DriverError::Unauthorized)
+    ));
+    assert!(matches!(
+        tracked(pieces::metadata()).driver.with_proxy(proxy),
+        Err(DriverError::Unauthorized)
+    ));
+    assert!(matches!(
+        tracked(pieces::metadata())
+            .driver
+            .with_discovery(DiscoveryConfig::peer_exchange()),
+        Err(DriverError::Unauthorized)
+    ));
+}
+
+#[test]
 fn tracker_registration_refuses_private_torrents_even_if_host_consent_is_public() {
     let t = Trial::new(pieces::metadata(), 64);
     let mut private = pieces::metadata();
@@ -100,9 +123,29 @@ fn inherited_choice_and_two_observed_stages_are_required_before_disclosing_track
         };
         let t = tracked(metadata);
         let policy = configure(&t.host, settings());
+        let ceiling = t.driver.network_capabilities().expect("tracked");
+        use ito_domain::NetworkCapability::{LocalDiscovery, LocalNetwork, PortMapping, Utp};
         assert_eq!(
-            t.driver.network_capabilities(),
-            Some([OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Ipv6].into())
+            ceiling,
+            [
+                OutboundTcp,
+                HttpTracker,
+                HttpsTracker,
+                UdpTracker,
+                Ipv6,
+                Listen,
+                Utp,
+                PortMapping,
+                LocalNetwork,
+                LocalDiscovery
+            ]
+            .into()
+        );
+        let requested = NetworkSettings::new(ceiling, settings().limits().expect("limits"))
+            .expect("full registration");
+        assert_eq!(
+            ceiling.intersect(t.driver.route_ceiling(requested)),
+            [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Ipv6].into()
         );
         assert!(t.driver.network_hold(t.binding).is_some());
         step(&t, &policy, Deferred(NetworkHold::Selection));

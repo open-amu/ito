@@ -22,6 +22,10 @@ impl Mode {
 }
 
 impl<W: ManagedWrite> Libtorrent<W> {
+    pub(in crate::backend) fn registering(&self) -> Result<bool, DriverError> {
+        self.call(|owner| !owner.shutdown.fenced() && owner.lifetime.registering())
+    }
+
     /// Reserve a closed worker for authenticated public v1, v2 or hybrid metainfo.
     /// No peer is admitted until selection and route are independently observed.
     pub fn with_trackers(
@@ -79,7 +83,8 @@ impl<W: ManagedWrite> Libtorrent<W> {
         proxy: ito_ports::network::ProxyEndpoint,
     ) -> Result<Self, DriverError> {
         if !self.mode.tracked()
-            || self.listener.is_some()
+            || self.listener.current().is_some()
+            || !self.registering()?
             || self.discovery.is_some()
             || self.proxy.is_some()
         {

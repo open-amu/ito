@@ -7,6 +7,7 @@ use ito_domain::{
     InstanceEpoch, InstanceId, NetworkCapabilities, NetworkCapability, NetworkContext,
     NetworkLimits, NetworkPolicy, Revision, Session, SourcePrivacy, TaskId,
 };
+use ito_ports::network::{NetworkConnections, NetworkInspection};
 use ito_ports::store::{History, ProfileId, StoreEpoch};
 
 fn open() -> NetworkSettings {
@@ -94,7 +95,7 @@ fn a_failed_withdrawal_is_inconsistent_for_older_current_and_newer_queries() {
         let mut route = Route::default();
         let mut installed = query(2);
         installed.stage = NetworkStage::Activate(query(1).sequence);
-        route.install(installed);
+        route.install(installed, true);
         assert!(route.inhibit());
         let action = query(sequence);
         assert_eq!(
@@ -145,7 +146,7 @@ fn late_queries_do_not_mistake_a_new_installation_for_a_failed_withdrawal() {
     let mut route = Route::default();
     let mut current = query(2);
     current.stage = NetworkStage::Activate(query(1).sequence);
-    route.install(current.clone());
+    route.install(current.clone(), true);
     assert_eq!(
         route.inspect(query(1), Some(open()), false, NetworkConnections::default()),
         NetworkInspection::Pending
@@ -161,7 +162,7 @@ fn shutdown_cannot_confirm_an_open_grant_or_hide_a_failed_withdrawal() {
     let mut route = Route::default();
     let mut action = query(2);
     action.stage = NetworkStage::Activate(query(1).sequence);
-    route.install(action.clone());
+    route.install(action.clone(), true);
     assert_eq!(
         route.inspect(
             action.clone(),
@@ -203,7 +204,7 @@ fn a_replacement_cannot_reoffer_before_readback_or_after_inhibition() {
     let mut route = Route::default();
     let mut action = query(2);
     action.stage = NetworkStage::Activate(query(1).sequence);
-    route.install(action.clone());
+    route.install(action.clone(), true);
     assert!(route.verified().is_none());
     route.inspect(
         action.clone(),

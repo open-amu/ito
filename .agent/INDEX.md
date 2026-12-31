@@ -27,7 +27,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Playback while downloading | [playback](map/playback.md) |
 | Checkpoints, restart, recheck, dead processes | [checkpoint-and-restart](map/checkpoint-and-restart.md) |
 | Uploading and sharing goals | [sharing](map/sharing.md) |
-| Network policy, listening, proxy | [network](map/network.md), [managed shares](evidence/network-shares.md) |
+| Network policy, listening, proxy | [network](map/network.md), [managed shares](evidence/network-shares.md), [listener replacement](evidence/listener-replacement.md) |
 | Trackers, magnets, credentials, DHT, PEX | [sources-and-trackers](map/sources-and-trackers.md) |
 | Snapshots and subscriptions | [watch](map/watch.md), [list checks](evidence/list-updates.md) |
 | Session queue, budgets, `Busy` and `OutOfRange` | [scheduler](map/scheduler.md), [queue tests](evidence/session-queue.md) |

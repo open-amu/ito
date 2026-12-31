@@ -35,6 +35,7 @@ decided, why, and what would justify opening it again.
 | [hosts-wait](hosts-wait.md) | Hosts wait on a hint instead of calling `pump` in a loop |
 | [shared-discovery](shared-discovery.md) | Share one table per family and retire topic grants independently |
 | [wire-topic](wire-topic.md) | Match the first handshake without changing stored content identity |
+| [listener-replacement](listener-replacement.md) | A final observed closure permits one endpoint choice on the same writer |
 | [outbound-ipv6](outbound-ipv6.md) | Direct IPv6 without a listener cannot grant inbound traffic or widen a previous send |
 | [network-budget-shares](network-budget-shares.md) | Version the divisor for running sessions and keep aggregate activation checks |
 | [managed-uploads](managed-uploads.md) | Persist an application goal independently of a writer grant and retain the first proven stop |

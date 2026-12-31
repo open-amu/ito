@@ -36,10 +36,12 @@ sockets. Require both refusal and successful rebind on the original port.
 The [Windows loopback helper](../../native/ito-lt-sys/cpp/torrent/loopback/port.hpp)
 checks a TCP and UDP pair for each test listener. Keep public routes separate.
 
-On MSVC [FindBoost.cmake](../../native/ito-lt-sys/cmake/FindBoost.cmake) adds one
+[FindBoost.cmake](../../native/ito-lt-sys/cmake/FindBoost.cmake) adds one
 [generated Asio header](../../tools/native/asio_source.py) ahead of pinned Boost.
-Check the [search order](../../tools/native/msvc.py) and the [actual Ninja dependencies](../../tools/native/windows_build.py)
-for libraries and tests. The [inheritance test](../../native/ito-lt-sys/tests/native/transport/inheritance.hpp)
+Check the [socket lifetime](../decisions/listener-replacement.md) on Unix.
+Check the [search order and Make dependencies](../../tools/native/asio_build.py)
+or [Ninja dependencies](../../tools/native/windows_build.py) for libraries and tests.
+Darwin marks descriptors before return, with a window for a concurrent fork. The [inheritance test](../../native/ito-lt-sys/tests/native/transport/inheritance.hpp)
 holds a child open across parent close, rebind and peer EOF. For adapter and
 membership ownership see [network](network.md#windows-listeners).
 

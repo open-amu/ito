@@ -98,7 +98,10 @@ impl<W: ManagedWrite> Live<W> {
             if settings != NetworkSettings::CLOSED {
                 self.candidates.install(mode, self.proxy);
             }
-            self.route.install(action);
+            // Always allow closure. Only an owner free of control holds
+            // may use that closure later to choose a new endpoint.
+            self.route
+                .install(action, can_open && settings == NetworkSettings::CLOSED);
         } else {
             // Only back off a locally attempted opening. Never delay
             // withdrawal, or penalize a stale or unauthorized action.

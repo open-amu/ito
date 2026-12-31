@@ -2,7 +2,7 @@
 
 ## Entry
 
-- [backend.rs](../../drivers/ito-libtorrent/src/backend.rs) (`Libtorrent::new`, `close`), other registrations: `from_magnet` in [backend/peer.rs](../../drivers/ito-libtorrent/src/backend/peer.rs), `with_trackers`, `with_private_trackers`, `with_proxy` in [registration.rs](../../drivers/ito-libtorrent/src/backend/transfer/network/tracker/registration.rs), `with_discovery`, `with_listener`
+- [backend.rs](../../drivers/ito-libtorrent/src/backend.rs) (`Libtorrent::new`, `close`), other registrations: `from_magnet` in [backend/peer.rs](../../drivers/ito-libtorrent/src/backend/peer.rs), `with_trackers`, `with_private_trackers`, `with_proxy` in [registration.rs](../../drivers/ito-libtorrent/src/backend/transfer/network/tracker/registration.rs), `with_discovery`, `with_listener`. After dispatch see [listener replacement](network.md#changing-the-listening-address)
 - Host loop: `pump` in [backend/transfer/observation.rs](../../drivers/ito-libtorrent/src/backend/transfer/observation.rs), `transfer_waiter` in [backend/transfer/waiter.rs](../../drivers/ito-libtorrent/src/backend/transfer/waiter.rs)
 - Port implementations: `backend/delivery.rs`, `backend/control.rs`, `backend/transfer/*.rs`
 - [Registration](../../drivers/ito-libtorrent/src/backend/delivery.rs) inspects the actual envelope independently of

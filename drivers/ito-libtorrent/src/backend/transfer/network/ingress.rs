@@ -22,34 +22,18 @@ pub(super) fn extension(feature: NetworkCapability) -> bool {
 }
 
 impl<W: ManagedWrite> Libtorrent<W> {
-    /// Register one immutable interface. Replacing it requires revocation
-    /// and another registration. Registration itself never binds a port.
-    pub fn with_listener(mut self, config: ListenerConfig) -> Result<Self> {
-        if !self.mode.tracked() || self.proxy.is_some() || self.listener.is_some() {
-            return Err(DriverError::Unauthorized);
-        }
-        self.listener = Some(config);
-        Ok(self)
-    }
-
     pub(super) fn inbound_capabilities(&self, privacy: SourcePrivacy) -> NetworkCapabilities {
         use NetworkCapability::*;
         let base = match self.mode {
             Mode::Trackers(SourcePrivacy::Private) => Self::site_capabilities(),
             _ => self.public_capabilities(),
         };
-        let Some(config) = self.listener.as_ref() else {
-            return base;
-        };
         NetworkCapability::ALL
             .into_iter()
-            .filter(|&feature| match feature {
-                Listen | Utp => true,
-                Ipv6 => config.ipv6().is_some(),
-                PortMapping => config.mapping_enabled(),
-                LocalNetwork => config.prefix().is_some(),
-                LocalDiscovery => config.prefix().is_some() && privacy == SourcePrivacy::Public,
-                _ => base.contains(feature),
+            .filter(|&feature| {
+                base.contains(feature)
+                    || (extension(feature)
+                        && (feature != LocalDiscovery || privacy == SourcePrivacy::Public))
             })
             .collect()
     }

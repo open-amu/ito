@@ -3,7 +3,9 @@
 
 mod bound;
 mod config;
+mod slot;
 use bound::Bound;
+pub(super) use slot::ListenerSlot;
 #[cfg(test)]
 mod tests;
 

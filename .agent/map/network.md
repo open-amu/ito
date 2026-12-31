@@ -59,6 +59,14 @@ The latter checks interface identity on default routes as well.
 [Darwin](../../adapters/ito-network-sys/src/darwin.rs) use separate route tables.
 See [limits and platform checks](../evidence/interface-observation.md).
 
+## Changing the listening address
+
+Keep the [registered capabilities](../../drivers/ito-libtorrent/src/backend/transfer/network/ingress.rs)
+stable. Intersect them with the endpoint's route ceiling. Pass a confirmed
+final closure to [replace_listener](../../drivers/ito-libtorrent/src/backend/transfer/network/replacement.rs).
+A new endpoint still requires a fresh grant. See the [decision](../decisions/listener-replacement.md)
+and [old port and retained piece checks](../evidence/listener-replacement.md).
+
 ## Windows listeners
 
 The [native check](../../native/ito-lt-sys/cpp/torrent/tracker/listener/adapters.hpp)

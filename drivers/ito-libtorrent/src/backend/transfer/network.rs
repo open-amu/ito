@@ -7,6 +7,7 @@ mod discovery;
 mod ingress;
 mod install;
 mod measurement;
+mod replacement;
 mod route;
 mod tracker;
 
@@ -45,11 +46,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
             Mode::Trackers(privacy) if self.proxy.is_some() => {
                 Some(Self::proxy_capabilities(privacy))
             }
-            Mode::Trackers(privacy) if self.listener.is_some() => {
-                Some(self.inbound_capabilities(privacy))
-            }
-            Mode::Trackers(ito_domain::SourcePrivacy::Private) => Some(Self::site_capabilities()),
-            Mode::Trackers(_) => Some(self.public_capabilities()),
+            Mode::Trackers(privacy) => Some(self.inbound_capabilities(privacy)),
             Mode::Loopback => None,
         }
     }
@@ -60,7 +57,8 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         if self.proxy.is_some() && !caps.contains(Proxy) {
             return NetworkCapabilities::NONE;
         }
-        let listener = self.listener.as_ref();
+        let current = self.listener.current();
+        let listener = current.as_ref();
         let ipv6 = caps.contains(NetworkCapability::Ipv6);
         let only_v6 = listener.is_some_and(|l| l.endpoint().is_ipv6());
         // A pinned IPv6-only endpoint excludes the system's IPv4 dial path.
@@ -70,7 +68,12 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         NetworkCapability::ALL
             .into_iter()
             .filter(|&feature| match feature {
-                LocalNetwork => caps.contains(Listen),
+                Listen | NetworkCapability::Utp => listener.is_some(),
+                NetworkCapability::Ipv6 => listener.is_none_or(|l| l.ipv6().is_some()),
+                NetworkCapability::PortMapping => listener.is_some_and(|l| l.mapping_enabled()),
+                LocalNetwork | NetworkCapability::LocalDiscovery => {
+                    caps.contains(Listen) && listener.is_some_and(|l| l.prefix().is_some())
+                }
                 NetworkCapability::UdpTracker => !only_v6,
                 NetworkCapability::Dht => self
                     .discovery
@@ -127,7 +130,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
                     mode,
                     discovery.as_deref().zip(identity),
                     proxy,
-                    listener.as_ref(),
+                    listener.current().as_ref(),
                 );
             }
         });
