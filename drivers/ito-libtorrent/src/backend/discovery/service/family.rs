@@ -43,6 +43,10 @@ impl Family {
         }
     }
 
+    pub(super) fn subscribed(&self) -> bool {
+        !self.subscribers.is_empty()
+    }
+
     pub(super) fn health(&self) -> DhtStatus {
         match self.phase {
             Phase::Idle | Phase::Bound { ready: false, .. } => DhtStatus::Waiting,

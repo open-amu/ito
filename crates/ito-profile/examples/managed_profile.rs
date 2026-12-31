@@ -55,12 +55,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn Error>> {
     // Set shared limits at each open. Keep this example offline.
     assert_eq!(profile.network_settings()?, NetworkSettings::CLOSED);
+    use NetworkCapability::{Dht, HttpTracker, OutboundTcp, Pex};
+    // Public torrents use the default DHT contacts. PEX needs an existing connection.
+    let features = [OutboundTcp, HttpTracker, Dht, Pex];
     let budget = NetworkSettings::new(
-        [
-            NetworkCapability::OutboundTcp,
-            NetworkCapability::HttpTracker,
-        ]
-        .into(),
+        features.into(),
         NetworkLimits::new(12, 8 << 20, 1 << 20).ok_or("invalid limits")?,
     )
     .ok_or("empty capabilities")?;
@@ -177,11 +176,12 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     // Use verified bytes for progress. Payload can include duplicate blocks.
     let task = client.task_view(receipt.task)?;
     if let Some(review) = task.status.network {
-        println!(
-            "TCP restriction {:?}",
-            review.denial(NetworkCapability::OutboundTcp)
-        );
+        for feature in features {
+            println!("{feature:?} restriction {:?}", review.denial(feature));
+        }
     }
+    // Online, one usable source can keep discovery active if another fails.
+    assert_eq!(task.status.discovery, ito_profile::Discovery::Off);
     println!(
         "activity {:?}, discovery {:?}, verified {:?}, last completion {:?}",
         task.status.activity,

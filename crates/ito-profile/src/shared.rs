@@ -2,6 +2,8 @@
 //! configuration lock serializes policy commits, never driver calls.
 
 mod admission;
+mod discovery;
+use discovery::PublicDiscovery;
 mod keys;
 mod shares;
 pub(crate) use shares::NetworkShares;
@@ -65,6 +67,7 @@ pub(crate) struct Shared {
     pub(crate) demand: Demand,
     pub(crate) closing: Arc<AtomicBool>,
     pub(crate) abandoned: AtomicBool,
+    pub(crate) discovery: PublicDiscovery,
     pub(crate) tracker: ito_tracker::Client,
     resolver: Option<Arc<crate::resolver::Cache>>,
     pub(crate) configuration: Mutex<NetworkShares>,
@@ -92,7 +95,7 @@ impl Shared {
         let store = Arc::new(store);
         let service = Service::per_task(store.clone(), &scheduler);
         let keys = options.keys.clone().or_else(|| keys::platform(&options));
-        let (tracker, resolver) =
+        let (tracker, resolver, bootstrap_dns) =
             crate::resolver::Cache::attach(tracker, options.dns, options.resolver);
         Self {
             #[cfg(all(test, unix))]
@@ -124,6 +127,7 @@ impl Shared {
             service,
             tracker,
             resolver,
+            discovery: PublicDiscovery::new(options.bootstrap, bootstrap_dns),
             provisional: Mutex::default(),
             replacement_owner: Mutex::default(),
             editing: Mutex::default(),

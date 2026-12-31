@@ -7,6 +7,7 @@ mod tests;
 use super::{AnnounceProgress, TrackerSlot};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AnnounceResult {
+    Authenticating,
     Keys,
     Trust,
     Failed,

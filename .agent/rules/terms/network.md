@@ -58,7 +58,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 已保存的联网设置 | `network_settings` | Read requested capabilities and finite totals in storage | Does not confirm the connection for this open |
 | 受管配置不支持的联网能力 | `ProfileError::UnsupportedNetwork` | Complete set of requested capabilities missing from this managed build | Neither a denial for one session nor an outage |
 | 系统域名解析 | `Resolver`, system DNS | Resolve absolute names away from announcement workers. Check every answer before use | A system miss never proves a private site failed |
-| 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |
+| 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, `pex_peers`, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |
 | 跟踪器来源、跟踪器槽位 | `TrackerSources`, `TrackerSlot` | Sources numbered from 1 within the initial or metadata batch | Valid only in that task and batch |
 | 私有种子的当前跟踪器 | `PrivateTracker`, `select_private_tracker`, `private_tracker_failed` | One authenticated slot per writer. A failed announcement permits withdrawal before a switch | A transport grant alone never authorizes a second site |
 | 跟踪器信任配置不可用 | `ito_wintrust_sys::TrustUnavailable`, `TrackerError::TrustUnavailable`, `DiscoveryIssue::Trust`, `TaskAction::CheckTrust` | Check platform trust and reopen before retrying HTTPS | Neither a site failure nor a policy exclusion |
@@ -72,7 +72,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 对等协议加密、跟踪器 TLS | peer protocol encryption, HTTPS tracker | Protect peer connections and tracker connections | Verified separately |
 | 发现会话、发现端口 | `DiscoverySession`, `discovery_port` | DHT sessions per address family in one profile and driver instance, and their UDP ports | Hold no task files and no transfer slots |
 | 查询许可 | `LookupGrant` | Lifetime of one public topic on a read-only DHT worker. Releasing it revokes further queries and buffered or late results | A fresh grant for the same topic has a distinct lifetime |
-| 共用发现服务 | `DiscoveryConfig`, `discovery::service::Service`, `Permit`, `DhtStatus`, `dht_authorized` | One profile's bounded DHT workers, one per enabled family, held only while a grant needs them | Never connects a peer or owns a torrent |
+| 共用发现服务 | `PublicDiscovery`, `DiscoveryConfig`, `discovery::service::Service`, `Permit`, `DhtStatus`, `dht_authorized` | One profile's bounded DHT workers, one per enabled family, held only while a grant needs them | Never connects a peer or owns a torrent |
 | 引导探测 | `bootstrap::Probe`, `BootstrapRoute` | Resolve a bounded list and sample the local address once for a network generation | Address evidence expires independently of task authority |
 | 引导节点、出站过滤 | `bootstrap::Bootstrap`, `dht_bootstrap`, bootstrap node, egress filter | First DHT contacts, and the address check before every send | An empty bootstrap list is not an egress limit |
 | 传输会话、传输端口 | transfer session, `transfer_port` | The managed torrent session of an active task and its verified listen port | Not the discovery port |
@@ -81,3 +81,4 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 接收背压 | `disk::Receive`, `DownloadPressure` | Stop accepting more network data when the disk work queue needs to drain. Resume on returned credit | A connection is not a disk reservation |
 | 受控多对等网络 | controlled swarm | One BT swarm whose seeds, peers and routes the test controls | Not multi-node scheduling |
 | 模拟广域网、公网冒烟 | WAN emulation, public network smoke test | Link conditions in an isolated network, or observation of real public connections | Reported separately |
+| 按来源撤回候选地址 | `discard_candidates`, `PeerOrigin` | Remove one origin's dial rights and retries, keeping live connections and independently supplied addresses | Does not grant an additional route or disconnect current peers |

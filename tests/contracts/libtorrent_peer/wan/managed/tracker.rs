@@ -9,7 +9,7 @@ use std::{
 
 // The isolated runner serializes contracts and exposes only loopback.
 // Inspect all active opens, including failed attempts on unknown ports.
-pub(super) fn outbound() -> (u64, u64) {
+pub(in crate::wan) fn outbound() -> (u64, u64) {
     let counters = std::fs::read_to_string("/proc/net/snmp").expect("namespace counters");
     let counter = |protocol: &str, field: &str| {
         let mut rows = counters.lines().filter(|line| line.starts_with(protocol));

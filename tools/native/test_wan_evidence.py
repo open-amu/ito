@@ -30,6 +30,7 @@ FAULTS = [
 LINKS = [b"ITO_LINK tcp=passed", b"..ITO_LINK utp=passed",
          b"test wan::local ... ITO_LINK discovery=passed"]
 CONTRACTS = [b"ITO_LINK dht_download=passed", b"ITO_LINK shared_dht=passed",
+             b"ITO_LINK managed_dht=passed",
              b"ITO_LINK dht_ipv6=passed", b"ITO_LINK dht_nat=passed",
              b"ITO_LINK independent_pex=passed", b"ITO_LINK tracker_ipv6=passed",
              b"ITO_LINK slow_handshake=passed", b"ITO_LINK network_switch=passed",

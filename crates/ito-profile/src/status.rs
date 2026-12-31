@@ -1,6 +1,7 @@
 //! An obstacle describes the current execution only. It is neither stored
 //! as user intent nor permission to operate on a writer.
 
+mod discovery;
 mod model;
 mod reason;
 mod recent;
@@ -163,8 +164,11 @@ pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
             .as_ref()
             .map(|snapshot| snapshot.policy().network_version())
     });
+    let dht = shared.discovery.status();
+    let now = std::time::Instant::now();
     for row in rows {
         let status = &mut row.status;
+        recent::expire(status, now);
         if status
             .network
             .is_some_and(|review| Some(review.network_version()) != current)
@@ -179,10 +183,12 @@ pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
             ) {
                 status.activity = Activity::Starting;
             }
-        } else if status.discovery == Discovery::Failed(DiscoveryIssue::Keys) {
-            // Reauthenticate the entire source inventory on unlock.
-            status.network = None;
+        } else {
+            discovery::current(status, dht);
         }
+        status.authenticating = false;
+        status.sampled = None;
+        status.pex = false;
         row.status.sharing.state = row.upload_state();
     }
 }

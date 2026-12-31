@@ -30,10 +30,11 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tracker::{Tracker, outbound};
+use tracker::Tracker;
+pub(super) use tracker::outbound;
 
-const WAIT: Duration = Duration::from_secs(15);
-const PARTIAL: usize = peer::PREFIX_PIECES * peer::PIECE_BYTES;
+pub(super) const WAIT: Duration = Duration::from_secs(15);
+pub(super) const PARTIAL: usize = peer::PREFIX_PIECES * peer::PIECE_BYTES;
 
 #[derive(Default)]
 struct Keys(Mutex<HashMap<(ProfileId, KeySlot), SecretKey>>);
@@ -63,7 +64,7 @@ impl KeyStore for Keys {
     }
 }
 
-fn options(db: &ManagedDir, root: &ManagedDir) -> ProfileOptions {
+pub(super) fn options(db: &ManagedDir, root: &ManagedDir) -> ProfileOptions {
     ProfileOptions::new(db.path().join("tasks.db"), root.path()).keys(Arc::new(Keys::default()))
 }
 
@@ -75,13 +76,13 @@ fn network() -> NetworkSettings {
     .expect("HTTP and TCP")
 }
 
-fn client(profile: &ManagedProfile) -> ProfileClient {
+pub(super) fn client(profile: &ManagedProfile) -> ProfileClient {
     profile
         .client(PrincipalId::new(1).expect("local owner"))
         .expect("client")
 }
 
-fn file() -> FileId {
+pub(super) fn file() -> FileId {
     FileId::new(1).expect("single file")
 }
 
@@ -95,7 +96,7 @@ fn select_from(client: &ProfileClient, metadata: &[u8], endpoint: &str) -> AddRe
     add(client, &bytes)
 }
 
-fn add(client: &ProfileClient, bytes: &[u8]) -> AddReceipt {
+pub(super) fn add(client: &ProfileClient, bytes: &[u8]) -> AddReceipt {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let key =
@@ -108,7 +109,7 @@ fn add(client: &ProfileClient, bytes: &[u8]) -> AddReceipt {
         .expect("select")
 }
 
-fn ready(client: &ProfileClient, accepted: AddReceipt) {
+pub(super) fn ready(client: &ProfileClient, accepted: AddReceipt) {
     poll("local verification without a network grant", || {
         let view = client.task_view(accepted.task).expect("task");
         let task = view.record;

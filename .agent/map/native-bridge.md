@@ -20,7 +20,9 @@
 libtorrent is a submodule at `native/ito-lt-sys/vendor/libtorrent`, v2.0.16. Never edit it. Two
 build-time patches come from [handshake_source.py](../../tools/native/handshake_source.py) and
 [peer_source.py](../../tools/native/peer_source.py), and the DHT guard from
-[dht_source.py](../../tools/native/dht_source.py). Linux v2 leaf hashing calls back into Rust
+[dht_source.py](../../tools/native/dht_source.py) and [transaction checks](../../tools/native/dht_transactions.py).
+Reject stale observers before dispatch, routing table updates and IP votes.
+Linux v2 leaf hashing calls back into Rust
 through [leaf.rs](../../native/ito-lt-sys/src/leaf.rs).
 
 On x64 Windows [BridgeOptions.cmake](../../native/ito-lt-sys/cmake/BridgeOptions.cmake)
@@ -80,7 +82,11 @@ discards both. See [receive checks](../evidence/receive-pressure.md).
 - [Slots](../../native/ito-lt-sys/cpp/session/slots.hpp) derives the index width from the
   [download limit](../../limits/bt_session_slots.inc). Decode before checking the role's
   capacity, generation and admission phase. See [session roles](../decisions/session-slots.md).
-- The ABI version (22 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
+- The ABI version (23 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
+- The [fixed tables](../../native/ito-lt-sys/cpp/session/process.hpp) stay in
+  process storage. No static destructor may join a session behind the
+  [closer](../../native/ito-lt-sys/cpp/session/slots.hpp). An abandoned
+  process supplies no clean shutdown proof. See [exit checks](../evidence/shared-discovery.md#process-exit).
 - No C++ exception crosses the ABI. No pointer outlives its call.
 - Both transport setups must finish their synchronous worker checks
   before [startup alerts](../../native/ito-lt-sys/cpp/torrent/observations.hpp)

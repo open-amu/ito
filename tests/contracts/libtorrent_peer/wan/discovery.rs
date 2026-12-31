@@ -1,6 +1,8 @@
 //! A real KRPC response is the only source of each sixteen-piece transfer.
 //! In dual mode the IPv4 table has no suggestions and IPv6 supplies the seed.
 
+#[path = "discovery/managed.rs"]
+mod managed;
 #[path = "discovery/shared.rs"]
 mod shared;
 

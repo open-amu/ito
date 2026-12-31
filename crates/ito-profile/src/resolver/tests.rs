@@ -6,6 +6,7 @@ use crate::fixture::eventually;
 use lookup::addresses;
 use std::{net::SocketAddr, sync::mpsc};
 
+mod bootstrap;
 mod managed;
 
 fn controlled() -> (Lookups, mpsc::Receiver<(String, mpsc::Sender<Reply>)>) {
@@ -19,7 +20,7 @@ fn controlled() -> (Lookups, mpsc::Receiver<(String, mpsc::Sender<Reply>)>) {
     (lookups, rx)
 }
 
-fn read(cache: &Cache, name: &str) -> Result<Vec<Ipv4Addr>, TrackerError> {
+fn read(cache: &dyn Resolver, name: &str) -> Result<Vec<Ipv4Addr>, TrackerError> {
     let mut answer = [Ipv4Addr::UNSPECIFIED; MAX_DNS_ANSWERS];
     let count = cache.lookup(name, &mut answer)?;
     Ok(answer[..count].to_vec())
@@ -166,6 +167,7 @@ fn an_overdue_query_keeps_its_slot_and_late_addresses_do_not_escape() {
 
 #[test]
 fn a_full_rotation_retains_every_answer_and_then_evicts_the_least_recently_read() {
+    let rotation = SESSIONS.get() as usize * 2 * MAX_SOURCES + 16;
     let (lookups, requests) = controlled();
     let cache = Cache::new(lookups.clone());
     let now = Instant::now();
@@ -181,14 +183,14 @@ fn a_full_rotation_retains_every_answer_and_then_evicts_the_least_recently_read(
             now,
         );
     };
-    for index in 0..CAPACITY {
+    for index in 0..rotation {
         insert(index);
     }
-    for index in 0..CAPACITY {
+    for index in 0..rotation {
         assert_eq!(read(&cache, &format!("{index}.invalid")), Ok(vec![ip]));
     }
     assert_eq!(read(&cache, "0.invalid"), Ok(vec![ip]));
-    insert(CAPACITY);
+    insert(rotation);
     assert_eq!(read(&cache, "0.invalid"), Ok(vec![ip]));
     assert_eq!(read(&cache, "1.invalid"), Err(TrackerError::Busy));
     let (name, give) = requests
@@ -198,6 +200,7 @@ fn a_full_rotation_retains_every_answer_and_then_evicts_the_least_recently_read(
     give.send(Ok(vec![ip])).expect("restored");
     eventually(|| lookups.idle());
     let table = cache.answers.lock().expect("answers");
+    assert_eq!(rotation, CAPACITY);
     assert_eq!(table.as_ref().expect("open").len(), CAPACITY);
     assert!(requests.try_recv().is_err());
 }

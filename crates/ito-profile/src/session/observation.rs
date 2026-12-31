@@ -2,9 +2,15 @@
 //! writer or selection and never include bytes read to check a file.
 
 use super::*;
-use ito_domain::{ControlVersion, ExecutionId, SelectionKey};
+use ito_domain::{ControlVersion, ExecutionId, NetworkVersion, SelectionKey};
 use ito_ports::sharing::SharingReply;
 use ito_runtime::{PickerSample, VerifiedBytes};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Peers {
+    pub(super) count: u32,
+    pub(super) pex: Option<NetworkVersion>,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Flow {
@@ -15,7 +21,7 @@ pub(crate) struct Flow {
     pub(crate) sample: PickerSample,
     received: u64,
     sent: u64,
-    peers: Option<u32>,
+    peers: Option<Peers>,
 }
 
 impl Flow {
@@ -37,11 +43,15 @@ impl Flow {
             .then(|| self.sample.progress.into())
     }
 
+    pub(crate) fn negotiated(&self, review: crate::EffectiveNetwork) -> bool {
+        self.peers.and_then(|peers| peers.pex) == Some(review.network_version())
+    }
+
     pub(crate) fn traffic(&self) -> crate::Traffic {
         crate::Traffic {
             download_bytes_per_second: self.received,
             upload_bytes_per_second: self.sent,
-            peers: self.peers,
+            peers: self.peers.map(|peers| peers.count),
         }
     }
 
@@ -51,7 +61,7 @@ impl Flow {
         previous: Option<&Self>,
         at: Instant,
         sample: PickerSample,
-        peers: Option<u32>,
+        peers: Option<Peers>,
     ) -> Result<Self, StoreFailure> {
         let selection = task.confirmed_selection().ok_or(StoreFailure::StalePlan)?;
         let previous = previous.filter(|flow| flow.current(task));
@@ -134,6 +144,11 @@ mod tests {
     use super::*;
 
     impl Observation {
+        pub(crate) fn negotiated(&mut self, version: NetworkVersion) {
+            let flow = Arc::make_mut(self.flow.as_mut().expect("sample"));
+            flow.peers.as_mut().expect("peers").pex = Some(version);
+        }
+
         pub(crate) fn transferring(task: &Task, binding: Binding, at: Instant) -> Self {
             Self {
                 execution: task.execution().id,
@@ -149,7 +164,10 @@ mod tests {
                     },
                     received: 1024,
                     sent: 64,
-                    peers: Some(2),
+                    peers: Some(Peers {
+                        count: 2,
+                        pex: None,
+                    }),
                 })),
                 checking: None,
                 sharing: false,
@@ -239,7 +257,10 @@ mod tests {
             Some(&first),
             t + Duration::from_millis(250),
             current.clone(),
-            Some(2),
+            Some(Peers {
+                count: 2,
+                pex: None,
+            }),
         )
         .expect("next");
         assert_eq!((next.received, next.sent), (1024, 128));

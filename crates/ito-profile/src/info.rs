@@ -25,5 +25,5 @@ pub fn info() -> EngineInfo {
 }
 
 pub(crate) fn supported_network() -> NetworkCapabilities {
-    Driver::tracker_capabilities()
+    Driver::discovery_capabilities()
 }

@@ -61,6 +61,7 @@ struct Slot {
     waiting: usize,
     generation: u64,
     health: Option<DhtStatus>,
+    subscribed: bool,
 }
 
 impl Default for Service {
@@ -79,9 +80,16 @@ impl Service {
                 waiting: 0,
                 generation: 0,
                 health: Some(DhtStatus::Waiting),
+                subscribed: false,
             }),
             available: Condvar::new(),
         }))
+    }
+
+    pub(super) fn status(&self) -> Option<DhtStatus> {
+        let slot = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.subscribed
+            .then_some(slot.health.unwrap_or(DhtStatus::Failed))
     }
 
     pub(crate) fn replace(&self, endpoint: Option<Endpoint>) -> Result<()> {
@@ -222,6 +230,7 @@ impl Drop for Turn<'_> {
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
+            slot.subscribed = owner.subscribed();
             slot.health = owner.confirmed().ok().map(|()| owner.health());
             slot.generation = owner.generation();
             slot.owner = Some(owner);

@@ -12,6 +12,8 @@ use std::{
     time::Duration,
 };
 
+mod dht;
+
 #[test]
 fn concurrent_confirmations_keep_the_profile_open_and_publish_the_last_policy() {
     let (_sessions, _temp, host, _app) = profile();
@@ -363,7 +365,16 @@ fn an_unsupported_request_cannot_replace_the_last_accepted_network_or_confirm_a_
     let limits = NetworkLimits::new(16, 65_536, 8192).expect("bounded");
     let valid = NetworkSettings::new([OutboundTcp, HttpTracker].into(), limits).expect("valid");
     let unsupported = NetworkSettings::new(
-        [OutboundTcp, HttpTracker, Dht, Proxy, Listen].into(),
+        [
+            OutboundTcp,
+            HttpTracker,
+            Dht,
+            Pex,
+            LocalDiscovery,
+            Proxy,
+            Listen,
+        ]
+        .into(),
         limits,
     )
     .expect("proposed");
@@ -395,7 +406,7 @@ fn an_unsupported_request_cannot_replace_the_last_accepted_network_or_confirm_a_
         assert_eq!(
             refusal,
             Err(ProfileError::UnsupportedNetwork(
-                [Dht, Proxy, Listen].into()
+                [LocalDiscovery, Proxy, Listen].into()
             ))
         );
         assert_eq!(host.network_settings(), Ok(before.policy().settings()));

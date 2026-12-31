@@ -91,6 +91,16 @@ impl DiscoveryConfig {
         }
     }
 
+    /// Current observation across all IPv4 subscribers. None before the
+    /// first grant or after the last one, even if a route was supplied.
+    /// A shared observation on its own conveys no per-task authority.
+    pub fn ipv4_status(&self) -> Option<DhtStatus> {
+        self.families
+            .iter()
+            .find(|table| !table.local.is_some_and(|address| address.is_ipv6()))
+            .and_then(|table| table.service.status())
+    }
+
     /// Install or withdraw a numeric route on all clones of [Self::pending_ipv4].
     /// A missing route retires the UDP worker but keeps permits and TCP peers.
     pub fn update_ipv4(&self, route: Option<(Ipv4Addr, &[SocketAddrV4])>) -> Result<()> {

@@ -2,6 +2,7 @@
 //! transfer may ask for a send grant, and withdrawal needs no route.
 
 use super::*;
+use crate::session::observation::Peers;
 use ito_domain::SharingPolicy;
 use ito_ports::sharing::{SharingDriver, SharingReply};
 use ito_runtime::PickerSample;
@@ -11,7 +12,7 @@ impl SessionWorker<'_> {
         &mut self,
         task: &Task,
         binding: Binding,
-    ) -> Result<(PickerSample, Option<u32>), ProfileError> {
+    ) -> Result<(PickerSample, Option<Peers>), ProfileError> {
         self.sharing = None;
         let shared = self.shared;
         let history = shared.store.history();
@@ -29,7 +30,7 @@ impl SessionWorker<'_> {
         // A disabled writer never needs a new seal just to report that
         // its gate is closed. Still check for a previous physical grant.
         if policy == SharingPolicy::Disabled {
-            let peers = self.read_uploads(binding, false).inspect_err(inhibit)?;
+            let peers = self.read_uploads(task, binding, false).inspect_err(inhibit)?;
             let sample = self.checkpoints.record_completion(binding)?;
             return Ok((sample, peers));
         }
@@ -40,7 +41,7 @@ impl SessionWorker<'_> {
         let (sample, active) = self
             .reconcile(task, binding, &policy)
             .inspect_err(inhibit)?;
-        let peers = self.read_uploads(binding, active).inspect_err(inhibit)?;
+        let peers = self.read_uploads(task, binding, active).inspect_err(inhibit)?;
         Ok((sample, peers))
     }
 
@@ -112,9 +113,10 @@ impl SessionWorker<'_> {
 
     fn read_uploads(
         &mut self,
+        task: &Task,
         binding: Binding,
         active: bool,
-    ) -> Result<Option<u32>, ProfileError> {
+    ) -> Result<Option<Peers>, ProfileError> {
         let status = match self.driver.swarm(binding) {
             Ok(status) => status,
             // Like the driver's inspect_upload, a picker without the
@@ -136,10 +138,6 @@ impl SessionWorker<'_> {
         } else {
             SharingReply::Stopped
         });
-        Ok(Some(
-            status
-                .encrypted_peers
-                .saturating_add(status.plaintext_peers),
-        ))
+        Ok(Some(self.network.peers(task, status)))
     }
 }

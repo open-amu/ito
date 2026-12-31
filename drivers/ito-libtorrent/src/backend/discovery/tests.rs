@@ -113,10 +113,12 @@ fn local_nat_binding_never_makes_a_private_bootstrap_eligible() {
 fn pending_ipv4_is_a_live_permission_without_a_udp_observation() {
     let config = DiscoveryConfig::pending_ipv4();
     assert!(config.supports(None, false));
+    assert_eq!(config.ipv4_status(), None);
     let admission = config.open(None, false, [1; 20]).expect("admit");
     assert_eq!(admission.len(), 1);
     assert_eq!(admission[0].health(), DhtStatus::Waiting);
     let early = config.clone();
+    assert_eq!(early.ipv4_status(), Some(DhtStatus::Waiting));
     let local = Ipv4Addr::new(100, 64, 0, 1);
     let bad = std::net::SocketAddrV4::new(local, 6881);
     assert_eq!(
@@ -133,4 +135,5 @@ fn pending_ipv4_is_a_live_permission_without_a_udp_observation() {
     for permit in admission {
         permit.close().expect("withdraw pending");
     }
+    assert_eq!(early.ipv4_status(), None);
 }

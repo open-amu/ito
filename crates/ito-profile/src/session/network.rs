@@ -2,6 +2,8 @@
 //! physical observation to the current settings and control version.
 
 mod budget;
+mod discovery;
+pub(crate) use discovery::trackers;
 mod review;
 #[cfg(test)]
 mod tests;
@@ -10,7 +12,8 @@ mod uploads;
 use super::*;
 use crate::announce::AnnounceStatus;
 use ito_domain::{
-    ControlVersion, NetworkCapabilities, NetworkContext, NetworkSettings, NetworkVersion,
+    ControlVersion, NetworkCapabilities, NetworkCapability, NetworkContext, NetworkSettings,
+    NetworkVersion,
 };
 use ito_ports::network::NetworkDriver;
 use ito_runtime::{Network, NetworkProgress};
@@ -50,52 +53,6 @@ impl Route {
         self.started = None;
     }
 
-    fn fact(&self, shared: &Shared, task: &Task, observation: &mut Observation) -> RouteFact {
-        let Ok(policy) = shared.network.lock() else {
-            return RouteFact::Pending;
-        };
-        let Some(current) = policy.clone() else {
-            return RouteFact::Unconfirmed;
-        };
-        drop(policy);
-        let policy = current.policy();
-        let (fact, context) = self.observed(
-            (policy.network_version(), task.control_version()),
-            policy.settings().capabilities(),
-        );
-        observation.network = context.map(|context| policy.evaluate(context));
-        fact
-    }
-
-    fn observed(
-        &self,
-        current: RouteVersion,
-        requested: NetworkCapabilities,
-    ) -> (RouteFact, Option<NetworkContext>) {
-        let Some((review, mut context)) = self.current(current) else {
-            return (RouteFact::Pending, None);
-        };
-        if review == Review::Waiting
-            && context.output_authorized
-            && context.user != NetworkCapabilities::NONE
-        {
-            return (RouteFact::Pending, None);
-        }
-        let (source, result) = self.announcements.observation();
-        if review == Review::Open && requested.uses_peer_budget() {
-            // A route can own a share even without an authenticated
-            // tracker. Narrow only the observation, never the grant.
-            match source {
-                Some(source) => context.source = source,
-                None if result.is_none() => return (review.fact(result), None),
-                // Keep the policy version with a locked-key report until
-                // delivery. A missing key cannot prove a missing source.
-                None => {}
-            }
-        }
-        (review.fact(result), Some(context))
-    }
-
     pub(super) fn confirmed(&self, shared: &Shared) -> Result<bool, ProfileError> {
         let policy = shared.network.lock().map_err(|_| ProfileError::Thread)?;
         Ok(policy.is_some())
@@ -133,8 +90,8 @@ impl SessionWorker<'_> {
         let network =
             Network::new(&*shared.store, history, &shared.scheduler).with_drivers(&**self.driver);
         let target = network.prepare(&policy, binding)?;
-        let owner = shared.store.owner_scope(history, self.task_id)?.is_some()
-            && !shared.closing.load(Ordering::Acquire);
+        let scope = shared.store.owner_scope(history, self.task_id)?;
+        let owner = scope.is_some() && !shared.closing.load(Ordering::Acquire);
         let mut requested = self.route_context(owner)?;
         let authorised = owner && requested.output_authorized;
         let effective = policy.policy().evaluate(requested).settings();
@@ -218,8 +175,12 @@ impl SessionWorker<'_> {
                 }
             }
             if self.network.started == Some(route_version)
-                && effective.capabilities().uses_peer_budget()
+                && effective.capabilities().contains(NetworkCapability::Dht)
+                && let Some(scope) = scope
             {
+                shared.bootstrap(task, &policy, scope)?;
+            }
+            if self.network.started == Some(route_version) && trackers(effective.capabilities()) {
                 match shared.announcers.submit(
                     shared,
                     self.driver,

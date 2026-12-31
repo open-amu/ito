@@ -14,14 +14,16 @@ pub(crate) struct Latest {
     pub(crate) key: StatusKey,
     status: TaskStatus,
     published: Instant,
-    traffic_sampled: Option<Instant>,
     sequence: u64,
 }
 
 impl Latest {
     pub(crate) fn at(self, now: Instant) -> TaskStatus {
-        let mut status = with_current_traffic(self.status, self.traffic_sampled, now);
-        if let Discovery::Waiting(delay) = status.discovery {
+        let mut status = self.status;
+        expire(&mut status, now);
+        if let Discovery::Waiting(delay) = status.discovery
+            && !delay.is_zero()
+        {
             let remaining = delay.saturating_sub(now.saturating_duration_since(self.published));
             status.discovery = if remaining == Duration::ZERO {
                 Discovery::Active
@@ -36,28 +38,26 @@ impl Latest {
 // Expire rates and peers after three missed one-second measurements.
 // A writer blocked on files or space loses its live rates immediately.
 // Progress and cumulative counters remain valid in both cases.
-pub(super) fn with_current_traffic(
-    mut status: TaskStatus,
-    sampled: Option<Instant>,
-    now: Instant,
-) -> TaskStatus {
+pub(super) fn expire(status: &mut TaskStatus, now: Instant) {
     let blocked = matches!(
         status.activity,
         Activity::Blocked(TaskBlocker::Files | TaskBlocker::DiskFull)
     );
-    let expired =
-        sampled.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(3));
-    if (blocked || expired) && status.sharing.state == super::UploadState::Active {
+    let expired = status
+        .sampled
+        .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(3));
+    if !blocked && !expired {
+        return;
+    }
+    if status.sharing.state == super::UploadState::Active {
         status.sharing.state = super::UploadState::Pending;
     }
-    if let Some(traffic) = &mut status.traffic
-        && (blocked || expired)
-    {
+    status.pex = false;
+    if let Some(traffic) = &mut status.traffic {
         traffic.download_bytes_per_second = 0;
         traffic.upload_bytes_per_second = 0;
         traffic.peers = None;
     }
-    status
 }
 
 /// One profile owns the newest 64 reports. Replacement or release
@@ -83,12 +83,11 @@ impl Recent {
         self.sequence = sequence;
         // Route updates change the countdown, not the age of an earlier
         // measurement by the same writer.
-        let (status, traffic_sampled) = reason::project(task, report, now);
+        let status = reason::status(task, report, now);
         self.entries.push_back(Latest {
             key,
             status,
             published: now,
-            traffic_sampled,
             sequence,
         });
     }

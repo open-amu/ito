@@ -1,0 +1,45 @@
+//! Combine authorized sources only after rejecting stale network versions.
+//! Bootstrap can change after publication, even on an equal confirmation.
+
+use super::{Discovery, DiscoveryIssue, TaskStatus};
+use crate::NetworkCapability::{Dht, Pex};
+use ito_libtorrent::DhtStatus;
+use std::time::Duration;
+
+pub(super) fn current(status: &mut TaskStatus, dht: Option<DhtStatus>) {
+    let Some(review) = status.network else { return };
+    let unverified =
+        status.authenticating || status.discovery == Discovery::Failed(DiscoveryIssue::Keys);
+    let caps = review.settings().capabilities();
+    if status.discovery != Discovery::Off {
+        if status.pex && caps.contains(Pex) {
+            status.discovery = Discovery::Active;
+        } else if caps.contains(Dht) {
+            status.discovery = combine(status, dht.unwrap_or(DhtStatus::Waiting));
+        }
+    }
+    if unverified {
+        status.network = None;
+    }
+}
+
+fn combine(status: &TaskStatus, dht: DhtStatus) -> Discovery {
+    if dht == DhtStatus::Active {
+        return Discovery::Active;
+    }
+    match status.discovery {
+        Discovery::Off => Discovery::Off,
+        Discovery::Active => Discovery::Active,
+        Discovery::Waiting(delay) if !delay.is_zero() || status.authenticating => {
+            Discovery::Waiting(delay)
+        }
+        Discovery::Waiting(_) | Discovery::Failed(_) if dht == DhtStatus::Waiting => {
+            Discovery::Waiting(Duration::ZERO)
+        }
+        Discovery::Failed(issue) => Discovery::Failed(issue),
+        Discovery::Waiting(_) => Discovery::Failed(DiscoveryIssue::Dht),
+    }
+}
+
+#[cfg(test)]
+mod tests;

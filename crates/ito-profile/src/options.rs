@@ -1,7 +1,7 @@
 //! The host supplies trusted directories and capabilities before opening.
 //! No file, socket or key is touched while constructing these options.
 
-use crate::{KeyStore, ProfileId, Resolver};
+use crate::{KeyStore, ProfileId, Resolver, SourceError, resolver::bootstrap::Bootstrap};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 pub(crate) type Provider = Arc<dyn KeyStore + Send + Sync>;
@@ -30,6 +30,7 @@ pub struct ProfileOptions {
     #[cfg(target_os = "android")]
     pub(crate) android: Option<crate::AndroidContext>,
     pub(crate) resolver: Option<Arc<dyn Resolver>>,
+    pub(crate) bootstrap: Bootstrap,
     pub(crate) dns: crate::resolver::Lookups,
 }
 
@@ -46,6 +47,7 @@ impl ProfileOptions {
             #[cfg(target_os = "android")]
             android: None,
             resolver: None,
+            bootstrap: Bootstrap::default(),
             dns: crate::resolver::Lookups::default(),
         }
     }
@@ -80,6 +82,15 @@ impl ProfileOptions {
     pub fn keys(mut self, store: Arc<dyn KeyStore + Send + Sync>) -> Self {
         self.keys = Some(store);
         self
+    }
+
+    /// Replace the two default read-only DHT contacts. Accept 1–16 distinct
+    /// public IPv4 addresses or DNS names with explicit ports (1024–65535).
+    /// No lookup runs until an authorized public download needs DHT.
+    /// Supplying contacts does not enable network access.
+    pub fn dht_bootstrap(mut self, nodes: &[&str]) -> Result<Self, SourceError> {
+        self.bootstrap = Bootstrap::new(nodes)?;
+        Ok(self)
     }
 
     /// Replace system DNS with a host-maintained cache. A lookup must

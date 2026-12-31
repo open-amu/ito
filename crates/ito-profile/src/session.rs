@@ -5,7 +5,7 @@ mod actions;
 mod hold;
 mod network;
 pub(crate) use hold::{Hold, Local};
-pub(crate) use network::RouteFact;
+pub(crate) use network::{RouteFact, trackers};
 mod observation;
 mod pressure;
 use observation::Flow;

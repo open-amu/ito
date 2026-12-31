@@ -18,7 +18,9 @@ A worker holds its permit and absolute name until return, even after the 45-seco
 deadline invalidates its answer. A weak reference allows the profile to close.
 Closing clears the [cache](../../crates/ito-profile/src/resolver.rs) and prevents late publication.
 
-Each open caches up to eight sessions times two batches times 128 hostnames.
+Each open caches up to eight sessions times two batches times 128 hostnames
+plus sixteen [bootstrap contacts](shared-discovery.md). Bootstrap can hold
+at most one of the two lookup permits. The other remains available to trackers.
 Evict the least recently read entry. Retain successes for ten minutes. Deliver
 failures once and let the scheduler time retries. Answers can survive a grant
 change within one open. Recheck task, grant, route, withdrawal and address on

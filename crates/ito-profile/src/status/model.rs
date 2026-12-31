@@ -29,6 +29,13 @@ pub struct TaskStatus {
     pub network: Option<crate::EffectiveNetwork>,
     /// Discovery on the current route, independent of active transfers.
     pub discovery: Discovery,
+    // Do not publish an inferred tracker protocol while another
+    // source can already provide peers.
+    pub(super) authenticating: bool,
+    // Keep the sample clock through the last authorized read, then
+    // discard these facts before handing the observation to the host.
+    pub(super) sampled: Option<std::time::Instant>,
+    pub(super) pex: bool,
     /// Live verified pieces, otherwise the last seal for this selection.
     /// Absent only while unknown. Recheck work is counted in Activity::Checking.
     pub verified: Option<VerifiedBytes>,
@@ -78,9 +85,10 @@ pub enum Discovery {
     Off,
     /// Discovery is enabled.
     Active,
-    /// Time until a replacement route may request fresh peers.
+    /// Remaining interval, or zero when waiting for bootstrap or
+    /// an authorized PEX connection without a predicted deadline.
     Waiting(Duration),
-    /// No site succeeded on the current route.
+    /// No source succeeded on the current route.
     Failed(DiscoveryIssue),
 }
 
@@ -88,6 +96,8 @@ pub enum Discovery {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum DiscoveryIssue {
+    /// The DHT service could not start or lost its interface.
+    Dht,
     /// The tracker could not supply peers.
     Site,
     /// The platform could not verify HTTPS.
@@ -100,7 +110,7 @@ impl DiscoveryIssue {
     /// Suggested next step while the current transfer can continue.
     pub fn action(self) -> TaskAction {
         match self {
-            Self::Site => TaskAction::Wait,
+            Self::Site | Self::Dht => TaskAction::Wait,
             Self::Trust => TaskAction::CheckTrust,
             Self::Keys => TaskAction::UnlockKeys,
         }
