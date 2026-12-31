@@ -95,7 +95,8 @@ pub enum TrackerError {
     KeyUnavailable,
     /// Repair platform trust and rebuild the client before retrying HTTPS.
     TrustUnavailable,
-    /// All local client slots are occupied. Retry this site later.
+    /// Local capacity or resolution is pending. No tracker was contacted.
+    /// Retry this site later.
     Busy,
     /// Retry this site after backoff. The route cannot establish a site failure.
     RouteUnavailable,

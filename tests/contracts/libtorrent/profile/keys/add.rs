@@ -16,18 +16,25 @@ const WAIT: Duration = Duration::from_secs(10);
 
 struct Prompt {
     keys: Keys,
+    during_insert: bool,
     gate: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
 }
 
-impl KeyStore for Prompt {
-    fn load(&self, profile: ProfileId, slot: KeySlot) -> Result<SecretKey, SourceError> {
-        if matches!(slot, KeySlot::Encryption(_)) {
+impl Prompt {
+    fn pause(&self, slot: KeySlot, inserting: bool) {
+        if self.during_insert == inserting && matches!(slot, KeySlot::Encryption(_)) {
             let pair = self.gate.lock().expect("gate").take();
             if let Some((notify, reply)) = pair {
                 notify.send(()).expect("waiting for key");
                 reply.recv_timeout(WAIT).expect("release key");
             }
         }
+    }
+}
+
+impl KeyStore for Prompt {
+    fn load(&self, profile: ProfileId, slot: KeySlot) -> Result<SecretKey, SourceError> {
+        self.pause(slot, false);
         self.keys.load(profile, slot)
     }
 
@@ -37,32 +44,39 @@ impl KeyStore for Prompt {
         slot: KeySlot,
         key: &SecretKey,
     ) -> Result<(), SourceError> {
-        self.keys.insert(profile, slot, key)
+        self.keys.insert(profile, slot, key)?;
+        self.pause(slot, true);
+        Ok(())
     }
 }
 
 #[test]
 fn revoking_a_grant_during_key_lookup_rejects_the_late_add_without_allocating_files() {
-    interrupted(false);
+    for inserting in [false, true] {
+        interrupted(false, inserting);
+    }
 }
 
 #[test]
 fn shutdown_waits_for_an_admitted_add_and_never_hides_its_receipt() {
-    interrupted(true);
+    for inserting in [false, true] {
+        interrupted(true, inserting);
+    }
 }
 
-fn interrupted(closing: bool) {
+fn interrupted(closing: bool, during_insert: bool) {
     let db = Database::temporary();
     let root = ManagedDir::new().expect("root");
     let (notify, waiting) = sync_channel(1);
     let (release, reply) = sync_channel(1);
     let keys = Arc::new(Prompt {
         keys: Keys::default(),
+        during_insert,
         gate: Mutex::new(Some((notify, reply))),
     });
-    let options = ProfileOptions::new(db.path(), root.path())
-        .keys(keys, KeyVersion::new(1).expect("version"));
-    let profile = ManagedProfile::create(options.clone()).expect("create");
+    let options = ProfileOptions::new(db.path(), root.path()).keys(keys);
+    let profile =
+        ManagedProfile::create(options.clone().wait_budget(Duration::ZERO)).expect("create");
     let app = client(&profile);
     let key = host_id();
     let original = with_tracker(&pieces::metadata(), "https://tracker.invalid/announce");
@@ -70,6 +84,10 @@ fn interrupted(closing: bool) {
         let worker = scope.spawn(|| app.add(key, &original, only(2).paused()));
         waiting.recv_timeout(WAIT).expect("before admission");
         assert_eq!(db.totals(), Totals::default());
+        assert_eq!(
+            profile.rotate_key(),
+            Err(ProfileError::Storage(StoreFailure::Busy))
+        );
         if closing {
             assert_eq!(
                 profile.shutdown(Duration::ZERO),
@@ -114,6 +132,55 @@ fn interrupted(closing: bool) {
     assert_eq!(db.totals(), Totals::created(1));
     assert!(root.path().join("test/b").is_file());
     assert_eq!(next.shutdown(WAIT), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn shutdown_keeps_ownership_until_the_one_admitted_rotation_can_publish() {
+    let db = Database::temporary();
+    let root = ManagedDir::new().expect("root");
+    let (notify, waiting) = sync_channel(1);
+    let (release, reply) = sync_channel(1);
+    let keys = Arc::new(Prompt {
+        keys: Keys::default(),
+        during_insert: true,
+        gate: Mutex::new(Some((notify, reply))),
+    });
+    let options = ProfileOptions::new(db.path(), root.path()).keys(keys.clone());
+    let profile =
+        ManagedProfile::create(options.clone().wait_budget(Duration::ZERO)).expect("create");
+    let app = client(&profile);
+    let input = with_tracker(&pieces::metadata(), "https://tracker.invalid/announce");
+    let key = host_id();
+    let version = thread::scope(|scope| {
+        let worker = scope.spawn(|| profile.rotate_key());
+        waiting.recv_timeout(WAIT).expect("inserted");
+        assert_eq!(keys.keys.slots.lock().expect("keys").len(), 2);
+        let busy = ProfileError::Storage(StoreFailure::Busy);
+        assert_eq!(profile.rotate_key(), Err(busy.clone()));
+        assert_eq!(app.add(key, &input, only(2).paused()), Err(busy.clone()));
+        assert_eq!(
+            profile.shutdown(Duration::ZERO),
+            Ok(ShutdownState::TimedOut)
+        );
+        assert_eq!(profile.rotate_key(), Err(ProfileError::Closed));
+        assert_eq!(
+            ManagedProfile::open(options.clone().wait_budget(Duration::ZERO)).err(),
+            Some(busy)
+        );
+        release.send(()).expect("late insertion reply");
+        worker.join().expect("thread").expect("admitted rotation")
+    });
+    assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(db.totals(), Totals::default());
+    assert_eq!(keys.keys.slots.lock().expect("keys").len(), 2);
+    super::rotation::verify(&db, &keys.keys, version, &[]);
+    let next = ManagedProfile::open(options).expect("reopen");
+    let row = client(&next)
+        .add(key, &input, only(2).paused())
+        .expect("retry");
+    assert_eq!(next.shutdown(WAIT), Ok(ShutdownState::Clean));
+    assert_eq!(db.totals(), Totals::created(1));
+    super::rotation::verify(&db, &keys.keys, version, &[(row.task, version)]);
 }
 
 #[test]
@@ -188,9 +255,9 @@ fn empty_choices_and_unavailable_keys_cannot_leave_a_source_free_task() {
     let db = Database::temporary();
     let root = ManagedDir::new().expect("root");
     let keys = Arc::new(Keys::default());
-    let options = ProfileOptions::new(db.path(), root.path())
-        .keys(keys.clone(), KeyVersion::new(1).expect("version"));
+    let options = ProfileOptions::new(db.path(), root.path()).keys(keys.clone());
     let profile = ManagedProfile::create(options).expect("create");
+    profile.rotate_key().expect("existing keys");
     let app = client(&profile);
     let key = host_id();
     let original = with_tracker(&pieces::metadata(), "https://tracker.invalid/announce");
@@ -270,8 +337,7 @@ fn the_full_source_batch_and_first_file_choice_fit_together() {
     let db = Database::temporary();
     let root = ManagedDir::new().expect("root");
     let keys = Arc::new(Keys::default());
-    let options = ProfileOptions::new(db.path(), root.path())
-        .keys(keys.clone(), KeyVersion::new(1).expect("version"));
+    let options = ProfileOptions::new(db.path(), root.path()).keys(keys.clone());
     let profile = ManagedProfile::create(options).expect("create");
     let app = client(&profile);
     let key = host_id();

@@ -18,6 +18,12 @@ use std::{
     sync::Arc,
 };
 
+fn no_sources(
+    _: ito_runtime::SourceAccess,
+) -> Result<ito_credentials::Vault<'static>, ito_runtime::SourceAdmissionError> {
+    panic!("plain admission must not acquire credentials")
+}
+
 struct Extraction;
 
 impl MetainfoLayout for Extraction {
@@ -105,7 +111,7 @@ fn revocation_after_the_guard_prevents_visible_allocation_until_a_new_grant_retr
         &host.scheduler,
     );
     assert_eq!(
-        files.add(&mut input(client.scope), None),
+        files.add(&mut input(client.scope), no_sources),
         Err(StoreFailure::Unauthorized.into())
     );
     assert_eq!(db.totals(), Totals::default());
@@ -120,9 +126,9 @@ fn revocation_after_the_guard_prevents_visible_allocation_until_a_new_grant_retr
     let fresh = host.client(1);
     let files = host.files(&root);
     let receipt = files
-        .add(&mut input(fresh.scope), None)
+        .add(&mut input(fresh.scope), no_sources)
         .expect("same key and new grant");
-    assert_eq!(files.add(&mut input(fresh.scope), None), Ok(receipt));
+    assert_eq!(files.add(&mut input(fresh.scope), no_sources), Ok(receipt));
     assert_eq!(db.totals(), Totals::created(1));
     assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
     assert!(expected.insert(OsString::from("film")));
@@ -213,7 +219,10 @@ fn refused(retry: Retry) {
         host.session,
         &host.scheduler,
     );
-    assert_eq!(files.add(&mut input, None), Err(StoreFailure::Busy.into()));
+    assert_eq!(
+        files.add(&mut input, no_sources),
+        Err(StoreFailure::Busy.into())
+    );
     assert_eq!(attempts.get(), 1);
     assert_eq!(db.totals(), Totals::default());
     assert_unlocked(&dir);
@@ -233,7 +242,7 @@ fn refused(retry: Retry) {
                 &host.scheduler,
             );
             assert_eq!(
-                foreign.add(&mut input, None),
+                foreign.add(&mut input, no_sources),
                 Err(StoreFailure::Unauthorized.into())
             );
             assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
@@ -257,7 +266,7 @@ fn refused(retry: Retry) {
             fs::rename(&target, &original).expect("move aside");
             fs::write(&target, b"other").expect("stranger");
             assert_eq!(
-                files.add(&mut input, None),
+                files.add(&mut input, no_sources),
                 Err(StoreFailure::Unauthorized.into())
             );
             assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
@@ -268,8 +277,8 @@ fn refused(retry: Retry) {
             assert_unlocked(&dir);
             // A definite refusal ended that attempt. A new allocation
             // still cannot claim the unrelated file at the old spelling.
-            let receipt = files.add(&mut input, None).expect("fresh allocation");
-            assert_eq!(files.add(&mut input, None), Ok(receipt));
+            let receipt = files.add(&mut input, no_sources).expect("fresh allocation");
+            assert_eq!(files.add(&mut input, no_sources), Ok(receipt));
             assert!(expected.insert(OsString::from("film(1)")));
             assert_eq!(visible(&dir), expected);
             assert!(dir.path().join("film(1)").is_file());
@@ -282,10 +291,10 @@ fn refused(retry: Retry) {
         }
         Retry::Finish => {}
     }
-    let receipt = files.add(&mut input, None).expect("same submission");
+    let receipt = files.add(&mut input, no_sources).expect("same submission");
     assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
     assert_unlocked(&dir);
-    assert_eq!(files.add(&mut input, None), Ok(receipt));
+    assert_eq!(files.add(&mut input, no_sources), Ok(receipt));
     assert_eq!(attempts.get(), 2);
     assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
     assert_eq!(db.totals(), Totals::created(1));
@@ -338,7 +347,10 @@ fn keeping_a_refused_add_in_the_last_ordinary_slot_leaves_removal_and_stop_deliv
     let sources = SourceList::new();
     let mut input = AddInput::new(t.client.scope, initial(), &sources);
     let totals = t.db.totals();
-    assert_eq!(files.add(&mut input, None), Err(StoreFailure::Busy.into()));
+    assert_eq!(
+        files.add(&mut input, no_sources),
+        Err(StoreFailure::Busy.into())
+    );
     let pending = scheduler.usage().expect("ordinary reservation");
     assert_eq!(pending.messages, 1);
     assert_unlocked(&dir);

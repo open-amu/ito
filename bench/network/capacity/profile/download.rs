@@ -114,8 +114,7 @@ pub(crate) fn run(mode: &str) {
 
 fn managed(work: Workload, mode: &str) {
     let db = tempfile::tempdir().expect("database");
-    let options = ProfileOptions::new(db.path().join("state.db"), work.root)
-        .keys(work.keys, work.key_version);
+    let options = ProfileOptions::new(db.path().join("state.db"), work.root).keys(work.keys);
     let profile = ManagedProfile::create(options).expect("create");
     let owner = client(&profile);
     let task_id = add(&owner, &work.torrent, 1);

@@ -17,6 +17,7 @@ mod sealed;
 mod tests;
 
 use alloc::vec::Vec;
+use core::num::NonZeroU64;
 use ito_domain::{ManifestId, SourceId, TaskId};
 
 use crate::{
@@ -27,6 +28,35 @@ use crate::{
 pub use list::{SourceEntry, SourceList};
 pub use metadata::{MetadataAdmission, MetadataInput, MetadataPlan, MetadataStore, SealedMetadata};
 pub use sealed::{SealedEntry, SealedSources};
+
+/// Profile-scoped, nonzero encryption key reference, never recycled.
+///
+/// ```
+/// use ito_ports::sources::KeyVersion;
+/// let key = KeyVersion::new(1).expect("version");
+/// ```
+/// ```compile_fail
+/// use ito_ports::sources::KeyVersion;
+/// let key = KeyVersion::new(1).expect("version");
+/// let _ = key.0;
+/// ```
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct KeyVersion(NonZeroU64);
+
+impl KeyVersion {
+    /// Zero is reserved for invalid or missing references.
+    pub const fn new(value: u64) -> Option<Self> {
+        match NonZeroU64::new(value) {
+            Some(v) => Some(Self(v)),
+            None => None,
+        }
+    }
+
+    /// Value embedded in the authenticated envelope header.
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+}
 
 /// Applies before deduplication as well as to the durable ordered list.
 pub const MAX_SOURCES: usize = 128;

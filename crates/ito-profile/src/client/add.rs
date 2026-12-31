@@ -109,15 +109,12 @@ impl ProfileClient {
             options.resolve(host_task_id, torrent)?,
             &torrent.sources,
         );
+        let mut inserted = None;
         self.shared.call(|| {
             let root = self.shared.root()?;
-            let vault = (!torrent.sources.entries().is_empty())
-                .then(|| self.shared.vault())
-                .transpose()?;
-            let receipt = self
-                .shared
-                .files(&root)
-                .add(&mut input, vault.as_ref().map(|value| value as _))?;
+            let receipt = self.shared.files(&root).add(&mut input, |access| {
+                self.shared.source_vault(access, &mut inserted)
+            })?;
             Ok(AddReceipt {
                 task: receipt.task,
                 control_version: receipt.control_version,

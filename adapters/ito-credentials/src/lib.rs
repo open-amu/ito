@@ -18,7 +18,7 @@ mod trackers;
 #[cfg(all(feature = "system-store", target_os = "windows"))]
 mod windows;
 #[cfg(all(feature = "system-store", target_os = "android"))]
-pub use android::AndroidKeyStore;
+pub use android::{AndroidContext, AndroidKeyStore};
 #[cfg(all(feature = "system-store", target_os = "ios"))]
 pub use ios::DataProtectionKeychain;
 #[cfg(all(feature = "system-store", target_os = "linux"))]

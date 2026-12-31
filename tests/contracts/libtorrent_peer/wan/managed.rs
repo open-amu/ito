@@ -18,7 +18,7 @@ use ito_domain::{
 use ito_ports::sources::SourceError;
 use ito_profile::{
     Activity, AddOptions, AddReceipt, CreationStage, Discovery, FileId, HostTaskId, KeySlot,
-    KeyStore, KeyVersion, ManagedProfile, NetworkSettings, PrincipalId, ProfileClient, ProfileId,
+    KeyStore, ManagedProfile, NetworkSettings, PrincipalId, ProfileClient, ProfileId,
     ProfileOptions, ReadStatus, SecretKey, SelectionStatus, ShutdownState, TaskBlocker, Torrent,
 };
 use std::{
@@ -60,10 +60,7 @@ impl KeyStore for Keys {
 }
 
 fn options(db: &ManagedDir, root: &ManagedDir) -> ProfileOptions {
-    ProfileOptions::new(db.path().join("tasks.db"), root.path()).keys(
-        Arc::new(Keys::default()),
-        KeyVersion::new(1).expect("version"),
-    )
+    ProfileOptions::new(db.path().join("tasks.db"), root.path()).keys(Arc::new(Keys::default()))
 }
 
 fn network() -> NetworkSettings {

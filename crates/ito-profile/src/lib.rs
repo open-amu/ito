@@ -15,6 +15,7 @@ mod options;
 mod playback;
 mod profile;
 mod reading;
+mod resolver;
 mod session;
 mod shared;
 mod status;
@@ -24,6 +25,10 @@ pub use torrent::{FileEntry, Torrent};
 
 pub use client::{AddOptions, AddReceipt, FileChoice, ProfileClient};
 pub use error::ProfileError;
+#[cfg(target_os = "android")]
+pub use ito_credentials::AndroidContext;
+#[cfg(target_os = "macos")]
+pub use ito_credentials::Keychain;
 pub use ito_credentials::{KeySlot, KeyStore, KeyVersion, SecretKey};
 use ito_domain::Task;
 pub use ito_domain::{

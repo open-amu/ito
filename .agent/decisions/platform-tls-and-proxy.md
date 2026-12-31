@@ -9,9 +9,10 @@ client also means one place for address checks, redirects, deadlines and withdra
 updates and company policy without shipping a root list.
 
 **Consequences.**
-- A host can require TLS at construction with `Client::with_platform_tls`. On Android the
-  host supplies the application context. [Managed startup](../../crates/ito-profile/src/profile/startup.rs)
-  has no such input. It attempts platform trust on desktop and records unavailable trust
+- Outside Android a host can require TLS at construction with `Client::with_platform_tls`.
+  Android requires [application trust](../../adapters/ito-credentials/src/android.rs) for each profile.
+  [Managed startup](../../crates/ito-profile/src/profile/startup.rs)
+  attempts platform trust on desktop and records unavailable trust
   separately from policy. Missing roots cannot block local work. An authorized HTTPS slot
   reports `TrustUnavailable` before DNS or transport and never falls back to HTTP.
 - UDP trackers, DHT, uTP, listening, local discovery and port mapping are off while a proxy is required.

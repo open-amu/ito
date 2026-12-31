@@ -15,8 +15,9 @@ pub const MAX_DNS_ANSWERS: usize = 16;
 pub trait Resolver: Send + Sync {
     /// Write the complete current record set, returning the number of entries.
     /// `Ok(0)` confirms the host has no IPv4 address and counts as a site
-    /// failure. Return [TrackerError::Unavailable] for a cache miss or a
-    /// failed lookup and [TrackerError::Limit] for an oversized result.
+    /// failure. Return [TrackerError::Busy] while a lookup is pending,
+    /// [TrackerError::Unavailable] for a miss or a failed lookup and
+    /// [TrackerError::Limit] for an oversized result.
     fn lookup(&self, host: &str, answers: &mut [Ipv4Addr; MAX_DNS_ANSWERS]) -> Result<usize>;
 }
 
@@ -90,7 +91,7 @@ impl<'a> Endpoint<'a> {
         let count = resolver
             .lookup(self.host, &mut addresses)
             .map_err(|error| match error {
-                TrackerError::Cancelled | TrackerError::Limit => error,
+                TrackerError::Busy | TrackerError::Cancelled | TrackerError::Limit => error,
                 _ => TrackerError::Unavailable,
             })?;
         let answers = addresses.get(..count).ok_or(TrackerError::Limit)?;

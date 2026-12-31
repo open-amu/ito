@@ -1,8 +1,14 @@
 //! The application has only its own key until it receives the add result.
 //! Kill during source admission or while that result is still in the host.
 
+#[path = "add/provider.rs"]
+mod provider;
 #[path = "add/release.rs"]
 mod release;
+#[path = "add/rotation.rs"]
+mod rotation;
+
+use provider::{Keys, Stage};
 
 use super::*;
 use ito_contracts::Totals;
@@ -21,28 +27,13 @@ fn stop(cut: &str) -> ! {
     crash::hold_until_killed()
 }
 
-// A synthetic provider with the same replay material in both processes.
-// The test never consults or mutates the system key store.
-struct Keys(bool);
-impl KeyStore for Keys {
-    fn load(&self, _: ProfileId, slot: KeySlot) -> Result<SecretKey, SourceError> {
-        Ok(SecretKey::new(match slot {
-            KeySlot::Replay => [1; 32],
-            KeySlot::Encryption(_) if self.0 => stop("sealing"),
-            KeySlot::Encryption(_) => [2; 32],
-        }))
-    }
-
-    fn insert(&self, _: ProfileId, _: KeySlot, _: &SecretKey) -> Result<(), SourceError> {
-        panic!("use existing slots")
-    }
-}
-
 fn options(database: &Path, root: &Path, interrupt: bool) -> ProfileOptions {
-    ProfileOptions::new(database, root).keys(
-        Arc::new(Keys(interrupt)),
-        KeyVersion::new(1).expect("key version"),
-    )
+    let stage = if interrupt {
+        Stage::Sealing
+    } else {
+        Stage::Read
+    };
+    Keys::options(database, root, stage)
 }
 
 fn torrent(route: &str) -> Torrent {
@@ -58,8 +49,9 @@ fn choice(index: u64) -> AddOptions {
 fn fresh() -> (Database, ManagedDir) {
     let db = Database::temporary();
     let root = ManagedDir::new().expect("root");
-    let profile =
-        ManagedProfile::create(ProfileOptions::new(db.path(), root.path())).expect("database");
+    let profile = ManagedProfile::create(Keys::options(&db.path(), root.path(), Stage::Initialize))
+        .expect("database");
+    profile.rotate_key().expect("initialize synthetic slots");
     assert_eq!(profile.shutdown(CLOSE), Ok(ShutdownState::Clean));
     (db, root)
 }

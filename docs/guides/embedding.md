@@ -17,7 +17,7 @@ cargo run --locked -p ito-profile --no-default-features --features native --exam
 应用分别持有受管配置 `ManagedProfile`、配置客户端 `ProfileClient`、配置订阅 `Subscription` 和播放读者 `PlaybackReader`。这四个对象互不借用，都满足 `Send + Sync + 'static`，实例方法用 `&self`。可把对象交给工作线程，或用 `Arc` 在多个线程间共享。会阻塞的调用要放在界面线程之外。
 
 1. 准备数据库和保存目录的绝对路径。数据库要放在保存目录之外。第一次用的保存目录必须专用。可以传入尚不存在的最后一级，由 Ito 创建。已有目录必须私有且为空，见[登记目录](../design/file-ownership.md#登记目录)。
-2. 调用 `ProfileOptions::new(database, downloads)`。种子带有来源时用 `keys` 提供[密钥库和密钥版本](../design/sources-and-credentials.md)，需要域名时用 `resolver` 提供应用维护的解析缓存。密钥不可用时保留原始来源，等解锁后再试。
+2. 调用 `ProfileOptions::new(database, downloads)`。默认使用[系统解析和密钥库](../design/sources-and-credentials.md#受管配置的默认能力)。macOS 要明确指定钥匙串。用 `keys` 或 `resolver` 可以换成应用自己的实现。换密钥用 `profile.rotate_key()?`，保留所有仍在用的旧版本。
 3. 新配置调用 `ManagedProfile::create(options)`，日常启动调用 `ManagedProfile::open(options)`。找不到数据库时 `open` 会报错。配置编号和存储世代由数据库保管，也可用 `options.expected(profile_id)` 核对指定的配置编号。
 4. 每次启动都要用 `profile.configure_network(settings, conditions)` 确认本次的[联网条件](../design/networking.md)。确认之前只做本地工作。网络发生变化时重新确认，离线可传 `NetworkSettings::CLOSED`。多个线程同时确认时，Ito 逐次读取、提交并更新缓存，以最后成功提交的策略为准。联网时用 `ito_profile` 导出的 `NetworkCapability` 和 `NetworkLimits` 设置能力和上限。受管配置只通过跟踪器寻找对端，不启用 DHT 或 PEX。
 5. 应用核实用户身份后调用 `profile.client(principal)`。多个线程要共用同一份授权时复制客户端。对同一用户再次调用 `client` 会使旧授权失效，`profile.revoke(principal)` 可撤销授权。

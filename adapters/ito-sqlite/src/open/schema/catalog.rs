@@ -194,14 +194,19 @@ const SCHEMA: &[Migration] = &[
             include_str!("../../../migrations/041_torrent_names.sql"),
             include_str!("../../../migrations/042_saved_files.sql"),
             include_str!("../../../migrations/043_host_tasks.sql"),
+            include_str!("../../../migrations/044_source_keys.sql"),
         ],
         before: None,
-        after: Some(|db, _| validate_current(db)),
+        after: Some(|db, _| {
+            crate::keys::initialize(db)?;
+            validate_current(db)
+        }),
         validate: Some(validate_current),
     },
 ];
 
 fn validate_current(db: &Connection) -> Result<()> {
+    crate::keys::validate(db)?;
     add_windows::validate(db)?;
     invalidations::validate(db)?;
     crate::sources::metainfo::validate_names(db)?;

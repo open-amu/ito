@@ -9,7 +9,6 @@ use crate::{
 use ito_ports::{
     acceptance::Receipt,
     files::{FileKind, Target},
-    sources::{SourceError, SourceVault},
 };
 use ito_ports::{
     files::{InitialSelection, Manifest, Payload, PayloadLease, PayloadNames, PayloadRoot},
@@ -92,19 +91,15 @@ pub(super) fn targets() -> [Target; 2] {
 }
 
 impl AddInput<'_> {
-    pub(super) fn reserve<'a>(
+    pub(super) fn reserve(
         &self,
         scheduler: &Scheduler,
         targets: &[Target],
-        vault: Option<&'a dyn SourceVault>,
-    ) -> Result<(Option<&'a dyn SourceVault>, Option<Permit>), SourceAdmissionError> {
-        let (vault, extra) = if self.sources.entries().is_empty() {
-            (None, 0)
+    ) -> Result<Option<Permit>, SourceAdmissionError> {
+        let extra = if self.sources.entries().is_empty() {
+            0
         } else {
-            (
-                Some(vault.ok_or(SourceError::KeyUnavailable)?),
-                batch_bytes(self.sources)?,
-            )
+            batch_bytes(self.sources)?
         };
         let choice = self.initial.input.choice();
         let selection = initial_bytes(choice.files().len(), choice.manifest().slot_count())?;
@@ -119,6 +114,6 @@ impl AddInput<'_> {
             Some(_) => return Err(StoreFailure::Unauthorized.into()),
             None => Some(scheduler.ordinary(bytes)?),
         };
-        Ok((vault, permit))
+        Ok(permit)
     }
 }

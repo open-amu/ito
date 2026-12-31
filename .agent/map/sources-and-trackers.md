@@ -6,6 +6,8 @@
 - Runtime: [files/sources.rs](../../crates/ito-runtime/src/files/sources.rs) (`create`, `create_with_metainfo`), [files/sources/metadata.rs](../../crates/ito-runtime/src/files/sources/metadata.rs) (`supplement`), [network/discovery.rs](../../crates/ito-runtime/src/network/discovery.rs) (`announce`)
 - [sources/metainfo.rs](../../crates/ito-ports/src/sources/metainfo.rs) separates the routing-free envelope, its content ID and the legacy supply contract from credentials.
 - [Registration](../../adapters/ito-sqlite/src/sources/metainfo/registration.rs) checks the live claim and finds the original manifest even after a refused choice. [Legacy supply](../../adapters/ito-sqlite/src/sources/metainfo/supply.rs) compares the complete layout before attaching bytes.
+- [Version publication](../../crates/ito-profile/src/shared/keys.rs) and [reservation](../../adapters/ito-sqlite/src/keys.rs)
+  under the same [admission](../../crates/ito-runtime/src/scheduler/metainfo.rs) as [add](../../crates/ito-runtime/src/files/add.rs)
 - Vault: [sources.rs](../../adapters/ito-credentials/src/sources.rs) (`Vault`), [keys.rs](../../adapters/ito-credentials/src/keys.rs) (`KeyStore`), one file per platform store
 - Transport handoff: [trackers.rs](../../adapters/ito-credentials/src/trackers.rs) (`Vault::tracker_protocols`, `Trackers::announce`)
 - Managed announcements: [slot rotation](../../crates/ito-profile/src/announce.rs), [bounded workers](../../crates/ito-profile/src/announce/pool.rs), [shutdown checks](../../crates/ito-profile/src/announce/current.rs)
@@ -43,7 +45,12 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
   attempts platform trust. Missing roots block HTTPS alone. See the [Linux test](../../tests/contracts/libtorrent/profile/keys/trust.rs).
   A blocked private endpoint stays blocked even when another slot works.
 - The native session never receives a tracker URL. It gets numeric candidates only.
+- [Confirmed insertion](../decisions/managed-keys.md) precedes publication. A restored backup
+  may be older than the lost replay slot. Never provision from its absence.
 - A lost key is never regenerated. Replay and encryption keys are separate slots, inserts never overwrite.
+- [System DNS](../decisions/system-dns.md) keeps two [calls](../../crates/ito-profile/src/resolver/lookup.rs)
+  per options family and a [cache](../../crates/ito-profile/src/resolver.rs) per open.
+  [Pending DNS](../../crates/ito-runtime/src/network/discovery.rs) does not count as an attempt.
 - [Resolve](../../adapters/ito-tracker/src/endpoint.rs) checks the complete answer set before pinning
   one address. Keep [an empty set distinct from a cache miss](../../tests/contracts/selection/discovery/private.rs).
   [SOCKS5](../../adapters/ito-tracker/src/http/proxy.rs) separates destination failures from local
@@ -62,6 +69,7 @@ per announce, 8 seconds for the first TCP hop, 64 KiB per body.
 - [files/sources.rs](../../tests/contracts/files/sources.rs), [files/credentials.rs](../../tests/contracts/files/credentials.rs), unit tests in both adapters
 - [Concurrent and healthy slots](../../tests/contracts/selection/discovery/private.rs), [socket withdrawal](../../tests/contracts/libtorrent_peer/wan/tls/switch.rs) and [managed failover](../../tests/contracts/libtorrent_peer/wan/managed/private.rs)
 - [Task cancellation and worker failure](../../crates/ito-profile/src/announce/pool/tests.rs), [late tracker response](../../crates/ito-profile/src/announce/current/tests.rs)
+- [Profile defaults and rotation](../evidence/profile-defaults.md) cover stalls, kills and backups.
 - [Locked keys and a refused lookup](../../tests/contracts/libtorrent/profile/keys.rs) verify that only the affected session reports blocked discovery.
 - [Skipped attempts and retry](../../crates/ito-profile/src/announce/status/tests.rs), [route changes](../../crates/ito-profile/src/session/network/tests.rs)
 - [Driver contention after a reply](../../crates/ito-runtime/src/network/discovery/offer/tests.rs)

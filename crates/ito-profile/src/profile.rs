@@ -105,6 +105,18 @@ impl ManagedProfile {
             .call(|| Ok(self.shared.store.revoke(principal)?))
     }
 
+    /// Initialize the profile keys or replace the encryption key for future
+    /// additions. Keep every old slot for current tasks and backups. A failed
+    /// insertion may leave an unused key. Never remove or reuse that slot.
+    /// On an unknown publication outcome, reopen before requesting a new rotation.
+    pub fn rotate_key(&self) -> Result<crate::KeyVersion, ProfileError> {
+        let mut inserted = None;
+        self.shared.call(|| {
+            let _admission = self.shared.scheduler.admit_metainfo()?;
+            Ok(self.shared.rotate(&mut inserted)?)
+        })
+    }
+
     /// Take a local backup on a dedicated connection. Backups wait for each
     /// other while ordinary reads continue. A running backup cannot be
     /// cancelled. If [`Self::shutdown`] times out, retry it on this profile

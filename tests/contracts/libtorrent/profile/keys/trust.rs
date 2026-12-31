@@ -40,7 +40,7 @@ fn missing_system_roots_block_only_the_task_that_needs_https() {
     let backup = db.path().join("backup.db");
     let keys = Arc::new(Keys::default());
     let opts = ProfileOptions::new(db.path().join("tasks.db"), root.path())
-        .keys(keys.clone(), KeyVersion::new(1).expect("key version"))
+        .keys(keys.clone())
         .resolver(keys.clone());
     let profile = ManagedProfile::create(opts.clone()).expect("create without trust");
     profile.backup(&backup).expect("backup");

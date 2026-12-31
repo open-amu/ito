@@ -8,6 +8,8 @@ mod peers;
 #[cfg(test)]
 mod tests;
 mod tls;
+#[cfg(target_os = "android")]
+pub use tls::AndroidTrust;
 mod udp;
 
 use std::{
@@ -51,9 +53,14 @@ pub struct Client {
     #[cfg(windows)]
     proxy_tls: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>>>,
     timeout: Duration,
-    resolver: Option<Arc<dyn Resolver>>,
+    resolver: Option<Names>,
     proxy: Option<ProxyEndpoint>,
     active: AtomicUsize,
+}
+
+enum Names {
+    Trusted(Arc<dyn Resolver>),
+    Direct(Arc<dyn Resolver>),
 }
 
 impl Client {
@@ -79,7 +86,14 @@ impl Client {
 
     /// Enable hostnames using only the supplied trusted, nonblocking cache.
     pub fn with_resolver(mut self, resolver: Arc<dyn Resolver>) -> Self {
-        self.resolver = Some(resolver);
+        self.resolver = Some(Names::Trusted(resolver));
+        self
+    }
+
+    /// Supply a cache that may consult system DNS. A proxy forbids even
+    /// reading this cache, regardless of the order of configuration.
+    pub fn with_direct_resolver(mut self, resolver: Arc<dyn Resolver>) -> Self {
+        self.resolver = Some(Names::Direct(resolver));
         self
     }
 
@@ -135,12 +149,15 @@ impl Client {
             TrackerProtocol::Https => Some(self.https_config()?),
             TrackerProtocol::Http | TrackerProtocol::Udp => None,
         };
-        let address = origin
-            .resolve(self.resolver.as_deref())
-            .map_err(|error| match error {
-                TrackerError::Forbidden => site_error(request, error),
-                _ => route_error(request.privacy, error),
-            })?;
+        let cache = match &self.resolver {
+            Some(Names::Trusted(cache)) => Some(cache.as_ref()),
+            Some(Names::Direct(cache)) if self.proxy.is_none() => Some(cache.as_ref()),
+            None | Some(Names::Direct(_)) => None,
+        };
+        let address = origin.resolve(cache).map_err(|error| match error {
+            TrackerError::Forbidden => site_error(request, error),
+            _ => route_error(request.privacy, error),
+        })?;
         deadline.remaining()?;
         let address = address.ok_or(TrackerError::Unavailable)?;
         let reply = match request.protocol {
@@ -155,7 +172,9 @@ impl Client {
 
 // DNS cache and proxy setup failures precede contact with the site.
 fn route_error(privacy: SourcePrivacy, error: TrackerError) -> TrackerError {
-    if privacy == SourcePrivacy::Private && error != TrackerError::Cancelled {
+    if privacy == SourcePrivacy::Private
+        && !matches!(error, TrackerError::Cancelled | TrackerError::Busy)
+    {
         return TrackerError::RouteUnavailable;
     }
     error

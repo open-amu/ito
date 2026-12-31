@@ -22,8 +22,9 @@ enum Startup<'a> {
 }
 
 impl ManagedProfile {
-    /// Create a fresh database and register the private root. A configured
-    /// vault is provisioned once. Inspect a failed creation before retrying.
+    /// Create a fresh database and register the private root. The first
+    /// sourced addition or explicit rotation initializes the keys.
+    /// Inspect a failed creation before retrying.
     pub fn create(options: ProfileOptions) -> Result<Self, ProfileError> {
         if options.expected.is_some() {
             return Err(StoreFailure::InvalidPlan.into());
@@ -52,7 +53,7 @@ impl ManagedProfile {
         Self::start(options, Startup::Restore(backup))
     }
 
-    fn start(mut options: ProfileOptions, startup: Startup<'_>) -> Result<Self, ProfileError> {
+    fn start(options: ProfileOptions, startup: Startup<'_>) -> Result<Self, ProfileError> {
         // Refuse an unrepresentable budget before publishing a database
         // that the caller would then be unable to use.
         std::time::Instant::now()
@@ -60,13 +61,14 @@ impl ManagedProfile {
             .ok_or(StoreFailure::OutOfRange)?;
         let tracker = ito_tracker::Client::new(Duration::from_secs(45))
             .map_err(|_| StoreFailure::Unavailable)?
-            .with_profile_tls();
-        let tracker = match options.resolver.take() {
-            Some(resolver) => tracker.with_resolver(resolver),
-            None => tracker,
-        };
+            .with_profile_tls(
+                #[cfg(target_os = "android")]
+                options
+                    .android
+                    .as_ref()
+                    .and_then(crate::AndroidContext::trust),
+            );
         let announcers = crate::announce::Announcers::new()?;
-        let provision = matches!(startup, Startup::Create) && options.keys.is_some();
         let (store, lock, root) = match startup {
             Startup::Restore(path) => {
                 let root = existing(&options)?.ok_or(StoreFailure::Unauthorized)?;
@@ -85,11 +87,6 @@ impl ManagedProfile {
             Startup::Open { clock, wait } => open(&options, clock, wait)?,
         };
         let shared = Arc::new(Shared::new(store, lock, root, options, tracker, announcers));
-        if provision && let Err(error) = shared.vault().and_then(|vault| Ok(vault.provision()?)) {
-            shared.store.close()?;
-            shared.lock.cancel_startup()?;
-            return Err(error);
-        }
         Self::spawn(shared)
     }
 }

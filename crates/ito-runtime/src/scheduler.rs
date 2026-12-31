@@ -7,6 +7,7 @@ mod control;
 mod ledger;
 mod limits;
 mod metainfo;
+pub use metainfo::MetainfoAdmission;
 mod permit;
 mod playback;
 mod shutdown;

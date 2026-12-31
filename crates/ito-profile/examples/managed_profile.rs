@@ -23,6 +23,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let database = workspace.path().join("database");
     let downloads = workspace.path().join("downloads");
     create_private_directory(&database)?;
+    // Keep the default system resolver. This input has no sources, so it
+    // needs no key store. For sourced torrents on macOS, supply the chosen
+    // unlocked Keychain via options.keys. Keep old slots after rotate_key.
     let options = ProfileOptions::new(database.join("tasks.db"), downloads)
         .wait_budget(Duration::from_secs(10));
     let profile = ManagedProfile::create(options)?;

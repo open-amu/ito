@@ -1,14 +1,16 @@
 //! The host supplies trusted directories and capabilities before opening.
 //! No file, socket or key is touched while constructing these options.
 
-use crate::{KeyStore, KeyVersion, ProfileId, Resolver};
+use crate::{KeyStore, ProfileId, Resolver};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 pub(crate) type Provider = Arc<dyn KeyStore + Send + Sync>;
 
-/// Startup inputs for one local profile. Without a key provider only
-/// torrents with no discovery endpoints can be admitted. Without a resolver
-/// the transport can use literal addresses only.
+/// Startup inputs for one local profile. Sourced additions require an
+/// accessible key store. On macOS select an unlocked keychain explicitly.
+/// Opening a profile or adding a torrent without sources needs no keys.
+/// Clones share two system DNS slots, including calls still outstanding
+/// after shutdown. Each open starts with a fresh cache.
 ///
 /// ```
 /// use ito_profile::ProfileOptions;
@@ -24,8 +26,11 @@ pub struct ProfileOptions {
     pub(crate) database: PathBuf,
     pub(crate) root: PathBuf,
     pub(crate) expected: Option<ProfileId>,
-    pub(crate) keys: Option<(Provider, KeyVersion)>,
+    pub(crate) keys: Option<Provider>,
+    #[cfg(target_os = "android")]
+    pub(crate) android: Option<crate::AndroidContext>,
     pub(crate) resolver: Option<Arc<dyn Resolver>>,
+    pub(crate) dns: crate::resolver::Lookups,
 }
 
 impl ProfileOptions {
@@ -38,7 +43,10 @@ impl ProfileOptions {
             root: root.into(),
             expected: None,
             keys: None,
+            #[cfg(target_os = "android")]
+            android: None,
             resolver: None,
+            dns: crate::resolver::Lookups::default(),
         }
     }
 
@@ -58,14 +66,24 @@ impl ProfileOptions {
         self
     }
 
-    /// Provision the supplied version only on creation. Retain the same
-    /// provider and all required older key slots across restores.
-    pub fn keys(mut self, store: Arc<dyn KeyStore + Send + Sync>, key_version: KeyVersion) -> Self {
-        self.keys = Some((store, key_version));
+    /// Enable the Android verifier and default store supplied by the
+    /// application. An explicit key provider still takes precedence.
+    #[cfg(target_os = "android")]
+    pub fn android_context(mut self, context: crate::AndroidContext) -> Self {
+        self.android = Some(context);
         self
     }
 
-    /// Supply a host-maintained cache. A lookup must never block on DNS.
+    /// Replace the platform key store. Keep the same provider, replay key
+    /// and every required encryption slot across opens and restores.
+    /// The profile chooses and publishes the version for new writes.
+    pub fn keys(mut self, store: Arc<dyn KeyStore + Send + Sync>) -> Self {
+        self.keys = Some(store);
+        self
+    }
+
+    /// Replace system DNS with a host-maintained cache. A lookup must
+    /// never block. No miss falls back to the system.
     pub fn resolver(mut self, cache: Arc<dyn Resolver>) -> Self {
         self.resolver = Some(cache);
         self

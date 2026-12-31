@@ -1,6 +1,6 @@
 # 宿主接口
 
-让应用只说“要什么”，由受管配置负责做到。应用保存自己的任务编号，Ito 负责受理和重试。域名解析仍要应用提供。Kotlin SDK 和后台程序都建在这一层上，所以要先改好它。
+让应用只说“要什么”，由受管配置负责做到。应用保存自己的任务编号，Ito 负责受理和重试。默认用系统解析跟踪器域名。Kotlin SDK 和后台程序都建在这一层上，所以要先改好它。
 
 细节分五页：[调用与规定](host-interface/calls.md)、[保存的文件](host-interface/saved-files.md)、[受阻之后](host-interface/unblocking.md)、[重新打开](host-interface/reopening.md)、[找到对端](host-interface/network.md)。手机上的编译和目录问题见[移动端引擎](mobile-engine.md)。
 
@@ -47,7 +47,7 @@
 - [x] **标题、文件名和单个文件的进度。** 名字从种子里取出，清理并限制长度，见[标题和文件名](host-interface/calls.md#标题和文件名)。
 - [x] **用正常的名字保存文件。** 单文件种子直接放在保存目录里，多文件种子保留自己的文件夹，内部文件隐藏起来。用户改名后仍能认出，见[保存的文件](host-interface/saved-files.md)。
 - [x] **一次提交的 `add`。** [请求约定](../../.agent/rules/behaviour.md#requests)接受应用任务编号，首次选集和运行意图只用一条创建回执。见[添加任务](host-interface/calls.md#添加任务)。
-- [ ] **默认的域名解析和密钥库。** 使用系统提供的能力，可以更换密钥，见[默认能力](host-interface/calls.md#默认能力)。
+- [x] **默认的域名解析和密钥库。** 使用系统提供的能力，可以更换密钥，见[默认能力](host-interface/calls.md#默认能力)。
 - [ ] **错误和引擎信息。** 每个错误对应一个明确的下一步。增加 `info()`，列出支持的联网能力。`configure_network` 不再忽略不支持的能力，见[告诉应用](host-interface/network.md#告诉应用)。能读回已保存的联网设置，也能限制每个用户的任务数。
 - [ ] **受阻后能解开。** 应用可以确认旧程序已退出、完成还原后的核对，也可以主动重新核对一个任务，见[受阻之后](host-interface/unblocking.md)。
 - [ ] **PEX 和 DHT。** 八个任务共用一套 DHT 服务，应用只打开开关，见[找到对端](host-interface/network.md)。
@@ -70,7 +70,7 @@
 | 名字含 `../`、保留名、超长、重名或旧编码时，三个平台都能保存，不写到目录外面，也不覆盖已有文件 | 契约测试，三个平台得到相同的名字 |
 | 用户改名后仍能播放和做种。移走时说明缺哪个文件，放回后恢复。删除后可以重新下载 | 契约测试 |
 | 慢订阅者、游标过期和重新授权之后，应用看到的列表仍与数据库一致 | [分段期间的提交和撤权](../../tests/contracts/watch/wake/pages.rs)、[强退后重开](../../tests/faults/profile/subscription.rs)和[过期后重取](../../crates/ito-profile/src/subscription/tests/replay.rs)，对应[场景 T08](../../.agent/rules/behaviour.md) |
-| 域名解析卡住时，关闭、移除和其他任务不受影响 | 不答复的解析器 |
+| 域名解析卡住时，关闭、移除和其他任务不受影响 | [卡住两次查询并跨重开核实名额](../../crates/ito-profile/src/resolver/tests.rs)和[并发移除](../../crates/ito-profile/src/resolver/tests/managed.rs) |
 | 停在 `ExitProof` 的任务，确认后能继续或放开文件。旧进程还活着时确认被拒绝 | 故障测试，另开进程 |
 | 没下载过的 8 GiB 任务，重新打开后 1 秒内结束复检 | 隔离环境里测量，记录平台和提交 |
 | 损坏、截断和事后补进的片，新旧复检得到相同的结果 | 契约测试，比较封存的结果 |

@@ -9,9 +9,19 @@ use ito_domain::{Download, OutputId, SourceId};
 use ito_ports::{
     acceptance::{Admission, Command, Create, Receipt, Request, Scope, WindowId},
     files::{AddStore, FileIdentity, InitialSelection, PayloadRoot, Target},
-    sources::{MAX_METAINFO_BYTES, SourceBinding, SourceList, SourceVault},
+    sources::{SourceBinding, SourceList, SourceVault},
     store::StoreFailure,
 };
+
+/// Authority for the caller to select the source vault. Both cases
+/// run after authentication, under one exclusive metainfo admission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SourceAccess {
+    /// Verify an existing receipt using only its original replay key.
+    Replay,
+    /// Encrypt a new list at the current key version.
+    Seal,
+}
 
 /// A single in-flight add. Reuse this input on bounded retries so a
 /// refusal keeps its request while current. No grant is renewed.
@@ -70,10 +80,12 @@ impl<S: AddStore, F: PayloadRoot> Files<'_, S, F> {
     /// The sole metainfo workspace serializes preparations in one profile.
     /// Keep the same input on Busy. Drop the input to cancel any retry.
     /// Unknown outcomes need the original key and immutable options.
-    pub fn add(
+    /// No provider is requested for an empty list. Select a write version
+    /// only after reservation, while concurrent rotation is excluded.
+    pub fn add<V: SourceVault>(
         &self,
         input: &mut AddInput<'_>,
-        vault: Option<&dyn SourceVault>,
+        vault: impl FnOnce(SourceAccess) -> Result<V, SourceAdmissionError>,
     ) -> Result<Receipt, SourceAdmissionError> {
         let result = self.try_add(input, vault);
         if result != Err(StoreFailure::Busy.into()) {
@@ -82,21 +94,28 @@ impl<S: AddStore, F: PayloadRoot> Files<'_, S, F> {
         result
     }
 
-    fn try_add(
+    fn try_add<V: SourceVault>(
         &self,
         input: &mut AddInput<'_>,
-        vault: Option<&dyn SourceVault>,
+        vault: impl FnOnce(SourceAccess) -> Result<V, SourceAdmissionError>,
     ) -> Result<Receipt, SourceAdmissionError> {
         if input.scope.history() != self.history || input.scope.profile != self.root.profile() {
             return Err(StoreFailure::Unauthorized.into());
         }
         let targets = &preparation::targets()[..];
-        let (vault, permit) = input.reserve(self.scheduler, targets, vault)?;
-        let _envelope = self.scheduler.metainfo(MAX_METAINFO_BYTES)?;
-        let _admission = self.scheduler.begin_admission()?;
+        let permit = input.reserve(self.scheduler, targets)?;
+        let _admission = self.scheduler.admit_metainfo()?;
         input.initial.check()?;
         let root = self.root.identity()?;
-        if let Some(receipt) = self.original(input, root, targets, vault)? {
+        let sourced = !input.sources.entries().is_empty();
+        let open = |access| sourced.then(|| vault(access)).transpose();
+        if let Some((receipt, owner)) =
+            self.store
+                .added(input.scope, root, targets, &input.initial, sourced)?
+        {
+            if let Some(reader) = open(SourceAccess::Replay)? {
+                self.verify(input, receipt, owner, &reader)?;
+            }
             return Ok(receipt);
         }
         self.root.check_targets(targets)?;
@@ -105,21 +124,25 @@ impl<S: AddStore, F: PayloadRoot> Files<'_, S, F> {
             return Err(StoreFailure::InvalidPlan.into());
         };
         let content = Some(input.initial.metainfo.content_id());
-        let reserve = || match vault {
-            None => self
+        let reserve = || match sourced {
+            false => self
                 .store
                 .prepare_files(request, root, targets.to_vec(), content),
-            Some(_) => self
+            true => self
                 .store
                 .prepare_sourced_files(request, root, targets.to_vec(), content),
         };
         let reserved = reserve()?;
         if matches!(reserved, Admission::Replay(_)) {
+            let reader = open(SourceAccess::Replay)?;
+            let vault = reader.as_ref().map(|v| v as &dyn SourceVault);
             return self
                 .original(input, root, targets, vault)?
                 .ok_or_else(|| StoreFailure::RequestConflict.into());
         }
         let plan = self.plan(command, reserved)?;
+        let writer = open(SourceAccess::Seal)?;
+        let vault = writer.as_ref().map(|v| v as &dyn SourceVault);
         let sealed = if let Some(vault) = vault {
             let owner = SourceBinding {
                 profile: self.history.profile,
@@ -184,10 +207,21 @@ impl<S: AddStore, F: PayloadRoot> Files<'_, S, F> {
             return Ok(None);
         };
         if let Some(vault) = vault {
-            let tag = vault.tag(owner, input.sources)?;
-            self.sources(vault)
-                .replay(input.scope, receipt, input.sources, owner, tag)?;
+            self.verify(input, receipt, owner, vault)?;
         }
         Ok(Some(receipt))
+    }
+
+    fn verify(
+        &self,
+        input: &AddInput<'_>,
+        receipt: Receipt,
+        owner: SourceBinding,
+        vault: &dyn SourceVault,
+    ) -> Result<(), SourceAdmissionError> {
+        let tag = vault.tag(owner, input.sources)?;
+        self.sources(vault)
+            .replay(input.scope, receipt, input.sources, owner, tag)?;
+        Ok(())
     }
 }

@@ -35,7 +35,10 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 17. [Migration 043](../../adapters/ito-sqlite/migrations/043_host_tasks.sql)
+The last entry of `SCHEMA` is version 17. [Migration 044](../../adapters/ito-sqlite/migrations/044_source_keys.sql)
+keeps the [active and reserved key versions](../../adapters/ito-sqlite/src/keys.rs) separate.
+Validate both on open. Restore discards any reservation and preserves the active version.
+[Migration 043](../../adapters/ito-sqlite/migrations/043_host_tasks.sql)
 allows only [original selection links](../../adapters/ito-sqlite/src/selection/add.rs)
 to start at control version one. Validate [unfinished windows](../../adapters/ito-sqlite/src/open/schema/catalog/add_windows.rs)
 before [supersession](../../adapters/ito-sqlite/src/authority/window.rs).

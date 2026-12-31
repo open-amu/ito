@@ -187,3 +187,15 @@ fn proxy_setup_failure_refuses_https_without_falling_back() {
     let client = client.with_platform_tls().expect("new TLS configuration");
     assert!(client.https_config().is_ok());
 }
+
+#[cfg(target_os = "android")]
+#[test]
+fn an_android_client_without_context_cannot_inherit_another_profiles_trust() {
+    let client = Client::new(Duration::from_secs(1))
+        .expect("timeout")
+        .with_profile_tls(None);
+    assert_eq!(
+        client.https_config().err(),
+        Some(TrackerError::TrustUnavailable)
+    );
+}

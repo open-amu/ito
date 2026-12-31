@@ -293,3 +293,17 @@ fn adding_a_paused_torrent_owns_the_first_selection_in_one_visible_change() {
     );
     assert_eq!(second.add(key, &torrent, choice), Err(ProfileError::Closed));
 }
+
+#[test]
+fn explicit_providers_require_no_external_version_or_platform_access() {
+    use ito_profile::{KeyVersion, ManagedProfile, ProfileOptions};
+    let provider = std::sync::Arc::new(Unavailable);
+    let options = ProfileOptions::new("unused", "unused")
+        .keys(provider.clone())
+        .resolver(provider);
+    let _: fn(&ManagedProfile) -> Result<KeyVersion, ProfileError> = ManagedProfile::rotate_key;
+    #[cfg(target_os = "macos")]
+    let _: fn(ProfileOptions, ito_profile::Keychain) -> ProfileOptions =
+        |options, chain| options.keys(std::sync::Arc::new(chain));
+    drop(options);
+}

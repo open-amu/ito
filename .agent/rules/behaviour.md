@@ -100,7 +100,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### Network and secrets
 
-- Network capabilities default to off. Intersect build, driver, source, host and user policy.
+- Network capabilities default to off. Intersect build, driver, source, host and user policy. Never use system DNS through a proxy or count its failure as a private site failure.
 - Managed network shares follow eligible sessions. Version each new divisor. Require all withdrawals and readbacks before expansion.
 - A private torrent uses one of its own HTTPS trackers at a time. Only failure permits a switch. Disconnect peers and discard queued candidates before contacting the replacement.
 - A public writer may retain up to 128 distinct public candidates in memory. Discard them
@@ -108,7 +108,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - Report `Discovery::Failed` when the current route has a definite failure and no slot's latest result is a success.
   Policy exclusions, deferrals, local contention and stale work supply no tracker result.
 - Report `Discovery::Waiting` when a prior success delays discovery on a disconnected replacement route.
-- Errors and logs carry no paths, addresses, tracker URLs or keys.
+- Publish a fresh encryption slot only after confirmed insertion. Never recreate a lost replay key or replace existing slots. Errors and logs carry no paths, addresses, tracker URLs or keys.
 
 ## Scenario numbers
 

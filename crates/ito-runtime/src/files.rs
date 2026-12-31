@@ -2,7 +2,7 @@
 //! runs inside a database transaction, even while releasing a removed task.
 
 mod add;
-pub use add::AddInput;
+pub use add::{AddInput, SourceAccess};
 mod creation;
 mod metainfo;
 pub use metainfo::LocatedFiles;

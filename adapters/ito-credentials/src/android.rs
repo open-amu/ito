@@ -7,13 +7,77 @@ use crate::{
     account::{SERVICE, account},
 };
 use ito_ports::{sources::SourceError, store::ProfileId};
+use ito_tracker::AndroidTrust;
 use jni::{
     Env, JValue, JavaVM, jni_sig, jni_str,
     objects::{Global, JByteArray, JObject},
 };
+use std::sync::Arc;
 use zeroize::Zeroizing;
 
 const UNAVAILABLE: SourceError = SourceError::KeyUnavailable;
+
+/// Two independent Android capabilities. Neither an activity reference
+/// nor a JNI local reference survives construction. Keep the VM alive
+/// through profile shutdown. A missing companion disables its own service.
+#[derive(Clone)]
+pub struct AndroidContext {
+    keys: Option<Arc<AndroidKeyStore>>,
+    trust: Option<AndroidTrust>,
+}
+
+impl AndroidContext {
+    /// Call on an application JNI thread with the normal app context.
+    /// Package the SourceKeyStore and platform verifier companions.
+    pub fn new(env: &mut Env<'_>, context: &JObject<'_>) -> Result<Self, SourceError> {
+        if context.is_null() || env.exception_check() {
+            return Err(UNAVAILABLE);
+        }
+        let app = env
+            .call_method(
+                context,
+                jni_str!("getApplicationContext"),
+                jni_sig!("()Landroid/content/Context;"),
+                &[],
+            )
+            .and_then(|result| result.l());
+        if env.exception_check() {
+            env.exception_clear();
+            return Err(UNAVAILABLE);
+        }
+        let app = app.map_err(|_| UNAVAILABLE)?;
+        if app.is_null() {
+            return Err(UNAVAILABLE);
+        }
+        let keys = env
+            .new_object(
+                jni_str!("io/github/openamu/ito/SourceKeyStore"),
+                jni_sig!("(Landroid/content/Context;)V"),
+                &[JValue::Object(&app)],
+            )
+            .ok()
+            .and_then(|provider| AndroidKeyStore::new(env, &provider).ok())
+            .map(Arc::new);
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        let trust = AndroidTrust::new(env, app).ok();
+        if env.exception_check() {
+            env.exception_clear();
+        }
+        Ok(Self { keys, trust })
+    }
+
+    /// Share the same provider across opens. No slot has been read.
+    pub fn keys(&self) -> Option<Arc<AndroidKeyStore>> {
+        self.keys.clone()
+    }
+
+    /// Use only this application's successfully initialized verifier.
+    pub fn trust(&self) -> Option<AndroidTrust> {
+        self.trust.clone()
+    }
+}
 
 /// AndroidKeyStore-backed host provider. Keep the VM alive until this handle
 /// and all outstanding calls are dropped. The Java companion must retain its
@@ -102,5 +166,22 @@ impl KeyStore for AndroidKeyStore {
             }
             Ok(result?.z()?.then_some(()))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_android_context_leaves_both_system_capabilities_unavailable() {
+        fn shareable<T: Send + Sync + Clone>() {}
+        shareable::<AndroidContext>();
+        let context: Option<AndroidContext> = None;
+        assert!(context.as_ref().and_then(AndroidContext::keys).is_none());
+        let client = ito_tracker::Client::new(std::time::Duration::from_secs(1))
+            .expect("timeout")
+            .with_profile_tls(context.as_ref().and_then(AndroidContext::trust));
+        drop(client);
     }
 }

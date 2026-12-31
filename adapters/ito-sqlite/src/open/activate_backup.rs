@@ -28,6 +28,7 @@ pub(super) fn begin_epoch(
     {
         return Err(StoreError::WrongEpoch);
     }
+    crate::keys::restore(db, previous)?;
     network::reset_after_restore(db, previous, epoch)?;
     // Authorization may have been revoked since the backup. The host must
     // revalidate each principal before any request or receipt is visible.

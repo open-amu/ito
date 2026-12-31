@@ -44,14 +44,18 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 补上元信息的计划、前提 | `MetainfoPlan`, `MetainfoGuard` | Bind the original task, owner, root and supplied layout before filling a legacy record | No new command or change of intent |
 | 元信息存储 | `MetainfoStore`, `load_metainfo` | Admission and authorized retrieval of immutable metainfo by task | Released bytes cannot be reloaded |
 | 初始发现来源、来源列表 | `SourceEntry`, `SourceList` | Trackers, web seeds or explicit peers given at admission, by position | `SourceId` is an authorized immutable content version |
+| 来源用途、元信息受理 | `SourceAccess`, `MetainfoAdmission` | Only an authorized new batch can request a writable vault under exclusive admission | Retrying a receipt requires only the original replay key |
 | 来源凭据端口、封存来源 | `SourceVault`, `SealedSources` | The host seals sources per task with profile keys | Grants no network capability |
 | 元数据来源增补 | `MetadataInput`, `MetadataPlan`, `SealedMetadata`, `MetadataStore` | One later batch sealed against a verified layout | Changes neither admission nor network grants |
+| 安卓应用上下文、系统信任 | `AndroidContext`, `AndroidTrust` | Application-scoped Android key store and certificate verifier | An activity cannot supply a process lifetime |
+| 预留密钥版本、换密钥 | `KeyReservation`, `rotate_key` | Reserve a version, insert the encryption slot, then publish it for new sources | Never authorizes replacing replay or rewriting old ciphertext |
 | 密钥库、密钥槽、加密密钥版本 | `KeyStore`, `KeySlot`, `KeyVersion` | Stable replay key and versioned encryption keys, stored apart | The version names a key, not a source or envelope format |
 
 ## Trackers and discovery
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
+| 系统域名解析 | `Resolver`, system DNS | Resolve absolute names away from announcement workers. Check every answer before use | A system miss never proves a private site failed |
 | 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |
 | 跟踪器来源、跟踪器槽位 | `TrackerSources`, `TrackerSlot` | Sources numbered from 1 within the initial or metadata batch | Valid only in that task and batch |
 | 私有种子的当前跟踪器 | `PrivateTracker`, `select_private_tracker`, `private_tracker_failed` | One authenticated slot per writer. A failed announcement permits withdrawal before a switch | A transport grant alone never authorizes a second site |
