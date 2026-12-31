@@ -1,0 +1,33 @@
+[package]
+name = "ito-network-sys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation", "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock",
+] }
+
+[dev-dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation", "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock",
+] }
+
+# Match the workspace lints except for documented system calls.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "deny"
+unreachable_pub = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"

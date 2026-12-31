@@ -40,6 +40,7 @@ class SelectionTests(unittest.TestCase):
     def test_every_platform_archive_input_triggers_the_target_checks(self):
         for path in ("adapters/ito-tracker/src/tls.rs", "adapters/ito-credentials/src/windows.rs",
                      "adapters/ito-credentials/examples/system_store/probe.rs",
+                     "adapters/ito-network-sys/src/unix.rs", "adapters/ito-network-sys/src/windows.rs",
                      "adapters/ito-wintrust-sys/Cargo.toml", "adapters/ito-wintrust-sys/src/lib.rs",
                      "adapters/ito-wintrust-sys/build.rs",
                      "adapters/ito-wintrust-sys/third_party/rustls-platform-verifier/windows.rs",
@@ -56,7 +57,7 @@ class SelectionTests(unittest.TestCase):
         for path in ("native/ito-lt-sys/cpp/abi.cpp", "drivers/ito-libtorrent/src/lib.rs",
                      "crates/ito-engine/src/network/tracker.rs", "adapters/ito-fs/src/lib.rs",
                      "adapters/ito-tracker-old/src/lib.rs", "drivers/ito-libtorrent/Cargo.toml",
-                     "adapters/ito-wintrust-sys-old/src/lib.rs",
+                     "adapters/ito-wintrust-sys-old/src/lib.rs", "adapters/ito-network-sys-old/src/lib.rs",
                      "tools/network/smoke.py", "tools/native/check.py"):
             with self.subTest(path=path):
                 self.assertFalse(affects_platform(path))

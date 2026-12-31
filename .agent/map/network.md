@@ -50,6 +50,15 @@ checks the observed families before disclosure. Inspect and fence old
 listener-only [decisions](../../adapters/ito-sqlite/src/network/session/read.rs)
 under their original limits. See [isolated checks](../evidence/outbound-ipv6.md).
 
+## Local interfaces
+
+[System observation](../decisions/interface-observation.md) reads assignments
+from [Unix](../../adapters/ito-network-sys/src/unix.rs) or [Windows](../../adapters/ito-network-sys/src/windows.rs).
+The latter checks interface identity on default routes as well.
+[Linux](../../adapters/ito-network-sys/src/linux.rs) and
+[Darwin](../../adapters/ito-network-sys/src/darwin.rs) use separate route tables.
+See [limits and platform checks](../evidence/interface-observation.md).
+
 ## Windows listeners
 
 The [native check](../../native/ito-lt-sys/cpp/torrent/tracker/listener/adapters.hpp)
