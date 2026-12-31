@@ -75,6 +75,19 @@ pub struct Recheck {
     pub expected: ControlVersion,
 }
 
+/// Change the task's upload policy independently of its writer and network grant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ConfigureSharing {
+    /// Stable identity retained across retries.
+    pub request: RequestId,
+    /// Task that owns the sharing policy.
+    pub task: TaskId,
+    /// Control version observed by the caller.
+    pub expected: ControlVersion,
+    /// Canonical requested policy, retained through removal for replay.
+    pub policy: crate::sharing::SharingIntent,
+}
+
 /// Request a complete file selection for the current execution. This
 /// header is meaningful only with the matching selection input and file
 /// reservations. Submitting it alone cannot create or replay a receipt.

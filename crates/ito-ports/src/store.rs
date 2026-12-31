@@ -85,6 +85,8 @@ pub enum Write {
     InvalidateCompletion(u32),
     /// Request a fresh audit under a scoped receipt.
     Recheck(RequestId),
+    /// Update the requested policy and its receipt, without authorizing a send.
+    ConfigureSharing(RequestId, crate::sharing::SharingIntent),
     /// Every selected piece passed a direct audit.
     FinishRecheck,
     /// A drained group acquired new physical identities for missing files.
@@ -117,6 +119,7 @@ impl Write {
             | Self::Restart(..)
             | Self::Retire(_)
             | Self::Recheck(_)
+            | Self::ConfigureSharing(..)
             | Self::FinishRecheck
             | Self::ReplaceMissing
             | Self::InvalidateCompletion(_)
@@ -159,6 +162,7 @@ impl Write {
             | Self::Restart(..)
             | Self::Retire(_)
             | Self::Recheck(_)
+            | Self::ConfigureSharing(..)
             | Self::FinishRecheck
             | Self::ReplaceMissing
             | Self::InvalidateCompletion(_)

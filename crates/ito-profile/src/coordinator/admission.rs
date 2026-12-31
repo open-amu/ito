@@ -64,7 +64,17 @@ pub(super) fn assign(
             }
             // Retirement preserves the control version. Keep a refused
             // choice or failed scan visible until a command or reopen.
-            let report = shared.parking.get(task);
+            // A stale read cannot replace a damaged suspension with
+            // Parked::Retry. Revisit on the next scan like a lost snapshot.
+            let Some(report) = super::observed(
+                shared
+                    .parking
+                    .carry_sharing(&shared.store, task)
+                    .map_err(Into::into),
+            )?
+            else {
+                return Ok(None);
+            };
             let displaced = snapshot.displaced.is_some();
             if slots
                 .replacement

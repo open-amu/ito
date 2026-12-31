@@ -7,6 +7,7 @@ mod intent;
 mod names;
 mod request;
 mod selection;
+mod sharing;
 pub use add::{AddOptions, AddReceipt, FileChoice};
 pub(crate) use selection::manifest;
 

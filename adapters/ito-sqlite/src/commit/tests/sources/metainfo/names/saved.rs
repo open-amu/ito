@@ -304,7 +304,12 @@ fn an_allocated_folder_and_deselected_objects_survive_until_release() -> Result<
     let released = first.listing(&store).expect("released");
     assert!(released.files.is_empty() && released.locations.is_none());
     assert_eq!(
-        store.task_titles(request.scope, &[receipt.task])?[0].as_deref(),
+        store.task_details(
+            request.scope,
+            &[(receipt.task, receipt.control_version, receipt.revision)]
+        )?[0]
+            .title
+            .as_deref(),
         Some("Album")
     );
     assert!(

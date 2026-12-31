@@ -81,7 +81,16 @@ impl<'a> SessionWorker<'a> {
                 return Ok(());
             }
             let registered = shared.store.register()?;
-            let (task, binding, pending) = reread(shared, || self.snapshot(previous.take()))?;
+            let (task, binding, pending) = reread(shared, || {
+                let (task, binding, pending) = self.snapshot(previous.take())?;
+                if previous_intent != Some(task.control_version()) {
+                    shared.parking.carry_sharing(&shared.store, &task)?;
+                }
+                #[cfg(test)]
+                self.inject_output_full(task.control_version(), binding)?;
+                self.review_hold(&task, pending)?;
+                Ok((task, binding, pending))
+            })?;
             previous = binding;
             // This writer may survive pause and resume. Its last sharing
             // reply and rate baseline belong to the preceding intent.
@@ -91,9 +100,6 @@ impl<'a> SessionWorker<'a> {
                 last_probe = None;
             }
             self.retain_sample(&task);
-            #[cfg(test)]
-            self.inject_output_full(control_version, binding)?;
-            self.review_hold(&task, pending);
             let closing = shared.closing.load(Ordering::Acquire);
             // A superseded create has no writer to stop. Let the
             // coordinator retry a busy drain while it is still scanning.

@@ -8,8 +8,6 @@ use std::time::Duration;
 
 fn traffic(received: u64, sent: u64, peers: Option<u32>) -> Traffic {
     Traffic {
-        downloaded_bytes: 8192,
-        uploaded_bytes: 128,
         download_bytes_per_second: received,
         upload_bytes_per_second: sent,
         peers,
@@ -43,6 +41,11 @@ fn a_missing_file_or_full_disk_hides_even_fresh_rates_and_peer_counts() {
             })
         );
         assert_eq!(direct.traffic, Some(traffic(0, 0, None)));
+        let totals = direct.sharing.totals.expect("counters");
+        assert_eq!(
+            (totals.downloaded_bytes(), totals.uploaded_bytes()),
+            (8192, 128)
+        );
     }
 }
 

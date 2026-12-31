@@ -105,6 +105,7 @@ impl Scheduler {
         match request.command {
             Command::Remove(_) => self.urgent(bytes),
             Command::Create(_)
+            | Command::ConfigureSharing(_)
             | Command::Pause(_)
             | Command::Recheck(_)
             | Command::Resume(_)

@@ -5,6 +5,43 @@ use crate::{ControlVersion, Desired, DomainError, Revision, Task, TaskId};
 use super::{binding, new_task};
 
 #[test]
+fn sharing_advances_both_versions_without_overflow_or_an_extra_writer() {
+    let task = new_task();
+    let owner = task.execution().task;
+    let changed = task
+        .configure_sharing(owner, task.control_version())
+        .expect("policy");
+    assert_eq!(
+        task.clone().rebuild_intent(
+            ControlVersion::INITIAL,
+            changed.control_version(),
+            Desired::Run,
+            0,
+            0,
+            None,
+        ),
+        Ok(changed)
+    );
+    for exhausted in [
+        Task {
+            revision: Revision::MAX,
+            ..task.clone()
+        },
+        Task {
+            control_version: ControlVersion::new(u64::MAX).expect("last"),
+            ..task
+        },
+    ] {
+        let before = exhausted.clone();
+        assert_eq!(
+            exhausted.configure_sharing(owner, exhausted.control_version()),
+            Err(DomainError::VersionExhausted)
+        );
+        assert_eq!(exhausted, before);
+    }
+}
+
+#[test]
 fn version_checks_precede_repeated_target_checks() {
     let task = new_task();
     let id = task.execution().task;

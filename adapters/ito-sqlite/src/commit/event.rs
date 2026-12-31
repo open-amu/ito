@@ -25,6 +25,7 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
     let projection = Projection::from_task(plan.next(), sequence);
     let kind = match plan.write() {
         Write::Create(..) => "create",
+        Write::ConfigureSharing(..) => "configure_sharing",
         Write::Recheck(_) => "recheck",
         Write::FinishRecheck => "rechecked",
         Write::ReplaceMissing => "replace_missing",

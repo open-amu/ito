@@ -32,6 +32,8 @@ pub struct TaskStatus {
     /// Live verified pieces, otherwise the last seal for this selection.
     /// Absent only while unknown. Recheck work is counted in Activity::Checking.
     pub verified: Option<VerifiedBytes>,
+    /// Upload policy, counters and eligibility at this revision.
+    pub sharing: super::SharingView,
     /// Latest traffic measurement on this writer.
     pub traffic: Option<Traffic>,
 }
@@ -105,17 +107,12 @@ impl DiscoveryIssue {
     }
 }
 
-/// Payload counters include previous writers and can be lower bounds
-/// after a crash. Speeds are measured between observations on this writer.
+/// Speeds are measured between observations on this writer.
 /// When files or space block the task, or the sample is at least three
 /// seconds old at delivery, speeds are zero and the peer count is absent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct Traffic {
-    /// Cumulative received payload, excluding recheck and offline submissions.
-    pub downloaded_bytes: u64,
-    /// Cumulative sent payload.
-    pub uploaded_bytes: u64,
     /// Received payload per second, zero before the second sample.
     pub download_bytes_per_second: u64,
     /// Sent payload per second, zero before the second sample.

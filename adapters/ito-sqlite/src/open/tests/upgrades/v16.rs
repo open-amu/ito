@@ -24,6 +24,7 @@ fn upgrading_a_parked_task_does_not_invalidate_its_inherited_selection() -> Resu
             "host_tasks",
             "recheck_requests",
             "exit_reviews",
+            "sharing_intents",
         ] {
             assert!(db.table_exists(Some("main"), table)?);
             assert!(!db.prepare(&format!("SELECT 1 FROM {table}"))?.exists([])?);
@@ -206,4 +207,9 @@ fn an_interrupted_invalidation_upgrade_keeps_the_original_database_and_backup() 
 #[test]
 fn failed_recheck_upgrade_preserves_operations_and_the_old_backup() -> Result<()> {
     failed_upgrade("guard_check_intent", "recheck_requests")
+}
+
+#[test]
+fn failed_sharing_intent_upgrade_restores_the_original_receipts_and_events() -> Result<()> {
+    failed_upgrade("guard_sharing_intent", "sharing_intents")
 }

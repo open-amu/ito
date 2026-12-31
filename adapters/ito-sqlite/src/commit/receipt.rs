@@ -16,6 +16,7 @@ fn canonical(command: Command) -> [u8; 17] {
     let (tag, first, second) = match command {
         Command::Create(c) => (1, c.download.source.get(), c.download.output.get()),
         Command::Remove(c) => (2, c.task.get(), c.expected.get()),
+        Command::ConfigureSharing(c) => (7, c.task.get(), c.expected.get()),
         Command::Recheck(c) => (6, c.task.get(), c.expected.get()),
         Command::Pause(c) => (3, c.task.get(), c.expected.get()),
         Command::Resume(c) => (4, c.task.get(), c.expected.get()),
@@ -62,7 +63,7 @@ pub(super) fn lookup(
     {
         return Err(StoreError::RequestConflict);
     }
-    Ok(Some(Receipt {
+    let receipt = Receipt {
         request,
         window,
         epoch: scope.epoch,
@@ -72,7 +73,13 @@ pub(super) fn lookup(
             .ok_or(StoreError::Corrupt)?,
         revision: Revision::new(row.get("revision")?).ok_or(StoreError::Corrupt)?,
         sequence: row.get("seq")?,
-    }))
+    };
+    if let Some(Command::ConfigureSharing(command)) = replay.map(|request| request.command)
+        && crate::checkpoint::sharing::original(db, receipt)? != command.policy
+    {
+        return Err(StoreError::RequestConflict);
+    }
+    Ok(Some(receipt))
 }
 
 pub(super) fn save(
@@ -87,6 +94,7 @@ pub(super) fn save(
     let kind = match input.command {
         Command::Create(_) => "create",
         Command::Remove(_) => "remove",
+        Command::ConfigureSharing(_) => "configure_sharing",
         Command::Recheck(_) => "recheck",
         Command::Pause(_) => "pause",
         Command::Resume(_) => "resume",

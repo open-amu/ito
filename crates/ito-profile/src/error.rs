@@ -27,6 +27,8 @@ pub enum ProfileError {
     /// The requested features are unsupported. Omit the listed capabilities
     /// or leave the current network settings unchanged.
     UnsupportedNetwork(NetworkCapabilities),
+    /// Completed seeding is unavailable. Choose Disabled or DuringDownload.
+    UnsupportedSharing,
     /// The save directory uses the old private layout. Leave it untouched
     /// and add the downloads to a fresh profile.
     UnsupportedLayout,
@@ -178,6 +180,7 @@ impl fmt::Display for ProfileError {
             Self::Source(_) => "source unavailable or invalid",
             Self::Driver(_) => "transfer backend unavailable",
             Self::UnsupportedNetwork(_) => "unsupported network capabilities",
+            Self::UnsupportedSharing => "unsupported sharing policy",
             Self::UnsupportedLayout => "unsupported download layout",
             Self::Missing => "task or metainfo unavailable",
             Self::ReaderClosed => "playback reader closed",

@@ -31,6 +31,7 @@ impl ProfileError {
                 DriverError::Native => ErrorAction::Inspect,
             },
             Self::UnsupportedNetwork(_) => ErrorAction::ConfigureNetwork,
+            Self::UnsupportedSharing => ErrorAction::CorrectInput,
             Self::UnsupportedLayout => ErrorAction::NewProfile,
             Self::Missing | Self::Timeout => ErrorAction::Refresh,
             Self::ReaderClosed => ErrorAction::ReopenHandle,

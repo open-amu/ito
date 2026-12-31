@@ -32,6 +32,10 @@ pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus,
             .or_else(|| task.progress())
             .map(Into::into),
         traffic: None,
+        sharing: SharingView {
+            totals: report.sample(task).map(|sample| sample.totals),
+            ..SharingView::default()
+        },
     };
     status.activity = match report {
         Report::Idle | Report::Retained(_) => inactive(task),
@@ -65,6 +69,9 @@ pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus,
             }
             let current = observation.flow.as_ref().filter(|flow| flow.current(task));
             status.traffic = current.map(|flow| flow.traffic());
+            if observation.sharing && current.is_some() && status.sharing.totals.is_some() {
+                status.sharing.state = UploadState::Active;
+            }
             let sampled = current.map(|flow| flow.at);
             status.activity = live(task, hold, route, observation);
             return (status, sampled);

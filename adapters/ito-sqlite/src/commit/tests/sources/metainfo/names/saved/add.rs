@@ -9,6 +9,7 @@ use ito_ports::{
     watch::{Filter, Projection, WatchStore},
 };
 
+mod sharing;
 mod windows;
 
 fn initial(start: Start) -> InitialSelection {
@@ -19,6 +20,7 @@ fn initial(start: Start) -> InitialSelection {
     )
     .expect("native choice");
     InitialSelection {
+        sharing: Default::default(),
         host_task_id: HostTaskId::from_bytes([6; 16]),
         start,
         all_files: false,
@@ -33,9 +35,16 @@ fn add(
     plan: CommitPlan,
     start: Start,
 ) -> Result<(Receipt, Task)> {
-    let plan = plan
-        .with_initial(initial(start))
-        .expect("initial selection");
+    add_with(store, request, plan, initial(start))
+}
+
+fn add_with(
+    store: &SqliteStore,
+    request: Request,
+    plan: CommitPlan,
+    initial: InitialSelection,
+) -> Result<(Receipt, Task)> {
+    let plan = plan.with_initial(initial).expect("initial selection");
     let task = plan.next().clone();
     let receipt = store.writer.transact(move |db| {
         let group = ManagedFiles {

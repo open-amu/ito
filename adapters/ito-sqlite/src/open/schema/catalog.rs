@@ -199,6 +199,7 @@ const SCHEMA: &[Migration] = &[
             include_str!("../../../migrations/045_recheck.sql"),
             include_str!("../../../migrations/046_replacement.sql"),
             include_str!("../../../migrations/047_exit_reviews.sql"),
+            include_str!("../../../migrations/048_sharing_intents.sql"),
         ],
         before: None,
         after: Some(|db, _| {
@@ -215,6 +216,7 @@ fn validate_current(db: &Connection) -> Result<()> {
     add_windows::validate(db)?;
     invalidations::validate(db)?;
     recheck::validate(db)?;
+    crate::checkpoint::sharing::validate_intents(db)?;
     crate::sources::metainfo::validate_names(db)?;
     crate::selection::validate_add(db)?;
     crate::selection::saved::validate(db)

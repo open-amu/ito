@@ -11,8 +11,8 @@ const _: () = assert!(
         + SCAN_ROWS as usize * size_of::<crate::Projection>()
         + STATUS_ROWS
             * (size_of::<VisibleStatus>()
-                + size_of::<Option<crate::TaskTitle>>()
-                + size_of::<crate::TaskId>())
+                + size_of::<ito_sqlite::TaskDetails>()
+                + size_of::<(crate::TaskId, crate::ControlVersion, ito_domain::Revision)>())
         + 65536
         <= 1024 * 1024
 );
@@ -66,7 +66,7 @@ impl Subscription {
             start.snapshot(self.scope, TaskView::recorded, |row| &row.record)?;
         let mut delivery = stream.delivery.clone();
         let result = (|| {
-            self.titles(list.rows_mut())?;
+            self.details(list.rows_mut())?;
             for row in list.rows_mut() {
                 if let Some(cause) = self.shared.parking.waiting(&row.record) {
                     row.parked(cause);
@@ -103,8 +103,8 @@ impl Subscription {
         result
     }
 
-    fn titles(&self, rows: &mut [TaskView]) -> Result<(), ProfileError> {
-        crate::status::titles(&self.shared, self.scope, rows, || {
+    fn details(&self, rows: &mut [TaskView]) -> Result<(), ProfileError> {
+        crate::status::details(&self.shared, self.scope, rows, || {
             self.shared.ensure_open()?;
             if matches!(
                 *self.access.lock().map_err(|_| ProfileError::Thread)?,
@@ -157,7 +157,7 @@ impl Subscription {
             }
             next.delivered(now);
         }
-        self.titles(&mut rows)?;
+        self.details(&mut rows)?;
         *delivery = next;
         if batch.is_some() {
             *stage = Poll::Delivered(through);
@@ -175,7 +175,9 @@ fn apply(
     if &row.record != record {
         return Err(StoreFailure::Corrupt.into());
     }
-    row.status = sample.at(now);
+    let mut current = sample.at(now);
+    current.sharing.merge(row.status.sharing);
+    row.status = current;
     Ok(())
 }
 

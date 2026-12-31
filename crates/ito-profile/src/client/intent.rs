@@ -81,8 +81,18 @@ impl ProfileClient {
             if current.desired() == desired
                 && !(desired == Desired::Paused && current.recheck_requested())
             {
-                if desired == Desired::Run && self.shared.parking.retry(&current) {
-                    self.shared.store.wake();
+                if desired == Desired::Run {
+                    match self
+                        .shared
+                        .parking
+                        .carry_sharing(&self.shared.store, &current)
+                    {
+                        Err(StoreFailure::StalePlan) => return Err(StoreFailure::Busy.into()),
+                        result => result?,
+                    };
+                    if self.shared.parking.retry(&current) {
+                        self.shared.store.wake();
+                    }
                 }
                 return Ok(expected);
             }
@@ -135,6 +145,7 @@ impl ProfileClient {
                     }
                     (
                         Command::Pause(_)
+                        | Command::ConfigureSharing(_)
                         | Command::Recheck(_)
                         | Command::Resume(_)
                         | Command::Remove(_),

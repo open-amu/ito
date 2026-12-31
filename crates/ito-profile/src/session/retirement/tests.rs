@@ -2,6 +2,7 @@
 //! times out. The same workers must finish, each handing off exactly once.
 
 mod reader;
+mod sharing;
 
 use crate::{
     Desired, ManagedProfile, PrincipalId, ProfileClient, ProfileError, ProfileOptions, Shared,

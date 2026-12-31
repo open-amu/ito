@@ -5,7 +5,8 @@ use core::num::NonZeroU64;
 use ito_domain::{ControlVersion, RequestId, Revision, TaskId};
 
 use super::{
-    Authorization, Create, OperationId, Pause, PrincipalId, Recheck, Remove, Resume, Select,
+    Authorization, ConfigureSharing, Create, OperationId, Pause, PrincipalId, Recheck, Remove,
+    Resume, Select,
 };
 use crate::store::{History, ProfileId, StoreEpoch};
 
@@ -71,6 +72,8 @@ pub enum Command {
     Resume(Resume),
     /// Request a fresh check of existing files.
     Recheck(Recheck),
+    /// Set the upload policy without sending a grant.
+    ConfigureSharing(ConfigureSharing),
     /// Change the selected files through the selection acceptance port.
     Select(Select),
     /// Remove a task.
@@ -85,6 +88,7 @@ impl Command {
             Self::Pause(pause) => pause.request,
             Self::Resume(resume) => resume.request,
             Self::Recheck(check) => check.request,
+            Self::ConfigureSharing(sharing) => sharing.request,
             Self::Select(select) => select.request,
             Self::Remove(remove) => remove.request,
         }

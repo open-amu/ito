@@ -5,6 +5,7 @@ mod budget;
 mod review;
 #[cfg(test)]
 mod tests;
+mod uploads;
 
 use super::*;
 use crate::announce::AnnounceStatus;
@@ -161,6 +162,9 @@ impl SessionWorker<'_> {
         let closed = progress.settings() == NetworkSettings::CLOSED;
         if closed || !matches!(progress, NetworkProgress::Ready(_)) {
             self.network.started = None;
+            if self.sharing == Some(ito_ports::sharing::SharingReply::Active) {
+                self.sharing = None;
+            }
         }
         let mut review = match progress {
             NetworkProgress::Pending(_) | NetworkProgress::Restricted(_) => {

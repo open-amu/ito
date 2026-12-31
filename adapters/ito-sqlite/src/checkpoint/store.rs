@@ -87,6 +87,7 @@ impl CheckpointStore for SqliteStore {
         history: History,
         plan: CommitPlan,
     ) -> std::result::Result<(), StoreFailure> {
+        let stop = self.sharing_stop(&plan)?;
         self.writer
             .transact(move |db| {
                 let Write::Checkpoint(snapshot) = plan.write() else {
@@ -100,7 +101,8 @@ impl CheckpointStore for SqliteStore {
                         .map_err(|_| StoreError::InvalidPlan)?;
                 }
                 group.save(db, history, task, snapshot)?;
-                commit::checkpoint(db, &plan)
+                commit::checkpoint(db, &plan)?;
+                super::sharing::save_stop(db, plan.next(), stop)
             })
             .map_err(Into::into)
     }

@@ -9,7 +9,7 @@ use ito_domain::{
     RequestId, Selection, Task,
 };
 use ito_ports::{
-    acceptance::{Assignment, Create, Pause, Resume, Select},
+    acceptance::{Assignment, ConfigureSharing, Create, Pause, Resume, Select},
     store::{CommitPlan, WriteAuthority, WriteAuthority::*},
 };
 
@@ -85,7 +85,16 @@ fn every_intent_change_requires_scoped_acceptance() -> Result<(), DomainError> {
         },
     )?;
     let removal = CommitPlan::remove(&task, remove(&task))?;
-    for plan in [create, pause, resume, removal] {
+    let policy = CommitPlan::configure_sharing_intent(
+        &task,
+        ConfigureSharing {
+            request: RequestId::new(5).expect("request"),
+            task: owner.task,
+            expected: task.control_version(),
+            policy: Default::default(),
+        },
+    )?;
+    for plan in [create, pause, resume, removal, policy] {
         check(&plan, &[Acceptance], None);
     }
     Ok(())

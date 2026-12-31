@@ -47,6 +47,21 @@ impl<'a> CheckedWrite<'a> {
         {
             return Err(StoreError::InvalidPlan);
         }
+        if let ito_ports::store::Write::ConfigureSharing(_, policy) = plan.write() {
+            let previous = current.as_ref().ok_or(StoreError::InvalidPlan)?;
+            let (profile, epoch) = crate::authority::identity(db)?;
+            let history = ito_ports::store::History { profile, epoch };
+            if *policy
+                == crate::checkpoint::sharing::policy(
+                    db,
+                    history,
+                    previous.execution().task,
+                    previous.control_version(),
+                )?
+            {
+                return Err(StoreError::InvalidPlan);
+            }
+        }
         let seq = event::reserve(db)?;
         projection::apply(db, self, seq)?;
         Ok(seq)

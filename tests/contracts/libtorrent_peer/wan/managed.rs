@@ -9,6 +9,8 @@ pub(super) mod reconnect;
 mod subscription;
 #[path = "managed/tracker.rs"]
 mod tracker;
+#[path = "managed/upload.rs"]
+mod upload;
 
 use super::{ManagedDir, Peer, isolated, peer, poll, slots};
 use ito_domain::{

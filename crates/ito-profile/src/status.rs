@@ -4,12 +4,14 @@
 mod model;
 mod reason;
 mod recent;
+mod sharing;
 #[cfg(test)]
 pub(crate) use TaskBlocker::*;
 pub use model::{Activity, Discovery, DiscoveryIssue, TaskStatus, TaskView, Traffic, WaitReason};
 #[cfg(test)]
 pub(crate) use reason::network;
 pub(crate) use recent::{Latest, Recent};
+pub use sharing::{SharingView, UploadState};
 #[cfg(test)]
 pub(crate) fn reported(shared: &crate::Shared, task: &crate::Task) -> Activity {
     reason::status(task, shared.parking.get(task), std::time::Instant::now()).activity
@@ -99,7 +101,8 @@ impl TaskBlocker {
             }
             ProfileError::Thread => Self::Worker,
             ProfileError::Source(ito_ports::sources::SourceError::KeyUnavailable) => Self::Keys,
-            ProfileError::Storage(_)
+            ProfileError::UnsupportedSharing
+            | ProfileError::Storage(_)
             | ProfileError::Service(_)
             | ProfileError::Worker(_)
             | ProfileError::Source(_)
@@ -139,7 +142,7 @@ impl ProfileClient {
                     .current(self.scope, task_id)?
                     .ok_or(ProfileError::Missing)
             })?;
-            titles(
+            details(
                 &self.shared,
                 self.scope,
                 std::slice::from_mut(&mut view),
@@ -170,7 +173,9 @@ pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
             status.discovery = Discovery::Off;
             if matches!(
                 status.activity,
-                Activity::Transferring | Activity::Blocked(TaskBlocker::NetworkConditions)
+                Activity::Transferring
+                    | Activity::Sharing
+                    | Activity::Blocked(TaskBlocker::NetworkConditions)
             ) {
                 status.activity = Activity::Starting;
             }
@@ -178,6 +183,7 @@ pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
             // Reauthenticate the entire source inventory on unlock.
             status.network = None;
         }
+        row.status.sharing.state = row.upload_state();
     }
 }
 
@@ -208,7 +214,7 @@ fn read_view(
 
 // Titles are immutable across edits and release. Bound the lookup scratch
 // space independently of the full list, and recheck the grant on every page.
-pub(crate) fn titles(
+pub(crate) fn details(
     shared: &crate::Shared,
     scope: crate::Scope,
     rows: &mut [TaskView],
@@ -216,13 +222,38 @@ pub(crate) fn titles(
 ) -> Result<(), ProfileError> {
     for page in rows.chunks_mut(ito_ports::watch::STATUS_ROWS) {
         check()?;
-        let ids: Vec<_> = page.iter().map(|row| row.record.task).collect();
-        let titles = shared.store.task_titles(scope, &ids)?;
-        if titles.len() != page.len() {
+        let ids: Vec<_> = page
+            .iter()
+            .map(|row| {
+                (
+                    row.record.task,
+                    row.record.control_version,
+                    row.record.revision,
+                )
+            })
+            .collect();
+        let details = shared.store.task_details(scope, &ids)?;
+        if details.len() != page.len() {
             return Err(StoreFailure::Corrupt.into());
         }
-        for (row, title) in page.iter_mut().zip(titles) {
-            row.title = title;
+        for (row, detail) in page.iter_mut().zip(details) {
+            row.title = detail.title;
+            let Some(intent) = detail.intent else {
+                continue;
+            };
+            let sharing = &mut row.status.sharing;
+            sharing.intent = intent;
+            if let Some(reason) = detail.reached {
+                sharing.state = reason.into();
+            }
+            if detail.has_meter && !row.record.released && sharing.totals.is_none() {
+                check()?;
+                let _workspace = shared.scheduler.admit_metainfo()?;
+                sharing.totals =
+                    shared
+                        .store
+                        .sharing_totals(scope, row.record.task, row.record.revision)?;
+            }
         }
     }
     Ok(())

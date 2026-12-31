@@ -47,6 +47,9 @@ pub(super) fn with_current_traffic(
     );
     let expired =
         sampled.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(3));
+    if (blocked || expired) && status.sharing.state == super::UploadState::Active {
+        status.sharing.state = super::UploadState::Pending;
+    }
     if let Some(traffic) = &mut status.traffic
         && (blocked || expired)
     {

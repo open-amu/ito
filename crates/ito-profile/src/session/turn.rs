@@ -166,8 +166,8 @@ impl SessionWorker<'_> {
                 self.hold = Hold::Space(task.control_version(), self.hold.local());
                 if let Some(binding) = binding {
                     self.driver.inhibit_network(binding);
+                    self.sharing = None;
                     if cause == StoreFailure::OutputFull {
-                        self.sharing = None;
                         self.transfer = self
                             .transfer
                             .after_output_full(self.driver.interrupted_transfer(binding))?;

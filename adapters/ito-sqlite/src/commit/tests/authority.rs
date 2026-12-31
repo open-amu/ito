@@ -181,6 +181,18 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     )
     .expect("recheck");
     let checked = CommitPlan::finish_recheck(check.next()).expect("direct");
+    let upload = CommitPlan::configure_sharing_intent(
+        current,
+        ito_ports::acceptance::ConfigureSharing {
+            request: RequestId::new(73).expect("request"),
+            task: receipt.task,
+            expected: current.control_version(),
+            policy: ito_ports::sharing::SharingIntent::new(
+                &ito_domain::SharingPolicy::DuringDownload(ito_domain::SharingGoal::CONTINUOUS),
+            ),
+        },
+    )
+    .expect("upload intent");
     let changed = CommitPlan::replace_missing(check.next()).expect("drained");
     let damage = CommitPlan::invalidate_completion(retire.next(), 0).expect("complete default");
     let Write::Checkpoint(sample) = checkpoint.write() else {
@@ -198,6 +210,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         ..request
     };
     for (plan, allowed, forbidden) in [
+        (&upload, WriteAuthority::Acceptance, WriteAuthority::Sharing),
         (
             &check,
             WriteAuthority::Acceptance,
@@ -252,6 +265,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         );
     }
     for wrong in [
+        &upload,
         &checkpoint,
         &dispatch,
         &confirmed,
@@ -266,7 +280,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         );
     }
     for wrong in [
-        &dispatch, &confirmed, &retire, &discard, &damage, &restart, &configure, &grant,
+        &dispatch, &confirmed, &retire, &discard, &damage, &restart, &configure, &grant, &upload,
     ] {
         assert_eq!(
             store.save_checkpoint(history, wrong.clone()),
@@ -275,7 +289,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     }
     for plan in [
         pause, hold, verified, observed, select, confirmed, refused, unpinned, checkpoint, restart,
-        retire, discard, damage, configure, grant,
+        retire, discard, damage, configure, grant, upload,
     ] {
         assert_eq!(
             store.persist(history, plan.clone(), Some(ticket)),
@@ -309,6 +323,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
                  AND NOT EXISTS (SELECT 1 FROM checkpoints)
                  AND NOT EXISTS (SELECT 1 FROM completion_invalidations)
                  AND NOT EXISTS (SELECT 1 FROM sharing_settings)
+                 AND NOT EXISTS (SELECT 1 FROM sharing_intents)
                  AND NOT EXISTS (SELECT 1 FROM restarts)
                  AND NOT EXISTS (SELECT 1 FROM operations WHERE kind='select')",
             )

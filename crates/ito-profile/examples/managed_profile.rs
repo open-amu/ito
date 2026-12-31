@@ -4,8 +4,8 @@
 use ito_profile::{
     Activity, AddOptions, ErrorAction, Filter, HostTaskId, ListUpdate, ManagedProfile,
     NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings, PrincipalId,
-    ProfileError, ProfileOptions, ReadStatus, Session, ShutdownState, Torrent, WaitReason,
-    create_private_directory, info,
+    ProfileError, ProfileOptions, ReadStatus, Session, SharingGoal, SharingPolicy, ShutdownState,
+    Torrent, UploadState, WaitReason, create_private_directory, info,
 };
 use std::{
     error::Error,
@@ -94,7 +94,8 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     // each addition and persists it with its own download record.
     let key: HostTaskId = "54de75d0-3a58-4ca5-bbaf-189ebcc324f4".parse()?;
     save(&database.join("download"), key, TORRENT)?;
-    let receipt = client.add(key, &torrent, AddOptions::default())?;
+    let upload = SharingPolicy::DuringDownload(SharingGoal::CONTINUOUS);
+    let receipt = client.add(key, &torrent, AddOptions::default().sharing(upload.clone()))?;
 
     // The next call confirms the previous update. Replace the whole
     // list on Full, then overwrite by task in delivery order.
@@ -115,6 +116,8 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
         .ok_or("creation absent from the list")?;
     assert_eq!(current.record.control_version, receipt.control_version);
     assert_eq!(current.title.as_deref(), Some("a"));
+    assert_eq!(current.status.sharing.policy(), upload);
+    assert_ne!(current.status.sharing.state, UploadState::Active);
     let files = client.files(receipt.task)?;
     assert_eq!(files[0].path, "a");
     assert!(files[0].selected && !files[0].missing);
@@ -130,6 +133,30 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     list.cancel();
     let cancelled = list.next(wait).expect_err("cancelled subscription");
     assert_eq!(cancelled.action(), ErrorAction::Stop);
+
+    // A policy change advances the control version. Do this before
+    // opening a reader. Repeating the same setting keeps the version.
+    let disabled = SharingPolicy::Disabled;
+    let version = client.configure_sharing(
+        receipt.task,
+        disabled.clone(),
+        Some(receipt.control_version),
+    )?;
+    assert_ne!(version, receipt.control_version);
+    assert_eq!(
+        client.configure_sharing(receipt.task, disabled, Some(version))?,
+        version
+    );
+    let sharing = client.task_view(receipt.task)?.status.sharing;
+    assert_eq!(sharing.state, UploadState::Disabled);
+    if let Some(totals) = sharing.totals {
+        println!(
+            "payload down {} up {} ratio {:?}",
+            totals.downloaded_bytes(),
+            totals.uploaded_bytes(),
+            totals.ratio()
+        );
+    }
 
     // A queued download still has run intent. Opening a selected file
     // requests priority without pausing or resuming any other task.
@@ -160,8 +187,7 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
 
     // Use one observation for the last sealed result and the current
     // activity. A fresh selection may still be waiting for its first seal.
-    // Cumulative payload includes duplicate blocks. Use verified bytes
-    // for progress even when the payload count exceeds the file size.
+    // Use verified bytes for progress. Payload can include duplicate blocks.
     let task = client.task_view(receipt.task)?;
     if let Some(review) = task.status.network {
         println!(

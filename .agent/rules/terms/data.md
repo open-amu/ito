@@ -121,6 +121,13 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 分享策略、分享动作、分享应答 | `SharingPolicy`, `SharingAction`, `SharingReply` | Eligibility per execution, durable grant, and verification of the original action | Pause, reselection and shutdown all revoke |
 | 分享规则、分享指令、分享授权状态 | `SharingRule`, `SharingDirective`, `SharingStatus` | Combined goals, the policy or grant write, and its durable fact | Matched by history, binding, choice and checkpoint serial |
 | 分享驱动、分享存储 | `SharingDriver`, `SharingStore` | Carry the grant to the real writer and verify it, and keep policy and grants | Do not infer the end of sharing from a finished download |
+| 设置分享策略 | `ConfigureSharing`, `configure_sharing` | A versioned application command. No writer or network permission required | A host checkpoint setting cannot override it |
+| 分享策略意图 | `SharingIntent` | Canonical fixed-width command value retained across reopens and backup activation | Never a send right |
+| 任务详情 | `TaskDetails` | Bounded join of a task title and applicable sharing record at a listed revision | No grant |
+| 分享视图、上传状态 | `SharingView`, `UploadState` | The policy at this revision, observed counters and the reason for sending or waiting | No guarantee of drain |
+| 分享记录 | `SharingRecord` | The original instruction plus any proven first stop under that instruction | Linked to a receipt and a seal |
+| 分享达标 | `SharingEnd` | First proven sufficient condition or conjunction under one explicit policy | Later received bytes cannot undo this observation |
+| 分享计量 | `SharingTotals` | Confirmed bytes and active time with their uncertainty, excluding private writer identity | A missing observation cannot show a ratio |
 | 分享资格评估 | `SharingAssessment` | Verdict from one completeness, sample and goal | Not an upload grant |
 | 上传请求 | `Upload` | A peer asks for one block of a verified piece | Separate from local playback budgets |
 

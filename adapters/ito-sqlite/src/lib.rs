@@ -40,6 +40,7 @@ pub use keys::KeyReservation;
 pub use open::{OpenMode, ProfileIdentity, RestoreInventory};
 pub use process_lock::{ExitReview, HolderStart, ProcessLock};
 pub use projection::InventoryTicket;
+pub use sources::metainfo::TaskDetails;
 type Result<T> = std::result::Result<T, StoreError>;
 
 /// The host shares one store per profile through `Arc`. Each store owns one
