@@ -13,7 +13,8 @@ def header(source: bytes) -> bytes:
             and source.index(invoke) < source.index(field) and access and access[-1] == b"private:"
             and b"m_ito_transaction" not in source and b"ito_request" not in source,
             "unexpected DHT RPC manager layout")
-    source = source.replace(invoke, invoke[:-2] + b", std::weak_ptr<void> const* grant = nullptr);")
+    source = source.replace(invoke, b"bool ito_valid_vote(msg const& m) const;\n\t"
+                            + invoke[:-2] + b", std::weak_ptr<void> const* grant = nullptr);")
     return source.replace(field, b"""struct ito_request {
 \t\tobserver_ptr reply;
 \t\tstd::uint64_t nonce;
@@ -52,6 +53,24 @@ INVOKE = b"bool rpc_manager::invoke(entry& e, udp::endpoint const& target_addr\n
 UNREACHABLE = b"void rpc_manager::unreachable(udp::endpoint const& ep)"
 TICK = b"time_duration rpc_manager::tick()"
 OBSERVER = b"observer_ptr o = i->second;"
+
+# node::incoming takes an external IP vote before it delivers the RPC.
+# Check any vote without consuming the transaction needed by incoming().
+VOTE = b"""bool rpc_manager::ito_valid_vote(msg const& m) const
+{
+\tif (!m_settings.get_bool(settings_pack::dht_read_only) || !m.message.dict_find_string("ip")) return true;
+\tauto const kind = m.message.dict_find_string_value("y");
+\tif (kind != "r" && kind != "e") return false;
+\tauto const wire = m.message.dict_find_string_value("t");
+\tif (wire.size() != 16) return false;
+\tauto ptr = wire.begin();
+\tauto const i = m_transactions.find(aux::read_uint64(ptr));
+\treturn i != m_transactions.end() && m.addr == i->second.reply->target_ep()
+\t\t&& i->second.nonce == aux::read_uint64(ptr) && !i->second.revoked()
+\t\t&& !(i->second.reply->flags & observer::flag_done);
+}
+
+"""
 
 
 def observers(source: bytes) -> bytes:
@@ -114,6 +133,7 @@ def rpc(source: bytes) -> bytes:
             source.count(b"reply with transaction id: %d") == 1,
             "unexpected DHT RPC log format")
     source = observers(source)
+    source = source.replace(UNREACHABLE, VOTE + UNREACHABLE)
     source = source.replace(INVOKE, INVOKE[:-1] + b", std::weak_ptr<void> const* grant)")
     # Never map an invalid length to a real key. Announcements keep two bytes.
     source = source.replace(INCOMING, b"""auto transaction_id = m.message.dict_find_string_value("t");

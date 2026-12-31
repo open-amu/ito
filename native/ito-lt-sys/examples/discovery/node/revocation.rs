@@ -5,7 +5,7 @@ use super::{Bencode, DiscoverySession, LOCAL, Node, TOPIC, candidate, field, wai
 use ito_lt_sys::NativeError;
 use std::net::{SocketAddr, UdpSocket};
 
-fn query(node: &Node, port: u16, topic: [u8; 20]) -> Vec<u8> {
+fn query(node: &Node, port: u16, topic: [u8; 20]) -> (Vec<u8>, [u8; 20]) {
     let mut packet = [0; 1501];
     let (size, from) = node.0.recv_from(&mut packet).expect("query");
     assert_eq!(from, (LOCAL, port).into());
@@ -23,11 +23,21 @@ fn query(node: &Node, port: u16, topic: [u8; 20]) -> Vec<u8> {
         .and_then(Bencode::bytes)
         .expect("transaction");
     assert_eq!(tx.len(), 16);
-    tx.to_vec()
+    let id = field(args, b"id")
+        .and_then(Bencode::bytes)
+        .expect("node id")
+        .try_into()
+        .expect("20-byte node id");
+    (tx.to_vec(), id)
 }
 
-fn respond(node: &Node, port: u16, tx: &[u8], peer: u16) {
-    let mut reply = b"d1:rd2:id20:NNNNNNNNNNNNNNNNNNNN5:nodes0:6:valuesl".to_vec();
+fn respond(node: &Node, port: u16, tx: &[u8], peer: u16, vote: bool) {
+    let mut reply = vec![b'd'];
+    if vote {
+        reply.extend_from_slice(b"2:ip4:");
+        reply.extend_from_slice(&LOCAL.octets());
+    }
+    reply.extend_from_slice(b"1:rd2:id20:NNNNNNNNNNNNNNNNNNNN5:nodes0:6:valuesl");
     candidate(&mut reply, LOCAL.into(), peer);
     reply.extend_from_slice(b"ee1:t");
     reply.extend_from_slice(tx.len().to_string().as_bytes());
@@ -44,27 +54,27 @@ pub(crate) fn exercise() {
     node.reply(port, "get_peers", None);
     wait(|| owner.status().expect("bootstrap").bootstrapped);
     let first = owner.lookup(TOPIC).expect("initial query");
-    let old = query(&node, port, TOPIC);
+    let (old, _) = query(&node, port, TOPIC);
     let sibling = [42; 20];
     let other = owner.lookup(sibling).expect("unaffected query");
-    let live = query(&node, port, sibling);
+    let (live, _) = query(&node, port, sibling);
     owner.release(first).expect("revoke");
     let second = owner.lookup(TOPIC).expect("same topic");
-    let new = query(&node, port, TOPIC);
+    let (new, id) = query(&node, port, TOPIC);
     assert_ne!(old, new);
     assert_eq!(owner.release(first), Err(NativeError::Stale));
-    respond(&node, port, &old, 16001);
-    respond(&node, port, &old, 16002);
-    respond(&node, port, &new[..2], 16003);
+    respond(&node, port, &old, 16001, true);
+    respond(&node, port, &old, 16002, false);
+    respond(&node, port, &new[..2], 16003, false);
     // A new owner can get the same local port and restart its serials.
     // Even the exact same first eight bytes must not consume its observer.
     let mut prior = new.clone();
     prior[15] ^= 1;
-    respond(&node, port, &prior, 16008);
-    respond(&node, port, &new[..8], 16009);
-    respond(&node, port, &live, 16004);
-    respond(&node, port, &new, 16005);
-    respond(&node, port, &new, 16006);
+    respond(&node, port, &prior, 16008, false);
+    respond(&node, port, &new[..8], 16009, false);
+    respond(&node, port, &live, 16004, false);
+    respond(&node, port, &new, 16005, false);
+    respond(&node, port, &new, 16006, true);
     let mut rows = Vec::new();
     wait(|| {
         while let Some(page) = owner.poll().expect("surviving socket") {
@@ -84,8 +94,9 @@ pub(crate) fn exercise() {
     // without relying on a quiet interval or a timer.
     owner.release(other).expect("release sibling");
     let last = owner.lookup(sibling).expect("regrant");
-    let barrier = query(&node, port, sibling);
-    respond(&node, port, &barrier, 16007);
+    let (barrier, after) = query(&node, port, sibling);
+    assert_eq!(id, after, "expired votes cannot change the live node id");
+    respond(&node, port, &barrier, 16007, true);
     wait(|| {
         let Some(page) = owner.poll().expect("last answer") else {
             return false;

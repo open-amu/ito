@@ -18,6 +18,8 @@ bool dht_tracker::incoming_packet(aux::listen_socket_handle const& s
 \t\t, udp::endpoint const& ep, span<char const> const buf)
 \t{
 parse_datagram();
+\t\tfor (auto& n : m_nodes)
+\t\t\tn.second.dht.incoming(s, m);
 }
 bool dht_tracker::send_packet(aux::listen_socket_handle const& s, entry& e, udp::endpoint const& addr)
 \t{
@@ -53,6 +55,17 @@ class DiscoveryAuditTests(unittest.TestCase):
         self.assertLess(patched.index(b"discovery::allowed(m_log, s, ep)"), patched.index(b"parse_datagram"))
         with self.assertRaisesRegex(ValueError, "KRPC"):
             dht_source.filtered(TRACKER.replace(b"incoming_packet", b"other"))
+
+    def test_the_external_ip_vote_must_be_checked_before_node_dispatch(self):
+        call = b"n.second.dht.incoming(s, m);"
+        patched = dht_source.filtered(TRACKER)
+        self.assertIn(b"if (n.second.dht.m_rpc.ito_valid_vote(m))", patched)
+        self.assertLess(patched.index(b"parse_datagram"), patched.index(b"ito_valid_vote(m)"))
+        self.assertLess(patched.index(b"ito_valid_vote(m)"), patched.index(call))
+        for drift in (TRACKER.replace(call, b""), TRACKER + call,
+                      TRACKER.replace(call, b"dispatch(m);"), call + TRACKER.replace(call, b"")):
+            with self.assertRaisesRegex(ValueError, "KRPC"):
+                dht_source.filtered(drift)
 
     def test_both_send_sites_are_guarded_and_any_new_or_moved_callback_is_rejected(self):
         patched = dht_source.filtered(TRACKER)

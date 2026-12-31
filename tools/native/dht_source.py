@@ -45,7 +45,10 @@ def filtered(source: bytes) -> bytes:
                 b"\t\t, udp::endpoint const& ep, span<char const> const buf)\n\t{")
     callbacks = (b"m_send_fun(n->first, addr, m_send_buf, ec, {});",
                  b"m_send_fun(s, addr, m_send_buf, ec, {});")
+    dispatch = b"n.second.dht.incoming(s, m);"
     require(source.count(header) == source.count(signature) == source.count(incoming) == 1 and
+            source.count(dispatch) == source.count(b".dht.incoming(") == 1 and
+            source.index(incoming) < source.index(dispatch) and
             source.count(b"m_send_fun") == 3 and
             all(source.count(site) == 1 and site in source.split(signature)[1] for site in callbacks),
             "unexpected KRPC interception sites")
@@ -63,6 +66,7 @@ def filtered(source: bytes) -> bytes:
         }"""
     return (source.replace(header, header + b'\n#include "ito_dht_guard.hpp"')
             .replace(incoming, incoming + receive)
+            .replace(dispatch, b"if (n.second.dht.m_rpc.ito_valid_vote(m)) " + dispatch)
             .replace(signature, signature + gate))
 
 

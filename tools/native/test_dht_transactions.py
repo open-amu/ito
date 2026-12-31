@@ -85,6 +85,7 @@ class TransactionTests(unittest.TestCase):
         self.assertIn(b"std::weak_ptr<void> permission;", result)
         self.assertIn(b"return guarded && permission.expired();", result)
         self.assertIn(b"std::weak_ptr<void> const* grant = nullptr", result)
+        self.assertIn(b"bool ito_valid_vote(msg const& m) const;", result)
         self.assertIn(b"std::uint32_t m_ito_transaction = 0;", result)
         self.assertNotIn(b"static", result)
         for drift in (result, source * 2, source.replace(b"uint16_t", b"uint32_t"),
@@ -142,6 +143,18 @@ class TransactionTests(unittest.TestCase):
             self.assertLess(block.index(b"i = m_transactions.erase(i);"), block.index(b"ito_cancel(o);"))
             end = b"return;" if start.startswith(b"void") else b"continue;"
             self.assertIn(end, block.split(b"ito_cancel(o);", 1)[1].split(b"}", 1)[0])
+
+    def test_only_current_read_only_responses_may_supply_an_external_ip_vote(self):
+        source = rpc(SOURCE)
+        self.assertIn(b"bool rpc_manager::ito_valid_vote(msg const& m) const", source)
+        vote = source.split(b"bool rpc_manager::ito_valid_vote", 1)[1].split(b"\n}", 1)[0]
+        for site in (b'!m_settings.get_bool(settings_pack::dht_read_only)', b'!m.message.dict_find_string("ip")',
+                     b'kind != "r" && kind != "e"', b"wire.size() != 16", b"m_transactions.find(",
+                     b"i != m_transactions.end()", b"m.addr == i->second.reply->target_ep()",
+                     b"i->second.nonce == aux::read_uint64(ptr)", b"!i->second.revoked()"):
+            self.assertIn(site, vote)
+        self.assertEqual(vote.count(b"aux::read_uint64(ptr)"), 2)
+        self.assertNotIn(b"erase", vote)
 
     def test_drift_consuming_the_observer_before_the_address_check_refuses_projection(self):
         erase = b"i = m_transactions.erase(i);"
