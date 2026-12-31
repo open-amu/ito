@@ -116,9 +116,9 @@ WHEN (NEW.completion,NEW.verified_bytes,NEW.wanted_bytes)
      IS NOT (OLD.completion,OLD.verified_bytes,OLD.wanted_bytes)
 BEGIN SELECT RAISE(ABORT,'immutable completion event'); END;
 
--- A checkpoint event for a ready task retracts coverage. It cannot be a
--- new seal, which requires a bound writer and a confirmed choice.
-CREATE TRIGGER guard_invalidation_event AFTER INSERT ON events
+-- Rebuilding events drops the guard created by 040 along with the
+-- old table. Ready checkpoints still require a matching invalidation.
+CREATE TRIGGER guard_rebuilt_invalidation_event AFTER INSERT ON events
 WHEN (NEW.kind='checkpoint' AND NEW.creation='ready') OR
      EXISTS (SELECT 1 FROM completion_invalidations WHERE event_seq=NEW.seq)
 BEGIN

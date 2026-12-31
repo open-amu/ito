@@ -54,3 +54,15 @@ of 256 files from 257 took 1,134 ms. Listing after 256 renames took
 and 256 selected files, addition took 1,199 ms and replay 2.04 ms.
 Listing all 8192 files took 12.59 ms. Single observations with synthetic
 keys, no transfer. All 426 SQLite unit tests passed in debug.
+
+## Rebuilding the events table
+
+The PR migration comparison from 572230e3 failed at 7d365c30 because the
+invalidation guard had moved out of 040. Keep 040 unchanged. Rebuilding
+events in [043](../../adapters/ito-sqlite/migrations/043_host_tasks.sql)
+drops its original guard with the old table. Install the equivalent guard
+on the new table under its own catalog name. A conflict there first
+[allowed an upgrade](../../adapters/ito-sqlite/src/open/tests/upgrades/v16.rs).
+Both guard collisions now roll back the complete upgrade. Catalog, v16
+upgrade and direct invalidation checks passed together, 22 cases in
+macOS arm64 debug. The migration comparison passed unchanged.

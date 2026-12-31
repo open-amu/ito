@@ -35,3 +35,20 @@ CREATE TRIGGER protect_invalidation_update BEFORE UPDATE ON completion_invalidat
 BEGIN SELECT RAISE(ABORT,'immutable completion invalidation'); END;
 CREATE TRIGGER protect_invalidation_delete BEFORE DELETE ON completion_invalidations
 BEGIN SELECT RAISE(ABORT,'immutable completion invalidation'); END;
+
+-- A checkpoint event for a ready task retracts coverage. It cannot be a
+-- new seal, which requires a bound writer and a confirmed choice.
+CREATE TRIGGER guard_invalidation_event AFTER INSERT ON events
+WHEN (NEW.kind='checkpoint' AND NEW.creation='ready') OR
+     EXISTS (SELECT 1 FROM completion_invalidations WHERE event_seq=NEW.seq)
+BEGIN
+    SELECT RAISE(ABORT,'inconsistent invalidation event') WHERE NOT EXISTS (
+        SELECT 1 FROM completion_invalidations i JOIN retirements r USING(execution_id)
+          JOIN executions x USING(execution_id) JOIN tasks t USING(task_id)
+         WHERE i.event_seq=NEW.seq AND i.revision=NEW.revision AND x.task_id=NEW.task_id
+          AND t.updated_seq=NEW.seq AND t.control_version=NEW.control_version
+          AND t.desired=NEW.desired AND r.manifest_id=NEW.manifest_id
+          AND NEW.kind='checkpoint' AND NEW.creation='ready' AND NEW.selection_status IS 'pending'
+          AND NEW.completion IS NULL AND NEW.selection_version=1 AND NEW.latest_selection_version=1
+          AND NEW.frozen=0 AND NEW.released=0 AND NEW.desired!='removed');
+END;

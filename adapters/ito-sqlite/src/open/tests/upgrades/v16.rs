@@ -82,6 +82,11 @@ fn a_failed_host_task_upgrade_restores_the_previous_tasks_events_and_guards() ->
 }
 
 #[test]
+fn a_collision_on_the_rebuilt_event_guard_keeps_the_original_tables_and_backup() -> Result<()> {
+    failed_upgrade("guard_rebuilt_invalidation_event", "completion_invalidations")
+}
+
+#[test]
 fn a_failed_source_key_upgrade_keeps_the_whole_old_catalog_and_backup() -> Result<()> {
     failed_upgrade("guard_source_keys", "source_keys")
 }
