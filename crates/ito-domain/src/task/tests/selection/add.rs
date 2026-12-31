@@ -18,6 +18,50 @@ fn add(start: Start, initial: &Selection) -> Result<Task, DomainError> {
 }
 
 #[test]
+fn sharing_cannot_detach_a_pending_check_or_bypass_a_restart_barrier() {
+    let task = add(Start::Run, &choice()).expect("initial");
+    let owner = task.execution().task;
+    let writer = binding(&task);
+    let bound = task
+        .dispatch(writer.attempt)
+        .expect("sent")
+        .bind(writer)
+        .expect("bound")
+        .0;
+    let queued = task
+        .request_recheck(owner, task.control_version())
+        .expect("queued");
+    let retiring = bound
+        .request_recheck(owner, bound.control_version())
+        .expect("retiring");
+    let scanning = queued.dispatch(writer.attempt).expect("scan");
+    for pending in [&queued, &retiring, &scanning] {
+        assert_eq!(
+            pending.configure_sharing(owner, pending.control_version()),
+            Err(DomainError::NotReady)
+        );
+        assert_eq!(
+            pending.configure_sharing(owner, task.control_version()),
+            Err(DomainError::VersionConflict {
+                expected: task.control_version(),
+                actual: pending.control_version(),
+            })
+        );
+        assert!(pending.recheck_requested());
+    }
+    let cancelled = scanning
+        .pause(owner, scanning.control_version())
+        .expect("cancel");
+    let updated = cancelled
+        .configure_sharing(owner, cancelled.control_version())
+        .expect("policy");
+    assert!(updated.needs_full_recheck());
+    assert!(updated.rechecking());
+    assert_eq!(updated.desired(), Desired::Paused);
+    assert_eq!(updated.selection(), cancelled.selection());
+}
+
+#[test]
 fn adding_a_task_records_one_command_with_pending_files_and_no_writer() {
     let first = choice();
     for (start, intent) in [(Start::Run, Desired::Run), (Start::Paused, Desired::Paused)] {

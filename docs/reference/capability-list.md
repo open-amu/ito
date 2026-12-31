@@ -33,7 +33,8 @@
 | 播放任意一段，多个读者 | 已测 | 已测 | [libtorrent/playback.rs](../../tests/contracts/libtorrent/playback.rs)、[checkpoint/playback.rs](../../tests/faults/checkpoint/playback.rs) |
 | 播放时发现坏片并重新下载 | 已测 | 已测 | [playback/recheck.rs](../../tests/contracts/libtorrent/playback/recheck.rs) |
 | 保存进度，重新核对 | 已测 | 已测 | [faults/checkpoint.rs](../../tests/faults/checkpoint.rs) |
-| 边下边传，下完做种，按目标停止 | 已测 | 已测 | [swarm/sharing.rs](../../tests/contracts/libtorrent_peer/swarm/sharing.rs)、[checkpoint/seeding.rs](../../tests/faults/checkpoint/seeding.rs) |
+| [受管上传](../design/seeding.md) | 已测真实对端收到数据，按字节数停止，重开后拒绝同一请求 | 已测首次许可前强杀、连续重开和还原 | [隔离传输](../../tests/contracts/libtorrent_peer/wan/managed/upload.rs)、[配置恢复](../../tests/faults/profile/sharing.rs) |
+| 自行装配时边下边传、下完做种、按目标停止 | 已测 | 已测 | [swarm/sharing.rs](../../tests/contracts/libtorrent_peer/swarm/sharing.rs)、[checkpoint/seeding.rs](../../tests/faults/checkpoint/seeding.rs) |
 
 ## 联网
 

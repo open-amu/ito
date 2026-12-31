@@ -57,7 +57,11 @@ impl AcceptanceStore for SqliteStore {
                     )
                 })
             }
-            Command::Pause(_) | Command::Recheck(_) | Command::Resume(_) | Command::Remove(_) => {
+            Command::Pause(_)
+            | Command::ConfigureSharing(_)
+            | Command::Recheck(_)
+            | Command::Resume(_)
+            | Command::Remove(_) => {
                 self.read(|db| admission::prepare(db, self.clock.as_ref(), request))
             }
             Command::Select(_) => return Err(StoreFailure::InvalidPlan),
@@ -73,9 +77,11 @@ impl AcceptanceStore for SqliteStore {
         let clock = Arc::clone(&self.clock);
         let urgent = match request.command {
             Command::Remove(_) => true,
-            Command::Create(_) | Command::Pause(_) | Command::Recheck(_) | Command::Resume(_) => {
-                false
-            }
+            Command::Create(_)
+            | Command::Pause(_)
+            | Command::ConfigureSharing(_)
+            | Command::Recheck(_)
+            | Command::Resume(_) => false,
             Command::Select(_) => return Err(StoreFailure::InvalidPlan),
         };
         self.writer

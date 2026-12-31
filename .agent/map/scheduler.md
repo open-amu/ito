@@ -32,7 +32,9 @@ See [why](../decisions/drain-wakeups.md) and the [race tests](../../crates/ito-r
 - A live writer [retries transient reads](../../crates/ito-profile/src/reading.rs)
   on its original driver. A busy or stale read cannot prove closure or authorize a replay.
 - A stop page continues immediately. An unfinished stop, busy resource or failed call backs off.
-- Rank the next eight across all pages, with one turn per waiting intent or surviving
+- Rank the next [download sessions](../../crates/ito-domain/src/execution.rs) across all pages.
+  The [announcement pool](../../crates/ito-profile/src/announce/pool.rs) derives its task
+  count from the same limit. Keep one turn per waiting intent or surviving
   delay. Treat both interrupted registration paths as existing obligations. An earlier
   [playback claim](../../crates/ito-profile/src/coordinator/slots/pressure.rs) still
   needs live demand on the scan that receives the slot. Admission rereads each task.

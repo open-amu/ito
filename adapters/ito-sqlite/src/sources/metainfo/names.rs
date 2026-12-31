@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 mod allocation;
 mod titles;
+pub use titles::TaskDetails;
 mod verify;
 pub(crate) use allocation::missing_names;
 use verify::{load, scan, title};

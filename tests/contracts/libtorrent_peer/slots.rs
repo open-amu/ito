@@ -7,7 +7,7 @@ use std::{
 };
 
 // ITO_LT_MAX_SESSIONS is a process limit shared across test threads.
-static FREE: Mutex<u8> = Mutex::new(8);
+static FREE: Mutex<u8> = Mutex::new(ito_domain::Session::MAX_DOWNLOADS.get());
 static CHANGED: Condvar = Condvar::new();
 
 pub(super) struct Slot(());

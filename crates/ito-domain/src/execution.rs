@@ -1,5 +1,7 @@
 //! A binding stays correlated with its original attempt, execution and backend session.
 
+use core::num::NonZeroU8;
+
 use crate::{Attempt, BindingId, ExecutionId, Generation, InstanceEpoch, InstanceId, TaskId};
 
 /// A backend instance and the particular session it currently owns.
@@ -9,6 +11,15 @@ pub struct Session {
     pub instance: InstanceId,
     /// Changes when the backend session is replaced.
     pub epoch: InstanceEpoch,
+}
+
+impl Session {
+    /// Maximum simultaneous download sessions. A profile must still reserve
+    /// each writer and acquire its own place in the process-wide native table.
+    /// Read-only seeding has no writer registration.
+    pub const MAX_DOWNLOADS: NonZeroU8 =
+        NonZeroU8::new(include!("../../../limits/bt_session_slots.inc"))
+            .expect("positive download session limit");
 }
 
 /// Ownership identity carried across dispatch and reconciliation.

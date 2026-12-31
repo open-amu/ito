@@ -143,6 +143,12 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
     if windows:
         require(not any(os.getenv(name) for name in ("CL", "_CL_")), "unexpected MSVC environment flags")
         expected.update(("tests/native/ipv6_protection.cpp", "probe/disk/windows.cpp"))
+    elif sys.platform in ("linux", "darwin"):
+        expected.update({
+            "probe/seeding/disk.cpp", "probe/seeding/disk/interface.cpp", "probe/seeding/disk/worker.cpp",
+            "probe/seeding/disk/test.cpp", "probe/seeding/download.cpp", "probe/seeding/main.cpp",
+            "probe/seeding/observe.cpp", "probe/seeding/session.cpp",
+        })
     boost = (CACHE / load()["boost"]["directory"]).resolve()
     headers = (ROOT / BRIDGE / "vendor/libtorrent/include").resolve(strict=True)
     overlay = handshake_source.verify_overlay(build)
@@ -172,7 +178,7 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
             interfaces.add(public_abi(entry["command"], headers, overlay, windows_dir=windows_dir))
         check_flags(entry["command"], boost, sanitizer, cpp=cpp,
                     owned=source.parts[0] in {"cpp", "probe", "tests"}, windows_dir=windows_dir)
-    require(not expected, "missing native compilation units")
+    require(not expected, "missing native compilation units: " + ", ".join(sorted(expected)))
     require(len(interfaces) == 1, "inconsistent public libtorrent ABI")
     provenance.audit(build, commands, messages, windows=windows)
     if windows:

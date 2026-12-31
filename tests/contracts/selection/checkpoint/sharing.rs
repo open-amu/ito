@@ -5,6 +5,8 @@
 mod authority;
 #[path = "sharing/capture.rs"]
 mod capture;
+#[path = "sharing/goals.rs"]
+mod goals;
 #[path = "sharing/inhibition.rs"]
 mod inhibition;
 #[path = "sharing/ordering.rs"]

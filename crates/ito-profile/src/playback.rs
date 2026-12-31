@@ -6,6 +6,7 @@ mod direct;
 pub(crate) use demand::Demand;
 mod open;
 mod reader;
+mod sharing;
 #[cfg(test)]
 pub(crate) mod tests;
 mod wake;
@@ -39,6 +40,7 @@ struct PlaybackWorker {
 
 struct PlaybackRegistration {
     driver: Option<Arc<Driver>>,
+    inhibiting: bool,
     worker: WorkerSlot,
 }
 
@@ -108,6 +110,7 @@ impl Readers {
         };
         entry.insert(PlaybackRegistration {
             driver: Some(driver),
+            inhibiting: false,
             worker: WorkerSlot::Idle,
         });
         Ok(())
@@ -141,7 +144,7 @@ impl Readers {
         if session.driver.is_none() {
             return Ok(());
         }
-        if matches!(session.worker, WorkerSlot::Stopping) {
+        if session.inhibiting || matches!(session.worker, WorkerSlot::Stopping) {
             return Err(StoreFailure::Busy.into());
         }
         // Keep the task registered until the old worker has released its

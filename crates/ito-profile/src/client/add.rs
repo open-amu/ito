@@ -28,6 +28,7 @@ pub enum FileChoice {
 pub struct AddOptions {
     files: FileChoice,
     start: Start,
+    sharing: crate::SharingPolicy,
 }
 
 impl Default for AddOptions {
@@ -42,6 +43,7 @@ impl AddOptions {
         Self {
             files,
             start: Start::Run,
+            sharing: crate::SharingPolicy::Disabled,
         }
     }
 
@@ -52,11 +54,20 @@ impl AddOptions {
         self
     }
 
+    /// Include the policy in the original addition. A replay must name
+    /// this same policy even after a later change. Defaults to disabled.
+    #[must_use]
+    pub fn sharing(mut self, policy: crate::SharingPolicy) -> Self {
+        self.sharing = policy;
+        self
+    }
+
     fn resolve(
         self,
         host_task_id: HostTaskId,
         torrent: &Torrent,
     ) -> Result<InitialSelection, ProfileError> {
+        let sharing = super::sharing::managed(&self.sharing)?;
         let all_files = self.files == FileChoice::All;
         let members = match self.files {
             FileChoice::All => {
@@ -73,6 +84,7 @@ impl AddOptions {
         Ok(InitialSelection {
             host_task_id,
             start: self.start,
+            sharing,
             all_files,
             input: SelectionInput::before_dispatch(&torrent.info, FIRST, &members)?,
             metainfo: torrent.info.bytes.clone().with_names(torrent.names.clone()),

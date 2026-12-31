@@ -66,6 +66,8 @@ def check_includes(build: Path) -> None:
     headers = {(build / line.strip()).resolve() for line in lines[1:] if line.strip()}
     require((ROOT / BRIDGE / "include/ito_lt.h").resolve() in headers,
             "MSVC did not track the bridge header")
+    require((ROOT / "limits/bt_session_slots.inc").resolve() in headers,
+            "MSVC did not track the download slot limit")
 
 
 def check_asio(build: Path, *, probes: bool = False) -> None:

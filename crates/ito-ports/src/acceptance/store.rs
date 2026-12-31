@@ -21,7 +21,7 @@ pub enum Admission {
         /// Output ownership observed alongside the reserved identities.
         claim: Claim,
     },
-    /// Current visible target for pause, resume or an attached selection.
+    /// Current visible target for pause, resume, recheck, sharing or an attached selection.
     Intent(Option<Task>),
     /// Current visible removal target, if any.
     Remove(Option<Task>),

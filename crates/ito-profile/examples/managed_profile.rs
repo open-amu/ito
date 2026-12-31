@@ -1,11 +1,10 @@
-//! A host can queue a choice and observe its own commands without scheduling
-//! any driver calls. This example uses only private temporary files.
+//! Offline commands and observations need no driver calls from the host.
 
 use ito_profile::{
     Activity, AddOptions, ErrorAction, Filter, HostTaskId, ListUpdate, ManagedProfile,
     NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings, PrincipalId,
-    ProfileError, ProfileOptions, ReadStatus, ShutdownState, Torrent, WaitReason,
-    create_private_directory, info,
+    ProfileError, ProfileOptions, ReadStatus, Session, SharingGoal, SharingPolicy, ShutdownState,
+    Torrent, UploadState, WaitReason, create_private_directory, info,
 };
 use std::{
     error::Error,
@@ -22,21 +21,24 @@ const TORRENT: &[u8] = b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pie
 fn main() -> Result<(), Box<dyn Error>> {
     let build = info();
     assert!(build.network.contains(NetworkCapability::HttpTracker));
-    println!("Ito {} with {:?}", build.engine_version, build.backends);
+    println!(
+        "Ito {} with {:?}, up to {} downloads per process",
+        build.engine_version,
+        build.backends,
+        Session::MAX_DOWNLOADS
+    );
     let workspace = tempfile::tempdir()?;
     let database = workspace.path().join("database");
     let downloads = workspace.path().join("downloads");
     create_private_directory(&database)?;
-    // Keep the default system resolver. This input has no sources, so it
-    // needs no key store. For sourced torrents on macOS, supply the chosen
+    // This input needs no keys. For sourced torrents on macOS, pass an
     // unlocked Keychain via options.keys. Keep old slots after rotate_key.
     let options = ProfileOptions::new(database.join("tasks.db"), downloads)
         .wait_budget(Duration::from_secs(10));
     let profile = ManagedProfile::create(options)?;
     let operation = add_download(&profile, &database);
 
-    // One shutdown drains every active writer, even after an uncertain
-    // command. A timeout leaves ownership with this same profile.
+    // Drain even after a failed command. A timeout leaves this profile in charge.
     let shutdown = profile.shutdown(Duration::from_secs(20));
     if shutdown == Ok(ShutdownState::Clean) && operation.is_ok() {
         drop(profile);
@@ -51,8 +53,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn Error>> {
-    // Supply the totals once per open. Ito divides them when writers join
-    // and leave. Keep the example offline even if the input later changes.
+    // Set shared limits at each open. Keep this example offline.
     assert_eq!(profile.network_settings()?, NetworkSettings::CLOSED);
     let budget = NetworkSettings::new(
         [
@@ -85,14 +86,13 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     let [file] = torrent.files() else {
         return Err("expected one selectable file".into());
     };
-    // This example has one download. A real app chooses a fresh UUID for
-    // each addition and persists it with its own download record.
+    // Persist a fresh UUID and the original input and options per addition.
     let key: HostTaskId = "54de75d0-3a58-4ca5-bbaf-189ebcc324f4".parse()?;
     save(&database.join("download"), key, TORRENT)?;
-    let receipt = client.add(key, &torrent, AddOptions::default())?;
+    let upload = SharingPolicy::DuringDownload(SharingGoal::CONTINUOUS);
+    let receipt = client.add(key, &torrent, AddOptions::default().sharing(upload.clone()))?;
 
-    // The next call confirms the previous update. Replace the whole
-    // list on Full, then overwrite by task in delivery order.
+    // Each next confirms the previous update. Apply rows in delivery order.
     let mut tasks = std::collections::BTreeMap::new();
     let update = list.next(wait)?.ok_or(ProfileError::Timeout)?;
     let rows = match update {
@@ -110,13 +110,14 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
         .ok_or("creation absent from the list")?;
     assert_eq!(current.record.control_version, receipt.control_version);
     assert_eq!(current.title.as_deref(), Some("a"));
+    assert_eq!(current.status.sharing.policy(), upload);
+    assert_ne!(current.status.sharing.state, UploadState::Active);
     let files = client.files(receipt.task)?;
     assert_eq!(files[0].path, "a");
     assert!(files[0].selected && !files[0].missing);
     let saved = files[0].saved_path.as_ref().ok_or("missing output")?;
     assert!(saved.is_absolute() && saved.ends_with("downloads/a"));
-    // An external player needs a completed file. The path alone cannot
-    // guarantee a verified byte on this offline task.
+    // An external player needs a completed file. The path proves no progress.
     println!(
         "selected task {}: {:?}",
         receipt.task.get(),
@@ -126,14 +127,35 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     let cancelled = list.next(wait).expect_err("cancelled subscription");
     assert_eq!(cancelled.action(), ErrorAction::Stop);
 
-    // A queued download still has run intent. Opening a selected file
-    // requests priority without pausing or resuming any other task.
+    // An actual policy change invalidates readers. Edit before opening one.
+    let disabled = SharingPolicy::Disabled;
+    let version = client.configure_sharing(
+        receipt.task,
+        disabled.clone(),
+        Some(receipt.control_version),
+    )?;
+    assert_ne!(version, receipt.control_version);
+    assert_eq!(
+        client.configure_sharing(receipt.task, disabled, Some(version))?,
+        version
+    );
+    let sharing = client.task_view(receipt.task)?.status.sharing;
+    assert_eq!(sharing.state, UploadState::Disabled);
+    if let Some(totals) = sharing.totals {
+        println!(
+            "payload down {} up {} ratio {:?}",
+            totals.downloaded_bytes(),
+            totals.uploaded_bytes(),
+            totals.ratio()
+        );
+    }
+
+    // Opening a file requests priority without pausing another download.
     if client.task_view(receipt.task)?.status.activity == Activity::Waiting(WaitReason::Capacity) {
         println!("Waiting for a download session");
     }
-    // The same calls read a completed selection offline, even while paused.
-    // Here the selection is new and no peer can supply this missing byte.
-    // A timeout must leave the caller's destination unchanged.
+    // A completed selection is readable offline. This new task lacks its
+    // only byte, so the read must time out without changing the buffer.
     let reader = client.open_reader(receipt.task, file.file_id, Duration::from_secs(10))?;
     let mut byte = [7];
     if reader.read_at(0, &mut byte, Duration::from_millis(20))? != ReadStatus::TimedOut
@@ -143,8 +165,7 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     }
     reader.cancel();
 
-    // A voluntary recheck also authorizes replacement of missing files.
-    // Use it only after the user has decided against returning a moved file.
+    // Recheck only if the user accepts replacement of missing files.
     let accepted = client.recheck(receipt.task)?;
     let check = client.task_view(receipt.task)?;
     assert_eq!(check.record.control_version, accepted);
@@ -153,10 +174,7 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     }
     assert!(client.exit_review(receipt.task)?.is_none());
 
-    // Use one observation for the last sealed result and the current
-    // activity. A fresh selection may still be waiting for its first seal.
-    // Cumulative payload includes duplicate blocks. Use verified bytes
-    // for progress even when the payload count exceeds the file size.
+    // Use verified bytes for progress. Payload can include duplicate blocks.
     let task = client.task_view(receipt.task)?;
     if let Some(review) = task.status.network {
         println!(

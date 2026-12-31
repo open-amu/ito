@@ -4,6 +4,23 @@ use super::{Desired, DomainError, Phase, Task};
 use crate::{ControlVersion, TaskId};
 
 impl Task {
+    /// Advance the command ordering for a changed sharing policy. The
+    /// store checks the previous policy independently of the writer grant.
+    pub fn configure_sharing(
+        &self,
+        task: TaskId,
+        expected: ControlVersion,
+    ) -> Result<Self, DomainError> {
+        self.check_command(task, expected)?;
+        if self.recheck_requested() {
+            return Err(DomainError::NotReady);
+        }
+        Ok(Self {
+            control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
+            ..self.next_revision()?
+        })
+    }
+
     /// Revoke pending create eligibility while keeping the delivery history.
     pub fn pause(&self, task: TaskId, expected: ControlVersion) -> Result<Self, DomainError> {
         self.change_intent(task, expected, Desired::Paused)

@@ -1,5 +1,23 @@
 # Uploading and sharing goals
 
+## Managed path
+
+- [AddOptions](../../crates/ito-profile/src/client/add.rs) sets the initial
+  [policy](../../crates/ito-ports/src/sharing/intent.rs). A [change](../../crates/ito-profile/src/client/sharing.rs)
+  uses the [command planner](../../crates/ito-engine/src/commands/configure_sharing.rs)
+  and [ordinary acceptance](../../adapters/ito-sqlite/src/commit/acceptance.rs).
+- Compare the entire [original record](../../adapters/ito-sqlite/src/checkpoint/sharing/intents.rs)
+  for a retry. Recheck the grant before returning a receipt. An older driver
+  setting cannot override an explicit stop, even after event pruning.
+- [Revoke locally](../../crates/ito-profile/src/playback/sharing.rs) with
+  the same task edit reservation used by the [worker](../../crates/ito-profile/src/session/network/uploads.rs).
+  No registration lock across a driver call. A lost edit reply can still
+  require withdrawal. A grant from an old session cannot authorize a send.
+- The [first proven stop](../../adapters/ito-sqlite/src/checkpoint/sharing/intents/stop.rs)
+  follows either checkpoint entry. Recheck and store it with the seal.
+  [Publish](../../crates/ito-profile/src/status/sharing.rs) separately
+  from the activity and network rates. See the [decision](../decisions/managed-uploads.md).
+
 ## Entry
 
 - Domain: [sharing.rs](../../crates/ito-domain/src/sharing.rs) and its children
@@ -20,6 +38,9 @@ that rehashes a whole piece before any block leaves.
 - Pause, reselection, shutdown and restore all revoke. A new writer needs a new grant.
 - Unknown intervals stay unknown. Without a reliable denominator the verdict is `HoldForRatio`, never "reached".
 - Native counters that go backwards start a new baseline.
+- A swarm observation can race ahead of a [failed write](../../drivers/ito-libtorrent/src/backend/transfer/tickets.rs).
+  Retain the original disk cause through native withdrawal and repeated
+  samples. Leave an uncertain result for its original collector.
 - Verify each piece before sending. A hash mismatch or persistent short read marks it suspect.
   A [refused read](../../drivers/ito-libtorrent/src/backend/transfer/tickets/request.rs) closes the grant
   before the empty reply. Preserve the selection and require a new grant after the files return.
@@ -30,4 +51,8 @@ that rehashes a whole piece before any block leaves.
 - [libtorrent/checkpoint/sharing.rs](../../tests/contracts/libtorrent/checkpoint/sharing.rs), [libtorrent_peer/seed.rs](../../tests/contracts/libtorrent_peer/seed.rs)
 - [Upload refusal, corruption and recovery](../../tests/contracts/libtorrent_peer/swarm/damage.rs)
 - Crash: [checkpoint/sharing.rs](../../tests/faults/checkpoint/sharing.rs), [checkpoint/seeding.rs](../../tests/faults/checkpoint/seeding.rs)
-- Numbers: [seeding](../evidence/seeding.md)
+- [Managed policy and restart](../../tests/faults/profile/sharing.rs),
+  [rollback, pruning and goals](../../tests/contracts/selection/checkpoint/sharing/goals.rs),
+  [network and withdrawal](../../crates/ito-profile/src/session/network/tests/start/uploads.rs),
+  [real peer](../../tests/contracts/libtorrent_peer/wan/managed/upload.rs)
+- Numbers: [managed uploads](../evidence/managed-uploads.md), [seeding](../evidence/seeding.md)

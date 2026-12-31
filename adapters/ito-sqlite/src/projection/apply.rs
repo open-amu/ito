@@ -29,7 +29,8 @@ pub(super) fn effects(
         Write::SelectionRejected(_, key, reason) => {
             crate::selection::reject(db, previous, *key, *reason)
         }
-        Write::Recheck(_)
+        Write::ConfigureSharing(..)
+        | Write::Recheck(_)
         | Write::FinishRecheck
         | Write::ReplaceMissing
         | Write::Select(..)

@@ -58,11 +58,13 @@ class WindowsBuildTests(unittest.TestCase):
 
     @patch("windows_build.subprocess.check_output")
     def test_missing_header_dependencies_cannot_pass_after_a_successful_build(self, inspect):
-        record = "CMakeFiles/ito_lt.dir/cpp/abi.cpp.obj: #deps 1, deps mtime 42 (VALID)"
+        record = "CMakeFiles/ito_lt.dir/cpp/abi.cpp.obj: #deps 2, deps mtime 42 (VALID)"
         header = ROOT / BRIDGE / "include/ito_lt.h"
-        inspect.return_value = f"{record}\n    {header}\n"
+        slots = ROOT / "limits/bt_session_slots.inc"
+        inspect.return_value = f"{record}\n    {header}\n    {slots}\n"
         check_includes(Path.cwd())
-        for invalid in ["", record, record + "\n    wrong.h", record.replace("VALID", "STALE")]:
+        for invalid in ["", record, record + "\n    wrong.h", record.replace("VALID", "STALE"),
+                        f"{record}\n    {header}\n", f"{record}\n    {slots}\n"]:
             inspect.return_value = invalid
             with self.assertRaises(ValueError):
                 check_includes(Path.cwd())

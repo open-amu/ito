@@ -31,6 +31,7 @@ impl TaskView {
             discovery: Discovery::Off,
             verified: record.progress.map(Into::into),
             traffic: None,
+            sharing: SharingView::default(),
         };
         Self {
             title: None,

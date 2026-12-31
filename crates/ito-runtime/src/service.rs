@@ -2,11 +2,15 @@
 
 mod queue;
 
+#[cfg(test)]
+mod tests;
+
 use std::sync::Arc;
 
 use ito_domain::{RequestId, Session, Task, TaskId};
 use ito_engine::{
-    PlanError, plan_create, plan_pause, plan_remove, plan_request_recheck, plan_resume,
+    PlanError, plan_configure_sharing, plan_create, plan_pause, plan_remove, plan_request_recheck,
+    plan_resume,
 };
 use ito_ports::{
     acceptance::{
@@ -65,6 +69,7 @@ impl<S: AcceptanceStore> Service<S> {
             let plan = match (request.command, facts) {
                 (
                     Command::Create(_)
+                    | Command::ConfigureSharing(_)
                     | Command::Pause(_)
                     | Command::Recheck(_)
                     | Command::Resume(_)
@@ -93,6 +98,9 @@ impl<S: AcceptanceStore> Service<S> {
                 }
                 (Command::Pause(command), Admission::Intent(task)) => {
                     plan_pause(command, task.as_ref())?
+                }
+                (Command::ConfigureSharing(command), Admission::Intent(task)) => {
+                    plan_configure_sharing(command, task.as_ref())?
                 }
                 (Command::Recheck(command), Admission::Intent(task)) => {
                     plan_request_recheck(command, task.as_ref())?

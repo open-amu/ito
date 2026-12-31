@@ -27,7 +27,7 @@ Repeated observations give no extension. Physical retransmissions can delay a yi
 
 Persisting a timer would require trusting elapsed time across restarts. Assigning
 priority by task ID alone strands later work. Pausing a displaced writer overwrites
-intent. Admitting a ninth driver evades memory and custody limits. Checking only
+intent. Admitting a ninth download writer evades memory and custody limits. Checking only
 the file claim lets a replaced choice displace work for an excluded file.
 
 ## Open again when

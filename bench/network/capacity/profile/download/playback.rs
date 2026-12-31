@@ -82,7 +82,11 @@ fn received(owner: &ProfileClient, task: TaskId, start: Instant) -> u64 {
     loop {
         let view = owner.task_view(task).expect("traffic");
         assert!(view.record.completion().is_some_and(|c| c.all_verified()));
-        let total = view.status.traffic.map_or(0, |t| t.downloaded_bytes);
+        let total = view
+            .status
+            .sharing
+            .totals
+            .map_or(0, |t| t.downloaded_bytes());
         assert!(total <= sent, "received extra payload");
         if total == sent {
             let verified = view.status.verified.expect("live verification");

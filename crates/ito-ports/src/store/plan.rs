@@ -12,15 +12,13 @@ mod selection;
 mod session;
 mod sharing;
 
+pub use authority::WriteAuthority;
 pub use metadata::MetadataGuard;
 pub use metainfo::MetainfoGuard;
 pub use session::SessionGuard;
 
-use ito_domain::{BindingId, CreateAttempt, Creation, Task};
-
 use super::{Claim, Write};
-
-pub use authority::WriteAuthority;
+use ito_domain::{BindingId, CreateAttempt, Creation, Task};
 
 /// A checked transition paired with the exact snapshot used to compute it.
 ///
@@ -28,9 +26,7 @@ pub use authority::WriteAuthority;
 /// Profile plans use a different projection and authority type. They can never
 /// enter a task transaction or manufacture an output claim.
 /// Request uniqueness, scope and authorization also belong to that transaction.
-/// Discard a stale plan and load fresh facts. Never apply it unconditionally.
-///
-/// The storage adapter cannot substitute a different action after validation.
+/// Reload on a stale plan. Never substitute an action after validation.
 ///
 /// ```
 /// use ito_ports::store::{CommitPlan, Write};
@@ -103,6 +99,7 @@ impl CommitPlan {
             | Write::Restart(..)
             | Write::Retire(_)
             | Write::Recheck(_)
+            | Write::ConfigureSharing(..)
             | Write::FinishRecheck
             | Write::ReplaceMissing
             | Write::InvalidateCompletion(_)
@@ -155,6 +152,7 @@ impl CommitPlan {
             | Write::Restart(..)
             | Write::Retire(_)
             | Write::Recheck(_)
+            | Write::ConfigureSharing(..)
             | Write::FinishRecheck
             | Write::ReplaceMissing
             | Write::InvalidateCompletion(_)

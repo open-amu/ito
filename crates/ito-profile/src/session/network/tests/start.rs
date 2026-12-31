@@ -11,6 +11,7 @@ use ito_ports::shutdown::ShutdownStore;
 use ito_runtime::Controls;
 
 mod observation;
+mod uploads;
 
 type Sample = (Activity, Discovery);
 

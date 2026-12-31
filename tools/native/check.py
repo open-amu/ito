@@ -57,14 +57,16 @@ def executable_name(name: str) -> str:
 def check_contracts(build: Path) -> None:
     """A successful empty or partially registered native suite is not evidence."""
     listing = json.loads(capture("ctest", "--test-dir", str(build), "--show-only=json-v1"))
-    expected = {f"managed_{part}_contract": f"ito_lt_{part}"
+    expected = {f"managed_{part}_contract": f"tests/native/ito_lt_{part}"
                 for part in ("disk", "torrent", "transport")}
     if sys.platform == "win32":
-        expected["windows_ipv6_protection"] = "ito_lt_ipv6_protection"
+        expected["windows_ipv6_protection"] = "tests/native/ito_lt_ipv6_protection"
+    elif sys.platform in ("linux", "darwin"):
+        expected["seed_disk_contract"] = "probe/seeding/probe_seed_disk"
     for name, target in expected.items():
         tests = [test for test in listing["tests"] if test["name"] == name]
         require(len(tests) == 1 and tests[0].get("command") and
-                Path(tests[0]["command"][0]).resolve() == build / "tests/native" / executable_name(target)
+                Path(tests[0]["command"][0]).resolve() == build / executable_name(target)
                 and not any(prop["name"] == "DISABLED" and prop["value"]
                             for prop in tests[0].get("properties", [])),
                 f"missing or disabled {name}")

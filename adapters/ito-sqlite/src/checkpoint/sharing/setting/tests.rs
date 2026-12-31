@@ -13,7 +13,8 @@ fn setting() -> Setting {
         selection_version: 6,
         control_version: 7,
         serial: 8,
-        policy: policy::encode(&SharingPolicy::Always(ito_domain::SharingGoal::CONTINUOUS)),
+        policy: SharingIntent::new(&SharingPolicy::Always(ito_domain::SharingGoal::CONTINUOUS))
+            .bytes(),
         enabled: Some(true),
         needs_recheck: false,
     }

@@ -74,6 +74,7 @@ fn initial() -> InitialSelection {
     InitialSelection {
         host_task_id: HostTaskId::from_bytes([7; 16]),
         start: Start::Run,
+        sharing: Default::default(),
         all_files: true,
         input: SelectionInput::before_dispatch(&Extraction, manifest, &[file(1)])
             .expect("selection"),

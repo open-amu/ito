@@ -4,6 +4,7 @@
 use crate::{
     acceptance::{HostTaskId, Receipt, Request, Scope, WindowId},
     files::{FileIdentity, PayloadLease, PayloadRoot, SelectionInput, SelectionOrigin, Target},
+    sharing::SharingIntent,
     sources::{MetainfoBytes, SealedSources, SourceBinding, SourceStore},
     store::{CommitPlan, StoreFailure},
 };
@@ -17,6 +18,8 @@ pub struct InitialSelection {
     pub host_task_id: HostTaskId,
     /// The initial pause is not a second command.
     pub start: Start,
+    /// The original policy remains part of this receipt after a later edit.
+    pub sharing: SharingIntent,
     /// Preserve an explicit list even when it names all payloads.
     pub all_files: bool,
     /// Initial members under the same verified manifest.
@@ -30,7 +33,8 @@ impl InitialSelection {
     pub fn check(&self) -> Result<(), StoreFailure> {
         let choice = self.input.choice();
         let names = self.metainfo.names().ok_or(StoreFailure::InvalidPlan)?;
-        if self.input.origin() != SelectionOrigin::Metainfo(self.metainfo.content_id())
+        if !self.sharing.managed()
+            || self.input.origin() != SelectionOrigin::Metainfo(self.metainfo.content_id())
             || choice.selection_version() != SelectionVersion::INITIAL
             || (self.all_files && choice.files().len() != names.files().len())
         {

@@ -32,7 +32,7 @@ pub(crate) fn file_progress(
             .file_progress(None)
             .map_err(|_| StoreError::Corrupt);
     }
-    let saved = seal(db, history, task, key.manifest_id)?;
+    let (_, saved) = seal(db, history, task, key.manifest_id)?;
     let choice = saved.selection();
     if task.checkpoint_serial().is_some() {
         // The local seal already loaded the layout and checked the claims.
@@ -57,7 +57,7 @@ fn seal(
     history: History,
     task: &Task,
     manifest_id: ManifestId,
-) -> Result<Checkpoint> {
+) -> Result<(StoreEpoch, Checkpoint)> {
     let owner = task.execution();
     let mut lookup = db.prepare_cached(
         "WITH head(source,serial) AS (
@@ -103,5 +103,67 @@ fn seal(
         return Err(StoreError::Corrupt);
     }
     let group = scope::read(db, binding, key)?;
-    record::exact(db, History { epoch, ..history }, task, &group, serial)
+    let saved = record::exact(db, History { epoch, ..history }, task, &group, serial)?;
+    Ok((epoch, saved))
+}
+
+// Without the original registration any open seal can have an unobserved
+// tail, even before retirement. A confirmed drain preserves earlier gaps.
+// Do not infer counters from the selected length or an arbitrary slot.
+pub(super) fn totals(
+    db: &Connection,
+    history: History,
+    task: &Task,
+    registered: &[ito_domain::Session],
+) -> Result<Option<ito_domain::SharingTotals>> {
+    use ito_ports::checkpoint::MeterBaseline;
+    let Some(latest) = task.latest_selection().filter(|_| !task.is_released()) else {
+        return Ok(None);
+    };
+    let current = task.checkpoint_serial().is_some();
+    if !current
+        && !db
+            .prepare_cached("SELECT 1 FROM required_sources WHERE execution_id=?1")?
+            .exists([task.execution().id.get()])?
+    {
+        return Ok(None);
+    }
+    let (issued, saved) = seal(db, history, task, latest.manifest_id)?;
+    let sample = match saved.baseline() {
+        _ if issued != history.epoch => saved.stats().after_restore().totals(),
+        MeterBaseline::Open(stats) if current && registered.contains(&task.execution().session) => {
+            stats.totals()
+        }
+        MeterBaseline::Open(stats) => stats.clone().with_gap().totals(),
+        MeterBaseline::Drained(stats) => stats.totals(),
+    };
+    Ok(Some(sample))
+}
+
+impl crate::SqliteStore {
+    /// Read the original, verified meter for this exact revision. The
+    /// caller must hold one metainfo workspace while decoding the seal.
+    /// An older replayed row cannot acquire counters from today's writer.
+    pub fn sharing_totals(
+        &self,
+        scope: ito_ports::acceptance::Scope,
+        task_id: ito_domain::TaskId,
+        revision: ito_domain::Revision,
+    ) -> Result<Option<ito_domain::SharingTotals>> {
+        let registered = match &self.process {
+            Some(owner) => owner.registrations()?,
+            None => Vec::new(),
+        };
+        self.read(|db| {
+            crate::authority::check(db, scope)?;
+            if !crate::authority::owns(db, scope, task_id)? {
+                return Err(StoreError::Unauthorized);
+            }
+            let task = projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
+            if task.revision() != revision {
+                return Ok(None);
+            }
+            totals(db, scope.history(), &task, &registered)
+        })
+    }
 }

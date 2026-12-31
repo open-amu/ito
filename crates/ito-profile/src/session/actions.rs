@@ -5,7 +5,6 @@
 mod tests;
 
 use super::*;
-use ito_domain::SharingPolicy;
 use ito_ports::control::Progress;
 use ito_runtime::{Controls, Delivery, Periodic, RecheckState, Recovery};
 use std::num::NonZeroU16;
@@ -78,14 +77,14 @@ impl SessionWorker<'_> {
             }
             DriveAction::Sharing => {
                 let binding = writer()?;
-                self.sharing = Some(
-                    if self.checkpoints.sharing_policy(binding)? == SharingPolicy::Disabled {
-                        ito_ports::sharing::SharingReply::Stopped
-                    } else {
-                        self.checkpoints.drive_sharing(binding)?
-                    },
-                );
-                let sample = self.checkpoints.record_completion(binding)?;
+                #[cfg(all(test, unix))]
+                {
+                    let before = shared.before_upload_sample.lock().expect("sample").take();
+                    if let Some(before) = before {
+                        before();
+                    }
+                }
+                let (sample, peers) = self.uploads(task, binding)?;
                 if sample.needs_recheck {
                     self.damaged(task, binding);
                     return Ok(DriveOutcome::Done);
@@ -96,11 +95,6 @@ impl SessionWorker<'_> {
                     self.hold == Hold::default() && sample.progress.completion().wanted_complete(),
                     Instant::now(),
                 );
-                let peers = self
-                    .driver
-                    .swarm(binding)
-                    .ok()
-                    .map(|swarm| swarm.encrypted_peers.saturating_add(swarm.plaintext_peers));
                 self.flow = Some(Arc::new(Flow::next(
                     task,
                     binding,

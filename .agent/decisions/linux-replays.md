@@ -27,6 +27,17 @@ work during repeated execution of the schema. The measured savings
 alone left little room for ordinary differences between runners.
 Keep the same SQL, transactions, synchronization and release flags.
 
+## Release of the test disk
+
+[Detach](https://man7.org/linux/man-pages/man8/losetup.8.html) can defer
+destruction past the command's return. [Settle](https://man7.org/linux/man-pages/man8/udevadm.8.html)
+waits for current events. An empty queue can precede the last reader's
+close. Use the original ten seconds for both settle and observation of
+the backing file on the same visible slot. Never reopen the block device
+to check it. Require absence before reuse. A changed image, uncertain
+command, inaccessible slot or deadline fails the replay and keeps the
+test directory. No second detach, even during cleanup.
+
 **Revisit** if the native suites share a resource across processes, or if
 the independent runs no longer fit their job budgets. Keep the complete
 per-volume coverage and the same failure conditions.

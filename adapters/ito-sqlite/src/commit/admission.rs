@@ -29,6 +29,7 @@ pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Res
     match request.command {
         Command::Create(_) => quota::check_claim(db, scope.principal)?,
         Command::Pause(_)
+        | Command::ConfigureSharing(_)
         | Command::Recheck(_)
         | Command::Resume(_)
         | Command::Remove(_)
@@ -65,6 +66,7 @@ pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Res
                 claim,
             })
         }
+        Command::ConfigureSharing(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Recheck(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Pause(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Resume(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
@@ -80,6 +82,11 @@ pub(super) fn verify(db: &Connection, input: Request, plan: &CommitPlan) -> Resu
             if c.request == *id && c.download == next.download() =>
         {
             return allocation::consume(db, input, next);
+        }
+        (Command::ConfigureSharing(c), Write::ConfigureSharing(id, policy))
+            if c.policy == *policy && policy.managed() =>
+        {
+            (c.task, c.expected, *id)
         }
         (Command::Recheck(c), Write::Recheck(request)) => (c.task, c.expected, *request),
         (Command::Pause(c), Write::Pause(id)) => (c.task, c.expected, *id),

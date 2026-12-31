@@ -13,8 +13,8 @@ fn fresh_databases_require_the_completion_guards_on_reopen() -> Result<()> {
         "DROP VIEW invalid_completions",
         "DROP VIEW conflicting_completions",
         "DROP TRIGGER guard_completion",
-        "DROP TRIGGER guard_completion_event",
-        "DROP TRIGGER protect_completion_event",
+        "DROP TRIGGER guard_completion_event_with_sharing",
+        "DROP TRIGGER protect_completion_event_with_sharing",
     ] {
         let dir = crate::fixture::tempdir()?;
         let path = dir.path().join("state.db");

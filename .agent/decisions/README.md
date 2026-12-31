@@ -34,6 +34,9 @@ decided, why, and what would justify opening it again.
 | [session-queue](session-queue.md) | Retire one eligible writer per waiting task and protect playback through handoff |
 | [hosts-wait](hosts-wait.md) | Hosts wait on a hint instead of calling `pump` in a loop |
 | [network-budget-shares](network-budget-shares.md) | Version the divisor for running sessions and keep aggregate activation checks |
+| [managed-uploads](managed-uploads.md) | Persist an application goal independently of a writer grant and retain the first proven stop |
+| [read-only-seeding](read-only-seeding.md) | Keep completed-task handoff off after an inconclusive download comparison |
+| [session-slots](session-slots.md) | Separate read-only capacity from download admission and writer proof |
 | [session-connections](session-connections.md) | Choose the single-session ceiling with a mixed-source test. Stop at the disk watermark even inside a receive |
 | [throughput-claims](throughput-claims.md) | No public throughput claim before the judged comparison |
 | [private-tracker-switch](private-tracker-switch.md) | Keep one site per private writer through verified withdrawal and a fresh grant |

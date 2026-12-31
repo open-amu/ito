@@ -34,6 +34,12 @@ impl Authority {
         action(held.as_mut().ok_or(StoreError::Closed)?)
     }
 
+    // Observe the bounded set before reading a seal. This can qualify
+    // historical totals but cannot prove ownership for an external action.
+    pub(crate) fn registrations(&self) -> Result<Vec<Session>> {
+        self.with_owner(|owner| Ok(owner.active.clone()))
+    }
+
     pub(crate) fn certified(&self) {
         let _ = self.with_owner(|owner| {
             owner.store = Store::Certified;

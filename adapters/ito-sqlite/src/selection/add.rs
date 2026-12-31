@@ -3,10 +3,11 @@
 
 use super::layout;
 use crate::{Result, StoreError, columns};
-use ito_domain::{Selection, Start, TaskId};
+use ito_domain::{ControlVersion, Start, TaskId};
 use ito_ports::{
     acceptance::{PrincipalId, Receipt},
-    files::MAX_TARGETS,
+    files::{InitialSelection, MAX_TARGETS},
+    sharing::SharingIntent,
 };
 use rusqlite::{Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -29,6 +30,7 @@ fn header(
     key: [u8; 16],
     paused: bool,
     all_files: bool,
+    sharing: SharingIntent,
     layout: &[u8],
 ) -> Sha256 {
     let mut hash = Sha256::new();
@@ -38,6 +40,7 @@ fn header(
     }
     hash.update(key);
     hash.update([u8::from(paused), u8::from(all_files)]);
+    hash.update(sharing.bytes());
     hash.update(Sha256::digest(layout));
     hash
 }
@@ -45,11 +48,9 @@ fn header(
 pub(crate) fn host_digest(
     receipt: Receipt,
     principal: PrincipalId,
-    host_task_id: [u8; 16],
-    paused: bool,
-    all_files: bool,
-    choice: &Selection,
+    initial: &InitialSelection,
 ) -> [u8; 32] {
+    let choice = initial.input.choice();
     let mut hash = header(
         [
             receipt.window.history.profile.get(),
@@ -62,9 +63,10 @@ pub(crate) fn host_digest(
             principal.get(),
             choice.manifest_id().get(),
         ],
-        host_task_id,
-        paused,
-        all_files,
+        initial.host_task_id.to_bytes(),
+        initial.start == Start::Paused,
+        initial.all_files,
+        initial.sharing,
         &layout::encode(choice.manifest()),
     );
     for file in choice.files() {
@@ -152,6 +154,12 @@ fn validate_digests(db: &Connection) -> Result<()> {
             columns::fixed(row, "host_task_id")?,
             columns::flag(row.get("paused")?)?,
             columns::flag(row.get("all_files")?)?,
+            crate::checkpoint::sharing::intent(
+                db,
+                TaskId::new(row.get("task_id")?).ok_or(StoreError::Corrupt)?,
+                ControlVersion::INITIAL,
+            )?
+            .unwrap_or_default(),
             raw,
         );
         let mut remaining = row.get::<_, usize>("member_count")?;

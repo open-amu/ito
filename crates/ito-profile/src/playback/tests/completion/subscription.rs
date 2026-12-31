@@ -41,7 +41,8 @@ fn assert_picker(view: &TaskView, current: &crate::Projection) {
     assert_eq!(view.status.activity, Activity::Idle);
     assert_eq!(view.status.verified, Some(FULL));
     let traffic = view.status.traffic.expect("offline counters");
-    assert_eq!((traffic.downloaded_bytes, traffic.uploaded_bytes), (0, 0));
+    let totals = view.status.sharing.totals.expect("counters");
+    assert_eq!((totals.downloaded_bytes(), totals.uploaded_bytes()), (0, 0));
     assert_eq!(
         (
             traffic.download_bytes_per_second,

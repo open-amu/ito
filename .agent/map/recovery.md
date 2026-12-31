@@ -45,6 +45,8 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
    [database mark](store.md). A missing or mismatched record starts coverage after the highest existing execution.
    Overwrite a complete record without first truncating it. Sync the new owner record and
    directory before [registration](../../adapters/ito-sqlite/src/process_lock/authority.rs).
+   Count exact instance and epoch pairs against the [download limit](../decisions/session-slots.md).
+   The reserved read-only role has no writer registration or exit proof.
 5. The [exit survey](../../adapters/ito-sqlite/src/process_lock/survey.rs) checks exact prior
    eligibility before file I/O and again after it. Only a previously unsettled managed execution
    with its own covered session can qualify. Check both files and the complete record between

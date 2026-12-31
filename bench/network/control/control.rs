@@ -85,7 +85,7 @@ fn schedule(
             workers.push(scope.spawn(move || {
                 let mut completed = Vec::with_capacity(offered / LANES);
                 for arrival in receive {
-                    let index = (arrival.ordinal / LANES) % group.len();
+                    let index = (arrival.ordinal % active) / LANES;
                     completed.push(arrival.submit(host, client, &mut group[index]));
                 }
                 (group, completed)
@@ -96,7 +96,9 @@ fn schedule(
         for ordinal in 0..offered {
             let due = wait_until(started, TICK * ordinal as u32);
             let item = Arrival { ordinal, due };
-            match senders[ordinal % LANES].try_send(item) {
+            // Round-robin the endpoints even when the lanes have unequal sizes.
+            let slot = ordinal % active;
+            match senders[slot % LANES].try_send(item) {
                 Ok(()) => {}
                 Err(TrySendError::Full(item)) => motions.push(item.rejected()),
                 Err(TrySendError::Disconnected(_)) => panic!("control worker lost"),

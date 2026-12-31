@@ -7,11 +7,13 @@ mod measurement;
 mod meter;
 mod policy;
 mod rebuild;
+mod totals;
 
-pub use goal::{SharingCondition, SharingDecision, SharingGoal, SharingRule};
+pub use goal::{SharingCondition, SharingDecision, SharingEnd, SharingGoal, SharingRule};
 use measurement::Measurement;
 pub use policy::SharingPolicy;
 pub use rebuild::SharingGaps;
+pub use totals::SharingTotals;
 
 use crate::{Binding, DomainError};
 
@@ -107,14 +109,13 @@ impl SharingStats {
 
     /// Whether both native totals and active time are free of gaps.
     pub fn is_complete(&self) -> bool {
-        self.upload.is_complete() && self.download.is_complete() && self.active.is_complete()
+        self.totals().is_complete()
     }
 
     /// Exact upload numerator and download denominator. An unknown counter
     /// or zero denominator leaves the ratio undefined.
     pub fn ratio(&self) -> Option<(u64, u64)> {
-        (self.upload.is_complete() && self.download.is_complete() && self.downloaded_bytes() > 0)
-            .then(|| (self.uploaded_bytes(), self.downloaded_bytes()))
+        self.totals().ratio()
     }
 
     /// Apply a newer reading once. An exact replay is harmless. Discard late

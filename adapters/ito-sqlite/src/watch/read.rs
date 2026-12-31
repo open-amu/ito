@@ -33,7 +33,7 @@ pub(super) fn validate(db: &Connection, scanned: u64) -> Result<(u64, u64)> {
 pub(super) const HEADS: &str =
     "SELECT t.task_id AS owner,t.updated_seq,e.*,
             r.selection_version AS declined,r.reason AS refusal FROM operations o JOIN tasks t USING(task_id)
-     LEFT JOIN events e ON e.seq=t.updated_seq AND e.task_id=t.task_id AND e.revision=t.revision
+     LEFT JOIN watch_events e ON e.seq=t.updated_seq AND e.task_id=t.task_id AND e.revision=t.revision
          AND e.control_version=t.control_version AND e.desired=t.desired AND e.released=t.released
      LEFT JOIN selection_rejections r ON r.event_seq=t.updated_seq
         AND EXISTS (SELECT 1 FROM executions x
@@ -166,7 +166,7 @@ pub(super) fn scan(
         "SELECT e.*,r.selection_version AS declined,r.reason AS refusal,EXISTS(
              SELECT 1 FROM operations o WHERE o.task_id=e.task_id AND o.kind='create'
              AND o.principal_id=?1
-         ) AS visible FROM events e
+         ) AS visible FROM watch_events e
          LEFT JOIN selection_rejections r ON r.event_seq=e.seq
             AND EXISTS (SELECT 1 FROM executions x
                         WHERE x.execution_id=r.execution_id AND x.task_id=e.task_id)

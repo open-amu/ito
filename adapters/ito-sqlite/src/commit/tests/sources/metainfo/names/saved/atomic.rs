@@ -9,6 +9,9 @@ use ito_ports::{
 
 fn first() -> InitialSelection {
     InitialSelection {
+        sharing: ito_ports::sharing::SharingIntent::new(
+            &ito_domain::SharingPolicy::DuringDownload(ito_domain::SharingGoal::CONTINUOUS),
+        ),
         host_task_id: HostTaskId::from_bytes([7; 16]),
         start: Start::Paused,
         all_files: false,
@@ -50,6 +53,7 @@ const GROUPS: &[(&str, i64)] = &[
     ("task_file_names", 2),
     ("task_titles", 1),
     ("host_tasks", 1),
+    ("sharing_intents", 1),
     ("content_layouts", 1),
     ("selections", 1),
     ("payloads", 1),
@@ -121,6 +125,17 @@ fn each_suppressed_group_write_aborts_an_add_and_a_lost_commit_replays_once() ->
     assert_group(&reader, 1);
     let receipt = writer.transaction(|db| submit(db, request, &plan), Transaction::commit)?;
     assert_eq!(receipt.sequence.get(), 1);
+    let changed = create
+        .clone()
+        .with_initial(InitialSelection {
+            sharing: Default::default(),
+            ..first()
+        })
+        .expect("changed policy");
+    assert!(matches!(
+        writer.transaction(|db| submit(db, request, &changed), Transaction::commit),
+        Err(StoreError::RequestConflict)
+    ));
     let conflict = create
         .clone()
         .with_initial(InitialSelection {

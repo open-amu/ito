@@ -17,6 +17,8 @@ mod recheck;
 mod restore;
 #[path = "profile/saved.rs"]
 mod saved;
+#[path = "profile/sharing.rs"]
+mod sharing;
 #[path = "profile/steps.rs"]
 mod steps;
 #[path = "profile/subscription.rs"]

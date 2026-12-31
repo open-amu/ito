@@ -1,77 +1,90 @@
 # 上传与做种
 
-本页讲 Ito 什么时候会把数据上传给别人、怎样按目标停下来，以及流量统计有缺口时怎样处理。
+Ito 默认不上传。受管配置可以边下边传，选中的文件一旦下完就停止上传。要在下载完成后继续向其他人提供数据（做种），需要[自行装配](#自行装配)。
 
-**对应代码**　规则在 [ito-domain/sharing.rs](../../crates/ito-domain/src/sharing.rs)，入口是 `ito-runtime` 的 [checkpoint/sharing.rs](../../crates/ito-runtime/src/checkpoint/sharing.rs)，上传时的读取在 [disk/upload.cpp](../../native/ito-lt-sys/cpp/disk/upload.cpp)。
+## 设置受管任务
 
-## 默认不上传
+添加时把策略传给 `AddOptions::sharing`。例如，允许在下载期间上传，累计发出 64 MiB 后停止。
 
-新任务的分享策略是关闭。要由宿主用 `configure_sharing` 设置：
+```rust
+use ito_profile::{AddOptions, SharingCondition, SharingGoal, SharingPolicy};
 
-| 策略 | 什么时候可以上传 |
+let goal = SharingGoal::any(&[SharingCondition::UploadedBytes(64 << 20)])?;
+let options = AddOptions::default().sharing(SharingPolicy::DuringDownload(goal));
+let receipt = client.add(key, &torrent, options)?;
+```
+
+首次策略和选集一起存盘。用同一个应用任务编号重试添加时，要传入**首次**的选项，即使后来改过策略。重试只找回原回执，不会撤销后来的设置。
+
+已有任务可以直接改。下面的调用关闭上传，要求任务仍是界面看到的版本，成功时返回控制版本。
+
+```rust
+let view = client.task_view(receipt.task)?;
+let version = client.configure_sharing(
+    receipt.task,
+    SharingPolicy::Disabled,
+    Some(view.record.control_version),
+)?;
+```
+
+- 最后一个参数传 `None` 表示按最新状态执行。传入旧版本时，即使目标相同也要先刷新。版本匹配且策略相同，直接返回原版本。
+- 排队、暂停或离线时都能设置。改策略无需暂停，也不会改变运行意图或选集。实际变更会推进控制版本，已有的[播放读者](playback.md#哪些操作会中断播放)要重新打开。
+- 有待处理的[主动复检](task-lifecycle.md#主动复检)时，变更策略要等这次请求结束。等候预算耗尽返回 `Busy`。重复当前设置无需等待复检。
+- 受管配置只接受 `Disabled` 和 `DuringDownload(goal)`。传入 `Seed` 或 `Always` 会得到 `ProfileError::UnsupportedSharing`。
+
+## 何时开始上传
+
+保存策略只代表用户的要求。Ito 在后台等候写者确认选集、完成必要的复检并获准联网。每次打开上传都要先封存检查点，取得只对本次执行、写者、选集和控制版本有效的许可。旧许可不能在暂停、改选、重启或还原后重用。
+
+用 `client.task_view(task)?.status.sharing` 或[订阅](subscriptions.md)里的同一字段查看。`policy()` 给出这次修订对应的策略，`state` 单独说明上传情况。边下边传时，下载仍可显示 `Activity::Transferring`。
+
+| `UploadState` | 怎样显示 |
 |---|---|
-| `Disabled` | 不上传，默认 |
-| `DuringDownload` | 选中的文件下完之前 |
-| `Seed` | 整个种子的每一片都核对过之后 |
-| `Always` | 下载中和下完后都可以 |
+| `Disabled`、`Paused`、`Removed` | 未要求上传、已暂停或已移除 |
+| `Pending` | 等待写者、采样或联网核对 |
+| `Waiting(reason)`、`Blocked(cause)` | 与下载一起等待或受阻，按下载的原因处理 |
+| `Active` | 写者已确认上传许可。实际速率和连接数看 `status.traffic` |
+| `Complete(done)` | 选集已完成，即使只选了一部分文件也停止 |
+| `ManualStop`、`Reached(condition)`、`AllReached` | 用户要求停止、某个条件已满足或所有条件都已满足 |
+| `HoldForRatio` | 分享率无法确定，说明原因并请用户改用字节数或时长 |
 
-只选了部分文件的任务，策略是 `Seed` 时不会上传，因为种子没有下全。
-
-## 设好策略不等于开始上传
-
-宿主还要反复调用 `drive_sharing`，由它核对当前状态并操作开关：
-
-| 返回 | 含义 |
-|---|---|
-| `Active` | 开关已经打开 |
-| `Pending` | 正在切换，或还有数据没发完。稍后再查 |
-| `Stopped` | 已经关闭，并且没有残留的数据在发 |
-
-每次打开都要先写一份新的检查点，再取得一次性的许可。暂停、改选文件、关闭程序和还原备份都会收回许可，之后要重新取得。策略会保留，不用重新设置。
-
-关闭上传不影响下载，也不影响已有的文件。
+停止上传不删除文件，也不暂停下载。订阅可能先收到策略变化，旧写者随后才关掉上传开关。显示停止原因时，正在发送的数据可能还没发完。
 
 ## 上传前先核对
 
-每一片在上传之前都从磁盘重新读出来，核对校验值。通过后放进缓存，后面的请求直接从缓存发。校验不符，或在原文件身份可核验时仍反复读不出这一段，Ito 会立刻关闭上传，把这一片标成可疑。重新核对后才能再上传。
+缓存里没有请求的分片时，Ito 从磁盘读出整片，核对校验值。通过后放进缓存，后面的请求可以直接使用。校验不符，或在原文件身份可核验时仍反复读不出这一段，Ito 会立刻关闭上传，把这一片标成可疑。重新核对后才能再上传。
 
-如果上传读取被拒绝、文件被移走，或外接盘暂时离线导致无法核对原文件，Ito 会先撤销上传许可。这次请求不发送数据，保留原选集和已核验的分片。宿主用 `check_transfer_files` 检查原文件。文件恢复后仍须通过 `drive_sharing` 取得新许可。
+如果上传读取被拒绝、文件被移走，或外接盘暂时离线导致无法核对原文件，Ito 会先撤销上传许可。这次请求不发送数据，保留原选集和已核验的分片。文件恢复后仍须取得新许可。
 
-跨越两个文件的分片，如果其中一个文件没有选中，这一片不上传。
-
-每个下载会话最多缓存 16 MiB、16 片，同时最多有 32 个 16 KiB 的块在等待发送。播放、写入和校验排在上传前面。
+跨越两个文件的分片，如果其中一个文件没有选中，这一片不上传。每个下载会话最多缓存 16 MiB、16 片，同时最多有 32 个 16 KiB 的块在等待发送。播放、写入和校验排在上传前面。
 
 ## 什么时候停下
 
-可以设一个或多个条件，满足其中一个或全部满足时停止：
+`SharingGoal::CONTINUOUS` 不另设截止条件，仍受上传策略限制。`SharingGoal::MANUAL_STOP` 要求立即停止。用 `SharingGoal::any` 或 `all` 组合以下条件，分别表示任一满足或全部满足。至少传一个条件，同类只能出现一次，数值必须为正。
 
-- 选中的文件下完。
-- 上传达到多少字节。
-- 上传与下载的比例达到多少。
-- 有效做种达到多长时间。暂停、没有可传的内容、读取出错和休眠的时间不算。
+| `SharingCondition` | 满足条件的依据 |
+|---|---|
+| `WantedComplete` | 已选文件全部下完 |
+| `UploadedBytes(n)` | 累计上传至少 n 字节 |
+| `ActiveMillis(ms)` | 能证明允许上传且有内容可传的时间达到指定毫秒数。暂停、读取失败和休眠不计 |
+| `Ratio { uploaded, downloaded }` | 实际上传量与实际下载量之比至少达到指定比例 |
 
-停止是按采样判断的，两次检查之间可能多传一点。停止只是不再上传，文件和占用都保留。
+Ito 按采样判断，两次检查之间可能多传一些。界面可以先显示本次采样已达标。受管任务以**首次证明达标并成功封存的检查点**为准，保存停止原因。达标后，即使继续下载使分享率下降，或改选了还没下完的文件，原策略也不会再次打开上传。重启后同样如此。只有改成不同的策略才会重新判断，累计值仍按整个任务计算。
 
 ## 统计缺口
 
-下载、上传和时长从任务开始一直累计，重启后接着算。但程序被强行结束时，最后一次记录之后的那一段没有人知道，这时累计值只是“至少有这么多”。
+`status.sharing.totals` 取当前采样或适用的已封存记录。没有可用记录时为 `None`，应显示未知。`downloaded_bytes()` 和 `uploaded_bytes()` 统计实际收发的内容，可能包括重复块。进度条用 `status.verified`。`active_ms()` 是有效上传时间。
 
-- 按字节数或时长设的目标仍然可用：已经达到就是达到了。
-- 按比例设的目标不能再判断，因为分母不准。Ito 返回 `HoldForRatio` 并停止自动上传，不会猜。应该告诉用户原因，让用户改用字节数或时长。
-- 一次下载都没有发生过（例如导入已有的文件）时，比例没有分母，同样停下来等用户决定。
+强行结束程序时，最后一次封存后的变化可能丢失。从备份还原时只沿用备份里的受管策略和已封存证据，仍须重新核对文件和联网条件。用 `gaps()` 分别查看下载、上传和时长的缺口。有缺口的累计值是下限，仍能证明已达到绝对数量或时长。
 
-正常关闭或暂停后记录过的任务没有缺口，比例接着有效。
+`ratio()` 返回 `(上传字节数, 下载字节数)`。任一方向的字节数有缺口，或下载量为零时，返回 `None`。仅时长有缺口时仍能计算分享率。下载尚未完成且没有缺口时，可等第一笔下载再计算。若任一方向的字节数有缺口，或选集已完成却没有下载量，依赖分享率的目标会暂停上传。若 `any` 中另一条件已满足，仍可判为达标。
 
-## 宿主要做的事
+## 自行装配
 
-1. 设置策略。
-2. 在进度变化、策略变化、用户操作之后，以及定时调用 `drive_sharing`。
-3. 继续定期写检查点，否则累计流量存不下来。
+自行装配的宿主对当前写者调用 [`Checkpoints::configure_sharing(binding, policy)`](../../crates/ito-runtime/src/checkpoint/sharing.rs)。还可以选 `Seed(goal)`，只在整个种子全部核验后做种，或选 `Always(goal)`，允许下载中和完成后上传。选中的文件都下完，但仍有其他片未核验时（`WantedOnly`），不能用 `Seed` 做种。
 
-查询 `sharing` 只看是否具备条件，不会改变开关。
+这类设置随写者检查点保存，不推进用户的控制版本。从备份还原后要重新设置。明确提交过的受管策略优先，后来通过受管命令关闭也算。底层设置不能覆盖它。
 
-## 想继续了解
+修改设置后立即调用 `drive_sharing`。进度或用户意图变化时也要调用，另需定期调用并继续封存检查点。返回 `Active` 表示已打开，`Pending` 表示仍在切换或发送，`Stopped` 才表示已经关闭且没有残留发送。答复丢失时先核对原动作。文件暂时不可用时用 `check_transfer_files` 核对，恢复后再调用 `drive_sharing`。
 
-- 真实的多方传输：[libtorrent_peer/seed.rs](../../tests/contracts/libtorrent_peer/seed.rs)
-- 重启后的比例和缺口：[faults/checkpoint/sharing.rs](../../tests/faults/checkpoint/sharing.rs)
-- 上传速度的测量结果：[性能数据](../reference/performance.md#做种)
+相关实现见[受管入口](../../crates/ito-profile/src/client/sharing.rs)、[停止条件](../../crates/ito-domain/src/sharing/goal.rs)和[上传读取](../../native/ito-lt-sys/cpp/disk/upload.cpp)。速度测量见[性能数据](../reference/performance.md#做种)。

@@ -34,6 +34,8 @@ pub(crate) struct Shared {
     #[cfg(all(test, unix))]
     pub(crate) before_create: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(all(test, unix))]
+    pub(crate) before_upload_sample: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(all(test, unix))]
     pub(crate) before_yield: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
     #[cfg(test)]
     pub(crate) queue_time: Mutex<Option<std::time::Duration>>,
@@ -95,6 +97,8 @@ impl Shared {
         Self {
             #[cfg(all(test, unix))]
             before_create: Mutex::default(),
+            #[cfg(all(test, unix))]
+            before_upload_sample: Mutex::default(),
             #[cfg(all(test, unix))]
             before_yield: Mutex::default(),
             #[cfg(test)]

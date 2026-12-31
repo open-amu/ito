@@ -20,7 +20,7 @@ pub(crate) enum Change {
     ResumeRequest,
     RenewInventory,
     PreserveCounters,
-    RecheckRequest,
+    OtherRequest,
     RecheckObservation,
 }
 
@@ -31,7 +31,7 @@ impl Change {
             Write::Dispatch(_) => Self::Dispatch,
             Write::RestoreVerified => Self::Verification,
             Write::ObservedPause(..) => Self::PauseObservation,
-            Write::Recheck(_) => Self::RecheckRequest,
+            Write::Recheck(_) | Write::ConfigureSharing(..) => Self::OtherRequest,
             Write::FinishRecheck | Write::ReplaceMissing => Self::RecheckObservation,
             Write::Pause(_) => Self::PauseRequest,
             Write::Resume(_) => Self::ResumeRequest,
@@ -81,7 +81,7 @@ impl Change {
                  pause_changes=CASE WHEN ?15 THEN 0 ELSE pause_changes+?11 END, released=?12,
                  pause_requests=CASE WHEN ?9 THEN 0 ELSE pause_requests+?13 END,
                  resume_requests=CASE WHEN ?9 THEN 0 ELSE resume_requests+?14 END,
-                 recheck=?16,check_commands=CASE WHEN ?9 THEN 0 ELSE check_commands+?17 END,
+                 recheck=?16,other_commands=CASE WHEN ?9 THEN 0 ELSE other_commands+?17 END,
                  check_changes=CASE WHEN ?9 THEN 0 ELSE check_changes+?18 END
              WHERE task_id=?5 AND control_version=?6 AND revision=?7",
             params![
@@ -99,7 +99,7 @@ impl Change {
                 next.is_released(),
                 self == Self::PauseRequest && !cancel_paused,
                 self == Self::ResumeRequest, self == Self::Handoff, check,
-                self==Self::RecheckRequest || cancel_paused, self==Self::RecheckObservation
+                self==Self::OtherRequest || cancel_paused, self==Self::RecheckObservation
             ],
         )?)?;
         if previous.recheck_requested() && !next.recheck_requested() {

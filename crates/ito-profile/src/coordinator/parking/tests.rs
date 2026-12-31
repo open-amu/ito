@@ -2,6 +2,7 @@
 //! its control version or releasing the claim must discard that demand.
 
 mod reader;
+mod sharing;
 
 use super::*;
 use crate::{coordinator::Signal, playback::Demand};

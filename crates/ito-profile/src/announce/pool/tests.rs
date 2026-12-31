@@ -45,6 +45,8 @@ fn a_panicking_callback_releases_the_driver_and_cannot_consume_another_worker() 
 
 #[test]
 fn four_busy_workers_leave_only_one_place_per_task_and_close_discards_the_queue() {
+    assert_eq!(TASKS, usize::from(crate::Session::MAX_DOWNLOADS.get()));
+    assert_eq!(crate::SESSIONS, crate::Session::MAX_DOWNLOADS);
     let pool = Announcers::new().expect("start");
     let (ready, started) = mpsc::channel();
     let mut release = Vec::new();

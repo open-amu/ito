@@ -36,10 +36,8 @@ pub struct PickerSample {
     pub files: Arc<[FileProgress]>,
     /// Last seal as of this observation. A later seal supersedes its byte count.
     pub serial: Option<CheckpointSerial>,
-    /// Cumulative received payload. A lower bound after counter gaps.
-    pub downloaded_bytes: u64,
-    /// Cumulative sent payload. A lower bound after counter gaps.
-    pub uploaded_bytes: u64,
+    /// Cumulative bytes and active time with any gaps on this observation.
+    pub totals: ito_domain::SharingTotals,
     /// A read invalidated possession. The affected pieces are excluded.
     pub needs_recheck: bool,
 }
@@ -69,8 +67,7 @@ impl PickerSample {
             progress,
             files,
             serial,
-            downloaded_bytes: stats.downloaded_bytes(),
-            uploaded_bytes: stats.uploaded_bytes(),
+            totals: stats.totals(),
             needs_recheck,
         }
     }

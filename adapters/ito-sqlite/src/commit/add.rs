@@ -2,7 +2,9 @@
 
 use super::{ManagedFiles, accept_with_files, receipt};
 use crate::{
-    Result, SqliteStore, StoreError, authority, files, selection,
+    Result, SqliteStore, StoreError, authority,
+    checkpoint::sharing,
+    files, selection,
     sources::{self, SourceMode, metainfo},
 };
 use ito_domain::{RequestId, SourceId, Start};
@@ -37,20 +39,16 @@ pub(super) fn insert(
         return Err(StoreError::RequestConflict);
     }
     let paused = initial.start == Start::Paused;
-    let digest = selection::host_digest(
-        receipt,
-        principal,
-        key,
-        paused,
-        initial.all_files,
-        initial.input.choice(),
-    );
+    let digest = selection::host_digest(receipt, principal, initial);
     if db.execute(
         "INSERT INTO host_tasks(task_id,operation_id,principal_id,host_task_id,paused,all_files,digest)
          VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![receipt.task.get(), receipt.operation.get(), principal.get(), key, paused, initial.all_files, digest]
     )? != 1 {
         return Err(StoreError::Corrupt);
+    }
+    if initial.sharing != Default::default() {
+        sharing::save_intent(db, principal, receipt, initial.sharing)?;
     }
     Ok(())
 }
@@ -89,22 +87,15 @@ fn original(
     }
     if paused != (initial.start == Start::Paused)
         || all_files != initial.all_files
+        || sharing::intent(db, receipt.task, receipt.control_version)?.unwrap_or_default()
+            != initial.sharing
         || crate::columns::fixed::<32>(row, "envelope_digest")? != envelope
     {
         return Err(StoreError::RequestConflict);
     }
     metainfo::check_replay(db, receipt.task, Some(initial.metainfo.content_id()))?;
     selection::check_replay(db, receipt, &initial.input)?;
-    if digest
-        != selection::host_digest(
-            receipt,
-            scope.principal,
-            key,
-            paused,
-            all_files,
-            initial.input.choice(),
-        )
-    {
+    if digest != selection::host_digest(receipt, scope.principal, initial) {
         return Err(StoreError::Corrupt);
     }
     Ok(Some((

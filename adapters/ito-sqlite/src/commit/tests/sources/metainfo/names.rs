@@ -41,11 +41,17 @@ fn suppressing_the_last_name_aborts_the_receipt_and_all_claims() -> Result<()> {
     let first = submit("first").expect("retry");
     assert_eq!(submit("other"), Ok(first));
     assert_acceptance(&db, 1);
-    let titles = store.task_titles(request.scope, &[first.task])?;
-    assert_eq!(titles[0].as_deref(), Some("first"));
-    let tasks = vec![first.task; ito_ports::watch::STATUS_ROWS + 1];
+    let titles = store.task_details(
+        request.scope,
+        &[(first.task, first.control_version, first.revision)],
+    )?;
+    assert_eq!(titles[0].title.as_deref(), Some("first"));
+    let tasks = vec![
+        (first.task, first.control_version, first.revision);
+        ito_ports::watch::STATUS_ROWS + 1
+    ];
     assert!(matches!(
-        store.task_titles(request.scope, &tasks),
+        store.task_details(request.scope, &tasks),
         Err(StoreError::OutOfRange)
     ));
     for sql in [

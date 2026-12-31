@@ -195,3 +195,75 @@ fn the_current_writer_must_confirm_pause_and_verify_before_sharing() {
     );
     assert_eq!(activity(&paused, facts.clone()), Activity::Idle);
 }
+
+#[test]
+fn a_completed_writers_active_upload_cannot_survive_a_new_network_version() {
+    use ito_domain::{
+        CheckpointSerial, NetworkCapabilities, NetworkCapability, NetworkContext, NetworkLimits,
+        NetworkSettings, SelectionProgress, SharingGoal, SharingPolicy, SourcePrivacy,
+    };
+    use ito_ports::sharing::SharingIntent;
+    use std::sync::Arc;
+
+    let (_, running, writer) = fixture::confirmed(1);
+    let done = running
+        .checkpoint(
+            writer,
+            running.confirmed_selection().expect("choice"),
+            CheckpointSerial::new(1).expect("serial"),
+            SelectionProgress::new(Completion::AllVerified, 1, 1).expect("complete"),
+        )
+        .expect("seal");
+    let (_temp, client, _) = fixture::unscheduled();
+    let shared = &client.shared;
+    let network =
+        ito_runtime::Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
+    let settings = NetworkSettings::new(
+        [NetworkCapability::OutboundTcp].into(),
+        NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+    )
+    .expect("transport");
+    let open = network
+        .configure(
+            &network.policy().expect("current"),
+            settings,
+            Default::default(),
+        )
+        .expect("confirm");
+    *shared.network.lock().expect("policy") = Some(open.clone());
+    let now = Instant::now();
+    let mut observation = Observation::transferring(&done, writer, now);
+    let sample = &mut Arc::make_mut(observation.flow.as_mut().expect("flow")).sample;
+    sample.progress = done.progress().expect("sealed");
+    Arc::make_mut(&mut sample.files)[0].verified_bytes = Some(1);
+    observation.sharing = true;
+    observation.network = Some(open.policy().evaluate(NetworkContext {
+        build: NetworkCapabilities::ALL,
+        driver: NetworkCapabilities::ALL,
+        source: NetworkCapabilities::ALL,
+        probe: NetworkCapabilities::ALL,
+        user: NetworkCapabilities::ALL,
+        output_authorized: true,
+        privacy: SourcePrivacy::Public,
+    }));
+    let report = Report::Live(Hold::default(), RouteFact::Active(None), observation);
+    let mut row = TaskView::recorded(Projection::from_task(&done, std::num::NonZeroU64::MIN));
+    row.status = status(&done, report, now);
+    row.status.sharing.intent = SharingIntent::new(&SharingPolicy::Always(SharingGoal::CONTINUOUS));
+    current_network(shared, std::slice::from_mut(&mut row));
+    assert_eq!(row.status.activity, Activity::Sharing);
+    assert_eq!(row.status.sharing.state, UploadState::Active);
+    let totals = row.status.sharing.totals.expect("measured");
+    let closed = network
+        .configure(&open, NetworkSettings::CLOSED, Default::default())
+        .expect("close");
+    *shared.network.lock().expect("policy") = Some(closed);
+    current_network(shared, std::slice::from_mut(&mut row));
+    assert_eq!(row.status.network, None);
+    assert_eq!(row.status.discovery, Discovery::Off);
+    assert_eq!(row.status.sharing.state, UploadState::Pending);
+    assert_eq!(row.status.activity, Activity::Starting);
+    assert_eq!(row.status.sharing.totals, Some(totals));
+    shared.stop();
+    shared.announcers.join().expect("join");
+}

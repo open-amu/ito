@@ -216,8 +216,20 @@ fn only_a_new_complete_observation_forces_a_running_seal_inside_the_periodic_int
             verified_bytes: Some(bytes),
         }]
         .into(),
-        downloaded_bytes: 5,
-        uploaded_bytes: 0,
+        totals: ito_domain::SharingStats::rebuild(
+            ito_domain::SharingSample {
+                binding,
+                monotonic_ms: 1,
+                downloaded_bytes: 5,
+                uploaded_bytes: 0,
+            },
+            5,
+            0,
+            0,
+            Default::default(),
+        )
+        .expect("first sample")
+        .totals(),
         needs_recheck: false,
     };
     assert_eq!(
@@ -276,7 +288,13 @@ fn a_newly_complete_observation_reports_only_the_fenced_picker_and_its_counters(
             wanted: 5
         }
     );
-    assert_eq!((sample.downloaded_bytes, sample.uploaded_bytes), (19, 7));
+    assert_eq!(
+        (
+            sample.totals.downloaded_bytes(),
+            sample.totals.uploaded_bytes()
+        ),
+        (19, 7)
+    );
     assert!(sample.needs_recheck);
     assert_eq!(driver.calls(), 2);
     assert_eq!(trial.snapshot().completion(), Some(Completion::Incomplete));
@@ -319,10 +337,10 @@ fn inherited_traffic_and_shared_pieces_are_counted_once_across_a_handoff() {
         }
     );
     assert_eq!(
-        sample.downloaded_bytes,
+        sample.totals.downloaded_bytes(),
         saved.stats().downloaded_bytes() + 7
     );
-    assert_eq!(sample.uploaded_bytes, 3);
+    assert_eq!(sample.totals.uploaded_bytes(), 3);
     assert!(!sample.needs_recheck);
     assert_eq!(trial.snapshot(), task);
 }

@@ -51,7 +51,16 @@ enum Change {
     Preserve,
 }
 
+#[test]
+fn an_upload_sample_before_the_next_pump_keeps_a_denied_write_recoverable() {
+    interrupt_at(Change::Moved, true);
+}
+
 fn interrupt(change: Change) {
+    interrupt_at(change, false);
+}
+
+fn interrupt_at(change: Change, sample_first: bool) {
     let (_sessions, temp, host, app) = profile();
     let torrent = crate::Torrent::parse(METAINFO).expect("two pieces");
     let host_id = crate::fixture::host_id();
@@ -83,6 +92,18 @@ fn interrupt(change: Change) {
         owner.have(binding, 0) == Ok(true) && owner.pump(binding).expect("settled").idle
     });
     assert_eq!(target.metadata().expect("unwritten second file").len(), 0);
+    // Stop the worker at its upload observation. The driver's disk
+    // watcher can still deny the second write without a host pump.
+    let release = sample_first.then(|| {
+        let (at_sample, ready) = std::sync::mpsc::sync_channel(0);
+        let (release, resume) = std::sync::mpsc::sync_channel(0);
+        *app.shared.before_upload_sample.lock().expect("gate") = Some(Box::new(move || {
+            at_sample.send(()).expect("sample");
+            resume.recv().expect("denied");
+        }));
+        ready.recv_timeout(Duration::from_secs(10)).expect("sample");
+        release
+    });
     match change {
         Change::Moved => fs::rename(&target, &away),
         Change::Linked => fs::hard_link(&target, &away),
@@ -96,6 +117,15 @@ fn interrupt(change: Change) {
     driver(&app, task)
         .submit_piece(&original, 1, vec![b'B'; PIECE])
         .expect("second");
+    if let Some(release) = release {
+        eventually(|| {
+            driver(&app, task).interrupted_transfer(binding)
+                == Err(ito_libtorrent::DriverError::Storage(
+                    StoreFailure::Unauthorized,
+                ))
+        });
+        release.send(()).expect("observe");
+    }
     eventually(|| {
         app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))
     });

@@ -113,3 +113,40 @@ fn refusing_the_inherited_default_leaves_no_selected_file() -> Result<()> {
     assert!(checkpoint::file_progress(&f.db, f.history, &refused)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn a_retired_writer_keeps_qualified_totals_after_a_new_choice_without_new_bits() -> Result<()> {
+    let f = Fixture::running()?;
+    let saved = f.seal(1)?;
+    // Without a live registration there is no proof that a writer whose
+    // last seal was open accounted for the entire tail before a crash.
+    let lower = saved.stats().clone().with_gap().totals();
+    assert_eq!(
+        checkpoint::files::totals(&f.db, f.history, &f.task()?, &[])?,
+        Some(lower)
+    );
+    let session = f.task()?.execution().session;
+    assert_eq!(
+        checkpoint::files::totals(&f.db, f.history, &f.task()?, &[session])?,
+        Some(saved.stats().totals())
+    );
+    f.request_replacement()?;
+    let ready = retire(&f)?;
+    assert_eq!(ready.progress(), None);
+    let expected = saved.stats().clone().with_gap().totals();
+    assert_eq!(expected.ratio(), None);
+    let query = || {
+        checkpoint::files::totals(
+            &f.db,
+            f.history,
+            &ready,
+            &[ready.execution().session, session],
+        )
+    };
+    let changes = f.db.total_changes();
+    assert_eq!(query()?, Some(expected));
+    assert_eq!(f.db.total_changes(), changes);
+    f.db.execute("UPDATE checkpoints SET counters=zeroblob(49)", [])?;
+    assert!(matches!(query(), Err(StoreError::Corrupt)));
+    Ok(())
+}

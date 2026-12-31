@@ -153,7 +153,7 @@ pub(crate) fn task(db: &Connection, id: TaskId) -> Result<Option<Task>> {
         row.get("verified_cycles")?,
         row.get::<_, u64>("pause_requests")?
             .checked_add(if modern {
-                row.get("check_commands")?
+                row.get("other_commands")?
             } else {
                 0
             })

@@ -92,7 +92,11 @@ pub(crate) fn accept_with_files(
             }
             Input::Create(files)
         }
-        Command::Pause(_) | Command::Recheck(_) | Command::Resume(_) | Command::Remove(_)
+        Command::Pause(_)
+        | Command::ConfigureSharing(_)
+        | Command::Recheck(_)
+        | Command::Resume(_)
+        | Command::Remove(_)
             if files.is_none() =>
         {
             Input::Intent
@@ -207,7 +211,17 @@ fn commit(
                 return Err(StoreError::Corrupt);
             }
         }
-        Input::Create(None) | Input::Intent => {}
+        Input::Intent => {
+            if let Write::ConfigureSharing(_, policy) = plan.write() {
+                crate::checkpoint::sharing::save_intent(
+                    db,
+                    request.scope.principal,
+                    receipt,
+                    *policy,
+                )?;
+            }
+        }
+        Input::Create(None) => {}
     }
     event::append(db, plan, seq)?;
     Ok(receipt)

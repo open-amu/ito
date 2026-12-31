@@ -37,7 +37,9 @@ pub use ito_domain::{
     Attempt, Binding, BindingId, Completion, ControlVersion, CreateAttempt, Desired, DomainError,
     EffectiveNetwork, Execution, ExecutionId, FileId, Generation, InstanceEpoch, InstanceId,
     NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkDenial, NetworkLimits,
-    NetworkSettings, NetworkVersion, OutputId, SelectionProgress, SelectionStatus, Session, TaskId,
+    NetworkSettings, NetworkVersion, OutputId, SelectionProgress, SelectionStatus, Session,
+    SharingCondition, SharingDecision, SharingGaps, SharingGoal, SharingPolicy, SharingRule,
+    SharingTotals, TaskId,
 };
 pub use ito_engine::PlanError;
 pub use ito_fs::create_private_directory;
@@ -60,11 +62,11 @@ pub use playback::{PlaybackReader, ReadStatus};
 pub use profile::{ManagedProfile, RestoreReview};
 use shared::Shared;
 pub use status::{
-    Activity, Discovery, DiscoveryIssue, TaskAction, TaskBlocker, TaskStatus, TaskView, Traffic,
-    WaitReason,
+    Activity, Discovery, DiscoveryIssue, SharingView, TaskAction, TaskBlocker, TaskStatus,
+    TaskView, Traffic, UploadState, WaitReason,
 };
 pub use subscription::{Filter, ListUpdate, Subscription};
 
-const SESSIONS: std::num::NonZeroU8 = std::num::NonZeroU8::new(8).expect("eight sessions");
+const SESSIONS: std::num::NonZeroU8 = Session::MAX_DOWNLOADS;
 
 type Driver = ito_libtorrent::Libtorrent<ito_fs::WriteHandle>;

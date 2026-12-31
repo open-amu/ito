@@ -11,6 +11,9 @@
   [needs no working directory](../../native/ito-lt-sys/tests/admission.rs).
   The [managed disk](../../native/ito-lt-sys/cpp/disk/interface.cpp) uses the
   layout and the host's handles. The placeholder grants no filesystem access.
+- [Read-only experiment](../../native/ito-lt-sys/probe/seeding/session.cpp) owns the reserved
+  role in an isolated executable. Its [storage table](../../native/ito-lt-sys/probe/seeding/disk.cpp)
+  correlates each callback with a grant. Keep it outside the product archives.
 - Managed disk: [disk/disk.hpp](../../native/ito-lt-sys/cpp/disk/disk.hpp), [disk/jobs.hpp](../../native/ito-lt-sys/cpp/disk/jobs.hpp), [disk/exchange.hpp](../../native/ito-lt-sys/cpp/disk/exchange.hpp), [disk/hash_buffers.hpp](../../native/ito-lt-sys/cpp/disk/hash_buffers.hpp)
 - Build: [build.rs](../../native/ito-lt-sys/build.rs), [CMakeLists.txt](../../native/ito-lt-sys/CMakeLists.txt), pinned inputs in [sources.lock](../../native/ito-lt-sys/sources.lock)
 
@@ -74,6 +77,9 @@ discards both. See [receive checks](../evidence/receive-pressure.md).
   [Piece verification](../../native/ito-lt-sys/src/ffi/torrent/metainfo.rs) accepts at most one whole logical piece.
   The [MSVC map](../../tools/native/pe.py) requires both entries in the metainfo object.
   It opens no session and establishes no possession.
+- [Slots](../../native/ito-lt-sys/cpp/session/slots.hpp) derives the index width from the
+  [download limit](../../limits/bt_session_slots.inc). Decode before checking the role's
+  capacity, generation and admission phase. See [session roles](../decisions/session-slots.md).
 - The ABI version (22 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
 - No C++ exception crosses the ABI. No pointer outlives its call.
 - Both transport setups must finish their synchronous worker checks

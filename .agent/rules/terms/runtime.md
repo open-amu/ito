@@ -23,7 +23,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 任务视图、任务状态 | `TaskView`, `TaskStatus` | One authorized projection and observations for that intent | An observation cannot grant permission |
 | 当前活动、等待原因 | `Activity`, `WaitReason` | Exactly one current activity, including an automatic wait or a blocker | Not a command or a durable phase |
 | 发现状态、发现问题 | `Discovery`, `DiscoveryIssue` | Tracker availability and remaining interval independent of transfer | A discovery failure can coexist with downloading |
-| 流量、流量观测 | `Traffic`, `Flow` | Cumulative transferred bytes, sampled rates and a live peer count | A network limit is not a rate measurement |
+| 流量、流量观测 | `Traffic`, `Flow` | Sampled rates and a live peer count. Flow retains the sample behind them | Cumulative bytes belong to the sharing view |
 | 当前任务、当前投影 | `Watch::current`, `WatchStore::current` | The caller's authorized task and its public projection at the same committed revision, including that revision's sequence and selection refusal | Never a replay cursor |
 | 损坏的传输 | `Transfer::Damaged` | A failed piece readback requires a new writer and a paused recheck | Settle issued controls and drain readers before retirement. Removal still uses stop |
 | 连续损坏、连续健康观测 | `DamageWindow`, `Healthy`, `Parked::Damaged`, `TaskBlocker::Damaged` | The third damaged writer suspends automatic retries for this intent unless a replacement has stayed healthy for one minute | Count each retired writer once. Checking and repairing do not count as healthy time. A later command or profile reopen clears the count |
@@ -75,6 +75,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | libtorrent 驱动 | `Libtorrent` | Dispatch, inventory and control owned by the original session | A native ID does not replace the binding lifetime |
+| 下载名额 | `Session::MAX_DOWNLOADS`, `ITO_LT_MAX_SESSIONS` | Shared bound for download sessions, writer registrations and active download announcements | A read-only owner cannot register a writer |
+| 做种会话 | `SessionKind::seeding` | One reserved native place per process for a read-only owner of completed public torrents | No access from a download handle and no writer authority |
 | 原生会话、原生告警、告警页 | `NativeSession`, `NativeAlert`, `AlertPage` | One native session in the process, alerts copied by page, loss epochs reported | A handle slot is not a task identity. Hold no upstream borrow |
 | 原生错误 | `NativeError` | Error of one bridge operation, translated by the driver | Never crosses an engine port |
 | 原生槽位 | `TorrentSlot` | Registration holds an empty session. Dispatch loads the torrent into it | No create call without capacity |

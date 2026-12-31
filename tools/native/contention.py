@@ -84,19 +84,25 @@ def summarize(data, normal, stress):
     return summary
 
 
-def check(*, verification=False, upload_hits=False):
+def build_probe(relative: Path) -> Path:
+    """Link disk experiments against this invocation's optimized bridge."""
     host = prepare(release=True, sanitizer="")
     report = capture("cargo", "build", "--locked", "--offline", "--target", host, "--release",
                      "--no-default-features", "--features", "native", "-p", "ito-lt-sys",
                      "--example", "abi", "--message-format=json-render-diagnostics")
     messages = [json.loads(line) for line in report.splitlines()]
     _, build = artifacts(messages)
-    run("cmake", "--build", str(build), "--target", "probe_contention",
+    run("cmake", "--build", str(build), "--target", relative.name,
         "--parallel", os.environ["CARGO_BUILD_JOBS"])
     audit(build, "", messages)
-    probe = (build / "probe" / executable_name("probe_contention")).resolve(strict=True)
+    probe = (build / "probe" / relative.with_name(executable_name(relative.name))).resolve(strict=True)
     run(sys.executable, "-B", "tools/native/linkage.py", "--disk", str(probe))
 
+    return probe
+
+
+def check(*, verification=False, upload_hits=False):
+    probe = build_probe(Path("probe_contention"))
     if verification or upload_hits:
         args = ["hits"] if upload_hits else ["verify", "256"]
         try:

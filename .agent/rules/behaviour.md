@@ -23,7 +23,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - A managed call retries only definite refusals within one budget. Exhaustion returns `Busy` without acceptance. Report an [action](../decisions/host-feedback.md) that distinguishes refusal from an uncertain result.
 - For an unknown outcome look up the receipt or replay the identical request and window. Shutdown cannot turn it into a refusal.
 - Authorization is checked on every access, before replay. Only the host supplies the caller. Task limits count claims through release and never grant access.
-- [Add](../decisions/host-task-id.md) commits the key, first intent, metainfo, sources, names, pinned choice and receipt together. Match the original even after release or restore.
+- [Add](../decisions/host-task-id.md) commits the key, first intent including uploads, metainfo, sources, names, pinned choice and receipt together. Match the original even after release or restore.
 - Creation checks the original info-hashes, both for hybrid torrents, or recorded absence for independent hosts. A later supply leaves that request intact.
 
 ### External actions
@@ -55,7 +55,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 ### Restart
 
 - Opening starts no transfer. Resolve open questions first. Reconfirm managed network settings and conditions on every open. Missing exit proof can block network expansion and clean shutdown.
-- Use durable requests and receipts for managed commands. Blockers are transient. Check an explicit version before any no-op. Coalesce equal intent, files and pending checks. Pause cancels a requested check even while paused. A running retry can lift only its own local suspension.
+- Use durable requests and receipts for managed commands. Blockers are transient. Check an explicit version before any no-op. Coalesce equal intent, files, upload policy and pending checks. Pause cancels a requested check even while paused. A running retry can lift only its own local suspension.
 - A managed list starts or rebuilds at one position. Each pull confirms the prior update. Live observations cannot precede replay of their revision.
 - A concurrent pull or read on the same managed handle returns `Busy`. Shutdown takes precedence, rejects calls, wakes waiters with `Closed` and stops announcements.
 - `cancel` is repeatable, returns immediately and wakes callers waiting for events or playback replies. A queued or running database read must finish, even on a stalled disk.
@@ -94,9 +94,9 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### Sharing
 
-- Uploading is off until the host grants it.
+- Uploading starts off. Managed uploads require an explicit [policy](../decisions/managed-uploads.md), a confirmed route and a fresh grant while downloading. The separate seed slot can neither download nor register as a writer.
 - Divide by actual downloaded bytes, never selection size. An unresolved counter gap blocks ratio-based uploading and success.
-- Only proven active time counts. Pauses, sleep and time after a crash do not.
+- Count only proven active time. Exclude pause, sleep and crash intervals. A managed goal met on a seal stays met until a different policy is accepted.
 
 ### Network and secrets
 
@@ -138,7 +138,7 @@ Tests and benchmarks name the scenario they cover. "None" means that no test may
 | B02 | Control latency with 10,000 records, 100 active tasks, 100 commands per second, 10 minutes | Accepted p99 at most 100 ms, refusals and timeouts below 0.1% |
 | B03 | Subscriber paused for 60 seconds, also with a pruned log | Budget kept, no gap in key changes, a rebuilt view matches the store |
 | B04 | First range, seek, two readers, repeated cancel | No wrong byte, no stale wakeup, p95 at most 10% above the reference |
-| B05 | Sharing 100 and 1,000 tasks for 24 hours, 72 for a release candidate | Handles and memory return to their baseline |
+| B05 | Sharing 100 and 1,000 records for 24 hours, 72 for release. Count loaded and parked separately, cycle playback and subscriptions | Leases, subscriptions, handles and memory return to baseline. Report idle CPU, uploads, recovery time and rechecked bytes |
 | B06 | One driver blocked, slow disk, full disk, disconnects | No confirmed command lost, healthy instances stay controllable |
 | B07 | 1, 2 and 4 machines | Single ownership and no double writer before any efficiency number |
 

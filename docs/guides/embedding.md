@@ -10,7 +10,7 @@
 cargo run --locked -p ito-profile --no-default-features --features native --example managed_profile
 ```
 
-示例在临时目录里新建配置，保持离线，一次提交种子和选集，核对回执和订阅，打开读者，确认离线读取超时后缓冲区保持原样。它不会从公网下载。正常关闭后会清理目录。`./tools/check.sh native` 也会运行这个示例。
+示例在临时目录里新建配置，全程离线。一次提交种子、选集和上传策略，用订阅核对结果，再关闭上传、打开读者，确认读取超时后缓冲区保持原样。正常关闭后会清理目录。`./tools/check.sh native` 也会运行这个示例。
 
 ## 打开受管配置
 
@@ -33,9 +33,9 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 应用先为这次添加保存一个 UUID（`HostTaskId`），保留原种子和选项。它在同一配置、同一用户下唯一。字符串可用 `parse()` 读取，也可以用 `HostTaskId::from_bytes` 传入 16 字节。
 
 1. 用 `Torrent::parse(&bytes)?` 解析完整种子。用 `torrent.title()` 和 `torrent.files()` 显示[标题和可选文件](../design/file-selection.md#标题和文件名)。缺少必需的分片层时解析失败。
-2. `AddOptions::default()` 表示全选并开始下载。选择部分文件用 `AddOptions::new(FileChoice::Only(files))`，其中 `files` 是完整的文件编号列表。调用 `.paused()` 可让任务先保持暂停。一次最多选择 256 个文件。
-3. 调用 `client.add(key, &torrent, options)?`。返回的 `AddReceipt.task` 是后续调用的任务编号。首次选集和初始意图已经一起存盘。用 `client.task_view(task)?` 查看进展，再用 `client.files(task)?` 查看文件。**添加结果不确定时，原样再调一次**。即使任务已经改选或移除，返回的仍是首次回执。移除后重下要用新的应用任务编号。
-4. 调用 `client.pause(task, None)?`、`client.resume(task, None)?`、`client.remove(task, None)?` 或 `client.select(task, None, &files)?`。参数 `None` 表示按最新状态执行。传入 `Some(view.record.control_version)` 可防止覆盖后来的操作。状态已符合要求时返回当前控制版本。暂停还会取消待处理的主动复检，即便任务已暂停，这次取消也会推进控制版本。移除后要等写者停止、读者关闭才放开文件，保留磁盘上的内容。
+2. `AddOptions::default()` 表示全选并开始下载。选择部分文件用 `AddOptions::new(FileChoice::Only(files))`，其中 `files` 是完整的文件编号列表。一次最多选择 256 个文件。用 `.paused()` 保持暂停，用 [`.sharing(policy)`](../design/seeding.md#设置受管任务) 允许边下边传，默认不上传。
+3. 调用 `client.add(key, &torrent, options)?`。返回的 `AddReceipt.task` 是后续调用的任务编号。选集、运行意图和上传策略已经一起存盘。用 `client.task_view(task)?` 查看进展，再用 `client.files(task)?` 查看文件。**添加结果不确定时，原样再调一次**。即使任务已经改选或移除，返回的仍是首次回执。移除后重下要用新的应用任务编号。
+4. 调用 `client.pause(task, None)?`、`client.resume(task, None)?`、`client.remove(task, None)?`、`client.select(task, None, &files)?` 或 `client.configure_sharing(task, policy, None)?`。参数 `None` 表示按最新状态执行。传入 `Some(view.record.control_version)` 可防止覆盖后来的操作。状态已符合要求时返回当前控制版本。暂停还会取消待处理的主动复检，即便任务已暂停，这次取消也会推进控制版本。移除后要等写者停止、读者关闭才放开文件，保留磁盘上的内容。
 
 怀疑文件损坏或确定要补回缺失文件时，调用 [`client.recheck(task)?`](../design/task-lifecycle.md#主动复检)，看 `record.recheck_requested` 和 `Activity::Checking`。要中断可再点暂停。正常下载时要先确认暂停再[改选](../design/file-selection.md#改选)。新执行尚未派发时，可在暂停中[多次改选](../design/file-selection.md#排队时选择)，写者只会收到最后一组文件。
 
@@ -50,7 +50,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 - `status.activity` 表示当前活动。联网条件允许时，新建或继续任务会先显示 `Starting`。等写者确认选集或解除暂停，再等联网生效即可，无需改动网络设置。`Waiting` 会自动重试，`Blocked(reason)` 可以通过 `reason.action()` 取得建议操作。遇到 `ExitProof` 用 [`client.exit_review(task)?`](../design/crash-recovery.md#旧写者和宿主一起消失时) 取得待确认的说明。用户确认后调用 `client.verify_exit(&review)?`，仍须独立核实进程已退出。
 - 暂停后，先确认 `record.control_version` 与调用返回的版本一致，且意图是 `Paused`。`Idle` 表示暂停已生效，排队中的任务可能跳过 `Stopping`。需要单独核实当前活动时，可调用 `task_view`。
 - `status.network` 有值时可用 `denial(feature)` 查看某项联网能力的拒绝原因。`status.discovery` 单独反映发现对端的情况。没有可用路由时为 `Off`，复检期间也是如此。跟踪器失败时，已有连接仍能传输。`Waiting` 给出[最短公告间隔](../design/sources-and-credentials.md#最短公告间隔)的剩余时间。
-- `status.traffic` 只在当前会话有采样时给出累计收发字节、两次采样间的每秒速率和连接数。首次采样的速率为零。查询或接收状态时，若文件缺失、磁盘已满或样本已满 3 秒，速率归零，连接数为 `None`，保留累计值。异常退出后的累计值可能偏低。
+- `status.traffic` 只给出当前会话的收发速率和连接数。首次采样的速率为零。交付时若文件缺失、磁盘已满或样本已满 3 秒，速率归零，连接数为 `None`。累计收发字节、分享率和时长看 [`status.sharing.totals`](../design/seeding.md#统计缺口)，上传策略和状态看 `status.sharing.policy()` 和 `status.sharing.state`。
 - `DiskFull` 的处理见[输出磁盘写满](../design/running-and-shutdown.md#输出磁盘写满)。缺少元信息的旧任务可移除后重新添加，见[旧任务](../design/crash-recovery.md)。
 - 重启后，已完成且不需要继续分享的任务保留文件占用，不启动会话，也不探测文件。外接盘上的文件若已移走，要到打开读者、重新核对时才能发现。打开已完成的文件时，Ito 会锁住文件组并逐片核对，即使暂停或八个会话都在下载也可以播放。
 - 用 `client.files(task)?` 读取[实际保存位置](../design/file-ownership.md#文件被改名或移走)。`missing` 为真时提示用户放回原件。下载中也会显示正常文件名，正式交给外部播放器之前先核对进度。**播放**时用 `client.open_reader(task, file, timeout)` 打开读者，`read_at(offset, &mut buffer, timeout)` 从文件内指定位置读取。`ReadStatus::Ready` 表示已填满，超时或失败时缓冲区不变。成功读取会续期，空闲 30 秒后让出文件，下次读取会重新申请，详见[播放](../design/playback.md)。
@@ -58,7 +58,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 ## 备份和关闭
 
-`profile.backup(destination)` 使用打开配置时预留的[备份连接](../design/storage.md#备份和还原)。多个备份依次进行，查询、订阅和播放可继续。从备份还原调用 `ManagedProfile::restore(options, backup)`。还原时联网重置为全部关闭，任务上限取备份时的值。要沿用后来的上限，在重新授权前设置。旧授权和内部请求失效，须重新授权并订阅。备份里的应用任务编号仍然有效，备份之后添加的编号可重新使用。本次还原中用 [`profile.restore_review()?`](../design/crash-recovery.md#从备份还原) 取得清点结果，用户核实后交给 `profile.verify_restore(&review)?`。证据不全时保持冻结。
+`profile.backup(destination)` 使用打开配置时预留的[备份连接](../design/storage.md#备份和还原)。多个备份依次进行，查询、订阅和播放可继续。从备份还原调用 `ManagedProfile::restore(options, backup)`。还原时联网重置为全部关闭，任务上限和受管上传策略取备份时的值。要沿用后来的上限，在重新授权前设置。旧授权和内部请求失效，须重新授权并订阅。备份里的应用任务编号仍然有效，备份之后添加的编号可重新使用。本次还原中用 [`profile.restore_review()?`](../design/crash-recovery.md#从备份还原) 取得清点结果，用户核实后交给 `profile.verify_restore(&review)?`。证据不全时保持冻结。
 
 退出前调用 [`profile.shutdown(timeout)`](../design/running-and-shutdown.md#正常关闭)。多线程可同时等待，各用自己的时限。关停也要等备份完成。多个会话一起退役时，Ito 在排空名额归还后唤醒等待的写者，应用无需逐个暂停任务。到期仍未关停时，Ito 返回 `TimedOut` 并保留配置锁。请保留原对象，稍后再次调用。只有 `ShutdownState::Clean` 表示已正常关闭。无需先丢弃客户端、订阅或读者。关停后，旧对象提交操作、拉取或读取都会得到 `ProfileError::Closed`。直接丢弃未关停的配置，下次打开时需要[核对上次的状态](../design/crash-recovery.md)。
 
@@ -116,7 +116,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 | `Controls::drive_selection` | 推动选集 | 选集生效之前 |
 | `Checkpoints::periodic` | 保存进度 | 按返回的时间 |
 | `Checkpoints::recheck` | 重新打开后核对已有内容 | 直到返回真 |
-| `Checkpoints::drive_sharing` | 执行上传策略 | 定期 |
+| `Checkpoints::drive_sharing` | 执行[上传策略](../design/seeding.md#自行装配) | 改策略后立即调用，随后定期调用 |
 | `Network::drive`、`announce` | 核对联网，请求跟踪器 | 按返回的时间 |
 | `Files::release` | 移除后放开文件 | 返回假时稍后再试。写者和旧宿主一起被强行结束过的，不要一直重试，见[该用哪个调用](../design/crash-recovery.md#旧写者和宿主一起消失时) |
 | `Watch::prune` | 清理旧事件 | 每隔一段时间 |

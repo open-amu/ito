@@ -1,7 +1,11 @@
 //! Policy edits never send. A physical transition requires a second seal,
 //! checked against the policy under the same writer transaction.
 
-mod policy;
+mod intents;
+pub(super) use intents::stop::save as save_stop;
+pub(crate) use intents::{
+    intent, original, policy, record, save_intent, setting as host_setting, validate_intents,
+};
 mod setting;
 
 use super::scope::current;
@@ -25,13 +29,7 @@ pub(crate) fn sharing_due(db: &Connection, history: History, task: &Task) -> Res
     let Some(done) = task.completion().filter(|result| result.wanted_complete()) else {
         return Ok(false);
     };
-    let mut stmt =
-        db.prepare_cached("SELECT * FROM sharing_settings WHERE task_id=?1 AND issued_epoch=?2")?;
-    let mut rows = stmt.query([task.execution().task.get(), history.epoch.get()])?;
-    let Some(row) = rows.next()? else {
-        return Ok(false);
-    };
-    let (_, policy) = Setting::read(row)?;
+    let policy = policy(db, history, task.execution().task, task.control_version())?.policy();
     match policy {
         SharingPolicy::Disabled | SharingPolicy::DuringDownload(_) => return Ok(false),
         SharingPolicy::Seed(_) | SharingPolicy::Always(_) => {}
@@ -68,11 +66,21 @@ fn status(
 ) -> Result<SharingStatus> {
     let mut stmt = db.prepare_cached("SELECT * FROM sharing_settings WHERE task_id=?1")?;
     let mut rows = stmt.query([task.execution().task.get()])?;
-    let Some(row) = rows.next()? else {
-        return Ok(SharingStatus::default());
+    let mut status = if let Some(row) = rows.next()? {
+        let (setting, policy) = Setting::read(row)?;
+        setting.project(policy, history, task, binding)?
+    } else {
+        SharingStatus::default()
     };
-    let (setting, policy) = Setting::read(row)?;
-    setting.project(policy, history, task, binding)
+    if let Some(value) = record(db, task.execution().task, task.control_version())? {
+        status.reached = value.reached(task.revision());
+        let policy = value.intent.policy();
+        if policy != status.policy && status.latest.is_some() {
+            return Err(StoreError::Corrupt);
+        }
+        status.policy = policy;
+    }
+    Ok(status)
 }
 
 impl SharingStore for SqliteStore {
@@ -93,6 +101,7 @@ impl SharingStore for SqliteStore {
         history: History,
         plan: CommitPlan,
     ) -> std::result::Result<(), StoreFailure> {
+        let stop = self.sharing_stop(&plan)?;
         self.writer
             .transact(move |db| {
                 let Write::Sharing(snapshot, directive) = plan.write() else {
@@ -102,9 +111,16 @@ impl SharingStore for SqliteStore {
                 let group = current(db, history, task)?;
                 let previous = status(db, history, task, group.binding)?;
                 let (policy, enabled) = match directive {
-                    SharingDirective::Configure(policy) => (policy, None),
+                    SharingDirective::Configure(policy) => {
+                        if policy != &previous.policy
+                            && intent(db, task.execution().task, task.control_version())?.is_some()
+                        {
+                            return Err(StoreError::StalePlan);
+                        }
+                        (policy, None)
+                    }
                     SharingDirective::Authorize(policy, action) => {
-                        if policy != &previous.policy || action.history() != history {
+                        if policy != &previous.effective_policy() || action.history() != history {
                             return Err(StoreError::StalePlan);
                         }
                         if action.binding() != group.binding
@@ -113,12 +129,13 @@ impl SharingStore for SqliteStore {
                         {
                             return Err(StoreError::InvalidPlan);
                         }
-                        (policy, Some(action.enabled()))
+                        (&previous.policy, Some(action.enabled()))
                     }
                 };
                 group.save(db, history, task, snapshot)?;
                 Setting::issue(history, task, snapshot, policy, enabled).insert(db)?;
-                commit::sharing(db, &plan)
+                commit::sharing(db, &plan)?;
+                save_stop(db, plan.next(), stop)
             })
             .map_err(Into::into)
     }

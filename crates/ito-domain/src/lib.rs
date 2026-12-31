@@ -57,8 +57,8 @@ pub use selection::{
     SelectionVersion,
 };
 pub use sharing::{
-    SharingCondition, SharingDecision, SharingGaps, SharingGoal, SharingInterval, SharingPolicy,
-    SharingRule, SharingSample, SharingStats,
+    SharingCondition, SharingDecision, SharingEnd, SharingGaps, SharingGoal, SharingInterval,
+    SharingPolicy, SharingRule, SharingSample, SharingStats, SharingTotals,
 };
 pub use task::{
     BindingAction, ControlEffect, CreateOutcome, CreateRejection, Creation, Desired, Download,

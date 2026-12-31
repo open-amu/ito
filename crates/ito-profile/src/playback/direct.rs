@@ -24,6 +24,7 @@ impl Readers {
             task.get(),
             PlaybackRegistration {
                 driver: None,
+                inhibiting: false,
                 worker: WorkerSlot::Idle,
             },
         );

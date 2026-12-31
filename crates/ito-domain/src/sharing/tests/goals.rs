@@ -4,6 +4,66 @@ use super::*;
 use crate::sharing::SharingCondition::*;
 
 #[test]
+fn totals_keep_independent_gaps_and_the_exact_reason_for_stopping() {
+    use crate::SharingTotals;
+
+    assert!(size_of::<SharingTotals>() <= 32);
+    assert_eq!(SharingTotals::default(), initial().totals());
+    assert_eq!(SharingTotals::default().ratio(), None);
+    let ratio = Ratio {
+        uploaded: 1,
+        downloaded: 64,
+    };
+    let terms = [WantedComplete, UploadedBytes(128), ActiveMillis(8), ratio];
+    let exact = initial()
+        .observe(sample(1, 8, 8192, 128), ActiveSince(0))
+        .expect("exact");
+    let sleep = exact
+        .observe(sample(1, 10, 8192, 128), UnknownInterval)
+        .expect("no clock proof");
+    let gap = exact.after_restore();
+    for stats in [&exact, &sleep, &gap] {
+        let totals = stats.totals();
+        assert_eq!(totals.downloaded_bytes(), 8192);
+        assert_eq!(totals.uploaded_bytes(), 128);
+        assert_eq!(totals.active_ms(), 8);
+        assert_eq!(totals.gaps(), stats.gaps());
+        assert_eq!(totals.is_complete(), stats == &exact);
+        assert_eq!(UploadedBytes(128).evaluate(totals, None), Stop);
+        assert_eq!(ActiveMillis(8).evaluate(totals, None), Stop);
+        assert_eq!(WantedComplete.evaluate(totals, None), Unknown);
+        assert_eq!(
+            WantedComplete.evaluate(totals, Some(Completion::Incomplete)),
+            Continue
+        );
+        if stats == &gap {
+            assert_eq!(totals.ratio(), None);
+            assert_eq!(ratio.evaluate(totals, None), HoldForRatio);
+        } else {
+            assert_eq!(totals.ratio(), Some((128, 8192)));
+            assert_eq!(ratio.evaluate(totals, None), Stop);
+        }
+        for goal in [
+            SharingGoal::MANUAL_STOP,
+            SharingGoal::CONTINUOUS,
+            SharingGoal::any(&terms).expect("any"),
+            SharingGoal::all(&terms).expect("all"),
+        ] {
+            for completion in [
+                None,
+                Some(Completion::Incomplete),
+                Some(Completion::WantedOnly),
+            ] {
+                assert_eq!(
+                    goal.evaluate_totals(totals, completion),
+                    goal.evaluate(stats, completion)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_confirmed_restart_credits_only_new_bytes_towards_three_halves() {
     const GIB: u64 = 1 << 30;
     let goal = SharingGoal::any(&[Ratio {

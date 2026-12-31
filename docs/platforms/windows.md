@@ -1,6 +1,6 @@
 # Windows
 
-Ito 在 Windows 11 x64 上可下载、选择文件、边下边播和做种，仅支持本地 NTFS。**宿主必须禁止同时使用强制代理和 HTTPS 跟踪器**，原因见[跟踪器与凭据](#跟踪器与凭据)。
+Ito 在 Windows 11 x64 上仅支持本地 NTFS，可以下载、选择文件和边下边播。做种需要[自行装配](../design/seeding.md#自行装配)。**宿主必须禁止同时使用强制代理和 HTTPS 跟踪器**，原因见[跟踪器与凭据](#跟踪器与凭据)。
 
 **对应代码**　[ito-fs/windows](../../adapters/ito-fs/src/os/windows.rs)、[ito-winfs-sys](../../adapters/ito-winfs-sys/src/lib.rs)、[ito-credentials/windows](../../adapters/ito-credentials/src/windows.rs)、[ito-tracker](../../adapters/ito-tracker/src/lib.rs)
 
