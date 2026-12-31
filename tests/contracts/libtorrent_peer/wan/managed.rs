@@ -3,6 +3,8 @@
 
 #[path = "managed/exit.rs"]
 mod exit;
+#[path = "managed/listening.rs"]
+mod listening;
 #[path = "managed/private.rs"]
 pub(super) mod private;
 #[path = "managed/reconnect.rs"]

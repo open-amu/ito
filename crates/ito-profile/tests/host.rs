@@ -56,6 +56,8 @@ fn build_information_matches_acceptance_of_every_network_capability() {
             UdpTracker,
             Dht,
             Pex,
+            Listen,
+            Utp,
             Ipv6
         ]
         .into()

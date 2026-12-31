@@ -30,14 +30,14 @@ impl<W: ManagedWrite> Live<W> {
         Ok(())
     }
 
-    pub(super) fn transport_hold(&mut self) -> Option<NetworkHold> {
+    pub(super) fn transport_hold(&mut self, registered: bool) -> Option<NetworkHold> {
         // A failed renewal can start a cooldown and leave cleanup unconfirmed.
         // Expiry cannot reopen a listener whose retirement is irreversible.
         if self.ingress.inhibited() {
             return Some(NetworkHold::ListenerCleanupFailed);
         }
-        if let Some(delay) = self.cooldown.remaining(Instant::now()) {
-            return Some(NetworkHold::Cooldown(delay));
+        if let Some(reason) = self.cooldown.hold(Instant::now(), registered) {
+            return Some(reason);
         }
         match self.read_pause() {
             Ok(false) => None,
@@ -72,7 +72,7 @@ impl<W: ManagedWrite> Live<W> {
                     .any(|c| settings.capabilities().contains(c)))
             && self.permits_policy(mode, &action)
             && self.route.permits(&action)
-            && self.transport_hold().is_none()
+            && self.transport_hold(listener.is_some()).is_none()
             && self
                 .measure(mode)
                 .is_ok_and(|(actual, _)| self.route.matches(actual))
@@ -86,10 +86,16 @@ impl<W: ManagedWrite> Live<W> {
         // Consume the sequence even when native acceptance is uncertain.
         self.route.fence(action.sequence);
         self.proxy = proxy.filter(|_| settings != NetworkSettings::CLOSED);
+        let mut listener_failed = false;
         if let Some(transport) = grant
             && self.restrict_discovery(settings.capabilities()).is_ok()
             && self.ingress.revoke().is_ok()
-            && self.configure(mode, transport, &action, listener).is_ok()
+            && self
+                .configure(mode, transport, &action, listener)
+                .inspect_err(|_| {
+                    listener_failed = settings.capabilities().contains(NetworkCapability::Listen)
+                })
+                .is_ok()
             && self
                 .discovery
                 .activate(settings.capabilities(), discovery, listener)
@@ -105,7 +111,9 @@ impl<W: ManagedWrite> Live<W> {
         } else {
             // Only back off a locally attempted opening. Never delay
             // withdrawal, or penalize a stale or unauthorized action.
-            if grant.is_some() && settings != NetworkSettings::CLOSED {
+            if listener_failed {
+                self.cooldown.listener_failed(Instant::now());
+            } else if grant.is_some() && settings != NetworkSettings::CLOSED {
                 self.cooldown.start(Instant::now());
             }
             let _ = self.withdraw_transport();

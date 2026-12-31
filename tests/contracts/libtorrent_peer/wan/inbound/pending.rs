@@ -89,6 +89,20 @@ fn isolated_wan_an_occupied_port_converges_on_a_stable_closed_assignment() {
         assert!(t.driver.network_hold(t.binding).is_some());
         inspect(&t, false, NetworkConnections::default());
     }
+    let closed = cut::action(&t);
+    assert_eq!(closed.settings(), NetworkSettings::CLOSED);
+    assert!(!closed.needs_activation());
+    t.driver.replace_listener(&closed, None).expect("remove failed listener");
+    assert_eq!(t.driver.network_hold(t.binding), None, "direct TCP must remain available");
+    apply(&t, true, [OutboundTcp].into());
+    inspect(&t, false, NetworkConnections::default());
+    apply(&t, false, [OutboundTcp].into());
+    let fresh = cut::action(&t);
+    assert!(fresh.sequence > closed.sequence);
+    let config = ListenerConfig::new(ip, index.trim().parse().expect("index"), port).expect("again");
+    t.driver.replace_listener(&fresh, Some(config)).expect("try original endpoint");
+    // Replacing the input cannot bypass the listener's original deadline.
+    assert!(t.driver.network_hold(t.binding).expect("same deadline").retry_after().is_some());
     t.driver.close().expect("close");
     eprintln!("ITO_LINK listener_backoff=passed");
 }

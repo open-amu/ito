@@ -1,8 +1,11 @@
 //! A stored policy is never a fresh host confirmation. Always bind a
 //! physical observation to the current settings and control version.
 
+mod activation;
 mod budget;
 mod discovery;
+mod endpoint;
+mod listening;
 pub(crate) use discovery::trackers;
 mod review;
 #[cfg(test)]
@@ -10,7 +13,7 @@ mod tests;
 mod uploads;
 
 use super::*;
-use crate::announce::AnnounceStatus;
+use crate::{Listening, announce::AnnounceStatus};
 use ito_domain::{
     ControlVersion, NetworkCapabilities, NetworkCapability, NetworkContext, NetworkSettings,
     NetworkVersion,
@@ -28,6 +31,9 @@ pub(super) struct Route {
     // Late announcements cannot update a newer route's observation.
     announcements: Arc<AnnounceStatus>,
     started: Option<RouteVersion>,
+    endpoint: Option<ito_libtorrent::ListenerConfig>,
+    retry_listener: Option<Instant>,
+    listening: Listening,
 }
 
 impl Route {
@@ -50,6 +56,7 @@ impl Route {
 
     pub(super) fn invalidate(&mut self) {
         self.review = None;
+        self.listening = Listening::Off;
         self.started = None;
     }
 
@@ -104,8 +111,21 @@ impl SessionWorker<'_> {
         } else {
             Some(Review::closed(authorised, effective))
         };
+        let next = if running && blocked.is_none() {
+            self.endpoint(binding, effective)?
+        } else {
+            self.network.listening = Listening::Off;
+            None
+        };
+        let replacing = running && blocked.is_none() && self.network.endpoint != next;
+        if !replacing {
+            requested.driver = requested
+                .driver
+                .intersect(self.driver.route_ceiling(effective));
+        }
+        let effective = policy.policy().evaluate(requested).settings();
         let mut context = requested;
-        if blocked.is_some() {
+        if blocked.is_some() || replacing {
             context.user = NetworkCapabilities::NONE;
         }
         let route_version = (policy.policy().network_version(), task.control_version());
@@ -122,6 +142,17 @@ impl SessionWorker<'_> {
             if self.sharing == Some(ito_ports::sharing::SharingReply::Active) {
                 self.sharing = None;
             }
+        }
+        if replacing {
+            self.network.invalidate();
+            if matches!(progress, NetworkProgress::Ready(NetworkSettings::CLOSED)) {
+                return self.replace_endpoint(&policy, task, binding, next);
+            }
+            return Ok(DriveOutcome::Retry);
+        }
+        if self.network.listener_review(progress)? {
+            self.network.invalidate();
+            return Ok(DriveOutcome::More);
         }
         let mut review = match progress {
             NetworkProgress::Pending(_) | NetworkProgress::Restricted(_) => {
@@ -148,51 +179,10 @@ impl SessionWorker<'_> {
             && task.desired() == Desired::Run
             && task.checkpoint_serial().is_some()
         {
-            // Outbound TCP alone need not allow discovery.
-            if self.network.started != Some(route_version) {
-                let _edit = shared.exclusive(self.task_id)?;
-                if shared.task(self.task_id)? != *task
-                    || network.policy()? != policy
-                    || shared.store.owner_scope(history, self.task_id)?.is_none()
-                    || shared.closing.load(Ordering::Acquire)
-                {
-                    self.driver.inhibit_network(binding);
-                    self.network.invalidate();
-                    return Ok(DriveOutcome::Retry);
-                }
-                match self.driver.start_transfer(task) {
-                    Ok(()) => self.network.started = Some(route_version),
-                    Err(DriverError::Unauthorized) => {
-                        review = Review::Restricted;
-                    }
-                    Err(DriverError::Storage(
-                        StoreFailure::Unauthorized | StoreFailure::Unavailable,
-                    )) => {
-                        self.hold_files(Some(binding));
-                        return Ok(DriveOutcome::Retry);
-                    }
-                    Err(error) => return Err(error.into()),
-                }
-            }
-            if self.network.started == Some(route_version)
-                && effective.capabilities().contains(NetworkCapability::Dht)
-                && let Some(scope) = scope
-            {
-                shared.bootstrap(task, &policy, scope)?;
-            }
-            if self.network.started == Some(route_version) && trackers(effective.capabilities()) {
-                match shared.announcers.submit(
-                    shared,
-                    self.driver,
-                    binding,
-                    &policy,
-                    &self.network.announcements,
-                ) {
-                    Ok(()) | Err(ProfileError::Closed) => {}
-                    Err(ProfileError::Thread) => self.hold.set(Local::Announcer),
-                    Err(error) => return Err(error),
-                }
-            }
+            let Some(opened) = self.start_route(task, binding, &policy, scope, effective)? else {
+                return Ok(DriveOutcome::Retry);
+            };
+            review = opened;
         }
         self.network.review = Some((route_version, review, requested));
         match action {

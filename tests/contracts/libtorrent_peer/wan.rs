@@ -124,9 +124,9 @@ fn configure<D>(
                 assert_eq!(actual, settings);
                 Some(())
             }
-            NetworkProgress::Deferred(ito_ports::network::NetworkHold::Cooldown(delay))
-                if open && !available =>
-            {
+            NetworkProgress::Deferred(ito_ports::network::NetworkHold::ListenerUnavailable(
+                delay,
+            )) if open && !available => {
                 assert!(!delay.is_zero() && delay <= std::time::Duration::from_secs(30));
                 Some(())
             }

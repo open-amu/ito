@@ -37,6 +37,25 @@ fn review<const N: usize>(id: u64, features: [NetworkCapability; N]) -> crate::E
 }
 
 #[test]
+fn a_listener_without_discovery_sources_does_not_report_a_search() {
+    let (_, task, binding) = fixture::confirmed(1);
+    let now = Instant::now();
+    let mut sample = Observation::transferring(&task, binding, now);
+    sample.network = Some(review(2, [Listen]));
+    let active = crate::Listening::Active {
+        port: 4101,
+        utp: false,
+    };
+    sample.listening = active;
+    let report = Report::Live(Hold::default(), RouteFact::Active(None), sample);
+    let mut result = reason::status(&task, report, now);
+    current(&mut result, None);
+    assert_eq!(result.discovery, Discovery::Off);
+    assert_eq!(result.listening, active);
+    assert_eq!(result.network.expect("listener").denial(Listen), None);
+}
+
+#[test]
 fn a_working_source_wins_but_never_supplies_tracker_credentials() {
     use AnnounceResult::{Authenticating, Failed, Keys};
     use Discovery::{Active, Waiting};

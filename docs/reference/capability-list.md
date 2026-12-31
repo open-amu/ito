@@ -48,7 +48,7 @@
 | 纯 v2 种子联网下载 | [UDP、HTTP、DHT 各自找到对端并下载](../../tests/contracts/libtorrent_peer/wan/discovery/v2.rs)，核对首次握手和完整文件 |
 | DHT、PEX | [wan/discovery.rs](../../tests/contracts/libtorrent_peer/wan/discovery.rs)、[wan/pex.rs](../../tests/contracts/libtorrent_peer/wan/pex.rs) |
 | 只连出的 IPv6 | [独立检查无监听和撤权](../../tests/contracts/libtorrent_peer/wan/tracker_ipv6/outbound.rs) |
-| 监听、uTP、IPv6 | [wan/inbound.rs](../../tests/contracts/libtorrent_peer/wan/inbound.rs) |
+| 监听、uTP、IPv6 | [驱动](../../tests/contracts/libtorrent_peer/wan/inbound.rs)和[受管端口与站点](../../tests/contracts/libtorrent_peer/wan/managed/listening.rs) |
 | NAT-PMP 端口映射 | [wan/gateway.rs](../../tests/contracts/libtorrent_peer/wan/gateway.rs) |
 | SOCKS5 代理 | [wan/proxy.rs](../../tests/contracts/libtorrent_peer/wan/proxy.rs) |
 | 本地发现 | [wan_lan.py](../../tools/native/wan_lan.py) |

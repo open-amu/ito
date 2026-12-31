@@ -37,6 +37,11 @@ impl Route {
         task: &Task,
         observation: &mut Observation,
     ) -> RouteFact {
+        observation.network = None;
+        observation.listening = Listening::Off;
+        if shared.closing.load(Ordering::Acquire) {
+            return RouteFact::Pending;
+        }
         let Ok(policy) = shared.network.lock() else {
             return RouteFact::Pending;
         };
@@ -45,11 +50,31 @@ impl Route {
         };
         drop(policy);
         let policy = current.policy();
+        let requested = policy.settings().capabilities();
         let (fact, context) = self.observed(
             (policy.network_version(), task.control_version()),
-            policy.settings().capabilities(),
+            requested,
         );
-        observation.network = context.map(|context| policy.evaluate(context));
+        if let Some(context) = context {
+            let review = policy.evaluate(context);
+            observation.network = Some(review);
+            if requested.contains(NetworkCapability::Listen)
+                && context.output_authorized
+                && context.user.contains(NetworkCapability::Listen)
+            {
+                let caps = review.settings().capabilities();
+                observation.listening = match self.listening {
+                    Listening::Active { utp, .. }
+                        if !matches!(fact, RouteFact::Active(_))
+                            || !caps.contains(NetworkCapability::Listen)
+                            || utp != caps.contains(NetworkCapability::Utp) =>
+                    {
+                        Listening::Off
+                    }
+                    state => state,
+                };
+            }
+        }
         fact
     }
 
@@ -83,9 +108,14 @@ impl Route {
                     .collect();
             }
             None if result.is_none() => {
-                if ![NetworkCapability::Dht, NetworkCapability::Pex]
-                    .into_iter()
-                    .any(|cap| requested.contains(cap) && context.driver.contains(cap))
+                // Keep the version until final delivery even when only a
+                // port observation is available. No tracker is proven yet.
+                let listening = requested.contains(NetworkCapability::Listen)
+                    && self.listening != Listening::Off;
+                if !listening
+                    && ![NetworkCapability::Dht, NetworkCapability::Pex]
+                        .into_iter()
+                        .any(|cap| requested.contains(cap) && context.driver.contains(cap))
                 {
                     return (review.fact(None), None);
                 }
@@ -101,3 +131,6 @@ impl Route {
         (review.fact(result), Some(context))
     }
 }
+
+#[cfg(test)]
+mod tests;

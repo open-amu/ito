@@ -11,6 +11,7 @@
 #include "transport/pex_families.hpp"
 #include "transport/proxy.hpp"
 #include "transport/listener.hpp"
+#include "transport/bind_failures.hpp"
 #include "../../cpp/torrent/owner.hpp"
 #include <cstddef>
 #include <iostream>
@@ -148,6 +149,8 @@ try {
     contract::torrent::exchange::abi();
     contract::proxy_test::tcp_only();
     contract::listener_test::run();
+    contract::listener_test::an_old_bind_error_cannot_certify_a_replacement();
+    contract::listener_test::only_one_expected_bind_failure_per_family_survives_rollback();
     return 0;
 } catch (std::exception const& error) {
     std::cerr << error.what() << '\n';

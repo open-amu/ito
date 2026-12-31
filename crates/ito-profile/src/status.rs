@@ -8,7 +8,9 @@ mod recent;
 mod sharing;
 #[cfg(test)]
 pub(crate) use TaskBlocker::*;
-pub use model::{Activity, Discovery, DiscoveryIssue, TaskStatus, TaskView, Traffic, WaitReason};
+pub use model::{
+    Activity, Discovery, DiscoveryIssue, Listening, TaskStatus, TaskView, Traffic, WaitReason,
+};
 #[cfg(test)]
 pub(crate) use reason::network;
 pub(crate) use recent::{Latest, Recent};
@@ -162,6 +164,7 @@ pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
     let current = shared.network.lock().ok().and_then(|policy| {
         policy
             .as_ref()
+            .filter(|_| !shared.closing.load(std::sync::atomic::Ordering::Acquire))
             .map(|snapshot| snapshot.policy().network_version())
     });
     let dht = shared.discovery.status();
@@ -175,6 +178,7 @@ pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
         {
             status.network = None;
             status.discovery = Discovery::Off;
+            status.listening = Listening::Off;
             if matches!(
                 status.activity,
                 Activity::Transferring

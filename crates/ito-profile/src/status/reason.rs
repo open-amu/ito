@@ -20,6 +20,7 @@ pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
     let mut status = TaskStatus {
         activity: Activity::Starting,
         network: None,
+        listening: Listening::Off,
         discovery: Discovery::Off,
         authenticating: false,
         sampled: None,
@@ -57,6 +58,9 @@ pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
                 && !task.rechecking()
             {
                 status.network = observation.network;
+                if status.network.is_some() {
+                    status.listening = observation.listening;
+                }
                 if status
                     .network
                     .is_some_and(|review| review.settings().capabilities().uses_peer_budget())
@@ -66,11 +70,12 @@ pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
                         route,
                         RouteFact::Active(Some(AnnounceResult::Authenticating))
                     );
-                    status.discovery = if route == RouteFact::Active(None)
-                        && status.network.is_some_and(|review| {
-                            !crate::session::trackers(review.settings().capabilities())
-                        }) {
-                        Discovery::Waiting(std::time::Duration::ZERO)
+                    status.discovery = if let Some(review) = status.network
+                        && (status.authenticating
+                            || (route == RouteFact::Active(None)
+                                && !crate::session::trackers(review.settings().capabilities())))
+                    {
+                        discovery::waiting(review)
                     } else {
                         discovery(route, now)
                     };

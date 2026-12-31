@@ -93,9 +93,30 @@ try {
             return ITO_LT_FAILED;
         }
     }
-    auto const result = transport_.configure(*backend_, handle, request, proxy, listener);
+    if (listener.port) {
+        // Bind and listen run synchronously on the network thread. Fence
+        // all earlier posts and process their alerts without an exemption,
+        // even when this attempt repeats the exact same endpoint.
+        auto const current = backend_->get_torrents();
+        if (current.size() != 1 || current.front() != handle
+            || observations_.collect(*backend_, source_, disk_) == Observations::Batch::failed) {
+            fail();
+            return ITO_LT_FAILED;
+        }
+    }
+    bool submitted = false;
+    auto const result = transport_.configure(*backend_, handle, request, proxy, listener, &submitted);
     if (result == ITO_LT_OK) transport_.protocols(protocols);
-    else transport_.withdraw_or_retire(backend_, disk_, network_, handle);
+    else {
+        transport_.withdraw_or_retire(backend_, disk_, network_, handle);
+        // A surviving session has proved full physical withdrawal. Account
+        // its rejected binding now, preserving all pending disk and control
+        // replies for normal readback. A failed batch still kills the owner.
+        if (backend_ && listener.port
+            && observations_.collect(*backend_, source_, disk_, submitted ? &listener : nullptr)
+                == Observations::Batch::failed)
+            fail();
+    }
     return result;
 } catch (...) {
     fail();

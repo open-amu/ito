@@ -90,6 +90,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
 
     fn network_hold(&self, binding: Binding) -> Option<NetworkHold> {
         let mode = self.mode;
+        let listener = self.listener.clone();
         self.call(move |owner| {
             if owner.shutdown.fenced() {
                 return Some(NetworkHold::Shutdown);
@@ -106,7 +107,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
             if mode.tracked() && !live.has_selection() {
                 return Some(NetworkHold::Selection);
             }
-            live.transport_hold()
+            live.transport_hold(listener.current().is_some())
         })
         .unwrap_or(Some(NetworkHold::Unavailable))
     }

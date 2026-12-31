@@ -67,6 +67,12 @@ final closure to [replace_listener](../../drivers/ito-libtorrent/src/backend/tra
 A new endpoint still requires a fresh grant. See the [decision](../decisions/listener-replacement.md)
 and [old port and retained piece checks](../evidence/listener-replacement.md).
 
+[Managed selection](../../crates/ito-profile/src/session/network/endpoint.rs) consumes
+one survey. [Change](../../crates/ito-profile/src/session/network/listening.rs)
+after closure, [start](../../crates/ito-profile/src/session/network/activation.rs)
+after another verified grant. See [port ownership](../decisions/managed-listening.md)
+and [isolated checks](../evidence/managed-listening.md).
+
 ## Windows listeners
 
 The [native check](../../native/ito-lt-sys/cpp/torrent/tracker/listener/adapters.hpp)

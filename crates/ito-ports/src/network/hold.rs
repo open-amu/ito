@@ -9,6 +9,9 @@ use core::time::Duration;
 pub enum NetworkHold {
     /// Remaining monotonic delay after a locally failed opening.
     Cooldown(Duration),
+    /// A local listener could not be installed. After a confirmed
+    /// closure a direct route without this listener can still open.
+    ListenerUnavailable(Duration),
     /// Wait for the writer to install a confirmed selection.
     Selection,
     /// A control is in flight or the native transport is still paused.
@@ -28,7 +31,7 @@ impl NetworkHold {
     /// arrives earlier. None means wait for a selection or lifetime change.
     pub fn retry_after(self) -> Option<Duration> {
         match self {
-            Self::Cooldown(remaining) => Some(remaining),
+            Self::Cooldown(remaining) | Self::ListenerUnavailable(remaining) => Some(remaining),
             Self::Control | Self::Unavailable => Some(Duration::from_secs(30)),
             Self::Selection | Self::Shutdown | Self::ListenerCleanupFailed => None,
         }

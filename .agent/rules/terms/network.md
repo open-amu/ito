@@ -32,6 +32,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 对端来源 | `PeerOrigin` | The one counted origin chosen from a candidate's valid evidence | WebSeed and inbound handshakes are separate |
 | 公网候选对端 | `PublicCandidates`, `reoffer` | Up to 128 addresses and origins remembered by one verified public writer until its proxy changes or it retires | Separate from the native roster of one grant |
 | 只连出的 IPv6 | `outbound_ipv6` | Direct TCP grant for IPv6 peers without a bound listener | No incoming socket, proxy permission or new source |
+| 监听端口组 | `ListenerPorts`, `ProfileOptions::listening_port` | Stable base followed by one port per live writer slot | A reservation grants no transport |
+| 监听状态 | `Listening`, `TaskStatus::listening` | The latest matching listener observation, including its bound port | Independent of public reachability |
 | 监听设置 | `ListenerConfig`, `ListenerSlot`, `replace_listener` | One endpoint choice per verified closed route on a live writer | No port is opened by replacement |
 | 本机网络观察 | `NetworkSurvey`, `InterfaceAddress`, `DefaultRoute`, `Interfaces`, `AddressList` | A bounded sample of assigned addresses, prefixes and default next hops by OS interface index | No address selection, bind authority or reachability proof |
 | 对端地址族 | `PeerFamilies` | Endpoint families usable by this transfer, sharing one candidate budget | The tracker's own family does not decide the peers' |

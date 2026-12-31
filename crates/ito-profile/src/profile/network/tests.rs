@@ -15,6 +15,36 @@ use std::{
 mod dht;
 
 #[test]
+fn a_managed_listener_requires_an_explicit_switch_and_enables_only_its_own_transports() {
+    use NetworkCapability::*;
+    let (_sessions, _temp, host, _) = profile();
+    let policy = NetworkSettings::new(
+        [Listen, Utp, OutboundTcp].into(),
+        NetworkLimits::new(16, 65_536, 8_192).expect("limits"),
+    )
+    .expect("direct listener");
+    assert_eq!(host.network_settings(), Ok(NetworkSettings::CLOSED));
+    assert_eq!(
+        host.configure_network(policy, Default::default())
+            .expect("managed listening")
+            .policy()
+            .settings(),
+        policy
+    );
+    let info = crate::info();
+    for capability in [Listen, Utp] {
+        assert!(info.network.contains(capability));
+    }
+    for capability in [LocalNetwork, LocalDiscovery, PortMapping, Proxy] {
+        assert!(!info.network.contains(capability));
+    }
+    assert_eq!(
+        host.shutdown(Duration::from_secs(15)),
+        Ok(ShutdownState::Clean)
+    );
+}
+
+#[test]
 fn concurrent_confirmations_keep_the_profile_open_and_publish_the_last_policy() {
     let (_sessions, _temp, host, _app) = profile();
     let shared = &host.shared;
@@ -406,7 +436,7 @@ fn an_unsupported_request_cannot_replace_the_last_accepted_network_or_confirm_a_
         assert_eq!(
             refusal,
             Err(ProfileError::UnsupportedNetwork(
-                [LocalDiscovery, Proxy, Listen].into()
+                [LocalDiscovery, Proxy].into()
             ))
         );
         assert_eq!(host.network_settings(), Ok(before.policy().settings()));

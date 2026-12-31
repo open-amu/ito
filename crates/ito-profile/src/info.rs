@@ -25,5 +25,10 @@ pub fn info() -> EngineInfo {
 }
 
 pub(crate) fn supported_network() -> NetworkCapabilities {
-    Driver::discovery_capabilities()
+    use crate::NetworkCapability::{Listen, Utp};
+    let discovery = Driver::discovery_capabilities();
+    crate::NetworkCapability::ALL
+        .into_iter()
+        .filter(|&cap| discovery.contains(cap) || matches!(cap, Listen | Utp))
+        .collect()
 }

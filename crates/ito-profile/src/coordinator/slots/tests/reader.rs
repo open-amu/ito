@@ -99,6 +99,7 @@ fn a_refused_metainfo_check_stays_blocked_after_the_writer_yields() {
             Observation {
                 execution: writer.execution().id,
                 network: None,
+                listening: crate::Listening::Off,
                 flow: None,
                 checking: None,
                 sharing: false,

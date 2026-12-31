@@ -6,6 +6,17 @@ use crate::NetworkCapability::{Dht, Pex};
 use ito_libtorrent::DhtStatus;
 use std::time::Duration;
 
+// An open listener consumes a peer budget even without discovery. A
+// tracker that has not authenticated cannot supply this evidence either.
+pub(super) fn waiting(review: crate::EffectiveNetwork) -> Discovery {
+    let caps = review.settings().capabilities();
+    if caps.contains(Dht) || caps.contains(Pex) {
+        Discovery::Waiting(Duration::ZERO)
+    } else {
+        Discovery::Off
+    }
+}
+
 pub(super) fn current(status: &mut TaskStatus, dht: Option<DhtStatus>) {
     let Some(review) = status.network else { return };
     let unverified =

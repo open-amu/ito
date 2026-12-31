@@ -29,6 +29,8 @@ pub struct TaskStatus {
     pub network: Option<crate::EffectiveNetwork>,
     /// Discovery on the current route, independent of active transfers.
     pub discovery: Discovery,
+    /// Local listener on this writer, independent of source authentication.
+    pub listening: Listening,
     // Do not publish an inferred tracker protocol while another
     // source can already provide peers.
     pub(super) authenticating: bool,
@@ -43,6 +45,29 @@ pub struct TaskStatus {
     pub sharing: super::SharingView,
     /// Latest traffic measurement on this writer.
     pub traffic: Option<Traffic>,
+}
+
+/// The most recent matching listener observation. A local bind does not
+/// establish public reachability, port forwarding or successful discovery.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Listening {
+    /// No current listener report for this intent and network policy.
+    #[default]
+    Off,
+    /// Waiting for confirmation from the driver.
+    Pending,
+    /// No suitable local interface was found.
+    Unavailable,
+    /// The assigned port could not be opened. The session can retry.
+    PortUnavailable,
+    /// Confirmed by the driver on the current route.
+    Active {
+        /// Local TCP port.
+        port: u16,
+        /// Whether the same port also accepts uTP.
+        utp: bool,
+    },
 }
 
 /// What the host can expect from the current intent.

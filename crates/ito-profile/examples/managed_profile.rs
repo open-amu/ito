@@ -27,13 +27,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         build.backends,
         Session::MAX_DOWNLOADS
     );
+    assert!(build.network.contains(NetworkCapability::Listen));
+    assert!(build.network.contains(NetworkCapability::Utp));
     let workspace = tempfile::tempdir()?;
     let database = workspace.path().join("database");
     let downloads = workspace.path().join("downloads");
     create_private_directory(&database)?;
     // This input needs no keys. For sourced torrents on macOS, pass an
     // unlocked Keychain via options.keys. Keep old slots after rotate_key.
+    // Omit listening_port to derive a stable block from the profile ID.
+    // Choosing the first port alone grants no permission to listen.
     let options = ProfileOptions::new(database.join("tasks.db"), downloads)
+        .listening_port(25000)?
         .wait_budget(Duration::from_secs(10));
     let profile = ManagedProfile::create(options)?;
     let operation = add_download(&profile, &database);
@@ -57,7 +62,8 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     assert_eq!(profile.network_settings()?, NetworkSettings::CLOSED);
     use NetworkCapability::{Dht, HttpTracker, Ipv6, OutboundTcp, Pex};
     // Public torrents use the default DHT contacts. PEX needs an existing connection.
-    // Direct IPv6 peers need no listening socket or interface from the host.
+    // Add Listen and Utp to opt into incoming traffic. Direct IPv6
+    // peers need no listening socket or interface from the host.
     let features = [OutboundTcp, Ipv6, HttpTracker, Dht, Pex];
     let budget = NetworkSettings::new(
         features.into(),
@@ -185,6 +191,7 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     }
     // Online, one usable source can keep discovery active if another fails.
     assert_eq!(task.status.discovery, ito_profile::Discovery::Off);
+    assert_eq!(task.status.listening, ito_profile::Listening::Off);
     println!(
         "activity {:?}, discovery {:?}, verified {:?}, last completion {:?}",
         task.status.activity,

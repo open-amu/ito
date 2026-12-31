@@ -5,6 +5,7 @@ mod admission;
 mod discovery;
 use discovery::PublicDiscovery;
 mod keys;
+mod ports;
 mod shares;
 pub(crate) use shares::NetworkShares;
 mod waiting;
@@ -70,6 +71,7 @@ pub(crate) struct Shared {
     pub(crate) discovery: PublicDiscovery,
     pub(crate) tracker: ito_tracker::Client,
     resolver: Option<Arc<crate::resolver::Cache>>,
+    first_port: Option<u16>,
     pub(crate) configuration: Mutex<NetworkShares>,
     pub(crate) network: Mutex<Option<NetworkSnapshot>>,
     pub(crate) output: std::path::PathBuf,
@@ -127,6 +129,7 @@ impl Shared {
             service,
             tracker,
             resolver,
+            first_port: options.first_port,
             discovery: PublicDiscovery::new(options.bootstrap, bootstrap_dns),
             provisional: Mutex::default(),
             replacement_owner: Mutex::default(),
