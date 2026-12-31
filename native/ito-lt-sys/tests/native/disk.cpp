@@ -174,6 +174,7 @@ int main(int argc, char* argv[]) try
     an_unrepresentable_stop_retires_the_session_without_losing_callbacks();
     the_write_after_one_full_transfer_throttles_and_wakes_exactly_once();
     throttle_subscriptions_do_not_retain_peers_or_wake_a_retired_session();
+    a_hundred_receivers_recheck_the_watermark_when_a_wake_refills_the_disk();
     a_burst_wakes_each_peer_once_after_the_last_hash_even_with_playback_queued();
     queued_reads_share_transfers_within_one_piece();
     queued_writes_merge_until_a_short_block_or_flush();

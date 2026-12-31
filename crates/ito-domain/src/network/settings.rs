@@ -23,8 +23,8 @@ pub struct NetworkLimits {
 }
 
 impl NetworkLimits {
-    /// Single BT session ceiling. The native receiver checks this same
-    /// constant against its maximum simultaneous write and hash bursts.
+    /// Single BT session ceiling shared with the native transport. The disk
+    /// applies its own backpressure before each incoming message.
     pub const MAX_SESSION_CONNECTIONS: u32 =
         include!("../../../../limits/bt_session_connections.inc");
 

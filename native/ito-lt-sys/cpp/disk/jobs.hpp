@@ -60,6 +60,7 @@ class Jobs {
 public:
     Jobs(lt::io_context&, std::shared_ptr<State>);
     ~Jobs();
+    DownloadPressure& pressure() const { return *pressure_; }
     bool submit(lt::storage_index_t, Job);
     bool copy_upload(lt::storage_index_t, Upload::Permission const&, lt::peer_request const&, char*);
     std::weak_ptr<Upload::Preview const> preload(lt::storage_index_t, Upload::Permission const&,

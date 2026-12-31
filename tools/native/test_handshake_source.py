@@ -35,6 +35,10 @@ torrent_state get_peer_list_state();
 void peers_erased(std::vector<torrent_peer*> const& peers);
 void update_want_peers();
 """
+PEER = b"""
+private:
+        void account_received_bytes(int bytes_transferred);
+"""
 
 
 class HandshakeSourceTests(unittest.TestCase):
@@ -106,7 +110,14 @@ class HandshakeSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "retry interface"):
                 handshake_source.torrent_header(source)
 
-    def test_only_the_pinned_session_view_and_retry_interface_are_overlaid(self):
+    def test_only_the_private_receive_continuation_may_extend_the_peer(self):
+        header = handshake_source.peer_header(PEER)
+        self.assertEqual(header.replace(b"void ito_receive(int bytes, bool prev_choked);\n\t\t", b""), PEER)
+        for drift in (header, PEER * 2, PEER.replace(b"account_received_bytes", b"other")):
+            with self.assertRaisesRegex(ValueError, "peer receive"):
+                handshake_source.peer_header(drift)
+
+    def test_only_the_pinned_session_torrent_and_peer_headers_are_overlaid(self):
         header = handshake_source.session_header(HEADER)
         self.assertIn(b"connection_map const& ito_connections() const", header)
         self.assertIn(b"TORRENT_ASSERT(is_single_thread())", header)
@@ -123,13 +134,21 @@ class HandshakeSourceTests(unittest.TestCase):
             torrent = build / "torrent"
             torrent.write_bytes(TORRENT)
             retry = overlay / handshake_source.TORRENT_HEADER
+            peer = build / "peer"
+            peer.write_bytes(PEER)
+            resume = overlay / handshake_source.PEER_HEADER
             with (patch.object(handshake_source, "SESSION", original),
-                  patch.object(handshake_source, "TORRENT", torrent)):
+                  patch.object(handshake_source, "TORRENT", torrent),
+                  patch.object(handshake_source, "PEER", peer)):
                 output.write_bytes(header)
                 retry.write_bytes(TORRENT)
+                resume.write_bytes(PEER)
                 with self.assertRaisesRegex(ValueError, "retry interface"):
                     handshake_source.verify_overlay(build)
                 retry.write_bytes(handshake_source.torrent_header(TORRENT))
+                with self.assertRaisesRegex(ValueError, "peer receive"):
+                    handshake_source.verify_overlay(build)
+                resume.write_bytes(handshake_source.peer_header(PEER))
                 self.assertEqual(handshake_source.verify_overlay(build), overlay)
                 output.write_bytes(HEADER)
                 with self.assertRaisesRegex(ValueError, "connection view"):

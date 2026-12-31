@@ -9,6 +9,7 @@
 #include "torrent/playback.hpp"
 #include "torrent/read_health.hpp"
 #include "torrent/receive.hpp"
+#include "torrent/short_pieces.hpp"
 #include "torrent/loopback.hpp"
 #include "torrent/listener.hpp"
 #include "torrent/upload.hpp"
@@ -231,6 +232,8 @@ try {
     controlled_peers_cannot_expand_the_network();
     a_busy_udp_port_cannot_change_the_approved_tcp_listener();
     saturated_receive_returns_the_block_to_the_surviving_peer();
+    one_receive_pauses_between_short_v2_pieces_and_resumes_in_order();
+    pausing_or_cancelling_discards_the_unread_suffix();
     peer_admission_and_observations_are_bounded();
     only_complete_selected_pieces_can_be_shared();
     capture_requires_exact_disjoint_outputs_and_a_live_generation();

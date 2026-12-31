@@ -16,7 +16,7 @@ pub struct DiskStats {
     pub jobs: u64,
     /// Sum of admission-to-service delays, excluding the active job.
     pub queue_ns: u64,
-    /// Writes that returned a throttle indication to a peer.
+    /// Peer receive suspensions plus writes that returned a throttle indication.
     pub throttles: u64,
     /// Wall time with at least one pending throttle, including an open interval.
     pub throttled_ns: u64,

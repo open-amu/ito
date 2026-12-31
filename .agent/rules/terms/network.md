@@ -16,7 +16,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 网络策略提交、网络策略入口 | `NetworkPlan`, `NetworkStore`, `Network` | One change checked against the full policy and store history | Does not borrow task write authority |
 | 确认联网条件 | `ManagedProfile::configure_network` | Serialize the policy read, commit and cache update for this open profile | No session needs the confirmation mutex |
 | 网络策略快照、执行网络评估 | `NetworkSnapshot`, `NetworkAssessment` | Bound to history and policy, or to one execution and revision | Neither is a send right |
-| 单会话连接上限 | `NetworkLimits::MAX_SESSION_CONNECTIONS` | Connections one transfer session may use, limited by receive buffers and write budget | The profile total is separate |
+| 单会话连接上限 | `NetworkLimits::MAX_SESSION_CONNECTIONS` | Connections one transfer session may use under its measured ceiling | The profile total is separate |
 | 网络下发、网络序号、网络记录 | `NetworkAction`, `NetworkSequence`, `NetworkRecord` | Absolute setting for a binding, sent in order: awaiting readback, verified, or proof lost | Changed sources need a new sequence too |
 | 网络下发阶段 | `NetworkStage` | A preparation installs the safe overlap only. An activation cites a published preparation | Separate from having a readback |
 | 网络回读、网络核实阶段 | `NetworkReadback`, `NetworkPhase` | Links the action, physical resources and the current result | A sent reply does not prove effect |
@@ -75,5 +75,6 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 传输会话、传输端口 | transfer session, `transfer_port` | The managed torrent session of an active task and its verified listen port | Not the discovery port |
 | 环回种源、传输授权 | `LoopbackPeer`, `start_transfer` | Only an explicit local seed, started by the host after the selection is confirmed | A magnet cannot authorize addresses or files |
 | 受控环回群组、群组观测 | `LoopbackSwarm`, `SwarmStatus` | Host-authorized local peers with their own rates and observed connections | Never addresses or trackers named by a magnet |
+| 接收背压 | `disk::Receive`, `DownloadPressure` | Stop accepting more network data when the disk work queue needs to drain. Resume on returned credit | A connection is not a disk reservation |
 | 受控多对等网络 | controlled swarm | One BT swarm whose seeds, peers and routes the test controls | Not multi-node scheduling |
 | 模拟广域网、公网冒烟 | WAN emulation, public network smoke test | Link conditions in an isolated network, or observation of real public connections | Reported separately |
