@@ -11,7 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ito_ports::{files::Artifact, store::StoreFailure};
+use ito_ports::{
+    files::{Artifact, FileId, Payload},
+    store::StoreFailure,
+};
 
 use crate::{
     Result,
@@ -39,9 +42,36 @@ pub(super) struct Pin<K = usize> {
     object: Object,
     artifact: Artifact,
     member: K,
+    saved: Option<String>,
     audit: Option<(Instant, usize)>,
     #[cfg(windows)]
     since_writeback: usize,
+}
+
+impl Pin<FileId> {
+    pub(super) fn payload(
+        container: &Container,
+        payload: &Payload,
+        access: Access,
+    ) -> Result<Self> {
+        let Some(saved) = &payload.saved else {
+            return Self::open(container, payload.file_id, &payload.artifact, access);
+        };
+        let mode = match access {
+            Access::Read => OpenMode::Read,
+            Access::Write => OpenMode::Positioned,
+        };
+        // Adoption is possible only on first pin. An installed writer must
+        // audit exactly the same spelling through its last close.
+        let path = container.locate(payload)?;
+        let file = container.open_saved(&path, payload.file_id, &payload.artifact, mode)?;
+        if identity(&file)?.inode() != saved.inode {
+            return Err(StoreFailure::Unauthorized);
+        }
+        let mut pin = Self::hold(file, payload.file_id, &payload.artifact)?;
+        pin.saved = Some(path);
+        Ok(pin)
+    }
 }
 
 impl<K: Copy + Into<Member>> Pin<K> {
@@ -52,12 +82,17 @@ impl<K: Copy + Into<Member>> Pin<K> {
         access: Access,
     ) -> Result<Self> {
         let file = container.lookup(member.into(), artifact, access)?;
+        Self::hold(file, member, artifact)
+    }
+
+    fn hold(file: File, member: K, artifact: &Artifact) -> Result<Self> {
         lock_member(&file)?;
         Ok(Self {
             object: identity(&file)?,
             file: os::pin_file(file, member.into()),
             artifact: artifact.clone(),
             member,
+            saved: None,
             audit: None,
             #[cfg(windows)]
             since_writeback: 0,
@@ -86,7 +121,13 @@ impl<K: Copy + Into<Member>> Pin<K> {
 
     // An audit reopen must match the stamp and the original pin.
     fn reopen(&self, container: &Container, mode: OpenMode) -> Result<File> {
-        let file = container.lookup_mode(self.member.into(), &self.artifact, mode)?;
+        let file = match (&self.saved, self.member.into()) {
+            (Some(path), Member::Payload(file_id)) => {
+                container.open_saved(path, file_id, &self.artifact, mode)?
+            }
+            (None, member) => container.lookup_mode(member, &self.artifact, mode)?,
+            (Some(_), Member::Base(_)) => return Err(StoreFailure::InvalidPlan),
+        };
         os::check_identity(&file, self.object)?;
         Ok(file)
     }

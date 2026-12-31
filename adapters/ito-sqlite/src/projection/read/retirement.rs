@@ -15,6 +15,7 @@ pub(super) struct Edge {
     control_version: ControlVersion,
     intent: Desired,
     manifest: Option<ManifestId>,
+    returned: Option<ManifestId>,
 }
 
 pub(super) fn load(db: &Connection, owner: Execution) -> Result<Option<Edge>> {
@@ -23,7 +24,11 @@ pub(super) fn load(db: &Connection, owner: Execution) -> Result<Option<Edge>> {
         return Ok(None);
     }
     let mut query = db.prepare_cached(
-        "SELECT revision,control_version,intent,manifest_id FROM retirements WHERE execution_id=?1",
+        "SELECT revision,control_version,intent,manifest_id,
+           (SELECT h.manifest_id FROM execution_handoffs h JOIN selections s USING(execution_id)
+             WHERE h.execution_id=?1 AND r.manifest_id IS NULL
+               AND s.selection_version=1 AND s.operation_id IS NULL)
+         FROM retirements r WHERE execution_id=?1",
     )?;
     let mut rows = query.query([owner.id.get()])?;
     let Some(row) = rows.next()? else {
@@ -40,6 +45,10 @@ pub(super) fn load(db: &Connection, owner: Execution) -> Result<Option<Edge>> {
         intent,
         manifest: row
             .get::<_, Option<i64>>(3)?
+            .map(|value| decode(value, ManifestId::new))
+            .transpose()?,
+        returned: row
+            .get::<_, Option<i64>>(4)?
             .map(|value| decode(value, ManifestId::new))
             .transpose()?,
     }))
@@ -97,6 +106,9 @@ impl Edge {
             Desired::Run,
             self.manifest,
         ))?;
-        valid(task.dispatch(attempt))
+        match self.returned {
+            Some(manifest) => valid(task.dispatch_returned(attempt, manifest)),
+            None => valid(task.dispatch(attempt)),
+        }
     }
 }

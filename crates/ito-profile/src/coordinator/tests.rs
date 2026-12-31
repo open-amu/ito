@@ -246,7 +246,7 @@ fn a_missing_lease_blocks_only_its_group_until_the_original_file_returns() {
     let group = store.manifest(store.history(), row.task).expect("group");
     let lease = temp
         .path()
-        .join("output")
+        .join("output/.ito")
         .join(format!(".ito-lease-{}", group.name()));
     let saved = temp.path().join("original");
     fs::rename(&lease, &saved).expect("move the lease aside");
@@ -315,7 +315,7 @@ fn a_stopped_writer_can_release_after_its_lease_returns_without_an_exit_survey()
     let (lease, saved) = {
         let lease = _temp
             .path()
-            .join("output")
+            .join("output/.ito")
             .join(format!(".ito-lease-{}", group.name()));
         let saved = _temp.path().join("original");
         fs::rename(&lease, &saved).expect("move the lease aside after stop");

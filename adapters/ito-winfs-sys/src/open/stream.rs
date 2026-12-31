@@ -30,14 +30,14 @@ fn open(file: &File, stream: Stream, request: native::Request) -> io::Result<Fil
     native::open(Some(file), &mut name, request)
 }
 
-/// Require positive evidence of an absent artifact stream before adopting
+/// Require positive evidence of an absent stamp stream before adopting
 /// a directory. A pre-existing stream or unsupported query fails closed.
-pub fn check_stream_support(file: &File) -> io::Result<()> {
+pub fn check_stream_absent(file: &File, stream: Stream) -> io::Result<()> {
     // A failed query on the base object cannot certify an absent stream.
     attributes(file)?;
     // SAFETY: The object stays borrowed for the entire probe and the
     // independent stream handle, if any, is closed before returning.
-    match open(file, Stream::Artifact, native::Request::ReadStream) {
+    match open(file, stream, native::Request::ReadStream) {
         Err(error) if error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) => Ok(()),
         Err(error) => Err(error),
         Ok(_) => Err(io::ErrorKind::PermissionDenied.into()),

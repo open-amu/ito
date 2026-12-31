@@ -42,35 +42,33 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
         )
         .expect("all files");
     eventually(|| running(&app.task_view(task).expect("snapshot")));
+    let files = app.files(task).expect("saved files");
+    assert_eq!(files.len(), 3);
+    let directory = root.path().join("test");
+    for (entry, name) in files.iter().zip(["a", "b", "c"]) {
+        assert!(entry.selected && !entry.missing);
+        assert_eq!(entry.saved_path.as_ref(), Some(&directory.join(name)));
+    }
     let timeout = Duration::from_secs(10);
     assert_eq!(profile.shutdown(timeout), Ok(ShutdownState::Clean));
 
-    let dir = fs::read_dir(root.path())
-        .expect("groups")
-        .map(|entry| entry.expect("group").path())
-        .find(|path| path.is_dir())
-        .expect("one task");
-    let token: [u8; 16] = rusqlite::Connection::open(&path)
+    let last: String = rusqlite::Connection::open(&path)
         .expect("fixture")
         .query_row(
-            "SELECT file_token FROM payloads WHERE file_id=?1 LIMIT 1",
-            [file(3).get().to_be_bytes()],
+            "SELECT s.path FROM saved_files s JOIN payloads p USING(file_token)
+             WHERE s.task_id=?1 AND s.file_id=3 AND p.file_id=?2 LIMIT 1",
+            rusqlite::params![task.get(), file(3).get().to_be_bytes()],
             |row| row.get(0),
         )
         .expect("last file");
-    for entry in fs::read_dir(&dir).expect("files") {
-        let path = entry.expect("member").path();
-        if path
-            .file_name()
-            .expect("name")
-            .to_string_lossy()
-            .starts_with("payload-")
-        {
-            fs::write(path, [b'a'; 16384]).expect("complete file");
-        }
+    assert_eq!(last, "test/c");
+    assert_eq!(fs::read_dir(&directory).expect("files").count(), 3);
+    for entry in files {
+        let member = entry.saved_path.expect("selected file");
+        assert!(member.is_file());
+        fs::write(member, [b'a'; 16384]).expect("complete file");
     }
-    fs::remove_file(dir.join(format!("payload-{:032x}", u128::from_be_bytes(token))))
-        .expect("delete third");
+    fs::remove_file(root.path().join(last)).expect("delete third");
     let profile = ManagedProfile::open(options).expect("reopen");
     let app = client(&profile);
     eventually(|| {

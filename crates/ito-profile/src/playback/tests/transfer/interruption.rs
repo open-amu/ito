@@ -62,19 +62,9 @@ fn interrupt(change: Change) {
     let store = &*app.shared.store;
     let manifest = || store.manifest(store.history(), task).expect("claimed");
     let claim = manifest();
-    let folder = temp.path().join("output").join(claim.name());
+    let folder = temp.path().join("output/.ito").join(claim.name());
     let away = temp.path().join("away");
-    let payloads = || {
-        fs::read_dir(&folder)
-            .expect("group")
-            .map(|entry| entry.expect("file").path())
-            .filter(|path| {
-                path.file_name()
-                    .expect("member")
-                    .to_string_lossy()
-                    .starts_with("payload-")
-            })
-    };
+    let target = crate::fixture::saved_path(&app, task, second, temp.path().join("output/x/b"));
     driver(&app, task)
         .submit_piece(&original, 0, vec![b'A'; PIECE])
         .expect("first");
@@ -82,9 +72,7 @@ fn interrupt(change: Change) {
         let owner = driver(&app, task);
         owner.have(binding, 0) == Ok(true) && owner.pump(binding).expect("settled").idle
     });
-    let target = payloads()
-        .find(|path| path.metadata().expect("payload").len() == 0)
-        .expect("unwritten second file");
+    assert_eq!(target.metadata().expect("unwritten second file").len(), 0);
     match change {
         Change::Moved => fs::rename(&target, &away),
         Change::Linked => fs::hard_link(&target, &away),

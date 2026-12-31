@@ -8,8 +8,11 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 |---|---|---|---|
 | 种子、种子标题 | `Torrent`, `TaskTitle` | Parsed input and the bounded display name retained after release | No authority over a path |
 | 清理后的文件名 | `TorrentNames`, `FileName`, `names`, `clean`, `canonical_encoding` | Portable title and relative names in native payload order, decoded from the canonical charset label when needed | Padding has no user file |
+| 保存名、实际位置 | `SavedFile`, `saved_path`, `missing`, `PayloadNames` | A relative spelling and native object number under the registered output root. The application sees the absolute path | Never an alternative to the stamp or permission to follow a new writer |
+| 保存目录 | `register_lineage`, `register_downloads`, `open_downloads`, `UnsupportedLayout`, `create_hidden_file`, `create_hidden_directory`, `payload_units` | Create only the final private component on first use. The output root bounds the usable path length | A lost registered root must not be replaced |
+| 同目录查找 | `entries`, `locate` | Walk one pinned directory for a renamed member, checking the original identity | No recursive search or trust in the name |
 | 重名 | `collision_key` | Conservative component comparison before assigning suffixes | The filesystem can admit fewer names |
-| 文件条目、文件进度 | `FileListing`, `file_listing`, `FileEntry`, `FileProgress`, `file_progress` | Display metadata and verified bytes in each selected file | Absence of a sample is different from measured zero |
+| 文件条目、文件进度 | `FileListing`, `LocatedFiles`, `file_listing`, `FileEntry`, `FileProgress`, `file_progress` | Display metadata and verified bytes in each selected file | Absence of a sample is different from measured zero |
 | 卷标识 | `VolumeId` | File system UUID and subvolume ID where present | Independent of the current device number |
 | 磁盘序号 | `diskseq` | Linux sequence assigned to a disk attachment, shared by its partitions | Comparable only within a boot |
 | 磁盘标识 | `DiskIdentity` | Complete ordered set of filesystem device numbers and their disks' sequence numbers | A Btrfs subvolume's synthetic device number cannot identify its disks |
@@ -40,6 +43,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 提交选集、选集输入 | `Select`, `SelectionInput` | Command header with a verified layout and target set | Not a driver confirmation |
 | 选集依据、派发前选集 | `SelectionOrigin`, `before_dispatch`, `preselected` | The first choice may use the stored content identity before a binding exists. A bound choice uses the writer's verified layout | Accepting a choice grants neither dispatch nor payload access |
 | 派发前改选 | `replace_before_dispatch`, `superseded` | A paused task can replace an explicit choice before the first dispatch. Earlier versions keep their own receipts and claims but cannot receive priority readback | Neither a rejection nor a confirmation |
+| 待放回的文件 | `DeliverySnapshot::displaced`, `displaced_files`, `dispatch_returned` | Last choice refused before a send for missing files. A successor with no newer choice can inherit it after the files return | No grant for the previous execution |
 | 继承选集 | `Stage::Inherited` | A retired writer's files remain the default for its unsent successor. Its first explicit choice or first dispatch fixes the new execution's initial version | No new user command or priority readback |
 | 选集状态 | `SelectionStatus`, `SelectionKey` | Pending or confirmed. The key is manifest ID plus version | A `Select` control only sets priorities and cannot open the payload barrier |
 | 选集历史、选集拒绝 | `SelectionHistory`, `SelectionRejection` | Last accepted version and the still valid confirmation. A rejection only withdraws the pending choice | An unknown result is not a rejection |

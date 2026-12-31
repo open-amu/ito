@@ -1,8 +1,20 @@
 //! Preserve missing-column and I/O errors. Invalid stored values are
-//! corruption so checkpoint readers can still inspect an intact predecessor.
+//! corruption, including paths outside the copy budget.
 
 use crate::{Result, StoreError};
+use ito_ports::files::MAX_PATH_BYTES;
 use rusqlite::Row;
+
+pub(super) fn path(row: &Row<'_>) -> Result<String> {
+    let value = row
+        .get_ref("path")?
+        .as_str()
+        .map_err(|_| StoreError::Corrupt)?;
+    if !(1..=MAX_PATH_BYTES).contains(&value.len()) {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(value.to_owned())
+}
 
 pub(super) fn bytes<'a>(row: &'a Row<'_>, name: &str) -> Result<&'a [u8]> {
     row.get_ref(name)?

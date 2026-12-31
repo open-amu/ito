@@ -103,3 +103,73 @@ fn every_slot_can_be_listed_without_choosing_or_opening_a_file() {
         files.iter().map(|f| f.path.len()).sum::<usize>()
     );
 }
+
+#[test]
+fn a_full_selection_lists_every_renamed_member_and_refuses_one_more_before_allocation() {
+    use ito_ports::{files::MAX_TARGETS, store::StoreFailure};
+    use std::{fmt::Write, fs, time::Instant};
+    let (_sessions, temp, host, app) = profile();
+    let mut raw = String::from("d4:infod5:filesl");
+    for index in 0..=MAX_TARGETS {
+        write!(raw, "d6:lengthi1e4:pathl8:{index:04}.mkvee").expect("name");
+    }
+    raw.push_str("e4:name4:Show12:piece lengthi16384e6:pieces20:01234567890123456789ee");
+    let torrent = Torrent::parse(raw.as_bytes()).expect("all slots");
+    let request = || app.request().expect("request");
+    let created = app
+        .create(request(), &torrent.info, &torrent.sources)
+        .expect("task");
+    let task = created.task;
+    let paused = app
+        .pause(request(), task, created.control_version)
+        .expect("hold in queue");
+    let folder = temp.path().join("output/Show");
+    let ids: Vec<_> = torrent.files().iter().map(|file| file.file_id).collect();
+    let extra = request();
+    assert_eq!(
+        app.select(extra, task, paused.control_version, &ids),
+        Err(ProfileError::Storage(StoreFailure::OutOfRange))
+    );
+    assert_eq!(app.receipt(extra), Ok(None));
+    assert!(!folder.exists());
+    let key = request();
+    let begin = Instant::now();
+    let accepted = app
+        .select(key, task, paused.control_version, &ids[..MAX_TARGETS])
+        .expect("maximum");
+    let prepare = begin.elapsed();
+    for index in 0..MAX_TARGETS {
+        fs::rename(
+            folder.join(format!("{index:04}.mkv")),
+            folder.join(format!("new-{index:04}.mkv")),
+        )
+        .expect("rename");
+    }
+    let begin = Instant::now();
+    let files = app.files(task).expect("find original objects");
+    let listing = begin.elapsed();
+    assert_eq!(files.len(), MAX_TARGETS + 1);
+    for (index, item) in files[..MAX_TARGETS].iter().enumerate() {
+        assert_eq!(item.path, format!("{index:04}.mkv"));
+        assert_eq!(
+            item.saved_path,
+            Some(folder.join(format!("new-{index:04}.mkv")))
+        );
+        assert!(item.selected && !item.missing && item.verified_bytes.is_none());
+    }
+    let extra = &files[MAX_TARGETS];
+    assert!(extra.saved_path.is_none() && !extra.missing && !extra.selected);
+    assert_eq!(
+        app.select(key, task, paused.control_version, &ids[..MAX_TARGETS]),
+        Ok(accepted)
+    );
+    assert_eq!(
+        fs::read_dir(&folder).expect("unchanged").count(),
+        MAX_TARGETS
+    );
+    assert_eq!(
+        host.shutdown(Duration::from_secs(20)),
+        Ok(ShutdownState::Clean)
+    );
+    eprintln!("selected={MAX_TARGETS} prepare={prepare:?} listing={listing:?}");
+}

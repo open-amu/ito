@@ -39,6 +39,7 @@ pub(crate) fn snapshot(
         next: next_attempt(&task, history),
         recovery_required: !recovery::can_dispatch(db)?,
         sharing_due: crate::checkpoint::sharing_due(db, history, &task)?,
+        displaced: crate::selection::displaced(db, &task)?,
         task,
     }))
 }

@@ -19,9 +19,10 @@ use windows_sys::{
     Win32::{
         Foundation::{HANDLE, INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, UNICODE_STRING},
         Storage::FileSystem::{
-            FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL,
-            FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_READ,
-            FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_DATA, READ_CONTROL, SYNCHRONIZE,
+            FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_APPEND_DATA, FILE_ATTRIBUTE_HIDDEN,
+            FILE_ATTRIBUTE_NORMAL, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_DATA, READ_CONTROL,
+            SYNCHRONIZE,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -66,7 +67,7 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
             FILE_OPEN,
         ),
         Request::Child(Kind::Directory) => (directory, FILE_DIRECTORY_FILE, FILE_OPEN),
-        Request::Child(Kind::CreateDirectory) => (
+        Request::Child(Kind::CreateDirectory | Kind::CreateHiddenDirectory) => (
             directory | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
             FILE_DIRECTORY_FILE,
             FILE_CREATE,
@@ -84,9 +85,19 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
             FILE_NON_DIRECTORY_FILE,
             FILE_OPEN,
         ),
-        Request::Child(Kind::CreateFile) | Request::CreateStream => {
+        Request::Child(Kind::CreateFile | Kind::CreateHiddenFile) | Request::CreateStream => {
             (write, FILE_NON_DIRECTORY_FILE, FILE_CREATE)
         }
+    };
+    // Set visibility as part of exclusive creation. Never reopen an existing
+    // name to change its attributes, even after an interrupted reservation.
+    let visibility = if matches!(
+        request,
+        Request::Child(Kind::CreateHiddenFile | Kind::CreateHiddenDirectory)
+    ) {
+        FILE_ATTRIBUTE_HIDDEN
+    } else {
+        FILE_ATTRIBUTE_NORMAL
     };
     let issue = |descriptor: *mut std::ffi::c_void| {
         let mut handle = null_mut();
@@ -106,7 +117,7 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
                 &attributes,
                 &mut status,
                 null(),
-                FILE_ATTRIBUTE_NORMAL,
+                visibility,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 disposition,
                 object | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
@@ -125,7 +136,12 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
     };
     // A named stream shares the object's security descriptor.
     match request {
-        Request::Child(Kind::CreateDirectory | Kind::CreateFile) => with_private_descriptor(issue),
+        Request::Child(
+            Kind::CreateDirectory
+            | Kind::CreateFile
+            | Kind::CreateHiddenFile
+            | Kind::CreateHiddenDirectory,
+        ) => with_private_descriptor(issue),
         Request::Child(
             Kind::Directory
             | Kind::Read

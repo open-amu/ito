@@ -10,7 +10,9 @@ use ito_ports::{
 fn a_read_group_blocks_a_new_writer_until_the_last_reader_closes_or_drops() {
     let (temp, root) = registered();
     let group = base(&root);
-    let files = root.prepare_payloads(&group, &[file_id(3)]).expect("file");
+    let files = root
+        .prepare_payloads(&group, &[file_id(3)], None)
+        .expect("file");
     let first = root.read_group(&group, &files).expect("reader");
     let second = root.read_group(&group, &files).expect("shared reader");
     assert_eq!(root.write_handle(&group).err(), Some(Busy));
@@ -38,7 +40,7 @@ fn an_existing_writer_or_drain_blocks_a_read_group_but_selection_still_works() {
     let group = base(&root);
     let mut writer = root.write_handle(&group).expect("writer");
     let files = root
-        .prepare_payloads(&group, &[file_id(4)])
+        .prepare_payloads(&group, &[file_id(4)], None)
         .expect("prepare");
     let pins = root.pin_payloads(&group, &files).expect("selection");
     assert_eq!(root.read_group(&group, &files).err(), Some(Busy));
@@ -60,7 +62,7 @@ fn only_selected_ids_and_boundary_ordinals_allow_exact_random_access() {
     let group = base(&root);
     let [first, empty, other] = [file_id(3), file_id(5), file_id(9)];
     let files = root
-        .prepare_payloads(&group, &[first, empty, other])
+        .prepare_payloads(&group, &[first, empty, other], None)
         .expect("files");
     let mut writer = root.write_handle(&group).expect("writer");
     writer
@@ -123,7 +125,7 @@ fn even_a_warm_read_and_close_refuse_path_drift_and_relinquish_every_lock() {
     let (temp, root) = registered();
     let group = base(&root);
     let id = file_id(1);
-    let files = root.prepare_payloads(&group, &[id]).expect("file");
+    let files = root.prepare_payloads(&group, &[id], None).expect("file");
     let payload = path(&temp, &group, &files[0]);
     let boundary = temp.path().join(group.name()).join("boundary");
     let control = temp.path().join(group.name()).join("meta/control");
@@ -163,7 +165,7 @@ fn forged_or_out_of_order_payloads_cannot_leave_a_partial_group() {
     let (_temp, root) = registered();
     let group = base(&root);
     let files = root
-        .prepare_payloads(&group, &[file_id(1), file_id(2)])
+        .prepare_payloads(&group, &[file_id(1), file_id(2)], None)
         .expect("files");
     assert_eq!(root.read_group(&group, &[]).err(), Some(OutOfRange));
     let mut altered = files.clone();
@@ -179,7 +181,9 @@ fn forged_or_out_of_order_payloads_cannot_leave_a_partial_group() {
 fn a_missing_file_under_the_original_root_denies_read_access_without_recreating_it() {
     let (temp, root) = registered();
     let group = base(&root);
-    let files = root.prepare_payloads(&group, &[file_id(2)]).expect("file");
+    let files = root
+        .prepare_payloads(&group, &[file_id(2)], None)
+        .expect("file");
     let saved = temp.path().join("saved");
     for member in [
         path(&temp, &group, &files[0]),

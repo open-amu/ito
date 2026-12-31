@@ -2,6 +2,7 @@
 //! as replay evidence. Admission never guesses an identity from a layout.
 
 mod names;
+pub(crate) use names::missing_names;
 pub(crate) use names::validate_names;
 mod record;
 mod registration;

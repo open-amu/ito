@@ -61,7 +61,7 @@ impl Scenario {
 
     pub(super) fn dispatch(&self) -> CommitPlan {
         let claim = Claim::held_by(&self.ready);
-        let plan = plan_dispatch(&self.ready, self.binding.attempt, claim).expect("ready");
+        let plan = plan_dispatch(&self.ready, self.binding.attempt, claim, None).expect("ready");
         assert!(plan.matches(Some(&self.ready), claim));
         assert_eq!(plan.write(), &Write::Dispatch(self.binding.attempt));
         plan

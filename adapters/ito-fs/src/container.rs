@@ -2,6 +2,7 @@
 //! group guard outlives every pinned file, including across subtree moves.
 
 mod payload;
+mod saved;
 
 use std::{fs::File, sync::Arc};
 

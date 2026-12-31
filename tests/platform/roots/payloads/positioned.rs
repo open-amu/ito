@@ -20,7 +20,9 @@ fn out_of_order_and_overlapping_transfers_use_the_requested_offsets_and_append_a
     let (temp, root) = registered();
     let group = base(&root);
     let selected = file_id(u64::MAX);
-    let files = root.prepare_payloads(&group, &[selected]).expect("payload");
+    let files = root
+        .prepare_payloads(&group, &[selected], None)
+        .expect("payload");
     let mut writer = install(&root, &group, &files);
     writer
         .write_payload_at(selected, 6, b"gh")
@@ -90,7 +92,7 @@ fn only_installed_file_ids_can_be_addressed_and_reselection_revokes_both_operati
     let group = base(&root);
     let [first, second, last] = [file_id(5), file_id(7), file_id(9)];
     let files = root
-        .prepare_payloads(&group, &[first, second, last])
+        .prepare_payloads(&group, &[first, second, last], None)
         .expect("targets");
     let mut writer = root.write_handle(&group).expect("base writer");
     let pins = root.pin_payloads(&group, &files[..2]).expect("pending");
@@ -186,7 +188,7 @@ fn invalid_intervals_never_touch_the_file_or_expose_previous_read_data() {
     let group = base(&root);
     let selected = file_id(42);
     let files = root
-        .prepare_payloads(&group, &[selected])
+        .prepare_payloads(&group, &[selected], None)
         .expect("one file");
     let mut writer = install(&root, &group, &files);
     writer.write_payload(selected, b"ab").expect("original");

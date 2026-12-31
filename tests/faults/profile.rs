@@ -5,6 +5,8 @@
 mod legacy;
 #[path = "profile/owner.rs"]
 mod owner;
+#[path = "profile/saved.rs"]
+mod saved;
 #[path = "profile/steps.rs"]
 mod steps;
 #[path = "profile/subscription.rs"]

@@ -23,6 +23,93 @@ impl Drop for Scratch {
 }
 
 #[test]
+fn a_root_stamp_without_a_seal_is_never_reported_as_an_unused_directory() {
+    for downloads in [false, true] {
+        let scratch = Scratch::new();
+        let profile = ProfileId::new(1).expect("profile");
+        let original = if downloads {
+            Root::register_downloads(&scratch.0, profile)
+        } else {
+            Root::register(&scratch.0, profile)
+        }
+        .expect("first registration");
+        let token = original.identity().expect("root token");
+        original.close();
+        if downloads {
+            fs::remove_dir(scratch.0.join(owner::INTERNAL)).expect("lose internals");
+        }
+        fs::remove_file(scratch.0.join(owner::MARKER)).expect("lose owner");
+        assert_eq!(
+            Root::open_downloads(&scratch.0).err(),
+            Some(StoreFailure::Unauthorized)
+        );
+        let directory = File::open(&scratch.0).expect("unchanged directory");
+        assert_eq!(stamp::root_token(&directory), Ok(token));
+        assert_eq!(fs::read_dir(&scratch.0).expect("untouched").count(), 0);
+    }
+}
+
+#[test]
+fn losing_a_seal_does_not_permit_a_fresh_root_inside_the_old_one() {
+    let scratch = Scratch::new();
+    let profile = ProfileId::new(1).expect("profile");
+    Root::register_downloads(&scratch.0, profile)
+        .expect("first registration")
+        .close();
+    fs::remove_file(scratch.0.join(owner::MARKER)).expect("lose owner");
+    let nested = scratch.0.join("new");
+    assert_eq!(
+        Root::register_downloads(&nested, profile).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    assert!(
+        !nested
+            .try_exists()
+            .expect("parent is not available for registration")
+    );
+    assert!(scratch.0.join(owner::INTERNAL).is_dir());
+}
+
+#[test]
+fn a_partial_root_stamp_blocks_registration_before_creating_any_file() {
+    let scratch = Scratch::new();
+    let directory = File::open(&scratch.0).expect("private root");
+    os::create_stamp(&directory, os::StampKind::Root, b"x").expect("torn root stamp");
+    let profile = ProfileId::new(1).expect("profile");
+    assert_eq!(
+        Root::register_downloads(&scratch.0, profile).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    assert_eq!(
+        fs::read_dir(&scratch.0).expect("no partial owner").count(),
+        0
+    );
+    assert_eq!(
+        Root::register(&scratch.0, profile).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    assert_eq!(
+        fs::read_dir(&scratch.0).expect("still untouched").count(),
+        0
+    );
+    let mut bytes = [0];
+    os::read_stamp(&directory, os::StampKind::Root, &mut bytes).expect("original stamp");
+    assert_eq!(bytes, *b"x");
+}
+
+#[test]
+fn an_empty_directory_with_an_artifact_stamp_is_not_a_new_download_root() {
+    let scratch = Scratch::new();
+    let directory = File::open(&scratch.0).expect("private root");
+    os::create_stamp(&directory, os::StampKind::Artifact, b"artifact").expect("old artifact");
+    assert_eq!(
+        Root::open_downloads(&scratch.0).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    assert_eq!(fs::read_dir(&scratch.0).expect("no seal").count(), 0);
+}
+
+#[test]
 fn a_lingering_registration_descriptor_cannot_delay_reopening_or_release_live_files() {
     let scratch = Scratch::new();
     let profile = ProfileId::new(1).expect("profile");

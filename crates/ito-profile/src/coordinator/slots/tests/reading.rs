@@ -220,7 +220,8 @@ fn a_stale_result_cannot_excuse_an_unanswered_create() {
         execution: current.task.execution(),
         number: current.next.expect("attempt"),
     };
-    let plan = ito_engine::plan_dispatch(&current.task, attempt, current.claim).expect("dispatch");
+    let plan = ito_engine::plan_dispatch(&current.task, attempt, current.claim, current.displaced)
+        .expect("dispatch");
     let group = store.manifest(history, row.task).expect("manifest");
     let lease = WriteLease::acquire(&*root, group).expect("pin");
     let content = store

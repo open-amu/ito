@@ -107,6 +107,10 @@ impl Guard {
         Ok(())
     }
 
+    pub(super) fn anchor(&self) -> &Anchor {
+        &self.anchor
+    }
+
     pub(super) fn check(&self) -> Result<&File> {
         let root = self.anchor.verified_root()?;
         self.check_lock(root)?;

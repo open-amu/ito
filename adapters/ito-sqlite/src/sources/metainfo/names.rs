@@ -1,17 +1,20 @@
 //! Creation owns the display names across writer changes. Never join
 //! an old bitmap to a fresh selection or disclose names before authorization.
 
-use crate::{Result, StoreError, authority, checkpoint, projection};
-use ito_domain::{FileId, TaskId};
+use crate::{Result, StoreError, authority, checkpoint, projection, selection::saved};
+use ito_domain::TaskId;
 use ito_ports::{
     acceptance::Scope,
-    files::MAX_SLOTS,
-    sources::{FileListing, FileName, TaskTitle, TorrentNames},
+    sources::{FileListing, FileName, TorrentNames},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
+mod allocation;
 mod titles;
+mod verify;
+pub(crate) use allocation::missing_names;
+use verify::{load, scan, title};
 
 pub(super) struct Digests {
     title: [u8; 32],
@@ -25,10 +28,7 @@ impl Digests {
         let mut files = Sha256::new();
         files.update([u8::from(names.multi_file())]);
         for file in names.files() {
-            files.update(file.file_id.get().to_be_bytes());
-            files.update(file.bytes.to_be_bytes());
-            files.update((file.path.len() as u64).to_be_bytes());
-            files.update(file.path.as_bytes());
+            include(&mut files, file);
         }
         Self {
             title: Sha256::digest(names.title().as_bytes()).into(),
@@ -37,11 +37,11 @@ impl Digests {
     }
 }
 
-fn title(value: &str, digest: [u8; 32]) -> Result<TaskTitle> {
-    if <[u8; 32]>::from(Sha256::digest(value.as_bytes())) != digest {
-        return Err(StoreError::Corrupt);
-    }
-    TaskTitle::new(value).map_err(|_| StoreError::Corrupt)
+fn include(files: &mut Sha256, file: &FileName) {
+    files.update(file.file_id.get().to_be_bytes());
+    files.update(file.bytes.to_be_bytes());
+    files.update((file.path.len() as u64).to_be_bytes());
+    files.update(file.path.as_bytes());
 }
 
 pub(super) fn listing(
@@ -54,66 +54,22 @@ pub(super) fn listing(
         return Ok(None);
     }
     let task = projection::task(db, task_id)?.ok_or(StoreError::Corrupt)?;
-    let (files, selected) = if task.is_released() {
-        (Vec::new(), Default::default())
+    let (files, selected, locations) = if task.is_released() {
+        (Vec::new(), Default::default(), None)
     } else {
         let Some(names) = load(db, task_id)? else {
             return Ok(None);
         };
         let progress = checkpoint::file_progress(db, scope.history(), &task)?;
-        (names.into_files(), progress)
+        let locations = saved::locations(db, &task, names.files().len())?;
+        (names.into_files(), progress, locations)
     };
     Ok(Some(FileListing {
         task,
         files,
         selected,
+        locations,
     }))
-}
-
-fn load(db: &Connection, task: TaskId) -> Result<Option<TorrentNames>> {
-    let mut lookup = db.prepare_cached(
-        "SELECT title,multi_file,file_count,title_digest,file_digest
-           FROM task_titles WHERE task_id=?1",
-    )?;
-    let header = lookup
-        .query_row([task.get()], |row| {
-            let digests = Digests {
-                title: row.get(3)?,
-                files: row.get(4)?,
-            };
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, digests))
-        })
-        .optional()?;
-    let Some((title, multi, count, stored)) = header else {
-        return Ok(None);
-    };
-    if !(1..=MAX_SLOTS).contains(&count) {
-        return Err(StoreError::Corrupt);
-    }
-    let mut query = db.prepare_cached(
-        "SELECT file_id,path,bytes FROM task_file_names WHERE task_id=?1 ORDER BY file_id",
-    )?;
-    let mut rows = query.query([task.get()])?;
-    let mut files = Vec::with_capacity(count);
-    while let Some(row) = rows.next()? {
-        if files.len() == count {
-            return Err(StoreError::Corrupt);
-        }
-        files.push(FileName {
-            file_id: FileId::new(row.get(0)?).ok_or(StoreError::Corrupt)?,
-            path: row.get(1)?,
-            bytes: row.get(2)?,
-        });
-    }
-    if files.len() != count {
-        return Err(StoreError::Corrupt);
-    }
-    let names = TorrentNames::new(title, multi, files).map_err(|_| StoreError::Corrupt)?;
-    let proof = Digests::new(&names);
-    if proof.title != stored.title || proof.files != stored.files {
-        return Err(StoreError::Corrupt);
-    }
-    Ok(Some(names))
 }
 
 pub(super) fn insert(
@@ -146,6 +102,7 @@ pub(super) fn insert(
 }
 
 pub(super) fn retire(db: &Connection, task: TaskId) -> Result<()> {
+    saved::retire(db, task)?;
     let count: Option<usize> = db
         .query_row(
             "SELECT file_count FROM task_titles WHERE task_id=?1",
@@ -173,7 +130,7 @@ pub(crate) fn validate_names(db: &Connection) -> Result<()> {
             return Err(StoreError::Corrupt);
         }
         if row.get::<_, bool>(2)? {
-            title(&row.get::<_, String>(1)?, row.get(4)?)?;
+            title(row)?;
             if db
                 .prepare_cached("SELECT 1 FROM task_file_names WHERE task_id=?1")?
                 .exists([task_id.get()])?

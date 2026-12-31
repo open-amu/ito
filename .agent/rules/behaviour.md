@@ -40,17 +40,17 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - Names from torrents, servers and backends are untrusted input. Only cleaned names may be displayed or used as components.
 - Before dispatch or restart, the registered content must match the task, including absence. Refusal consumes
   no writer attempt. Release erases the stored envelope and file names while retaining the identity and title.
-- Before the first dispatch, a verified metainfo layout can reserve the initial choice. It remains
-  pending through restart and writer creation until the real writer reads back every priority.
-- Once physically paused, an unfrozen writer can accept the pending selection and verify its priorities.
-  Before dispatch a paused task can replace its latest choice under the same authorization checks.
-  After dispatch the pending choice must settle before another can replace it.
-  Selection never resumes a paused writer. Removal still takes precedence.
+- A verified metainfo layout can reserve a choice before dispatch. Keep it pending through restart until priority readback.
+- A paused unfrozen writer can accept and verify priorities without resuming. Removal takes precedence.
+  Allow authorized replacement while paused before dispatch. After dispatch wait for the pending result.
 - Nothing existing is overwritten. Removing a task keeps its files.
-- Files are released only after every writer stopped, every reader closed and the handles are gone. A timeout, a
-  free lock or a dead process ID never replaces that proof. The only lock that may count is the process-lifetime
-  lock in [exit-needs-independent-proof](../decisions/exit-needs-independent-proof.md), limited to
-  [qualified platforms](../evidence/capabilities.md#process-lifetime-lock) and in-process drivers.
+- Create visible files exclusively under the pinned root, separate from internal files. Managed open refuses old layouts.
+  A rename requires the original stamped parent, file and native identity. Live pins retain their exact paths.
+- Keep a named choice refused before a send visible without a fallback. After return and retirement only a fresh
+  first dispatch can inherit it under full recheck. Never reopen a rejected version or override a newer choice.
+- Release requires every writer stopped, every reader closed and all handles gone. Timeouts, free locks and dead
+  process IDs never prove this. Only in-process drivers on [qualified platforms](../evidence/capabilities.md#process-lifetime-lock)
+  can use the [process-lifetime proof](../decisions/exit-needs-independent-proof.md).
 
 ### Restart
 

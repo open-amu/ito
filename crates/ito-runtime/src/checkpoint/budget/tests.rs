@@ -90,7 +90,8 @@ fn each_selected_slot_pays_for_its_file_sample_as_well_as_the_physical_groups() 
         })
         .expect("layout")
     };
-    let physical = 2 * (size_of::<Payload>() + 2 * PAYLOAD_PATH_BYTES);
+    let physical =
+        2 * (size_of::<Payload>() + 2 * PAYLOAD_PATH_BYTES + ito_ports::files::MAX_PATH_BYTES);
     let sample = 2 * size_of::<ito_domain::FileProgress>();
     assert_eq!(
         cost(MAX_TARGETS) - cost(1),

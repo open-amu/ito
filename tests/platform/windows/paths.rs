@@ -90,6 +90,83 @@ fn length_includes_the_directory_and_non_bmp_names_before_any_creation() {
 }
 
 #[test]
+fn only_the_actual_payload_spelling_counts_towards_the_visible_limit() {
+    use ito_ports::{
+        files::{FileId, PayloadNames, PayloadRoot},
+        sources::FileName,
+    };
+    use std::os::windows::fs::MetadataExt;
+
+    const HIDDEN: u32 = 2;
+    let scratch = tempfile::tempdir().expect("parent");
+    let parent = scratch.path();
+    let path = parent.join("r".repeat(199 - parent.as_os_str().encode_wide().count()));
+    let root = Root::register_downloads(&path, profile()).expect("200 UTF-16 units");
+    let base = root
+        .prepare(&[
+            Target {
+                path: "checkpoint".into(),
+                kind: FileKind::Control,
+            },
+            Target {
+                path: "edge".into(),
+                kind: FileKind::Boundary,
+            },
+        ])
+        .expect("the internal group fits");
+    let file_id = FileId::new(1).expect("file");
+    let guard = root.guard_payloads(&base).expect("reservation");
+    assert_eq!(
+        root.prepare_payloads(&base, &[file_id], None).err(),
+        Some(StoreFailure::OutOfRange)
+    );
+    let private = path.join(".ito").join(base.name());
+    assert_eq!(fs::read_dir(private).expect("base alone").count(), 2);
+    let stem = "a".repeat(52);
+    let names = PayloadNames {
+        reserved: Vec::new(),
+        folder: None,
+        files: vec![FileName {
+            file_id,
+            path: format!("{stem}🗂z.mkv"),
+            bytes: 1,
+        }],
+    };
+    let files = root
+        .prepare_payloads(&base, &[file_id], Some(&names))
+        .expect("visible spelling fits");
+    let leaf = format!("{stem}🗂.mkv");
+    assert_eq!(files[0].saved.as_ref().expect("visible file").path, leaf);
+    assert_eq!(path.join(&leaf).as_os_str().encode_wide().count(), 259);
+    for internal in [".ito-owner", ".ito"] {
+        assert_ne!(
+            fs::metadata(path.join(internal))
+                .expect("hidden")
+                .file_attributes()
+                & HIDDEN,
+            0
+        );
+    }
+    assert_eq!(
+        fs::metadata(path.join(&leaf))
+            .expect("payload")
+            .file_attributes()
+            & HIDDEN,
+        0
+    );
+    drop(root.pin_payloads(&base, &files).expect("pin selection"));
+    drop(guard);
+    root.close();
+    let root = Root::open_downloads(&path)
+        .expect("reopen")
+        .expect("registered");
+    assert_eq!(root.locate(&base, &files).expect("locate"), [Some(leaf)]);
+    drop(root.pin_payloads(&base, &files).expect("pin again"));
+    root.close();
+    scratch.close().expect("release handles");
+}
+
+#[test]
 fn a_conflicting_share_is_retryable_after_the_external_handle_closes() {
     let (temp, root) = ito_contracts::managed_root(profile());
     let group = root.prepare(&[payload("video")]).expect("prepare");

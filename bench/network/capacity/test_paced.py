@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from collections import deque
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import paced
 from check import ProtocolError
@@ -263,13 +263,14 @@ class Playback(unittest.TestCase):
         data = io.BytesIO()
         for number in range(COUNT):
             data.write(number.to_bytes(4, "little") * 4096)
-        root, payload = Mock(), Mock()
-        root.rglob.return_value = [payload]
-        payload.is_file.return_value = True
-        payload.stat.return_value.st_size = data.tell()
-        payload.open.side_effect = lambda mode: io.BytesIO(data.getvalue())
-        paced.verify(root)
         with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            downloads = root / "downloads"
+            (downloads / ".ito").mkdir(parents=True)
+            (downloads / ".ito-owner").touch()
+            payload = downloads / "x"
+            payload.write_bytes(data.getbuffer())
+            paced.verify(root)
             for piece in (256 << 10, PIECE, 4 << 20):
                 metainfo = Path(tmp) / "sample.torrent"
                 topic = paced.torrent(metainfo, piece)
@@ -279,7 +280,8 @@ class Playback(unittest.TestCase):
                         .encode() + hashes + b"e")
                 self.assertEqual(metainfo.read_bytes(), b"d4:info" + info + b"e")
                 self.assertEqual(topic, hashlib.sha1(info).digest())
-        data.seek(-1, 2)
-        data.write(b"\xff")
-        with self.assertRaises(ProtocolError):
-            paced.verify(root)
+            with payload.open("r+b") as damaged:
+                damaged.seek(-1, 2)
+                damaged.write(b"\xff")
+            with self.assertRaises(ProtocolError):
+                paced.verify(root)

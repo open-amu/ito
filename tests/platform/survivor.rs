@@ -156,7 +156,7 @@ fn run_child(role: &str) {
                 let writer = root.write_handle(&manifest).expect("primary writer");
                 let file_id = FileId::new(42).expect("file");
                 let files = root
-                    .prepare_payloads(&manifest, &[file_id])
+                    .prepare_payloads(&manifest, &[file_id], None)
                     .expect("payload");
                 let _pins = root
                     .pin_payloads(&manifest, &files)

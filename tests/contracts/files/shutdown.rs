@@ -20,7 +20,7 @@ fn grant(
         execution: ready.execution(),
         number: Attempt::new(1).expect("first"),
     };
-    let plan = plan_dispatch(&ready, attempt, Claim::held_by(&ready)).expect("eligible");
+    let plan = plan_dispatch(&ready, attempt, Claim::held_by(&ready), None).expect("eligible");
     let group = host
         .store
         .manifest(host.history, receipt.task)

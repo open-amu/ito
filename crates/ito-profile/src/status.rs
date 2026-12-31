@@ -86,6 +86,7 @@ impl TaskBlocker {
     fn after_failure(desired: Desired, error: ProfileError) -> Self {
         match error {
             ProfileError::Missing => Self::MissingMetainfo,
+            ProfileError::UnsupportedLayout => Self::Files,
             ProfileError::Storage(StoreFailure::Full | StoreFailure::OutputFull) => Self::DiskFull,
             ProfileError::Storage(StoreFailure::Unauthorized | StoreFailure::Unavailable)
                 if desired == Desired::Removed =>

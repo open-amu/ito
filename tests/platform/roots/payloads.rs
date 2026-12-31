@@ -52,7 +52,9 @@ fn the_managed_writer_audits_both_groups_without_releasing_any_pin_during_flush(
     let (temp, root) = registered();
     let group = base(&root);
     let selected = [file_id(2), file_id(7)];
-    let files = root.prepare_payloads(&group, &selected).expect("payloads");
+    let files = root
+        .prepare_payloads(&group, &selected, None)
+        .expect("payloads");
     let mut writer = root.write_handle(&group).expect("exclusive writer");
     assert_eq!(writer.base_count(), group.artifacts.len());
     assert!(writer.has_boundary(0));
@@ -105,7 +107,7 @@ fn reselection_keeps_the_original_guard_and_reuses_only_requested_objects() {
     let mut writer = root.write_handle(&group).expect("metadata writer");
     let [first, other, last] = [file_id(3), file_id(5), file_id(9)];
     let files = root
-        .prepare_payloads(&group, &[first, last])
+        .prepare_payloads(&group, &[first, last], None)
         .expect("two files");
     assert_ne!(files[0].artifact.identity, files[1].artifact.identity);
     for file in &files {
@@ -129,7 +131,7 @@ fn reselection_keeps_the_original_guard_and_reuses_only_requested_objects() {
     assert_eq!(root.reader(&group, 2).err(), Some(OutOfRange));
 
     let mut next = root
-        .prepare_payloads(&group, &[other])
+        .prepare_payloads(&group, &[other], None)
         .expect("one new file");
     next.push(files[1].clone());
     writer
@@ -182,7 +184,7 @@ fn pending_pins_survive_host_close_and_an_exclusive_drain_blocks_even_preparatio
     let (temp, root) = registered();
     let group = base(&root);
     let files = root
-        .prepare_payloads(&group, &[file_id(9)])
+        .prepare_payloads(&group, &[file_id(9)], None)
         .expect("new file");
     let pending = root.pin_payloads(&group, &files).expect("in flight");
     root.close();
@@ -192,7 +194,7 @@ fn pending_pins_survive_host_close_and_an_exclusive_drain_blocks_even_preparatio
     let drain = next.drain(&group).expect("exclusive");
     assert_eq!(next.pin_payloads(&group, &files).err(), Some(Busy));
     assert_eq!(
-        next.prepare_payloads(&group, &[file_id(10)]).err(),
+        next.prepare_payloads(&group, &[file_id(10)], None).err(),
         Some(Busy)
     );
     drain.close();
@@ -213,10 +215,10 @@ fn uncommitted_candidates_never_become_a_retry_target_by_name() {
     let group = base(&root);
     let requested = [file_id(u64::MAX)];
     let unused = root
-        .prepare_payloads(&group, &requested)
+        .prepare_payloads(&group, &requested, None)
         .expect("candidate");
     let retry = root
-        .prepare_payloads(&group, &requested)
+        .prepare_payloads(&group, &requested, None)
         .expect("new candidate");
     assert_ne!(unused[0].artifact.identity, retry[0].artifact.identity);
     let mut writer = root.write_handle(&group).expect("owner");
@@ -252,12 +254,15 @@ fn invalid_sets_are_rejected_before_allocating_and_the_payload_limit_is_separate
         (&[file_id(3), file_id(3)], InvalidPlan),
         (&[file_id(3), file_id(2)], InvalidPlan),
     ] {
-        assert_eq!(root.prepare_payloads(&group, missing).err(), Some(error));
+        assert_eq!(
+            root.prepare_payloads(&group, missing, None).err(),
+            Some(error)
+        );
     }
     assert_eq!(root.pin_payloads(&group, &[]).err(), Some(OutOfRange));
     assert_eq!(count(), before);
     let mut files = root
-        .prepare_payloads(&group, &ids[..MAX_TARGETS])
+        .prepare_payloads(&group, &ids[..MAX_TARGETS], None)
         .expect("exact limit");
     assert_eq!(files.len(), MAX_TARGETS);
     assert_eq!(count(), before + MAX_TARGETS);
@@ -277,7 +282,7 @@ fn invalid_sets_are_rejected_before_allocating_and_the_payload_limit_is_separate
     // A later selection may add a file even though past selections have
     // already reserved MAX_TARGETS. Only the concurrently pinned set is bounded.
     files.extend(
-        root.prepare_payloads(&group, &ids[MAX_TARGETS..])
+        root.prepare_payloads(&group, &ids[MAX_TARGETS..], None)
             .expect("additional file"),
     );
     assert_eq!(root.pin_payloads(&group, &files).err(), Some(OutOfRange));
@@ -294,7 +299,9 @@ fn fencing_revokes_payload_writes_but_keeps_the_base_and_drain_lock() {
     let group = base(&root);
     let mut writer = root.write_handle(&group).expect("original owner");
     let id = file_id(3);
-    let files = root.prepare_payloads(&group, &[id]).expect("prepared");
+    let files = root
+        .prepare_payloads(&group, &[id], None)
+        .expect("prepared");
     writer
         .install_payloads(root.pin_payloads(&group, &files).expect("pins"))
         .expect("install");

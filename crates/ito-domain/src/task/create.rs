@@ -54,6 +54,25 @@ impl Task {
         Ok(next)
     }
 
+    /// Carry a choice that failed before any priority grant onto a new writer.
+    /// Storage must recheck the exact refusal and member list at dispatch.
+    /// No earlier readback or completion can follow it.
+    pub fn dispatch_returned(
+        &self,
+        attempt: CreateAttempt,
+        manifest: crate::ManifestId,
+    ) -> Result<Self, DomainError> {
+        if !self.needs_full_recheck()
+            || self.last_attempt().is_some()
+            || self.latest_selection().is_some()
+        {
+            return Err(DomainError::NotReady);
+        }
+        let mut next = self.dispatch(attempt)?;
+        next.selection = Some(super::selection::Head::restart(manifest));
+        Ok(next)
+    }
+
     /// Record a lost response as a new revision without granting a new delivery.
     pub fn mark_uncertain(&self, attempt: CreateAttempt) -> Result<Self, DomainError> {
         self.check_execution(attempt.execution)?;

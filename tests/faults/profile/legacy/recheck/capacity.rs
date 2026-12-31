@@ -36,21 +36,13 @@ fn eight_unconfirmed_tasks_let_another_download_start_without_repeated_scans() {
     let db = Database::temporary();
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path(), root.path());
-    let profile = ManagedProfile::create(options.clone()).expect("new profile");
-    let app = client(&profile);
-    let mut tasks = Vec::new();
-    for _ in 0..8 {
-        let accepted = add(&app);
-        eventually(|| running(&app.task_view(accepted.task).expect("first writer")));
-        tasks.push(accepted.task);
-    }
-    close_twice(&profile);
+    let (info, _) = Metainfo::extract(ONE_BYTE).expect("one byte");
+    let tasks = prepare::<8>(&db, root.path(), &info).map(|row| row.task);
     for &task in &tasks {
         legacy_payload(&db, root.path(), task);
     }
     let profile = ManagedProfile::open(options).expect("reopen");
     let app = client(&profile);
-    let (info, _) = Metainfo::extract(ONE_BYTE).expect("one byte");
     let blocked = |task| {
         app.task_view(task).expect("status").status.activity
             == Activity::Blocked(TaskBlocker::MetainfoUnconfirmed)

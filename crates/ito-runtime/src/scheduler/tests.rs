@@ -74,6 +74,7 @@ fn fresh(task: TaskId, instance: InstanceId) -> SelectionAdmission {
             artifacts: Vec::new(),
         },
         existing: Vec::new(),
+        names: None,
     }
 }
 

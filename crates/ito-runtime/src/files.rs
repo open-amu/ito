@@ -3,6 +3,7 @@
 
 mod creation;
 mod metainfo;
+pub use metainfo::LocatedFiles;
 mod reader;
 mod sources;
 pub use sources::{SourceAdmissionError, Sources};

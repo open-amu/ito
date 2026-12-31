@@ -60,6 +60,7 @@ pub(crate) struct Shared {
     pub(crate) tracker: ito_tracker::Client,
     pub(crate) configuration: Mutex<NetworkShares>,
     pub(crate) network: Mutex<Option<NetworkSnapshot>>,
+    pub(crate) output: std::path::PathBuf,
     pub(crate) root: Mutex<Option<Arc<Root>>>,
     pub(crate) failure: Mutex<Option<ProfileError>>,
     provisional: Mutex<std::collections::BTreeMap<u64, ito_domain::InstanceEpoch>>,
@@ -104,6 +105,9 @@ impl Shared {
             provisional: Mutex::default(),
             editing: Mutex::default(),
             announcers,
+            // A verified root has at most 128 components. Discard
+            // redundant separators before copying it into file entries.
+            output: options.root.components().collect(),
             root: Mutex::new(Some(Arc::new(root))),
             keys: options.keys,
             configuration: Mutex::default(),

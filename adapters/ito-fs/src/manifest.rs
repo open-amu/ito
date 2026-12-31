@@ -28,7 +28,7 @@ fn key(path: &str) -> String {
 
 // This stricter comparison applies only to new admissions. Persisted keys
 // and replayed manifests must keep their original spelling and validation.
-fn collision_key(path: &str) -> Result<String> {
+pub(super) fn collision_key(path: &str) -> Result<String> {
     for component in path.split('/') {
         let stem = component.split('.').next().unwrap_or_default().trim_end();
         if stem.eq_ignore_ascii_case("COM0") || stem.eq_ignore_ascii_case("LPT0") {
@@ -85,9 +85,7 @@ pub(super) fn prepare(anchor: &Anchor, targets: &[Target]) -> Result<Manifest> {
     let root = anchor.verified_root()?;
     let token = stamp::issue()?;
     let name = format!("{:032x}", token.get());
-    create_directory(root, &name)?;
-    let container = directory(root, name.as_ref())?;
-    check_private(&container, identity(root)?.device())?;
+    let container = create_directory(root, &name)?;
     Stamp::container(anchor.token(), &name).install(&container)?;
     sync_directory(&container)?;
     let mut artifacts = Vec::with_capacity(targets.len());
@@ -136,11 +134,10 @@ pub(super) fn resolve<'a>(
         if names.peek().is_none() {
             return Ok((parent, name));
         }
-        match parents {
+        parent = match parents {
             Parents::Create if !entry_exists(&parent, name)? => create_directory(&parent, name)?,
-            Parents::Create | Parents::Existing => {}
-        }
-        parent = directory(&parent, name.as_ref())?;
+            Parents::Create | Parents::Existing => directory(&parent, name.as_ref())?,
+        };
         check_private(&parent, device)?;
     }
     Err(StoreFailure::InvalidPlan)

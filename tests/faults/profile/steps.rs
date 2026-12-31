@@ -68,7 +68,7 @@ enum Step {
 fn commit(database: &Path, path: &Path, step: Step) -> ! {
     let (store, lock) = ProcessLock::create(database, SystemClock).expect("create");
     let host = Host::from_store(store);
-    let root = Root::register(path, host.history.profile).expect("root");
+    let root = Root::register_downloads(path, host.history.profile).expect("root");
     let files = if step == Step::BehindQueue {
         ito_runtime::Files::per_task(&*host.store, host.history, &root, &host.scheduler)
     } else {

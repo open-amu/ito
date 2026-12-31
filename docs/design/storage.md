@@ -82,7 +82,7 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 - 所有步骤在一个事务里完成，失败就回到原样。
 - 升级后旧版程序打不开新库。需要退回时，用升级前的那份备份走还原流程。不能靠修改版本号降级。
 - 当前格式是第 17 版，共有 41 个迁移脚本。已经发布的脚本不再修改，摘要见 [migrations.sha256](../../adapters/ito-sqlite/migrations.sha256)。
-- 从第 16 版升级时，[040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql) 增加空表 `completion_invalidations`，记录[直接播放](playback.md)时发现的损坏。[041](../../adapters/ito-sqlite/migrations/041_torrent_names.sql) 增加任务标题和文件名。升级保留原进度，不推测旧任务的名字。
+- 从第 16 版升级时，[040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql) 增加空表 `completion_invalidations`，记录[直接播放](playback.md)时发现的损坏。[041](../../adapters/ito-sqlite/migrations/041_torrent_names.sql) 增加任务标题和文件名。[042](../../adapters/ito-sqlite/migrations/042_saved_files.sql) 记录[保存位置](file-ownership.md#文件被改名或移走)。数据库升级保留原进度，不推测旧任务的名字。受管配置在打开或还原数据库前先核对保存目录。旧式目录返回 `UnsupportedLayout`，保留原配置和文件，另建配置重新添加。
 - 从第 15 版升级时，[039](../../adapters/ito-sqlite/migrations/039_process_lock.sql) 增加只有一行的 `process_lock` 表。`mark` 保存与 `.ito-life` 配对的 16 字节非全零随机标记，初值为空。旧锁记录不再沿用。升级前的执行保留文件占用，不能从新锁记录取得退出证明。
 - 从第 14 版升级时，[038](../../adapters/ito-sqlite/migrations/038_completion.sql) 给任务和事件加上选集进度。旧任务在下次封存检查点前进度未知。
 - 试用期间创建的第 15 版数据库如果只有完成度、缺少两项字节数，必须重新建库。
@@ -101,7 +101,7 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 
 ## 备份和还原
 
-`backup` 可以在运行时调用，得到一份独立的文件，写完并检查通过才会出现在目标位置，不覆盖已有文件。不要直接复制数据库文件，那样会漏掉日志里的内容。备份包含任务标题和未放开文件的任务的元信息、文件名。每个任务的元信息最多 4 MiB，文件名正文另占最多 8 MiB，索引和数据库页另计。放开文件不会清除旧备份或已交给应用的列表，注意保护这些副本。
+`backup` 可以在运行时调用，得到一份独立的文件，写完并检查通过才会出现在目标位置，不覆盖已有文件。不要直接复制数据库文件，那样会漏掉日志里的内容。备份包含任务标题和未放开文件的任务的元信息、文件名。每个任务的元信息最多 4 MiB，显示名和分配的相对路径正文各占最多 8 MiB，索引和数据库页另计。放开文件不会清除旧备份或已交给应用的列表，注意保护这些副本。
 
 多次备份依次执行，普通查询、订阅和播放无需等备份结束。`SqliteStore::close` 会等备份完成。受管配置[关停](running-and-shutdown.md#正常关闭)时，两个只读连接共用一个等待期限。超时会保留配置锁，可以再次关停。Ito 先关闭备份连接，再关闭普通读连接，最后释放配置锁。
 

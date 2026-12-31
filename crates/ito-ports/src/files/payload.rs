@@ -14,6 +14,9 @@ pub struct Payload {
     pub file_id: FileId,
     /// A generated single-component name and the token of its physical object.
     pub artifact: Artifact,
+    /// Committed location of a named payload. Independent hosts without
+    /// display metadata use the private artifact itself.
+    pub saved: Option<super::SavedFile>,
 }
 
 fn name(identity: FileIdentity) -> String {
@@ -21,12 +24,13 @@ fn name(identity: FileIdentity) -> String {
 }
 
 impl Payload {
-    /// Derive the only valid spelling from a fresh object token. Untrusted
-    /// metadata names never participate in physical path resolution.
+    /// Stable internal claim and checkpoint key derived from the object token.
+    /// A display name or a directory entry alone never grants access.
     pub fn new(file_id: FileId, identity: FileIdentity) -> Self {
         let path = name(identity);
         Self {
             file_id,
+            saved: None,
             artifact: Artifact {
                 key: path.clone(),
                 target: Target {
@@ -60,6 +64,9 @@ impl Payload {
             }
         }
         for payload in payloads {
+            if let Some(saved) = &payload.saved {
+                saved.check()?;
+            }
             let file = &payload.artifact;
             if file.target.kind != FileKind::Payload
                 || file.target.path != name(file.identity)
@@ -134,7 +141,17 @@ pub trait PayloadRoot: FileRoot {
         &self,
         base: &Manifest,
         missing: &[FileId],
+        names: Option<&super::PayloadNames>,
     ) -> Result<Vec<Payload>, StoreFailure>;
+
+    /// Observe the current spelling of each committed named member, in
+    /// payload order, including earlier choices. None means the original
+    /// identity could not be verified. A name never grants a transfer.
+    fn locate(
+        &self,
+        base: &Manifest,
+        payloads: &[Payload],
+    ) -> Result<Vec<Option<String>>, StoreFailure>;
 
     /// Verify and pin a complete selection under the original group lock.
     /// Never overwrite a path or substitute a new file for a missing member.

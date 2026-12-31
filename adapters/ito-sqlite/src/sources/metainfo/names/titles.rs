@@ -5,7 +5,7 @@ use super::title;
 use crate::{Result, SqliteStore, StoreError, authority};
 use ito_domain::TaskId;
 use ito_ports::{acceptance::Scope, sources::TaskTitle};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{params, types::ValueRef};
 
 impl SqliteStore {
     /// One bounded page of immutable titles. A repeated task can appear at
@@ -22,16 +22,11 @@ impl SqliteStore {
             )?;
             let mut titles = Vec::with_capacity(tasks.len());
             for task in tasks {
-                let pair: (Option<String>, Option<[u8; 32]>) = statement
-                    .query_row(params![task.get(), scope.principal.get()], |row| {
-                        Ok((row.get(0)?, row.get(1)?))
-                    })
-                    .optional()?
-                    .ok_or(StoreError::Unauthorized)?;
-                titles.push(match pair {
-                    (None,None) => None,
-                    (Some(value),Some(digest)) => Some(title(&value,digest)?),
-                    _ => return Err(StoreError::Corrupt),
+                let mut rows = statement.query(params![task.get(), scope.principal.get()])?;
+                let row = rows.next()?.ok_or(StoreError::Unauthorized)?;
+                titles.push(match (row.get_ref("title")?, row.get_ref("title_digest")?) {
+                    (ValueRef::Null, ValueRef::Null) => None,
+                    _ => Some(title(row)?),
                 });
             }
             Ok(titles)

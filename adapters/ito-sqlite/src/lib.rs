@@ -8,6 +8,7 @@
 
 mod authority;
 mod checkpoint;
+mod columns;
 mod commit;
 mod control;
 mod delivery;

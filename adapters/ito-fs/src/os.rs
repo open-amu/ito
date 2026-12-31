@@ -43,11 +43,12 @@ pub(crate) fn write_failure(error: std::io::Error) -> ito_ports::store::StoreFai
 
 pub(crate) use backend::{
     GROUP_FORMAT, INODE_BYTES, Lineage, PinnedFile, ROOT_FORMAT, VolumeId, append, append_inode,
-    check_empty, check_identity, check_private, check_stamp_support, create_directory, create_file,
-    create_lineage, create_stamp, directory, entry_exists, identity, lock_lease, lock_member,
-    lock_writer, open_file, open_lineage, pin_file, pinned_length, read, read_at, read_record,
-    read_stamp, record_length, registration, reopen_directory, sync_directory, sync_file,
-    sync_writer, verified_root, volume_id, write_at, write_record, written,
+    check_empty, check_identity, check_private, check_stamp_absent, create_directory, create_file,
+    create_hidden_directory, create_hidden_file, create_lineage, create_stamp, directory, entries,
+    entry_exists, identity, lock_lease, lock_member, lock_writer, open_file, open_lineage,
+    pin_file, pinned_length, read, read_at, read_record, read_stamp, record_length,
+    register_lineage, registration, reopen_directory, sync_directory, sync_file, sync_writer,
+    verified_root, volume_id, write_at, write_record, written,
 };
 
 #[cfg(unix)]
@@ -60,7 +61,7 @@ pub(crate) fn create_artifact(
 }
 
 #[cfg(windows)]
-pub(crate) use windows::create_artifact;
+pub(crate) use windows::{create_artifact, stored_name};
 
 pub(crate) enum OpenMode {
     Read,

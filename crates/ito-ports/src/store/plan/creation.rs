@@ -15,6 +15,20 @@ impl CommitPlan {
         ))
     }
 
+    /// Grant only a successor's first create after an unsent pin refusal.
+    /// Revalidate the source in the same transaction as this dispatch.
+    pub fn dispatch_returned(
+        current: &Task,
+        attempt: CreateAttempt,
+        manifest: ito_domain::ManifestId,
+    ) -> Result<Self, DomainError> {
+        Ok(Self::update(
+            current,
+            current.dispatch_returned(attempt, manifest)?,
+            Write::Dispatch(attempt),
+        ))
+    }
+
     /// Keep the attempt identity for a later read-only lookup.
     pub fn uncertain(current: &Task, attempt: CreateAttempt) -> Result<Self, DomainError> {
         Ok(Self::update(

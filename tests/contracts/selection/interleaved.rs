@@ -75,9 +75,17 @@ impl PayloadRoot for Interleaved<'_> {
         &self,
         base: &Manifest,
         missing: &[FileId],
+        names: Option<&ito_ports::files::PayloadNames>,
     ) -> Result<Vec<Payload>, StoreFailure> {
         (self.interrupt)(SyncPoint::BeforeAllocation)?;
-        self.root.prepare_payloads(base, missing)
+        self.root.prepare_payloads(base, missing, names)
+    }
+    fn locate(
+        &self,
+        base: &Manifest,
+        payloads: &[Payload],
+    ) -> Result<Vec<Option<String>>, StoreFailure> {
+        self.root.locate(base, payloads)
     }
     fn pin_payloads(
         &self,

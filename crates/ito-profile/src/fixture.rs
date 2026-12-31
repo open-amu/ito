@@ -12,6 +12,7 @@ use crate::{
 };
 use ito_fs::create_private_directory;
 use std::{
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -40,6 +41,27 @@ pub(crate) fn add(app: &ProfileClient, file_id: u64) -> Receipt {
     let file = FileId::new(file_id).expect("payload");
     app.select(new(), row.task, row.control_version, &[file])
         .expect("selection")
+}
+
+// Faults must affect the expected user file, never an internal group member
+// or a different task with the same torrent.
+#[track_caller]
+pub(crate) fn saved_path(
+    app: &ProfileClient,
+    task: crate::TaskId,
+    file_id: FileId,
+    expected: PathBuf,
+) -> PathBuf {
+    let file = app
+        .files(task)
+        .expect("file list")
+        .into_iter()
+        .find(|file| file.file_id == file_id)
+        .expect("selected file");
+    assert!(file.selected && !file.missing);
+    assert_eq!(file.saved_path.as_ref(), Some(&expected));
+    assert!(expected.is_file());
+    expected
 }
 
 pub(crate) fn sessions() -> MutexGuard<'static, ()> {
@@ -95,7 +117,7 @@ pub(crate) fn unscheduled() -> (tempfile::TempDir, ProfileClient, Receipt) {
     let scope = store
         .authorize(PrincipalId::new(1).expect("principal"))
         .expect("grant");
-    let output = Root::register(&root, store.history().profile).expect("register");
+    let output = Root::register_downloads(&root, store.history().profile).expect("register");
     let shared = Arc::new(Shared::new(
         store,
         lock,

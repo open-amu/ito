@@ -37,6 +37,16 @@ impl<'a> CheckedWrite<'a> {
         {
             return Err(StoreError::RecoveryRequired);
         }
+        // With no effective selection the caller may neither invent a
+        // returned group nor discard one by issuing an ordinary create.
+        if matches!(plan.write(), ito_ports::store::Write::Dispatch(_))
+            && let Some(previous) = current.as_ref()
+            && previous.latest_selection().is_none()
+            && task.latest_selection().map(|key| key.manifest_id)
+                != crate::selection::displaced(db, previous)?
+        {
+            return Err(StoreError::InvalidPlan);
+        }
         let seq = event::reserve(db)?;
         projection::apply(db, self, seq)?;
         Ok(seq)

@@ -57,16 +57,13 @@ fn complete(app: &ProfileClient) -> TaskId {
 fn payload(app: &ProfileClient, id: TaskId, temp: &tempfile::TempDir) -> std::path::PathBuf {
     let store = &*app.shared.store;
     let group = store.manifest(store.history(), id).expect("claim");
-    fs::read_dir(temp.path().join("output").join(group.name()))
-        .expect("group")
-        .map(|entry| entry.expect("member").path())
-        .find(|path| {
-            path.file_name()
-                .expect("member")
-                .to_string_lossy()
-                .starts_with("payload-")
-        })
-        .expect("selected payload")
+    assert!(temp.path().join("output/.ito").join(group.name()).is_dir());
+    crate::fixture::saved_path(
+        app,
+        id,
+        FileId::new(1).expect("one file"),
+        temp.path().join("output/x"),
+    )
 }
 
 fn parked(app: &ProfileClient, finished: &[(TaskId, Completion)], active: TaskId) {
@@ -109,7 +106,7 @@ fn nine_completed_tasks_leave_the_first_slot_to_the_unfinished_download() {
     // before the coordinator reaches the tenth task.
     let lease = temp
         .path()
-        .join("output")
+        .join("output/.ito")
         .join(format!(".ito-lease-{}", group.name()));
     let away = temp.path().join("held");
     fs::rename(&lease, &away).expect("withhold lease while closed");

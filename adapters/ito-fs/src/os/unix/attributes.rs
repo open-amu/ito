@@ -27,8 +27,8 @@ fn attribute(kind: StampKind) -> &'static str {
     }
 }
 
-pub(crate) fn check_stamp_support(root: &File) -> Result<()> {
-    check_probe(fgetxattr_query(root, attribute(StampKind::Artifact)))
+pub(crate) fn check_stamp_absent(file: &File, kind: StampKind) -> Result<()> {
+    check_probe(fgetxattr_query(file, attribute(kind)))
 }
 
 fn check_probe(result: rustix::io::Result<usize>) -> Result<()> {

@@ -4,6 +4,8 @@
 use super::*;
 use ito_ports::sources::{FileName, TorrentNames};
 
+mod saved;
+
 fn named(title: &str) -> MetainfoBytes {
     let files = ["a", "c"]
         .into_iter()
@@ -77,6 +79,14 @@ fn a_damaged_name_never_becomes_an_authorized_file_on_reopen() -> Result<()> {
         (
             "protect_file_name",
             "UPDATE task_file_names SET bytes=2 WHERE file_id=1",
+        ),
+        (
+            "protect_task_title",
+            "PRAGMA ignore_check_constraints=ON; UPDATE task_titles SET file_digest=zeroblob(31)",
+        ),
+        (
+            "protect_task_title",
+            "PRAGMA ignore_check_constraints=ON; UPDATE task_titles SET multi_file=2",
         ),
         ("protect_task_title", "UPDATE task_titles SET title='other'"),
     ] {

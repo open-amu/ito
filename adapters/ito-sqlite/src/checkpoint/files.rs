@@ -21,7 +21,10 @@ pub(crate) fn file_progress(
     task: &Task,
 ) -> Result<Arc<[FileProgress]>> {
     let Some(status) = task.selection() else {
-        return Ok(Arc::default());
+        return match selection::displaced_choice(db, task)? {
+            Some(choice) => choice.file_progress(None).map_err(|_| StoreError::Corrupt),
+            None => Ok(Arc::default()),
+        };
     };
     let key = status.key();
     if task.progress().is_none() {

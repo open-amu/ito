@@ -16,9 +16,9 @@ fn a_short_or_malformed_name_record_cannot_certify_an_empty_directory() {
     entry.next = 8;
     assert!(entry.is_dot(written).is_err());
     entry.next = 0;
-    for length in [0, 1, 3, 514, u32::MAX] {
+    for length in [0, 1, 3, 512, 514, u32::MAX] {
         entry.length = length;
-        assert!(entry.is_dot(written).is_err());
+        assert!(entry.is_dot(size_of::<Name>()).is_err());
     }
     entry.length = 2;
     assert!(entry.is_dot(written).expect("one dot"));

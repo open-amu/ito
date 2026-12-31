@@ -9,6 +9,7 @@ enum Change {
     Alias,
     Edge,
     Folder,
+    VisibleFolder,
 }
 
 enum Finish {
@@ -33,7 +34,8 @@ fn finish_changed(change: Change, finish: Finish) {
     let moved = root.path().join("saved");
     let task_id = before.task;
     let first = checkpoint(&db, task_id);
-    let edge = folder.join("edge");
+    let base = internal(&db, &root, first.0);
+    let edge = base.join("edge");
     let protected = match change {
         Change::Payload => {
             fs::rename(&payload, &moved).expect("move original payload");
@@ -49,11 +51,19 @@ fn finish_changed(change: Change, finish: Finish) {
             fs::write(&edge, b"foreign").expect("new boundary");
             &edge
         }
-        Change::Folder => {
-            fs::rename(folder, &moved).expect("move folder");
+        Change::Folder | Change::VisibleFolder => {
+            fs::create_dir(&moved).expect("new parent");
+            fs::rename(folder, moved.join("test")).expect("move folder");
             fs::create_dir(folder).expect("replacement folder");
-            fs::write(&edge, b"foreign").expect("new boundary");
-            &edge
+            if matches!(change, Change::Folder) {
+                fs::rename(&base, moved.join("internal")).expect("move base");
+                fs::create_dir(&base).expect("replacement base");
+                fs::write(&edge, b"foreign").expect("new boundary");
+                &edge
+            } else {
+                fs::write(&payload, b"foreign").expect("new payload");
+                &payload
+            }
         }
     };
     let original = fs::read(protected).expect("contents");
@@ -84,7 +94,7 @@ fn finish_changed(change: Change, finish: Finish) {
                     assert_eq!(held.creation, CreationStage::Ready);
                     assert!(matches!(held.selection, Some(SelectionStatus::Pending(_))));
                 }
-                Change::Payload | Change::Alias => {
+                Change::Payload | Change::Alias | Change::VisibleFolder => {
                     assert!(matches!(held.creation, CreationStage::Bound));
                     assert_eq!(held.selection, None);
                 }
@@ -111,6 +121,13 @@ fn finish_changed(change: Change, finish: Finish) {
     }
     assert_eq!(fs::read(protected).expect("unchanged"), original);
     assert!(moved.exists());
+    if matches!(change, Change::Folder | Change::VisibleFolder) {
+        assert!(moved.join("test/b").is_file());
+    }
+    if matches!(change, Change::Folder) {
+        assert!(moved.join("internal/edge").is_file());
+        assert!(moved.join("internal/checkpoint").is_file());
+    }
 }
 
 #[test]
@@ -131,4 +148,9 @@ fn a_replaced_boundary_allows_pause_and_removal_without_reuse() {
 #[test]
 fn a_replaced_folder_allows_pause_and_removal_without_reuse() {
     changed(Change::Folder);
+}
+
+#[test]
+fn replacing_only_the_visible_folder_prevents_reuse_and_preserves_the_replacement() {
+    changed(Change::VisibleFolder);
 }

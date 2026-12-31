@@ -8,13 +8,17 @@ pub(super) fn available(
     shared: &Shared,
     task: &Task,
     audit_payloads: bool,
+    displaced: bool,
 ) -> Result<bool, ProfileError> {
     let root = shared.root()?;
     let store = &*shared.store;
     let history = store.history();
     // Reopening clears the blocker. A fresh profile must still allow
     // refusal and reselection when a payload has been lost permanently.
-    let (base, selection) = if audit_payloads {
+    let (base, selection) = if displaced {
+        let (base, payloads) = store.displaced_files(history, task)?;
+        (base, Some(payloads))
+    } else if audit_payloads {
         let (base, payloads) = store.inherited_files(history, task)?;
         (base, Some(payloads))
     } else {

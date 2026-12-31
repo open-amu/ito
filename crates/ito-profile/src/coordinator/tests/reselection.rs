@@ -35,16 +35,7 @@ fn recheck_shortened(remove: bool) {
     });
     let store = &*app.shared.store;
     let claim = store.manifest(store.history(), task).expect("claim");
-    let path = fs::read_dir(temp.path().join("output").join(claim.name()))
-        .expect("task folder")
-        .map(|entry| entry.expect("member").path())
-        .find(|path| {
-            path.file_name()
-                .expect("name")
-                .to_string_lossy()
-                .starts_with("payload-")
-        })
-        .expect("selected file");
+    let path = crate::fixture::saved_path(&app, task, payload, temp.path().join("output/x/b"));
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 
     // Seed the stopped file. Only a fresh native verification can

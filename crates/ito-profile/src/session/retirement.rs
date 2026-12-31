@@ -49,6 +49,45 @@ impl SessionWorker<'_> {
         true
     }
 
+    // The previous priority request failed before any send. The live
+    // writer still owns the support files. Check names only, then require
+    // normal retirement and a full group audit on the new execution.
+    pub(super) fn files_returned(
+        &self,
+        task: &Task,
+        last: &mut Option<Instant>,
+    ) -> Result<bool, ProfileError> {
+        use ito_ports::files::PayloadRoot;
+        if task.desired() != Desired::Run
+            || task.is_frozen()
+            || task.selection().is_some()
+            || task.latest_selection().is_none()
+            || !self.hold.files()
+            || self.hold.full()
+            || last.is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+        {
+            return Ok(false);
+        }
+        *last = Some(Instant::now());
+        let store = &*self.shared.store;
+        let found = (|| {
+            let (base, members) = store.displaced_files(store.history(), task)?;
+            let paths = self.root.locate(&base, &members)?;
+            Ok(!members.is_empty()
+                && paths.len() == members.len()
+                && paths.iter().all(Option::is_some))
+        })();
+        match found {
+            Err(ProfileError::Storage(
+                StoreFailure::StalePlan
+                | StoreFailure::Unauthorized
+                | StoreFailure::Unavailable
+                | StoreFailure::Busy,
+            )) => Ok(false),
+            result => result,
+        }
+    }
+
     pub(super) fn can_retire(&self, task: &Task, work: &[DriveAction], pending: bool) -> bool {
         task.desired() != Desired::Removed
             && !task.is_frozen()

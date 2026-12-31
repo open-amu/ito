@@ -8,6 +8,7 @@ import time
 from collections import Counter, OrderedDict
 
 from check import require
+from workload import payload
 
 LENGTH = 32 << 20
 BLOCK = 16384
@@ -42,9 +43,7 @@ def torrent(path, piece_size):
 
 
 def verify(path):
-    files = [item for item in path.rglob("*") if item.is_file() and item.stat().st_size == LENGTH]
-    require(len(files) == 1, "expected one complete file")
-    with files[0].open("rb") as stream:
+    with payload(path, LENGTH, managed=True).open("rb") as stream:
         for offset in range(0, LENGTH, BLOCK):
             require(stream.read(BLOCK) == _block(offset), "incorrect file content")
         require(not stream.read(1), "extra file content")

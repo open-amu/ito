@@ -2,6 +2,9 @@
 
 use super::{Errno, INODE_BYTES, Object, StoreFailure, append_inode, failure};
 
+mod saved;
+pub(super) use saved::before_sync;
+
 #[test]
 fn quota_and_volume_exhaustion_both_report_full() {
     assert_eq!(failure(Errno::NOSPC), StoreFailure::Full);

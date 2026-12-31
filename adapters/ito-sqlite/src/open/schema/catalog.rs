@@ -191,6 +191,7 @@ const SCHEMA: &[Migration] = &[
         scripts: &[
             include_str!("../../../migrations/040_completion_invalidations.sql"),
             include_str!("../../../migrations/041_torrent_names.sql"),
+            include_str!("../../../migrations/042_saved_files.sql"),
         ],
         before: None,
         after: Some(|db, _| validate_current(db)),
@@ -200,7 +201,8 @@ const SCHEMA: &[Migration] = &[
 
 fn validate_current(db: &Connection) -> Result<()> {
     invalidations::validate(db)?;
-    crate::sources::metainfo::validate_names(db)
+    crate::sources::metainfo::validate_names(db)?;
+    crate::selection::saved::validate(db)
 }
 
 pub(in crate::open) const CURRENT: i32 = SCHEMA[SCHEMA.len() - 1].schema_version;

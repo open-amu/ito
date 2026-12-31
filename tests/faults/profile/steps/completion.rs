@@ -96,17 +96,27 @@ fn original(db: &Database, barrier: &Barrier, sealed: bool) {
         .expect("original task and event");
 }
 
-pub(super) fn payload(db: &Database, root: &Path, barrier: &Barrier) -> PathBuf {
-    let (container, token): (String, String) = db
+pub(super) fn members(db: &Database, root: &Path, barrier: &Barrier) -> (PathBuf, PathBuf) {
+    let (container, path): (String, String) = db
         .reader()
         .query_row(
-            "SELECT lower(hex(container_token)), lower(hex(file_token))
-         FROM file_manifests JOIN payloads USING(execution_id) WHERE execution_id=?1",
-            [barrier.writer],
+            "SELECT lower(hex(m.container_token)),s.path
+             FROM file_manifests m JOIN payloads p USING(execution_id)
+             JOIN executions x USING(execution_id)
+             JOIN saved_files s ON s.task_id=x.task_id AND s.file_token=p.file_token
+             WHERE m.execution_id=?1 AND x.task_id=?2 AND s.file_id=2 AND p.file_id=?3",
+            rusqlite::params![
+                barrier.writer,
+                barrier.task.get(),
+                file(2).get().to_be_bytes()
+            ],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .expect("original payload");
-    root.join(container).join(format!("payload-{token}"))
+    assert_eq!(path, "test/b");
+    let edge = root.join(".ito").join(container).join("edge");
+    assert!(edge.is_file());
+    (root.join(path), edge)
 }
 
 fn verify_read(db: &Database, app: &ProfileClient, barrier: &Barrier, expected: Completion) {
@@ -210,7 +220,7 @@ fn a_kill_preserves_only_sealed_completion_and_a_changed_file_fails_recheck() {
         let root = ManagedDir::new().expect("private root");
         let barrier = owner::kill(&db.path(), root.path(), TEST, number);
         original(&db, &barrier, step == Step::AfterSeal);
-        let file = payload(&db, root.path(), &barrier);
+        let (file, _) = members(&db, root.path(), &barrier);
         let mut bytes = vec![b'a'; 16384];
         assert_eq!(fs::read(&file).expect("flushed payload"), bytes);
         let expected = if damage {
@@ -299,7 +309,7 @@ fn a_kill_after_an_empty_seal_preserves_later_writes_in_both_boundary_pieces() {
             .expect("current seal")
     };
     assert_eq!(seal(barrier.writer), (vec![0], 0, 16_391));
-    let file = payload(&db, root.path(), &barrier);
+    let (file, _) = members(&db, root.path(), &barrier);
     let bytes = vec![b'a'; 16_384];
     assert_eq!(fs::read(&file).expect("post-seal payload"), bytes);
 

@@ -22,6 +22,25 @@ fn checkpoint(db: &ManagedDir, task: TaskId) -> (u64, Option<u64>) {
         ).expect("current execution")
 }
 
+#[cfg(unix)]
+fn internal(db: &ManagedDir, root: &ManagedDir, execution: u64) -> PathBuf {
+    let name: String = rusqlite::Connection::open_with_flags(
+        db.path().join("tasks.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .expect("observer")
+    .query_row(
+        "SELECT lower(hex(container_token)) FROM file_manifests WHERE execution_id=?1",
+        [execution],
+        |row| row.get(0),
+    )
+    .expect("original base");
+    let base = root.path().join(".ito").join(name);
+    assert!(base.join("edge").is_file());
+    assert!(base.join("checkpoint").is_file());
+    base
+}
+
 fn selected(profile: &ManagedProfile, root: &ManagedDir) -> (Projection, PathBuf) {
     let app = client(profile);
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
@@ -30,19 +49,15 @@ fn selected(profile: &ManagedProfile, root: &ManagedDir) -> (Projection, PathBuf
         .expect("selection");
     let snapshot = || app.task_view(first.task).expect("task");
     eventually(|| running(&snapshot()));
-    let path = fs::read_dir(root.path())
-        .expect("groups")
-        .map(|entry| entry.expect("group").path())
-        .filter(|path| path.is_dir())
-        .flat_map(|path| fs::read_dir(path).expect("members"))
-        .map(|entry| entry.expect("member").path())
-        .find(|path| {
-            path.file_name()
-                .expect("name")
-                .to_string_lossy()
-                .starts_with("payload-")
-        })
+    let files = app.files(first.task).expect("files");
+    let saved = files
+        .iter()
+        .find(|entry| entry.file_id == file(2))
         .expect("selected payload");
+    assert!(saved.selected && !saved.missing);
+    let path = root.path().join("test/b");
+    assert_eq!(saved.saved_path.as_ref(), Some(&path));
+    assert!(path.is_file());
     (snapshot().record, path)
 }
 
@@ -157,17 +172,23 @@ fn closing_after_a_refused_choice_keeps_the_claim_until_the_next_removal() {
             == Activity::Blocked(TaskBlocker::Files)
     });
     close(&refused);
-    let ready = ManagedProfile::open(options).expect("open without the original choice");
+    let ready = ManagedProfile::open(options).expect("open with no effective choice");
     let app = client(&ready);
     let next = app.task_view(task_id).expect("retained").record;
     assert!(!next.released);
     assert_eq!(next.creation, CreationStage::Ready);
     assert_eq!(next.control_version, task.control_version);
     assert_eq!(next.selection, None);
-    assert_eq!(
-        app.task_view(task_id).expect("status").status.activity,
-        Activity::Blocked(TaskBlocker::Selection)
-    );
+    // A fresh scan must distinguish a displaced default from a task
+    // that never had a choice. No create or new request can be consumed.
+    eventually(|| {
+        app.task_view(task_id).expect("status").status.activity
+            == Activity::Blocked(TaskBlocker::Files)
+    });
+    assert_eq!(app.task_view(task_id).expect("no dispatch").record, next);
+    let files = app.files(task_id).expect("choice retained");
+    assert!(files[1].selected && files[1].missing);
+    assert_eq!(files[1].saved_path, None);
     remove(&ready, &next);
     assert!(!path.exists());
 }

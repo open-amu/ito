@@ -19,6 +19,9 @@ pub enum ProfileError {
     Source(SourceError),
     /// The transfer session could not complete a local operation.
     Driver(DriverError),
+    /// The save directory uses the old private layout. Leave it untouched
+    /// and add the downloads to a fresh profile.
+    UnsupportedLayout,
     /// No live task visible under this grant. Refresh the authorized view.
     Missing,
     /// The playback lease or worker ended. Refresh the task and open a
@@ -97,6 +100,7 @@ impl fmt::Display for ProfileError {
             Self::Worker(_) => "profile operation incomplete",
             Self::Source(_) => "source unavailable or invalid",
             Self::Driver(_) => "transfer backend unavailable",
+            Self::UnsupportedLayout => "unsupported download layout",
             Self::Missing => "task or metainfo unavailable",
             Self::ReaderClosed => "playback reader closed",
             Self::Cancelled => "operation cancelled",

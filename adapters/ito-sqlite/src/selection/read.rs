@@ -1,12 +1,12 @@
 //! Replays and delayed reports need the historical group. Releasing an
 //! output deletes only live claims, never the file-to-token mapping.
 
-use super::layout;
+use super::{layout, saved};
 use crate::{Result, StoreError, files};
 use ito_domain::{Binding, ExecutionId, FileId, FileSpan, ManifestId, Selection, SelectionKey};
 use ito_ports::{
     acceptance::Receipt,
-    files::{FileIdentity, MAX_TARGETS, Manifest, Payload, SelectionInput},
+    files::{MAX_TARGETS, Manifest, Payload, SelectionInput},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -31,27 +31,18 @@ pub(crate) fn span(
         .map_err(|_| StoreError::Corrupt)
 }
 
-fn payload(file_id: FileId, raw: [u8; 16]) -> Result<Payload> {
-    let token = FileIdentity::new(u128::from_be_bytes(raw)).ok_or(StoreError::Corrupt)?;
-    Ok(Payload::new(file_id, token))
-}
-
 pub(super) fn existing(
     db: &Connection,
     execution: ExecutionId,
     files: &[FileId],
 ) -> Result<Vec<Payload>> {
     let mut lookup =
-        db.prepare_cached("SELECT file_token FROM payloads WHERE execution_id=?1 AND file_id=?2")?;
+        db.prepare_cached("SELECT * FROM payload_locations WHERE execution_id=?1 AND file_id=?2")?;
     let mut found = Vec::new();
     for &file_id in files {
-        let raw = lookup
-            .query_row(params![execution.get(), file_id.get().to_be_bytes()], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        if let Some(raw) = raw {
-            found.push(payload(file_id, raw)?);
+        let mut rows = lookup.query(params![execution.get(), file_id.get().to_be_bytes()])?;
+        if let Some(row) = rows.next()? {
+            found.push(saved::payload(row)?);
         }
     }
     Ok(found)
@@ -115,10 +106,16 @@ pub(super) fn group(
         return Err(StoreError::Corrupt);
     }
     let manifest = layout::decode(key.manifest_id, &layout)?;
-    let mut stmt = db.prepare_cached(
-        "SELECT p.file_id,p.file_token FROM selection_members m JOIN payloads p USING(execution_id,file_id)
-         WHERE m.execution_id=?1 AND m.selection_version=?2 ORDER BY p.file_id",
-    )?;
+    // The v7 validation hook also checks archived layouts before the
+    // saved_files migration. Those formats only had internal names.
+    let query = if db.table_exists(Some("main"), "saved_files")? {
+        "SELECT p.* FROM selection_members m JOIN payload_locations p USING(execution_id,file_id)
+         WHERE m.execution_id=?1 AND m.selection_version=?2 ORDER BY p.file_id"
+    } else {
+        "SELECT p.* FROM selection_members m JOIN payloads p USING(execution_id,file_id)
+         WHERE m.execution_id=?1 AND m.selection_version=?2 ORDER BY p.file_id"
+    };
+    let mut stmt = db.prepare_cached(query)?;
     let mut rows = stmt.query([execution.get(), key.selection_version.get()])?;
     let mut payloads = Vec::with_capacity(count);
     let mut ids = Vec::with_capacity(count);
@@ -126,9 +123,9 @@ pub(super) fn group(
         if ids.len() >= count {
             return Err(StoreError::Corrupt);
         }
-        let file_id = FileId::new(u64::from_be_bytes(row.get(0)?)).ok_or(StoreError::Corrupt)?;
-        ids.push(file_id);
-        payloads.push(payload(file_id, row.get(1)?)?);
+        let item = saved::payload(row)?;
+        ids.push(item.file_id);
+        payloads.push(item);
     }
     if ids.len() != count {
         return Err(StoreError::Corrupt);

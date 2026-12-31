@@ -57,8 +57,7 @@ pub(super) fn claims(db: &Database, root: &ManagedDir, barrier: &Barrier, reassi
         [barrier.task.get()], |row| row.get(0),
     ).expect("held files");
     assert_eq!(held, 2, "boundary and control with the original payload");
-    let path = completion::payload(db, root.path(), barrier);
-    let edge = path.with_file_name("edge");
+    let (path, edge) = completion::members(db, root.path(), barrier);
     assert_eq!(fs::read(path).expect("file"), vec![b'a'; PREFIX]);
     assert_eq!(fs::read(edge).expect("boundary"), b"XYZ");
 }

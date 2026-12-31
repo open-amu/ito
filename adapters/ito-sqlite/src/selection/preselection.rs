@@ -158,7 +158,7 @@ pub(super) fn validate(db: &Connection, task: &Task) -> Result<()> {
         // A transferred choice has no operation or new metainfo requirement.
         // Other retained payloads still belong to the predecessor's mapping.
         if db.prepare_cached(
-            "SELECT 1 FROM retirements WHERE execution_id=?1 AND selection_execution IS NOT NULL",
+            "SELECT 1 FROM execution_handoffs WHERE execution_id=?1 AND selection_execution IS NOT NULL",
         )?.exists([owner.id.get()])? {
             // load checked claims for a live group. Release keeps only the mapping.
             return crate::checkpoint::check_payload_mapping(db, owner.id);

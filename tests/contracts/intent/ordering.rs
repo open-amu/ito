@@ -20,7 +20,7 @@ fn a_pause_revokes_ready_dispatch_and_resume_requires_a_fresh_plan() {
         number: Attempt::new(1).expect("first"),
     };
     let claim = Claim::held_by(&ready);
-    let stale = plan_dispatch(&ready, attempt, claim).expect("eligible");
+    let stale = plan_dispatch(&ready, attempt, claim, None).expect("eligible");
     let pause = client.pause(2, first.task, first.control_version);
     host.service.submit(pause).expect("pause ready");
     let paused = host.snapshot(client.scope, first.task);
@@ -28,7 +28,7 @@ fn a_pause_revokes_ready_dispatch_and_resume_requires_a_fresh_plan() {
     assert!(!paused.writers().all_paused());
     assert_eq!(paused.creation(), Creation::Ready);
     assert_eq!(
-        plan_dispatch(&paused, attempt, claim),
+        plan_dispatch(&paused, attempt, claim, None),
         Err(PlanError::Domain(DomainError::NotReady))
     );
     assert!(matches!(

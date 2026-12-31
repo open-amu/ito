@@ -69,6 +69,7 @@ impl<'a> SessionWorker<'a> {
         let mut schedule = DriveSchedule::default();
         let mut previous = None;
         let mut previous_intent = None;
+        let mut last_probe = None;
         let mut pressure = pressure::Eligibility::default();
         loop {
             *self
@@ -87,6 +88,7 @@ impl<'a> SessionWorker<'a> {
             let control_version = task.control_version();
             if previous_intent.replace(control_version) != Some(control_version) {
                 self.sharing = None;
+                last_probe = None;
             }
             self.retain_sample(&task);
             if self.hold.changed(control_version) {
@@ -98,7 +100,12 @@ impl<'a> SessionWorker<'a> {
             if task.is_released()
                 || (!closing && task.creation() == Creation::Superseded)
                 || (task.creation() == Creation::Ready
-                    && (closing || task.desired() == Desired::Paused || task.selection().is_none()))
+                    && (closing
+                        || task.desired() == Desired::Paused
+                        || (task.selection().is_none()
+                            && reread(shared, || shared.delivery_snapshot(self.task_id))?
+                                .displaced
+                                .is_none())))
             {
                 return Ok(());
             }
@@ -115,6 +122,7 @@ impl<'a> SessionWorker<'a> {
                 && self.root.identity().is_ok();
             let retiring = closing
                 || changing
+                || self.files_returned(&task, &mut last_probe)?
                 || (task.desired() == Desired::Paused
                     && task.completion().is_some_and(Completion::wanted_complete)
                     && shared.demand.reader_pending(&task, shared.demand.now())

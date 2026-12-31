@@ -14,6 +14,8 @@ mod lifecycle;
 mod reader;
 #[path = "profile/restore.rs"]
 mod restore;
+#[path = "profile/saved.rs"]
+mod saved;
 #[path = "profile/survivors.rs"]
 mod survivors;
 use super::{ManagedDir, file, pieces};

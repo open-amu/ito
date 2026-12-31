@@ -11,6 +11,7 @@ use ito_ports::{
     files::{Artifact, FileId, FileIdentity, FileKind},
     store::StoreFailure,
 };
+use sha2::{Digest, Sha256};
 
 pub(super) fn issue() -> Result<FileIdentity> {
     let mut bytes = [0; 16];
@@ -59,6 +60,55 @@ impl Stamp {
             file_id.get(),
             artifact.identity.get(),
             artifact.target.path
+        ))
+    }
+
+    pub(super) fn folder(root: FileIdentity, token: &str, parent: u128) -> Self {
+        Self(format!("folder/{:032x}/{token}/{parent:032x}", root.get()))
+    }
+
+    // A logical directory may have acquired a suffix or a shorter name.
+    // Never persist the spelling itself in the filesystem marker.
+    pub(super) fn install_folder(&self, file: &File, component: &str) -> Result<()> {
+        let mut bytes = self.bound(file)?;
+        bytes.extend(Sha256::digest(component.as_bytes()));
+        create_stamp(file, StampKind::Artifact, &bytes)?;
+        self.verify_folder(file, Some(component))
+    }
+
+    // Opening a held member checks its own parent-bound stamp as well.
+    // Allocation must also prove which subtree this directory represents.
+    pub(super) fn verify_folder(&self, file: &File, component: Option<&str>) -> Result<()> {
+        let prefix = self.bound(file)?;
+        let mut bytes = vec![
+            0;
+            prefix
+                .len()
+                .checked_add(32)
+                .ok_or(StoreFailure::OutOfRange)?
+        ];
+        read_stamp(file, StampKind::Artifact, &mut bytes)?;
+        let (observed, digest) = bytes.split_at(prefix.len());
+        if observed != prefix
+            || component.is_some_and(|name| digest != &Sha256::digest(name.as_bytes())[..])
+        {
+            return Err(StoreFailure::Unauthorized);
+        }
+        Ok(())
+    }
+
+    pub(super) fn saved(
+        root: FileIdentity,
+        token: &str,
+        parent: u128,
+        file_id: FileId,
+        object: FileIdentity,
+    ) -> Self {
+        Self(format!(
+            "saved/{:032x}/{token}/{parent:032x}/{}/{:032x}",
+            root.get(),
+            file_id.get(),
+            object.get()
         ))
     }
 

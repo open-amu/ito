@@ -58,8 +58,10 @@ fn shutdown_before_or_after_first_confirmation_keeps_the_same_receipts_and_inten
 fn failure_to_register_the_root_does_not_permanently_lock_a_new_profile() {
     let db = ManagedDir::new().expect("database");
     let root = ManagedDir::new().expect("root");
-    let wrong = ProfileOptions::new(db.path().join("profile.db"), root.path().join("missing"));
+    let missing = root.path().join("missing");
+    let wrong = ProfileOptions::new(db.path().join("profile.db"), missing.join("Ito"));
     assert!(ManagedProfile::create(wrong).is_err());
+    assert!(!missing.try_exists().expect("no parent created"));
     let profile = ManagedProfile::open(options(&db, &root)).expect("retry open");
     close(&profile);
 }

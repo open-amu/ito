@@ -13,7 +13,7 @@ fn upgrading_a_parked_task_does_not_invalidate_its_inherited_selection() -> Resu
         let db = writer(&path, existing_mode())?;
         assert_eq!(schema::read_version(&db, false)?, CURRENT);
         assert!(db.table_exists(Some("main"), "completion_invalidations")?);
-        for table in ["task_titles", "task_file_names"] {
+        for table in ["task_titles", "task_file_names", "saved_files"] {
             assert!(db.table_exists(Some("main"), table)?);
             assert!(!db.prepare(&format!("SELECT 1 FROM {table}"))?.exists([])?);
         }
@@ -30,6 +30,38 @@ fn upgrading_a_parked_task_does_not_invalidate_its_inherited_selection() -> Resu
     let copy = file::read_only(&path.with_file_name("old.db.before-v16.bak"))?;
     assert_eq!(schema::read_version(&copy, true)?, 16);
     schema::check_objects(&copy, 16)
+}
+
+#[test]
+fn failure_in_the_saved_file_script_rolls_back_the_entire_upgrade() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = file::local_path(&dir.path().join("saved.db"))?;
+    fixtures::v16_retired(&path)?.execute_batch(
+        "CREATE TRIGGER guard_saved_file AFTER INSERT ON tasks BEGIN SELECT 1; END;",
+    )?;
+    assert!(matches!(
+        writer(&path, existing_mode()),
+        Err(StoreError::Database(_))
+    ));
+    let copy = path.with_file_name("saved.db.before-v16.bak");
+    for (source, isolated) in [(&path, false), (&copy, true)] {
+        let db = file::read_only(source)?;
+        assert_eq!(schema::read_version(&db, isolated)?, 16);
+        schema::check_objects(&db, 16)?;
+        for table in [
+            "completion_invalidations",
+            "task_titles",
+            "task_file_names",
+            "saved_files",
+        ] {
+            assert!(!db.table_exists(Some("main"), table)?);
+        }
+    }
+    Connection::open(&path)?.execute_batch("DROP TRIGGER guard_saved_file")?;
+    let fresh = writer(&path, existing_mode())?;
+    assert!(fresh.table_exists(Some("main"), "saved_files")?);
+    assert!(path.with_file_name("saved.db.before-v16-2.bak").is_file());
+    Ok(())
 }
 
 #[test]

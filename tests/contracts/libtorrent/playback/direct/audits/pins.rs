@@ -77,8 +77,16 @@ impl PayloadRoot for Counted<'_> {
         &self,
         base: &Manifest,
         ids: &[FileId],
+        names: Option<&ito_ports::files::PayloadNames>,
     ) -> Result<Vec<Payload>, StoreFailure> {
-        self.root.prepare_payloads(base, ids)
+        self.root.prepare_payloads(base, ids, names)
+    }
+    fn locate(
+        &self,
+        base: &Manifest,
+        payloads: &[Payload],
+    ) -> Result<Vec<Option<String>>, StoreFailure> {
+        self.root.locate(base, payloads)
     }
     fn pin_payloads(
         &self,

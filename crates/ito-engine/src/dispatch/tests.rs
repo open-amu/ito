@@ -25,12 +25,12 @@ fn both_the_queue_entry_and_the_claim_must_match_the_task() {
         },
     ] {
         assert_eq!(
-            plan_dispatch(&task, attempt, claim),
+            plan_dispatch(&task, attempt, claim, None),
             Err(PlanError::OwnershipUnverified)
         );
     }
     assert_eq!(
-        plan_dispatch(&task, stale, Claim::held_by(&task)),
+        plan_dispatch(&task, stale, Claim::held_by(&task), None),
         Err(DomainError::StaleExecution.into())
     );
 }

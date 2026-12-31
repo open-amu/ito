@@ -106,7 +106,7 @@ where
             execution,
             number: facts.next.ok_or(StoreFailure::OutOfRange)?,
         };
-        let plan = plan_dispatch(&facts.task, attempt, facts.claim)?;
+        let plan = plan_dispatch(&facts.task, attempt, facts.claim, facts.displaced)?;
         let evidence = call(driver, attempt, facts.task.download(), plan, &mut permit)?;
         self.finish(attempt, evidence)
     }

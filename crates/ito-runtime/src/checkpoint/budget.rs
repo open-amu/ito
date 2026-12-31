@@ -32,7 +32,7 @@ pub(super) struct Workspace {
 const PAYLOAD_PATH_BYTES: usize = 64;
 
 // Two physical groups may coexist during pinning or predecessor checks.
-// Payload paths and keys are generated from fixed-width tokens. Bound the
+// Charge one relative name in addition to the immutable token keys. Bound the
 // payload count across older selections too, using the immutable slot count.
 fn layout_bytes(size: GroupSize) -> Result<usize, StoreFailure> {
     if !(1..=MAX_SLOTS).contains(&size.slot_count) {
@@ -44,7 +44,10 @@ fn layout_bytes(size: GroupSize) -> Result<usize, StoreFailure> {
         .slot_count
         .min(MAX_TARGETS)
         .checked_mul(
-            size_of::<Payload>() + 2 * PAYLOAD_PATH_BYTES + size_of::<ito_domain::FileProgress>(),
+            size_of::<Payload>()
+                + 2 * PAYLOAD_PATH_BYTES
+                + ito_ports::files::MAX_PATH_BYTES
+                + size_of::<ito_domain::FileProgress>(),
         )
         .ok_or(StoreFailure::OutOfRange)?;
     group_bytes(size.target_count)?

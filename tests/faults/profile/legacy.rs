@@ -27,7 +27,7 @@ const LEGACY: &str =
 fn old_host(database: &Path, path: &Path, reject: bool) -> ! {
     let (store, lock) = ProcessLock::create(database, SystemClock).expect("create");
     let host = Host::from_store(store);
-    let root = Root::register(path, host.history.profile).expect("root");
+    let root = Root::register_downloads(path, host.history.profile).expect("root");
     let files = host.files(&root);
     let creator = host.client(1);
     let key = ProfileRequest::from_window(creator.window).expect("request");

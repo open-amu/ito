@@ -65,7 +65,7 @@ def trial(bench, address, mode, count=workload.COUNT):
             end = counters(child.pid)
             send(child, b"next\n")
             finish(child, time.monotonic() + 45)
-        workload.verify(work, count)
+        workload.verify(work, count, managed=mode != "manual")
         values = {key: end[key] - start[key] for key in start}
         require(min(values.values()) >= 0, "backwards counters")
         return dict(mode=mode, valid=True, bytes=count * workload.PIECE, elapsed_ns=values.pop("timestamp_ns"), **values)

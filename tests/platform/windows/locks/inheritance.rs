@@ -41,7 +41,9 @@ fn owner(directory: &Path) {
         .expect("register");
     let group = root.prepare(&managed::boundary_targets()).expect("base");
     let selected = FileId::new(7).expect("file");
-    let payloads = root.prepare_payloads(&group, &[selected]).expect("prepare");
+    let payloads = root
+        .prepare_payloads(&group, &[selected], None)
+        .expect("prepare");
     let mut writer = root.write_handle(&group).expect("writer");
     writer
         .install_payloads(root.pin_payloads(&group, &payloads).expect("pin"))

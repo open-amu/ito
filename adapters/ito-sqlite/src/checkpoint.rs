@@ -2,7 +2,6 @@
 //! and the exact writer that observed it. Recheck both inside the commit.
 
 mod baseline;
-mod columns;
 mod exit;
 mod files;
 pub(crate) use files::file_progress;

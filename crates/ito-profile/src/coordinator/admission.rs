@@ -56,7 +56,11 @@ pub(super) fn assign(
             // Retirement preserves the control version. Keep a refused
             // choice or failed scan visible until a command or reopen.
             let report = shared.parking.get(task);
-            if task.creation() == Creation::Ready && report.refused(task, Instant::now()) {
+            let displaced = snapshot.displaced.is_some();
+            if task.creation() == Creation::Ready
+                && report.refused(task, Instant::now())
+                && !(displaced && report.files())
+            {
                 return Ok(None);
             }
             // Do not wake the output disk or load metainfo for dormant
@@ -85,21 +89,21 @@ pub(super) fn assign(
             if task.creation() != Creation::Ready {
                 return Ok(Some(Parked::Unavailable));
             }
-            if task.selection().is_none() {
+            if task.selection().is_none() && !displaced {
                 return Ok(Some(Parked::NoSelection));
             }
             // Reopening clears the file blocker. Probe again before reserving a worker.
-            if task.inherited_selection() {
+            if task.inherited_selection() || displaced {
                 // A parked file group cannot displace another session.
-                if report.files() {
+                if report.files() || displaced {
                     if slots.full() {
-                        return Ok(None);
+                        return Ok(Some(Parked::Files));
                     }
                     priority = Some(QueuePosition::Probe);
                 }
                 if !matches!(pass, Admission::Rank(_))
                     && !slots.full()
-                    && !inherited::available(shared, task, report.files())?
+                    && !inherited::available(shared, task, report.files(), displaced)?
                 {
                     slots.defer(shared, task, Parked::Files);
                     return Ok(None);

@@ -1,12 +1,14 @@
 //! The current selection is a bounded projection. The physical mappings
 //! and exact operation fingerprints remain immutable across reselection.
 
+mod displaced;
 mod inherited;
 mod layout;
 mod persist;
 mod preselection;
 mod projection;
 mod read;
+pub(crate) mod saved;
 mod validate;
 
 #[cfg(test)]
@@ -24,6 +26,7 @@ use ito_ports::{
 };
 use rusqlite::Connection;
 
+pub(crate) use displaced::{displaced, displaced_choice};
 pub(crate) use inherited::{inherited_base, inherited_group};
 pub(crate) use layout::{decode as decode_layout, encode as encode_layout, slot_count};
 pub(crate) use persist::persist;
@@ -133,10 +136,12 @@ impl SelectionStore for SqliteStore {
             let base = files::load(db, execution)?.ok_or(StoreError::InvalidPlan)?;
             files::check_held(db, execution, &base)?;
             let existing = read::existing(db, execution, input.choice().files())?;
+            let names = saved::names(db, task.execution(), input.choice(), &existing)?;
             Ok(SelectionAdmission::Fresh {
                 task: Box::new(task),
                 base,
                 existing,
+                names,
             })
         })
         .map_err(Into::into)

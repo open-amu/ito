@@ -16,9 +16,13 @@ use crate::{Result, object::Object};
 mod lineage;
 mod locks;
 mod paths;
+#[cfg(test)]
+mod tests;
 mod transfer;
 
-pub(crate) use lineage::{Lineage, create_lineage, open_lineage, registration, verified_root};
+pub(crate) use lineage::{
+    Lineage, create_lineage, entries, open_lineage, register_lineage, registration, verified_root,
+};
 pub(crate) use locks::{lock_lease, lock_member, lock_writer};
 pub(crate) use transfer::{
     PinnedFile, append, pin_file, pinned_length, read, read_at, read_record, record_length,
@@ -46,6 +50,12 @@ pub(crate) fn volume_id(root: &File) -> Result<VolumeId> {
 pub(crate) fn identity(file: &File) -> Result<Object> {
     let (volume, id) = handles::identity(file).map_err(failure)?;
     Ok(Object::new(volume, id))
+}
+
+// A case-insensitive lookup or a short name can point at a different
+// spelling. Recheck this component under the original parent before use.
+pub(crate) fn stored_name(file: &File) -> Result<std::ffi::OsString> {
+    handles::normalized_name(file).map_err(failure)
 }
 
 pub(crate) fn append_inode(bytes: &mut Vec<u8>, object: Object) -> Result<()> {
@@ -87,19 +97,27 @@ pub(crate) fn directory(parent: &File, name: &OsStr) -> Result<File> {
     open::child(parent, name, Kind::Directory).map_err(failure)
 }
 
-fn create_child(parent: &File, name: &OsStr) -> Result<File> {
-    let directory = open::child(parent, name, Kind::CreateDirectory).map_err(failure)?;
+fn create_child(parent: &File, name: &OsStr, kind: Kind) -> Result<File> {
+    let directory = open::child(parent, name, kind).map_err(failure)?;
     check_private(&directory, identity(parent)?.device())?;
     sync_directory(parent)?;
     Ok(directory)
 }
 
-pub(crate) fn create_directory(parent: &File, name: &str) -> Result<()> {
-    create_child(parent, name.as_ref()).map(drop)
+pub(crate) fn create_directory(parent: &File, name: &str) -> Result<File> {
+    create_child(parent, name.as_ref(), Kind::CreateDirectory)
+}
+
+pub(crate) fn create_hidden_directory(parent: &File, name: &str) -> Result<File> {
+    create_child(parent, name.as_ref(), Kind::CreateHiddenDirectory)
 }
 
 pub(crate) fn create_file(parent: &File, name: &str) -> Result<File> {
     checked_file(parent, name, Kind::CreateFile)
+}
+
+pub(crate) fn create_hidden_file(parent: &File, name: &str) -> Result<File> {
+    checked_file(parent, name, Kind::CreateHiddenFile)
 }
 
 pub(crate) fn create_artifact(parent: &File, name: &str, kind: FileKind) -> Result<File> {
@@ -157,8 +175,8 @@ fn stream(kind: StampKind) -> Stream {
     }
 }
 
-pub(crate) fn check_stamp_support(root: &File) -> Result<()> {
-    open::check_stream_support(root).map_err(failure)
+pub(crate) fn check_stamp_absent(file: &File, kind: StampKind) -> Result<()> {
+    open::check_stream_absent(file, stream(kind)).map_err(failure)
 }
 
 pub(crate) fn create_stamp(file: &File, kind: StampKind, bytes: &[u8]) -> Result<()> {

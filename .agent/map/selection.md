@@ -22,6 +22,14 @@ The [picker](../../crates/ito-runtime/src/checkpoint/picker.rs) computes the sam
 Recheck the binding, choice and seal serial. A stale picker cannot supply old counts.
 A rejected replacement can restore the previous confirmed choice.
 
+[Displaced choices](../../adapters/ito-sqlite/src/selection/displaced.rs) can supply
+unknown file counts after a refusal with no send or fallback. Retain the command.
+[Probe](../../crates/ito-profile/src/session/retirement.rs) the group before a normal
+retirement, then [audit](../../crates/ito-profile/src/coordinator/admission/inherited.rs)
+the entire group before dispatch. Recheck the source and handoff inside the dispatch
+transaction. [Rebuild](../../adapters/ito-sqlite/src/projection/read/retirement.rs)
+only the inherited first version. A newer choice supersedes the dormant group.
+
 ## Piece layout
 
 [Routes](../../crates/ito-ports/src/files/routing.rs) maps pieces intersecting the

@@ -2,7 +2,7 @@
 //! corresponding bitmap has already rotated out of checkpoint retention.
 
 use super::policy::{self, Encoded};
-use crate::{Result, StoreError, checkpoint::columns};
+use crate::{Result, StoreError, columns};
 use ito_domain::{Binding, CheckpointSerial, SharingPolicy, Task};
 use ito_ports::{checkpoint::Checkpoint, sharing::SharingStatus, store::History};
 use rusqlite::{Connection, Row, params};

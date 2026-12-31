@@ -45,7 +45,8 @@ pub fn bind(
         attempt,
         id: BindingId::new(9).expect("writer"),
     };
-    let plan = ito_engine::plan_dispatch(&ready, attempt, Claim::held_by(&ready)).expect("ready");
+    let plan =
+        ito_engine::plan_dispatch(&ready, attempt, Claim::held_by(&ready), None).expect("ready");
     let manifest = host
         .store
         .manifest(host.history, receipt.task)

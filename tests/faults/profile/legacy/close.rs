@@ -17,7 +17,7 @@ const UNANSWERED: &str =
 fn old_writers(database: &Path, path: &Path, unanswered: bool) -> ! {
     let (store, lock) = ProcessLock::create(database, SystemClock).expect("create");
     let host = Host::from_store(store);
-    let root = Root::register(path, host.history.profile).expect("root");
+    let root = Root::register_downloads(path, host.history.profile).expect("root");
     let files = ito_runtime::Files::per_task(&*host.store, host.history, &root, &host.scheduler);
     for number in 1..=9 {
         let creator = host.client(1);
@@ -35,7 +35,8 @@ fn old_writers(database: &Path, path: &Path, unanswered: bool) -> ! {
             execution: owner,
             number: Attempt::new(1).expect("first"),
         };
-        let plan = ito_engine::plan_dispatch(&task, attempt, Claim::held_by(&task)).expect("plan");
+        let plan =
+            ito_engine::plan_dispatch(&task, attempt, Claim::held_by(&task), None).expect("plan");
         let manifest = host
             .store
             .manifest(host.history, receipt.task)
@@ -87,7 +88,7 @@ fn close_with_ninth(test: &str, unanswered: bool) {
     assert_eq!(before.claims, 9);
     // Hold every group lock across close admission. The coordinator
     // cannot recycle any of the first eight slots until we allow it.
-    let guards: Vec<_> = fs::read_dir(root.path())
+    let guards: Vec<_> = fs::read_dir(root.path().join(".ito"))
         .expect("groups")
         .map(|entry| entry.expect("entry"))
         .filter(|entry| {

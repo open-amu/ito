@@ -189,7 +189,7 @@ fn a_second_lost_attempt_releases_after_the_first_was_proved_absent() {
         number: Attempt::new(2).expect("second attempt"),
         ..lost.attempt
     };
-    let plan = plan_dispatch(&ready, second, Claim::held_by(&ready)).expect("dispatch");
+    let plan = plan_dispatch(&ready, second, Claim::held_by(&ready), None).expect("dispatch");
     let group = host.store.manifest(history, id).expect("base");
     let lease = WriteLease::acquire(&root, group).expect("lease");
     host.store

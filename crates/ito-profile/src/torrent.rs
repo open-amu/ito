@@ -69,6 +69,11 @@ pub struct FileEntry {
     pub file_id: FileId,
     /// Single file title or path within the multi-file directory.
     pub path: String,
+    /// Absolute path observed under this grant. Never hand an unverified
+    /// replacement or an unallocated spelling to another application.
+    pub saved_path: Option<std::path::PathBuf>,
+    /// The file was allocated but its original identity was not found.
+    pub missing: bool,
     /// Logical payload length.
     pub bytes: u64,
     /// Part of the current choice, including a pending change.
@@ -94,6 +99,7 @@ impl ProfileClient {
                 .file_progress(task)
                 .unwrap_or(listing.selected);
             let mut progress = selected.iter().peekable();
+            let mut locations = listing.locations.into_iter().peekable();
             let mut files = Vec::with_capacity(listing.files.len());
             for file in listing.files {
                 let sample = progress.next_if(|p| p.file_id == file.file_id);
@@ -101,7 +107,16 @@ impl ProfileClient {
                 if verified_bytes.is_some_and(|n| n > file.bytes) {
                     return Err(StoreFailure::Corrupt.into());
                 }
+                let location = locations.next_if(|(id, _)| *id == file.file_id);
+                let missing = matches!(location, Some((_, None)));
+                let saved_path = location.and_then(|(_, path)| path).map(|path| {
+                    let mut output = self.shared.output.clone();
+                    output.extend(path.split('/'));
+                    output
+                });
                 files.push(FileEntry {
+                    saved_path,
+                    missing,
                     file_id: file.file_id,
                     path: file.path,
                     bytes: file.bytes,
@@ -109,7 +124,7 @@ impl ProfileClient {
                     verified_bytes,
                 });
             }
-            if progress.next().is_some() {
+            if progress.next().is_some() || locations.next().is_some() {
                 return Err(StoreFailure::Corrupt.into());
             }
             self.shared.ensure_open()?;

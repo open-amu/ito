@@ -35,7 +35,12 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
     assert!(before.checkpoint_serial().is_some());
     let store = &*app.shared.store;
     let claim = store.manifest(store.history(), task).expect("claim");
-    let payload = selected_file(temp.path().join("output").join(claim.name()));
+    let payload = crate::fixture::saved_path(
+        &app,
+        task,
+        FileId::new(2).expect("payload"),
+        temp.path().join("output/x/b"),
+    );
     let away = temp.path().join("moved");
     fs::rename(&payload, &away).expect("move payload");
     let key = || app.request().expect("request");
@@ -84,19 +89,6 @@ fn a_returned_payload_clears_the_file_blocker_before_the_next_periodic_checkpoin
         .expect("remove");
     eventually(|| app.task(task).expect("released").is_released());
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
-}
-
-fn selected_file(folder: std::path::PathBuf) -> std::path::PathBuf {
-    fs::read_dir(folder)
-        .expect("task folder")
-        .map(|entry| entry.expect("member").path())
-        .find(|path| {
-            path.file_name()
-                .expect("member")
-                .to_string_lossy()
-                .starts_with("payload-")
-        })
-        .expect("selected file")
 }
 
 #[test]
@@ -239,11 +231,15 @@ fn park_missing_group(payload_only: bool) {
     }
     let store = &*app.shared.store;
     let base = store.manifest(store.history(), task_id).expect("claim");
-    let folder = temp.path().join("output").join(base.name());
     let group = if payload_only {
-        selected_file(folder)
+        crate::fixture::saved_path(
+            &app,
+            task_id,
+            FileId::new(2).expect("payload"),
+            temp.path().join("output/x/b"),
+        )
     } else {
-        folder
+        temp.path().join("output/.ito").join(base.name())
     };
     let moved = temp.path().join("elsewhere");
     fs::rename(&group, &moved).expect("move selected file or folder");

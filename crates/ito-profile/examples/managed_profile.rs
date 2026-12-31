@@ -23,7 +23,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let database = workspace.path().join("database");
     let downloads = workspace.path().join("downloads");
     create_private_directory(&database)?;
-    create_private_directory(&downloads)?;
     let options = ProfileOptions::new(database.join("tasks.db"), downloads)
         .wait_budget(Duration::from_secs(10));
     let profile = ManagedProfile::create(options)?;
@@ -113,7 +112,11 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     assert_eq!(current.title.as_deref(), Some("a"));
     let files = client.files(receipt.task)?;
     assert_eq!(files[0].path, "a");
-    assert!(files[0].selected);
+    assert!(files[0].selected && !files[0].missing);
+    let saved = files[0].saved_path.as_ref().ok_or("missing output")?;
+    assert!(saved.is_absolute() && saved.ends_with("downloads/a"));
+    // An external player needs a completed file. The path alone cannot
+    // guarantee a verified byte on this offline task.
     println!(
         "selected task {}: {:?}",
         receipt.task.get(),

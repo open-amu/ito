@@ -161,8 +161,8 @@ fn recover(
 // The downloaded part of the selected file is still byte-for-byte intact.
 // One changed byte of the unselected neighbor must invalidate the whole piece.
 fn damage_boundary(db: &Database, root: &ManagedDir, barrier: &Barrier) {
-    let payload = completion::payload(db, root.path(), barrier);
-    fs::write(payload.with_file_name("edge"), b"XY!").expect("change boundary while closed");
+    let (payload, edge) = completion::members(db, root.path(), barrier);
+    fs::write(edge, b"XY!").expect("change boundary while closed");
     let profile = reopen(&db.path(), root.path());
     let app = client(&profile);
     let selected = verify_receipt(&app, barrier);

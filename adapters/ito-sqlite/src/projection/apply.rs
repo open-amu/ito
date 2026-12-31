@@ -60,7 +60,9 @@ pub(super) fn effects(
             dispatch(db, *attempt, next.revision())
         }
         Write::Dispatch(attempt) => {
-            if previous.inherited_selection() {
+            if previous.inherited_selection()
+                || (previous.latest_selection().is_none() && next.latest_selection().is_some())
+            {
                 crate::checkpoint::inherit(db, next.execution().id, None)?;
             }
             dispatch(db, *attempt, next.revision())

@@ -2,7 +2,7 @@
 //! number identifies a file even when its neighbours are padding.
 
 use super::SourceError;
-use crate::files::{FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_PATH_BYTES, MAX_SLOTS, Target};
+use crate::files::{MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_PATH_BYTES, MAX_SLOTS, portable};
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use core::{fmt, num::NonZeroU8, ops::Deref};
 use ito_domain::FileId;
@@ -55,21 +55,6 @@ impl fmt::Debug for TaskTitle {
     }
 }
 
-fn portable(path: &str) -> bool {
-    path.len() <= MAX_PATH_BYTES
-        && !path.split('/').any(|part| part.starts_with('.'))
-        && !path.contains(['\u{061c}', '\u{200e}', '\u{200f}'])
-        && !path
-            .chars()
-            .any(|c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-        && Target {
-            path: path.into(),
-            kind: FileKind::Payload,
-        }
-        .check()
-        .is_ok()
-}
-
 /// A payload's display name. Never use it as proof of ownership.
 #[derive(Clone, Eq, PartialEq)]
 pub struct FileName {
@@ -83,11 +68,14 @@ pub struct FileName {
 
 /// One authorized read of the accepted names and current selected coverage.
 /// A released task has neither files nor coverage.
-pub struct FileListing {
+pub struct FileListing<T = Option<(crate::files::Manifest, Vec<crate::files::Payload>)>> {
     /// The revision against which the host must validate a live observation.
     pub task: ito_domain::Task,
     /// Native slot order, omitting padding.
     pub files: Vec<FileName>,
+    /// All retained reservations, including a previous choice. No physical
+    /// authority or guarantee that the original spelling still exists.
+    pub locations: T,
     /// Verified bytes from the exact seal, or unknown on an unsealed choice.
     pub selected: alloc::sync::Arc<[ito_domain::FileProgress]>,
 }

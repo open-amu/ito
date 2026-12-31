@@ -11,7 +11,7 @@ use ito_ports::store::StoreFailure;
 
 use crate::Result;
 
-const MAX_UNITS: usize = 259;
+pub(super) const MAX_UNITS: usize = 259;
 const MAX_DIRECTORIES: usize = 128;
 const TOKEN: usize = 32;
 

@@ -19,6 +19,33 @@ fn add(app: &ProfileClient) -> Receipt {
         .expect("selection")
 }
 
+fn selected_path(
+    app: &ProfileClient,
+    root: &ManagedDir,
+    task: ito_profile::TaskId,
+    index: usize,
+) -> std::path::PathBuf {
+    let name = if index == 0 {
+        "test".to_owned()
+    } else {
+        format!("test({index})")
+    };
+    let directory = root.path().join(name);
+    let path = directory.join("b");
+    let files = app.files(task).expect("saved choice");
+    assert_eq!(files.len(), 3);
+    assert!(files[1].selected && !files[1].missing);
+    assert_eq!(files[1].saved_path.as_ref(), Some(&path));
+    assert_eq!(
+        fs::read_dir(directory)
+            .expect("one selected member")
+            .count(),
+        1
+    );
+    assert!(path.is_file());
+    path
+}
+
 #[test]
 fn eight_refused_choices_yield_one_writer_for_a_ninth_download() {
     const CHILD: &str = "ITO_PROFILE_REFUSED_CAPACITY";
@@ -51,22 +78,19 @@ fn eight_refused_choices_yield_one_writer_for_a_ninth_download() {
         eventually(|| running(&app.task_view(accepted.task).expect("task")));
         tasks.push(accepted.task);
     }
+    let paths: Vec<_> = tasks
+        .iter()
+        .enumerate()
+        .map(|(index, &task)| selected_path(&app, &root, task, index))
+        .collect();
     assert_eq!(
         profile.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
     let mut deleted = 0;
-    for group in fs::read_dir(root.path()).expect("groups") {
-        let path = group.expect("group").path();
-        if path.is_dir() {
-            for member in fs::read_dir(path).expect("members") {
-                let member = member.expect("entry");
-                if member.file_name().to_string_lossy().starts_with("payload-") {
-                    fs::remove_file(member.path()).expect("delete closed file");
-                    deleted += 1;
-                }
-            }
-        }
+    for path in paths {
+        fs::remove_file(path).expect("delete closed file");
+        deleted += 1;
     }
     assert_eq!(deleted, 8);
     let profile = ManagedProfile::open(options).expect("reopen");
