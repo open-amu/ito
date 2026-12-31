@@ -44,10 +44,10 @@ bool decode(lt::span<char const> frame, lt::string_view& added, lt::string_view&
 }
 }
 
-void Pex::configure(bool enabled, ito_lt_listener listener)
+void Pex::configure(PeerFamilies families)
 {
     std::lock_guard lock(mutex_);
-    families_ = enabled ? PeerFamilies::granted(listener) : PeerFamilies{};
+    families_ = families;
     sources_.clear();
     cooldown_.clear();
     pending_ = {};
@@ -55,13 +55,13 @@ void Pex::configure(bool enabled, ito_lt_listener listener)
 
 void Pex::revoke() noexcept
 {
-    configure(false);
+    configure({});
 }
 
-bool Pex::enabled() const
+PeerFamilies Pex::families() const
 {
     std::lock_guard lock(mutex_);
-    return families_.enabled();
+    return families_;
 }
 
 void Pex::replace(lt::span<Endpoint const> peers)

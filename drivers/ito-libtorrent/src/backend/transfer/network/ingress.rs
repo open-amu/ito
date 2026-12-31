@@ -17,7 +17,7 @@ pub(super) fn extension(feature: NetworkCapability) -> bool {
     use NetworkCapability::*;
     matches!(
         feature,
-        Listen | Utp | Ipv6 | LocalNetwork | LocalDiscovery | PortMapping
+        Listen | Utp | LocalNetwork | LocalDiscovery | PortMapping
     )
 }
 
@@ -62,6 +62,15 @@ pub(super) fn policy(
     use NetworkCapability::*;
     let caps = action.settings().capabilities();
     if !caps.contains(Listen) {
+        // With no binding the system may choose either permitted family.
+        // A pinned IPv6-only registration never authorizes that IPv4 path.
+        if caps != NetworkCapabilities::NONE
+            && config.is_some_and(|c| {
+                c.endpoint().is_ipv6() || (caps.contains(Ipv6) && c.ipv6().is_none())
+            })
+        {
+            return Err(DriverError::Unauthorized);
+        }
         return Ok(None);
     }
     let config = config.ok_or(DriverError::Unauthorized)?;
@@ -132,10 +141,12 @@ impl Ingress {
         Ok(mapped.is_some())
     }
 
-    pub(super) fn families(&self) -> PeerFamilies {
+    // Only use after a physical readback matched this exact grant.
+    pub(super) fn families(&self, verified: ito_domain::NetworkSettings) -> PeerFamilies {
         match self.granted {
             Some(listener) if listener.endpoint.is_ipv6() => PeerFamilies::Ipv6,
             Some(listener) if listener.ipv6().is_some() => PeerFamilies::Dual,
+            None if verified.capabilities().contains(NetworkCapability::Ipv6) => PeerFamilies::Dual,
             _ => PeerFamilies::Ipv4,
         }
     }

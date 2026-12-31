@@ -45,7 +45,7 @@ try {
         return ITO_LT_OK;
     }
     if (!source_.loaded()) return ITO_LT_INVALID;
-    if (transport_.pex()->enabled() != bool(transport_.protocols() & 16)) return ITO_LT_FAILED;
+    if (!(transport_.pex()->families() == transport_.pex_families())) return ITO_LT_FAILED;
     if (transport_.protocols()) {
         ito_lt_identity identity{};
         if (!transport_.identify(*backend_, identity)) return ITO_LT_FAILED;

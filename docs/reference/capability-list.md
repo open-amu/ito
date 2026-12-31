@@ -47,6 +47,7 @@
 | HTTPS 跟踪器、私有种子 | [wan/tls.rs](../../tests/contracts/libtorrent_peer/wan/tls.rs)、[network/private.rs](../../tests/contracts/libtorrent/network/private.rs) |
 | 纯 v2 种子联网下载 | [UDP、HTTP、DHT 各自找到对端并下载](../../tests/contracts/libtorrent_peer/wan/discovery/v2.rs)，核对首次握手和完整文件 |
 | DHT、PEX | [wan/discovery.rs](../../tests/contracts/libtorrent_peer/wan/discovery.rs)、[wan/pex.rs](../../tests/contracts/libtorrent_peer/wan/pex.rs) |
+| 只连出的 IPv6 | [独立检查无监听和撤权](../../tests/contracts/libtorrent_peer/wan/tracker_ipv6/outbound.rs) |
 | 监听、uTP、IPv6 | [wan/inbound.rs](../../tests/contracts/libtorrent_peer/wan/inbound.rs) |
 | NAT-PMP 端口映射 | [wan/gateway.rs](../../tests/contracts/libtorrent_peer/wan/gateway.rs) |
 | SOCKS5 代理 | [wan/proxy.rs](../../tests/contracts/libtorrent_peer/wan/proxy.rs) |

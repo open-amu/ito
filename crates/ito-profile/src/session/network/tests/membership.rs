@@ -168,7 +168,7 @@ fn a_private_registration_excludes_public_protocols_without_confusing_a_missing_
         .task;
     let binding = running(&app, task);
     let settings = NetworkSettings::new(
-        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker].into(),
+        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Ipv6].into(),
         NetworkLimits::new(12, 65536, 8192).expect("limits"),
     )
     .expect("policy");
@@ -186,6 +186,7 @@ fn a_private_registration_excludes_public_protocols_without_confusing_a_missing_
     assert_eq!(eligibility.denial(HttpTracker), Some(NetworkDenial::Driver));
     assert_eq!(eligibility.denial(UdpTracker), Some(NetworkDenial::Driver));
     assert_eq!(eligibility.denial(OutboundTcp), None);
+    assert_eq!(eligibility.denial(Ipv6), None);
     assert_eq!(row.status.discovery, Discovery::Off);
     assert_eq!(row.status.activity, Activity::Transferring);
     let store = &*app.shared.store;
@@ -197,7 +198,7 @@ fn a_private_registration_excludes_public_protocols_without_confusing_a_missing_
         .action;
     assert_eq!(
         physical(&app, &action).capabilities(),
-        [OutboundTcp, HttpsTracker].into()
+        [OutboundTcp, HttpsTracker, Ipv6].into()
     );
     let switching = host
         .configure_network(
@@ -212,7 +213,7 @@ fn a_private_registration_excludes_public_protocols_without_confusing_a_missing_
         let status = app.task_view(task).expect("switching").status;
         status.network.is_some_and(|current| {
             current.network_version() == switching.policy().network_version()
-                && [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker]
+                && [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Ipv6]
                     .into_iter()
                     .all(|cap| current.denial(cap) == Some(NetworkDenial::Switching))
         }) && status.activity == Activity::Blocked(TaskBlocker::NetworkConditions)

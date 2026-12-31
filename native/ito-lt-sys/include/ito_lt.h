@@ -179,9 +179,12 @@ uint32_t ito_lt_torrent_configure_transport(uint64_t session, uint32_t connectio
 uint32_t ito_lt_torrent_inspect_transport(uint64_t session, ito_lt_transport* actual) ITO_LT_NOEXCEPT;
 
 /* Bound metainfo only. Private metadata requires HTTPS. Opting in admits no endpoints. Protocols is a bit
- * mask (HTTP = 1, UDP = 2, HTTPS = 4, DHT = 8, PEX = 16) for grants, a single bit for a batch. The host
+ * mask (HTTP = 1, UDP = 2, HTTPS = 4, DHT = 8, PEX = 16, multicast = 32) for grants, a single origin
+ * bit for a batch. The listener sets bit 64. Without a listener or proxy, bit 128 permits outbound TCP
+ * to IPv6 peers in addition to IPv4. It is never a peer origin or permission to start. The host
  * supplies family 4 or 6, then 4 or 16 bytes in network order (unused
  * tail zero), and a host-order port. Never retain caller-owned buffers. */
+enum { ITO_LT_OUTBOUND_IPV6 = 128 };
 typedef struct ito_lt_endpoint {
     uint32_t family;
     uint8_t address[16];

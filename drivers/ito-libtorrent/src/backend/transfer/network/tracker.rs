@@ -45,7 +45,7 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
                 .tracker_identity()
                 .map_err(|_| TrackerError::Unavailable)?;
             Ok(TrackerIdentity {
-                families: live.ingress.families(),
+                families: live.ingress.families(action.settings()),
                 proxy: live.proxy,
                 port: live.ingress.port(),
                 info_hash: identity.info_hash,
@@ -115,7 +115,7 @@ impl<W: ManagedWrite> TrackerDriver for Libtorrent<W> {
             }
             if !peers
                 .iter()
-                .all(|peer| live.ingress.families().allows(*peer))
+                .all(|peer| live.ingress.families(action.settings()).allows(*peer))
             {
                 return Err(TrackerError::Forbidden);
             }

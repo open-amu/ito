@@ -44,6 +44,12 @@ routes. [Preparation](../../crates/ito-ports/src/network/barrier.rs) discards
 bare transport before peer activation. Explicit transport alone has no
 peer reservation. Keep installed grants within the funded prefix.
 
+[Outbound IPv6](../decisions/outbound-ipv6.md) has a separate bit in
+the native roster. The [tracker planner](../../crates/ito-engine/src/network/tracker.rs)
+checks the observed families before disclosure. Inspect and fence old
+listener-only [decisions](../../adapters/ito-sqlite/src/network/session/read.rs)
+under their original limits. See [isolated checks](../evidence/outbound-ipv6.md).
+
 ## Windows listeners
 
 The [native check](../../native/ito-lt-sys/cpp/torrent/tracker/listener/adapters.hpp)

@@ -176,7 +176,8 @@ fn verified_metadata_permits_listening_but_private_sources_retain_site_only_disc
             assert_eq!(effective.denial(feature), restricted.then_some(Privacy));
         }
         assert_eq!(effective.denial(Listen), (!verified).then_some(Privacy));
-        for feature in [PortMapping, Utp, Ipv6] {
+        assert_eq!(effective.denial(Ipv6), None);
+        for feature in [PortMapping, Utp] {
             assert_eq!(
                 effective.denial(feature),
                 (!verified).then_some(RequiresListen)

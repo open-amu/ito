@@ -56,7 +56,9 @@ impl NetworkDriver for FencedDriver {
             assert!(previous.sequence < action.sequence);
             assert_eq!(previous.binding, action.binding);
             match action.stage {
-                NetworkStage::HistoricalActivation(..) => panic!("new historical activation"),
+                NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
+                    panic!("new historical send")
+                }
                 NetworkStage::Prepare(overlap) => {
                     assert_eq!(overlap, NetworkSettings::CLOSED);
                     assert!(matches!(self.probe.get(), Probe::Fenced));

@@ -31,6 +31,7 @@ EVENT = re.compile(rb"(request|reply|cancel)=(0|[1-9][0-9]{0,9})")
 INBOUND = frozenset({"tcp", "utp", "discovery"})
 CONTRACTS = frozenset({"dht_download", "shared_dht", "managed_dht", "v2_discovery",
                        "dht_ipv6", "dht_nat", "independent_pex", "tracker_ipv6",
+                       "outbound_ipv6",
                        "slow_handshake", "socks5", "network_switch", "private_listener", "utp_out",
                        "mapping_stop", "mapping_renew", "mapping_close",
                        "mapping_pause", "mapping_flush", "listener_backoff",

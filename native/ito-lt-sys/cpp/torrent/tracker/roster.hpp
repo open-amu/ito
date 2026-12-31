@@ -29,6 +29,7 @@ class Roster {
         uint32_t origin() const;
     };
     ito_lt_listener listener_{};
+    bool outbound_ipv6_ = false;
     // One grant owns at most 128 entries, in admission order. Withdrawal
     // clears even dormant retries. Repeat offers cannot move an entry ahead.
     std::vector<Entry> entries_;
@@ -39,9 +40,12 @@ class Roster {
 
 public:
     bool empty() const { return entries_.empty() && !listener_.port; }
-    void clear() { entries_.clear(); listener_ = {}; }
+    void clear() { entries_.clear(); listener_ = {}; outbound_ipv6_ = false; }
     void listen(ito_lt_listener grant) { listener_ = grant; }
     ito_lt_listener listener() const { return listener_; }
+    void outbound_ipv6(bool granted) { outbound_ipv6_ = granted; }
+    bool outbound_ipv6() const { return outbound_ipv6_; }
+    PeerFamilies families() const { return PeerFamilies::granted(listener_, outbound_ipv6_); }
     uint32_t origin(Endpoint const& endpoint) const;
     uint32_t append(uint32_t source, ito_lt_endpoint const* peers, uint32_t count,
                     std::set<Endpoint> const& live = {});

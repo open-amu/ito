@@ -6,6 +6,7 @@ mod budget;
 mod eligibility;
 mod history;
 mod inspection;
+mod ipv6;
 mod outcome;
 mod permissions;
 mod publication;

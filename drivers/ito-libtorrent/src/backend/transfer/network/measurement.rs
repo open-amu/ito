@@ -48,9 +48,8 @@ fn translate(
             .then_some(OutboundTcp),
         listener.map(|_| NetworkCapability::Listen),
         listener.filter(|s| s.utp).map(|_| NetworkCapability::Utp),
-        listener
-            .and_then(|s| s.ipv6())
-            .map(|_| NetworkCapability::Ipv6),
+        (actual.policy.outbound_ipv6 || listener.and_then(|s| s.ipv6()).is_some())
+            .then_some(NetworkCapability::Ipv6),
         listener
             .and_then(|s| s.prefix)
             .map(|_| NetworkCapability::LocalNetwork),

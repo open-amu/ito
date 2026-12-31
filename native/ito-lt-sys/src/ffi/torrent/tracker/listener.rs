@@ -79,10 +79,14 @@ impl Route {
             && c.utp_out <= out
             && c.local <= total
             && c.ipv6 <= total - c.local
+            // UDP tracker records name public IPv4 endpoints only.
+            && self.udp <= total - c.local - c.ipv6
             && c.multicast <= c.local
             && (c.inbound == 0 || policy.listener.is_some())
             && (c.utp_in + c.utp_out == 0 || policy.listener.is_some_and(|l| l.utp))
-            && (c.ipv6 == 0 || policy.listener.is_some_and(|l| l.ipv6().is_some()))
+            && (c.ipv6 == 0
+                || policy.outbound_ipv6
+                || policy.listener.is_some_and(|l| l.ipv6().is_some()))
             && policy
                 .listener
                 .is_none_or(|l| !l.endpoint.is_ipv6() || c.ipv6 == total)

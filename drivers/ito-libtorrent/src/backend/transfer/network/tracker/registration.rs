@@ -101,6 +101,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
     pub fn site_capabilities() -> NetworkCapabilities {
         [
             NetworkCapability::OutboundTcp,
+            NetworkCapability::Ipv6,
             NetworkCapability::HttpsTracker,
         ]
         .into()
@@ -108,7 +109,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
 
     /// The host contacts each approved tracker outside the native owner.
     pub fn tracker_capabilities() -> NetworkCapabilities {
-        use NetworkCapability::{HttpTracker, HttpsTracker, OutboundTcp, UdpTracker};
-        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker].into()
+        use NetworkCapability::{HttpTracker, HttpsTracker, Ipv6, OutboundTcp, UdpTracker};
+        [OutboundTcp, Ipv6, HttpTracker, HttpsTracker, UdpTracker].into()
     }
 }

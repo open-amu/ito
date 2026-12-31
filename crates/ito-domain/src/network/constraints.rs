@@ -81,7 +81,8 @@ impl NetworkCapabilities {
             // reserve a session budget when neither survives.
             Proxy if !peer_transport && !self.contains(WebSeed) => Some(RequiresPeerTransport),
             LocalDiscovery if !self.contains(LocalNetwork) => Some(RequiresLocalNetwork),
-            Utp | PortMapping | Ipv6 | LocalDiscovery if !listener => Some(RequiresListen),
+            Utp | PortMapping | LocalDiscovery if !listener => Some(RequiresListen),
+            Ipv6 if !peer_transport || proxy => Some(RequiresListen),
             HttpTracker | UdpTracker | HttpsTracker | Dht | Pex | PeerEncryption
                 if !peer_transport =>
             {

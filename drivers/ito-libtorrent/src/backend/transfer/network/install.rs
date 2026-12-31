@@ -65,8 +65,6 @@ impl<W: ManagedWrite> Live<W> {
         let grant = if settings == NetworkSettings::CLOSED {
             Some(Transport::CLOSED)
         } else if can_open
-            && (!listener.is_some_and(|l| l.endpoint().is_ipv6())
-                || settings.capabilities().contains(NetworkCapability::Ipv6))
             && (settings.capabilities().contains(NetworkCapability::Proxy) == proxy.is_some())
             && (discovery.is_some()
                 || ![NetworkCapability::Dht, NetworkCapability::Pex]
@@ -140,6 +138,8 @@ impl<W: ManagedWrite> Live<W> {
                 transport,
                 TrackerPolicy {
                     listener: grant,
+                    outbound_ipv6: grant.is_none()
+                        && capabilities.contains(NetworkCapability::Ipv6),
                     multicast: capabilities.contains(NetworkCapability::LocalDiscovery),
                     http: capabilities.contains(NetworkCapability::HttpTracker),
                     udp: capabilities.contains(NetworkCapability::UdpTracker),

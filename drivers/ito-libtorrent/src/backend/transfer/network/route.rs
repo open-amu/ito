@@ -40,7 +40,9 @@ impl Route {
             return false;
         }
         match next.stage {
-            NetworkStage::HistoricalActivation(..) => false,
+            NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
+                false
+            }
             NetworkStage::Prepare(range) => {
                 let ceiling = next.effective().settings();
                 action.settings().intersect(ceiling).intersect(range) == range

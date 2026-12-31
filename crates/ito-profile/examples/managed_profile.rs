@@ -55,9 +55,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn Error>> {
     // Set shared limits at each open. Keep this example offline.
     assert_eq!(profile.network_settings()?, NetworkSettings::CLOSED);
-    use NetworkCapability::{Dht, HttpTracker, OutboundTcp, Pex};
+    use NetworkCapability::{Dht, HttpTracker, Ipv6, OutboundTcp, Pex};
     // Public torrents use the default DHT contacts. PEX needs an existing connection.
-    let features = [OutboundTcp, HttpTracker, Dht, Pex];
+    // Direct IPv6 peers need no listening socket.
+    let features = [OutboundTcp, Ipv6, HttpTracker, Dht, Pex];
     let budget = NetworkSettings::new(
         features.into(),
         NetworkLimits::new(12, 8 << 20, 1 << 20).ok_or("invalid limits")?,

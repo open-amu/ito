@@ -150,7 +150,14 @@ impl DiscoveryConfig {
 
     pub(super) fn capabilities(&self) -> NetworkCapabilities {
         use NetworkCapability::*;
-        let base = [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Pex];
+        let base = [
+            OutboundTcp,
+            Ipv6,
+            HttpTracker,
+            HttpsTracker,
+            UdpTracker,
+            Pex,
+        ];
         base.into_iter()
             .chain((!self.families.is_empty()).then_some(Dht))
             .collect()
@@ -220,7 +227,16 @@ impl<W: ManagedWrite> Libtorrent<W> {
     /// checks independently narrow this ceiling before activation.
     pub fn discovery_capabilities() -> NetworkCapabilities {
         use NetworkCapability::*;
-        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Dht, Pex].into()
+        [
+            OutboundTcp,
+            Ipv6,
+            HttpTracker,
+            HttpsTracker,
+            UdpTracker,
+            Dht,
+            Pex,
+        ]
+        .into()
     }
 }
 

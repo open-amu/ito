@@ -27,11 +27,17 @@ class Transport {
 
 public:
     void register_identity(lt::session& backend);
+    tracker::PeerFamilies pex_families() const
+    {
+        return protocols_ & 16 ? roster_.families() : tracker::PeerFamilies{};
+    }
     uint32_t protocols() const { return protocols_; }
     void protocols(uint32_t value)
     {
-        pex_->configure((value & 16) != 0, roster_.listener());
-        protocols_ = value;
+        // A family cannot authorize identity, peer admission or payload.
+        roster_.outbound_ipv6((value & ITO_LT_OUTBOUND_IPV6) != 0);
+        protocols_ = value & ~uint32_t(ITO_LT_OUTBOUND_IPV6);
+        pex_->configure(pex_families());
     }
     std::shared_ptr<tracker::Pex> const& pex() const { return pex_; }
     tracker::Roster& roster() { return roster_; }

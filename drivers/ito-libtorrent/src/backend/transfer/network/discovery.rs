@@ -14,6 +14,12 @@ use std::{
 #[cfg(test)]
 mod tests;
 
+// A direct TCP grant alone cannot start a table bound to a registered
+// listener or preserve one after that listener has been withdrawn.
+pub(super) fn v6_table(caps: NetworkCapabilities) -> bool {
+    caps.contains(NetworkCapability::Listen) && caps.contains(NetworkCapability::Ipv6)
+}
+
 #[derive(Default)]
 pub(in crate::backend::transfer) struct Discovery {
     permits: Vec<(Permit, u64)>,
@@ -40,7 +46,7 @@ impl Discovery {
             ContentId::V1(hash) | ContentId::Hybrid { v1: hash, .. } => hash,
             ContentId::V2(hash) => std::array::from_fn(|i| hash[i]),
         };
-        let ipv6 = caps.contains(NetworkCapability::Ipv6);
+        let ipv6 = v6_table(caps);
         if self.topic == Some(topic) && self.ipv6 == ipv6 && self.matches(true) {
             return Ok(());
         }
@@ -102,7 +108,7 @@ impl<W: ManagedWrite> Live<W> {
     // the old route sequence without churning its authorized UDP worker.
     pub(super) fn restrict_discovery(&mut self, caps: NetworkCapabilities) -> Result<()> {
         if caps.contains(NetworkCapability::Dht)
-            && self.discovery.ipv6 == caps.contains(NetworkCapability::Ipv6)
+            && self.discovery.ipv6 == v6_table(caps)
             && self.discovery.matches(true)
         {
             return Ok(());

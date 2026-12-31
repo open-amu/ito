@@ -182,6 +182,7 @@ bool Transport::observe(lt::session& backend, lt::torrent_handle const& handle,
     if (!equal(actual, approved_)) return false;
     observed.transport = actual;
     observed.protocols = protocols_;
+    if (roster_.outbound_ipv6()) observed.protocols |= ITO_LT_OUTBOUND_IPV6;
     observed.proxy_port = proxy_port_;
     result = observed;
     return true;

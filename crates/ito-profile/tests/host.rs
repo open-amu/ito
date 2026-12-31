@@ -49,7 +49,16 @@ fn build_information_matches_acceptance_of_every_network_capability() {
     assert_eq!(backends, ["libtorrent"]);
     assert_eq!(
         network,
-        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Dht, Pex].into()
+        [
+            OutboundTcp,
+            HttpTracker,
+            HttpsTracker,
+            UdpTracker,
+            Dht,
+            Pex,
+            Ipv6
+        ]
+        .into()
     );
     assert_eq!(NetworkCapability::ALL.len(), 15);
     let temp = tempfile::tempdir().expect("temporary");

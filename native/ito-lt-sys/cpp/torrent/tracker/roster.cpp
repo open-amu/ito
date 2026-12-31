@@ -45,14 +45,14 @@ uint32_t Roster::append(uint32_t source, ito_lt_endpoint const* peers, uint32_t 
 {
     if (!peers || !count || count > maximum || !valid_origin(source))
         return ITO_LT_INVALID;
-    auto const families = PeerFamilies::granted(listener_);
+    auto const granted = families();
     std::set<Endpoint> batch;
     std::vector<Endpoint> incoming;
     for (uint32_t i = 0; i < count; ++i) {
         if (!eligible_from(source, peers[i])) return ITO_LT_INVALID;
         if (source == 32 && !local_peer(listener_, peers[i])) return ITO_LT_INVALID;
         Endpoint const peer(network::decode(peers[i]), uint16_t(peers[i].port));
-        if (!families.allows(peer.address().is_v6())) return ITO_LT_INVALID;
+        if (!granted.allows(peer.address().is_v6())) return ITO_LT_INVALID;
         if (batch.insert(peer).second && !origin(peer)) incoming.push_back(peer);
     }
 
@@ -137,7 +137,7 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
         // Count it only while its original socket is still present.
         readback.candidates = static_cast<uint32_t>(std::count_if(entries_.begin(), entries_.end(),
             [](auto const& entry) { return entry.sources != 0; }));
-        auto const families = PeerFamilies::granted(listener_);
+        auto const granted = families();
         // Incoming connections exist before their first handshake names
         // a torrent. The single-torrent session is the accounting boundary.
         for (auto const& peer : session->ito_connections()) {
@@ -149,7 +149,7 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
             } else if (proxy_port || lt::aux::socket_type_idx(peer->get_socket()) != lt::socket_type_t::tcp)
                 return false;
             auto const ip = peer->remote().address();
-            if (!families.allows(ip.is_v6())) return false;
+            if (!granted.allows(ip.is_v6())) return false;
             if (ip.is_v6()) ++readback.ipv6;
             else if (!network::public_endpoint(ip.to_v4().to_uint(), 1024)) ++readback.local;
             if (!peer->is_outgoing()) {

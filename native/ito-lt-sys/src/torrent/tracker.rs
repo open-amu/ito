@@ -64,6 +64,8 @@ pub struct TrackerPolicy {
     pub pex: bool,
     /// Local peers may be introduced only within the bound private subnet.
     pub multicast: bool,
+    /// Allow direct TCP to IPv6 peers without a listener. A listener fixes its own families.
+    pub outbound_ipv6: bool,
     /// Absent unless a specific listener was granted.
     pub listener: Option<ListenerPolicy>,
     /// Explicit loopback SOCKS5 first hop. None means direct.

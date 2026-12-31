@@ -63,7 +63,8 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
         let listener = self.listener.as_ref();
         let ipv6 = caps.contains(NetworkCapability::Ipv6);
         let only_v6 = listener.is_some_and(|l| l.endpoint().is_ipv6());
-        if only_v6 && !ipv6 {
+        // A pinned IPv6-only endpoint excludes the system's IPv4 dial path.
+        if only_v6 && !(ipv6 && caps.contains(Listen)) {
             return NetworkCapabilities::NONE;
         }
         NetworkCapability::ALL
@@ -74,7 +75,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
                 NetworkCapability::Dht => self
                     .discovery
                     .as_ref()
-                    .is_some_and(|d| d.supports(listener, ipv6)),
+                    .is_some_and(|d| d.supports(listener, discovery::v6_table(caps))),
                 _ => true,
             })
             .collect()

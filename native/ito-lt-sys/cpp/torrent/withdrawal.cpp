@@ -66,14 +66,15 @@ try {
     if (proxy && (proxy < 1024 || !request.connections || !network_.tracked_transfer()
                   || (protocols & ~5u))) return ITO_LT_INVALID;
     if (network_.loopback() || !Transport::valid(request)
-        || protocols > 127 || (protocols && (!network_.tracked_transfer() || !request.connections)))
+        || (protocols && (!network_.tracked_transfer() || !request.connections)))
         return ITO_LT_INVALID;
     // A retired worker cannot accept another grant. Its empty slot is
     // still usable for idempotent closure until the host releases it.
     if (!backend_) return request.connections ? ITO_LT_FAILED : ITO_LT_OK;
     if (!source_.loaded()) return ITO_LT_INVALID;
     // Private swarms admit only site peers from authenticated announces.
-    if (protocols && (!source_.known() || (source_.metadata().priv() && (protocols & ~68u) != 0)))
+    if (protocols && (!source_.known()
+        || (source_.metadata().priv() && (protocols & ~(68u | ITO_LT_OUTBOUND_IPV6)) != 0)))
         return ITO_LT_INVALID;
     if (request.connections && (failed_ || disk_.failed())) {
         fail();

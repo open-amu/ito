@@ -123,10 +123,10 @@ inline void tracker_contract()
            "local multicast origin was not recognized");
     verify(ito_lt_torrent_connect_peers(owner, 1, &local, 1) == ITO_LT_INVALID,
            "public candidate escaped its address class");
-    for (uint32_t origin : {0u, 3u, 9u, 17u, 32u, 64u, UINT32_MAX})
+    for (uint32_t origin : {0u, 3u, 9u, 17u, 32u, 64u, 128u, UINT32_MAX})
         verify(ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_INVALID,
                "invalid origin crossed ABI");
-    for (uint32_t origin : {0u, 3u, 9u, 17u, 64u, UINT32_MAX})
+    for (uint32_t origin : {0u, 3u, 9u, 17u, 64u, 128u, UINT32_MAX})
         verify(ito_lt_torrent_discard_candidates(owner, origin) == ITO_LT_INVALID,
                "invalid withdrawal crossed ABI");
 }

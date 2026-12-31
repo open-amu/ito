@@ -2,13 +2,14 @@
 //! overlap. Only an activation may follow a published preparation.
 
 use crate::{Result, StoreError, network::record};
-use ito_domain::{NetworkLimits, NetworkSettings};
+use ito_domain::{NetworkCapability, NetworkLimits, NetworkSettings};
 use ito_ports::network::{NetworkAction, NetworkPhase, NetworkSequence, NetworkStage};
 use rusqlite::{Connection, Row};
 
 pub(super) fn decode(
     row: &Row<'_>,
     sequence: NetworkSequence,
+    changed_target: bool,
 ) -> Result<(NetworkStage, NetworkSettings)> {
     let physical = record::settings(
         row,
@@ -19,16 +20,20 @@ pub(super) fn decode(
             "session_upload",
         ],
     )?;
+    // A changed rule can identify a historical send only if the original
+    // evaluation reproduces the entire recorded decision and physical range.
+    let historical = changed_target || exceeds_ceiling(physical);
     let stage = match (
         row.get::<_, String>("stage")?.as_str(),
         row.get::<_, Option<u64>>("prepared_sequence")?,
     ) {
+        ("prepare", None) if historical => NetworkStage::HistoricalPreparation(physical),
         ("prepare", None) => NetworkStage::Prepare(physical),
         ("activate", Some(prepared))
             if prepared < sequence.get() && physical != NetworkSettings::CLOSED =>
         {
             let parent = NetworkSequence::new(prepared).ok_or(StoreError::Corrupt)?;
-            if exceeds_ceiling(physical) {
+            if historical {
                 NetworkStage::HistoricalActivation(parent, physical)
             } else {
                 NetworkStage::Activate(parent)
@@ -46,8 +51,8 @@ fn exceeds_ceiling(physical: NetworkSettings) -> bool {
     })
 }
 
-// Only the old rate ceiling differed. Check both directions against
-// the original policy, including the exact activation, before recovery.
+// Some older sends also predate the rate ceiling. Check both directions
+// against the original policy, including the exact activation.
 fn historical_target(action: &NetworkAction, target: NetworkSettings) -> Option<NetworkSettings> {
     if action.policy.budget_shares() != std::num::NonZeroU8::MIN {
         return None;
@@ -67,6 +72,7 @@ fn historical_target(action: &NetworkAction, target: NetworkSettings) -> Option<
 pub(super) fn valid(
     action: &NetworkAction,
     phase: NetworkPhase,
+    mut target: NetworkSettings,
     physical: NetworkSettings,
     overlap: NetworkSettings,
 ) -> bool {
@@ -75,24 +81,67 @@ pub(super) fn valid(
     {
         return false;
     }
-    let target = action.effective().settings();
+    if exceeds_ceiling(physical) {
+        let Some(earlier) = historical_target(action, target) else {
+            return false;
+        };
+        if direct(physical) || direct(overlap) {
+            return false;
+        }
+        target = earlier;
+    }
     match action.stage {
-        NetworkStage::Prepare(_) => {
-            let allowed = if exceeds_ceiling(physical) {
-                historical_target(action, target).unwrap_or(NetworkSettings::CLOSED)
-            } else {
-                target
-            };
-            allowed.intersect(physical) == physical
+        NetworkStage::Prepare(_) | NetworkStage::HistoricalPreparation(_) => {
+            target.intersect(physical) == physical
                 && (overlap == physical
                     || (phase != NetworkPhase::Pending && overlap == NetworkSettings::CLOSED))
         }
-        NetworkStage::Activate(_) => target == physical && overlap != physical,
-        NetworkStage::HistoricalActivation(_, saved) => {
-            saved == physical
-                && overlap != physical
-                && historical_target(action, target) == Some(physical)
+        NetworkStage::Activate(_) | NetworkStage::HistoricalActivation(..) => {
+            target == physical && overlap != physical
         }
+    }
+}
+
+fn direct(settings: NetworkSettings) -> bool {
+    let caps = settings.capabilities();
+    caps.contains(NetworkCapability::Ipv6) && !caps.contains(NetworkCapability::Listen)
+}
+
+// Old and new rules share a format. Most rows are legal under both.
+// The rows that distinguish them must admit one cut between releases,
+// including across bindings and superseded preparations.
+#[derive(Default)]
+pub(super) struct Ipv6History {
+    last_old: Option<(u64, NetworkSequence)>,
+    first_direct: Option<(u64, NetworkSequence)>,
+}
+
+impl Ipv6History {
+    pub(super) fn include(&mut self, action: &NetworkAction, overlap: NetworkSettings) {
+        let store_epoch = action.history.epoch.get();
+        let (prepared, range) = match action.stage {
+            NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
+                self.last_old = self.last_old.max(Some((store_epoch, action.sequence)));
+                return;
+            }
+            NetworkStage::Prepare(range) => (action.sequence, range),
+            NetworkStage::Activate(parent) => (parent, overlap),
+        };
+        if !direct(range) && !direct(action.effective().settings()) {
+            return;
+        }
+        let first = (store_epoch, prepared);
+        self.first_direct = Some(self.first_direct.map_or(first, |old| old.min(first)));
+    }
+
+    pub(super) fn check(&self, db: &Connection) -> Result<()> {
+        if let Some(first) = self.first_direct {
+            let format: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            if format < 17 || self.last_old.is_some_and(|last| last >= first) {
+                return Err(StoreError::Corrupt);
+            }
+        }
+        Ok(())
     }
 }
 

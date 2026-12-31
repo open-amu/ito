@@ -60,6 +60,35 @@ fn query(sequence: u64) -> NetworkAction {
 }
 
 #[test]
+fn a_prepared_outbound_range_must_respect_pinned_families_even_without_a_port() {
+    use super::super::ingress::policy;
+    use crate::ListenerConfig;
+    use std::num::NonZeroU32;
+    let v4 =
+        ListenerConfig::new("11.0.0.1".parse().expect("IPv4"), NonZeroU32::MIN, 4381).expect("v4");
+    let ip = "2001:4860:1::1".parse().expect("IPv6");
+    let v6 = ListenerConfig::new_ipv6(ip, NonZeroU32::MIN, 4381).expect("v6");
+    let dual = v4.clone().with_ipv6(ip).expect("dual");
+    let mut action = query(2);
+    action.stage = NetworkStage::Prepare(
+        NetworkSettings::new(
+            [NetworkCapability::OutboundTcp, NetworkCapability::Ipv6].into(),
+            open().limits().expect("limits"),
+        )
+        .expect("direct"),
+    );
+    assert!(policy(Some(&v4), &action).is_err());
+    assert!(policy(Some(&v6), &action).is_err());
+    assert!(matches!(policy(Some(&dual), &action), Ok(None)));
+    assert!(matches!(policy(None, &action), Ok(None)));
+    action.stage = NetworkStage::Prepare(open());
+    assert!(policy(Some(&v6), &action).is_err());
+    assert!(matches!(policy(Some(&v4), &action), Ok(None)));
+    action.stage = NetworkStage::Prepare(NetworkSettings::CLOSED);
+    assert!(matches!(policy(Some(&v6), &action), Ok(None)));
+}
+
+#[test]
 fn a_failed_withdrawal_is_inconsistent_for_older_current_and_newer_queries() {
     for sequence in [1, 2, 3] {
         let mut route = Route::default();

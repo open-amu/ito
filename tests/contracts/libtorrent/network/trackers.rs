@@ -8,7 +8,7 @@ mod shares;
 
 use super::*;
 use ito_domain::{
-    NetworkCapability::{HttpTracker, HttpsTracker, UdpTracker},
+    NetworkCapability::{HttpTracker, HttpsTracker, Ipv6, UdpTracker},
     SelectionKey,
 };
 use ito_ports::network::{TrackerDriver, TrackerError, TrackerProtocol};
@@ -102,7 +102,7 @@ fn inherited_choice_and_two_observed_stages_are_required_before_disclosing_track
         let policy = configure(&t.host, settings());
         assert_eq!(
             t.driver.network_capabilities(),
-            Some([OutboundTcp, HttpTracker, HttpsTracker, UdpTracker].into())
+            Some([OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Ipv6].into())
         );
         assert!(t.driver.network_hold(t.binding).is_some());
         step(&t, &policy, Deferred(NetworkHold::Selection));
@@ -115,6 +115,8 @@ fn inherited_choice_and_two_observed_stages_are_required_before_disclosing_track
             .tracker_identity(&route, key)
             .expect("wire identity");
         assert_eq!(identity.info_hash, topic);
+        assert_eq!(identity.families, ito_ports::network::PeerFamilies::Ipv4);
+        assert_eq!(identity.port, None);
         assert_eq!(&identity.peer_id[..8], b"-IT0100-");
         assert_eq!((identity.uploaded, identity.downloaded), (0, 0));
         assert!(identity.left > 0);

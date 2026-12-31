@@ -98,9 +98,10 @@ impl Torrent {
             | (u32::from(policy.https) << 2)
             | (u32::from(policy.dht) << 3)
             | (u32::from(policy.pex) << 4)
-            | (u32::from(policy.multicast) << 5);
+            | (u32::from(policy.multicast) << 5)
+            | (u32::from(policy.outbound_ipv6) << 7);
         if let Some(listener) = policy.listener {
-            if policy.proxy_port.is_some() {
+            if policy.proxy_port.is_some() || policy.outbound_ipv6 {
                 return Err(NativeError::Invalid);
             }
             let grant = Listener::encode(listener)?;

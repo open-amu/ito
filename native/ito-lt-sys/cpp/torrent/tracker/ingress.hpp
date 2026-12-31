@@ -19,7 +19,9 @@ inline bool valid(ito_lt_listener g, uint32_t protocols)
 {
     if (g.port > UINT16_MAX || g.flags > 3 || g.prefix > 30 || !binding(g).valid())
         return false;
-    if (!g.port) return !g.interface_index && !g.prefix && !g.flags && protocols <= 31;
+    if (!g.port) return !g.interface_index && !g.prefix && !g.flags
+        && (protocols & ~uint32_t(ITO_LT_OUTBOUND_IPV6)) <= 31;
+    if (protocols > 127) return false;
     if (!g.interface_index) return false;
     if (!(protocols & 64) || ((protocols & 32) && !g.prefix)) return false;
     if (!g.prefix) return true;

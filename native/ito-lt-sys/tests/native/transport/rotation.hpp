@@ -33,7 +33,7 @@ inline void a_new_dht_generation_keeps_only_independent_retry_sources()
     auto const handle = backend.add_torrent(params);
     Roster roster;
     Pex pex;
-    pex.configure(true);
+    pex.configure(roster.families());
     // The retired pair's address and port both remain in the filters.
     ito_lt_endpoint const old[]{wire_v4(0x0b000001, 4000), wire_v4(0x0b000001, 4001),
                                 wire_v4(0x0c000001, 4000)};
@@ -142,7 +142,7 @@ inline void evicted_pair_leaves_the_retry_cache_even_when_both_filters_still_mat
     // For IPv6 only the roster receives a simulated listener grant.
     // This fixture never gives libtorrent permission to bind an acceptor.
     if (ipv6) roster.listen(dual_listener());
-    pex.configure(true, roster.listener());
+    pex.configure(roster.families());
     auto const ip = lt::make_address(ipv6 ? "2001:4860::a" : "11.0.0.1");
     ito_lt_endpoint batch[maximum]{};
     for (uint32_t i = 0; i < maximum; ++i) batch[i] = ito::native::network::encode(ip, 4000 + i);

@@ -183,7 +183,7 @@ impl<W: ManagedWrite> Live<W> {
             self.candidates.offer(
                 sequence,
                 settings.capabilities(),
-                self.ingress.families(),
+                self.ingress.families(actual),
                 |source, peers| Ok(self.native.connect_peers(source, peers)?),
             )
         });

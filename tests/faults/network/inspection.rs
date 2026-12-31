@@ -183,7 +183,9 @@ fn check_interrupted_send(role: &str) {
     assert_eq!(interrupted.context, original.context);
     assert_eq!(interrupted.policy, original.policy);
     let progress = match interrupted.stage {
-        NetworkStage::HistoricalActivation(..) => panic!("new historical activation"),
+        NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
+            panic!("new historical send")
+        }
         NetworkStage::Prepare(range) => {
             assert_eq!(role, "network-apply");
             assert_eq!(pending.published, None);

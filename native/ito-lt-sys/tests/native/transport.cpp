@@ -131,6 +131,9 @@ try {
     contract::torrent::tracker_identity_rejects_send_limit_drift();
     contract::torrent::reject_physical_drift();
     contract::torrent::tracker_contract();
+    contract::torrent::exchange::outbound_ipv6_follows_the_grant_across_roster_and_pex();
+    for (bool site : {false, true})
+        contract::torrent::an_outbound_family_is_not_a_source_or_a_listener(site);
     contract::torrent::roster_limits();
     contract::torrent::invalid_encodings_never_reach_a_retired_owner();
     contract::torrent::both_filters_and_roster_follow_listener_families();
