@@ -69,4 +69,4 @@
 
 六步已实现。应用从[任务视图](../guides/embedding.md#观察和播放)读取单个任务，用[快照和订阅](../design/subscriptions.md)跟踪任务列表。升级、强行结束、损坏恢复、订阅和空闲测量的范围见[验证记录](../../.agent/evidence/managed-profile-status.md)。
 
-[上传读取被拒绝](../design/seeding.md#上传前先核对)已在驱动和宿主装配层验证。受管配置仍不提供上传设置。
+[上传读取被拒绝](../design/seeding.md#上传前先核对)已在驱动和宿主装配层验证。受管配置可以[设置下载途中的上传策略](../design/seeding.md#设置受管任务)。任务视图和订阅用 `status.sharing` 说明累计值和停止原因。

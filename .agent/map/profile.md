@@ -31,7 +31,7 @@ against the authorized task after releasing the report lock.
 [Interpret activity and discovery separately](../../crates/ito-profile/src/status/reason.rs).
 An old execution supplies no rates. Both a query and [subscription delivery](../../crates/ito-profile/src/status/recent.rs)
 drop speeds and peers on a file or space blocker, or three seconds after the original traffic sample.
-A pause on a live writer must have settled every grant.
+A pause must settle every grant. Observe [uploads and goals](sharing.md) separately.
 [Picker samples](../../crates/ito-runtime/src/checkpoint/picker.rs) carry the observed checkpoint
 serial. Show their verified bytes for the same writer and confirmed selection until a new
 seal, even across an intent change before the worker wakes. Fall back to recorded progress
@@ -54,7 +54,7 @@ during recheck or without a live sample. Rates require the same intent too.
    its selected payloads before reserving a free session. Dispatch still takes a fresh lease.
    [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
    keep panicked registrations out of circulation. [Parking records](../../crates/ito-profile/src/coordinator/parking.rs)
-   expire with the control version except when a panic strands a session.
+   keep damage and space holds across sharing edits. A stranded session survives all edits.
    Recheck the intent of stranded tasks after joining and publish worker loss once per version.
    The worker publishes [eligibility to yield](../../crates/ito-profile/src/coordinator/slots/signal.rs)
    for its own execution and intent. Recheck both and [reader demand](playback.md) before retirement.

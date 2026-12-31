@@ -117,7 +117,6 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 分享率待核实 | `SharingDecision::HoldForRatio` | No reliable denominator or a gap in history. Hold until an explicit decision | Neither reached nor stopped |
 | 分享样本、分享时段 | `SharingSample`, `SharingInterval` | Attributed native counters, and validity between two samples | Active endpoints do not prove an active interval |
 | 计量基线 | `MeterBaseline` | Totals plus whether the last interval was drained | Draining closes the last interval only |
-| 分享统计缺口 | `SharingGaps` | Uncertain intervals for download, upload and time, kept separately | |
 | 分享策略、分享动作、分享应答 | `SharingPolicy`, `SharingAction`, `SharingReply` | Eligibility per execution, durable grant, and verification of the original action | Pause, reselection and shutdown all revoke |
 | 分享规则、分享指令、分享授权状态 | `SharingRule`, `SharingDirective`, `SharingStatus` | Combined goals, the policy or grant write, and its durable fact | Matched by history, binding, choice and checkpoint serial |
 | 分享驱动、分享存储 | `SharingDriver`, `SharingStore` | Carry the grant to the real writer and verify it, and keep policy and grants | Do not infer the end of sharing from a finished download |

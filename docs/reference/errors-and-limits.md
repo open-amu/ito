@@ -47,6 +47,7 @@
 | `WrongEpoch` | 数据库换过版本，例如从备份恢复过 | 重新授权并核对备份中的任务。保留应用任务编号 |
 | `RequestExpired` | 请求窗口已过期，而且没有回执 | 受管配置仍用原应用任务编号，独立宿主先查回执 |
 | `RequestConflict` | 同一个编号用在了不同内容上 | 宿主有错误，换新编号前先检查 |
+| `UnsupportedSharing` | 受管配置不接受 `Seed` 和 `Always` | 按 `CorrectInput` 改用[下载期间上传或关闭](../design/seeding.md#设置受管任务) |
 | `ClockRegression` | 系统时间倒退到窗口开始之前 | 等时间恢复，用原来的请求重试 |
 | `UnmatchedEvidence`、`UnmatchedBinding`、`UnmatchedReply` | 后端的答复对不上任何记录 | 查询原来的操作，不要重发 |
 | `RecoveryRequired` | 从备份恢复后还没核对 | 先完成 `verify_restore` |
@@ -123,5 +124,6 @@
 | 下载接收暂停条件 | [64 项待完成的写入和校验](../design/networking.md)，不随连接数增加 |
 | 一次磁盘请求 | 1 MiB |
 | 上传缓存 | 每个会话 16 MiB、16 片 |
+| [上传停止条件](../design/seeding.md#什么时候停下) | 最多 4 个，同类不重复 |
 
 有些数字是宿主可以调低的默认值，见[运行与关闭](../design/running-and-shutdown.md)。

@@ -14,21 +14,23 @@
 | 主动取消 | `cancel`、`ProfileError::Cancelled` | 结束一条订阅或一个播放读者，唤醒正在等待的调用 |
 | 受管配置关停 | `ManagedProfile::shutdown` | 停止整个配置。等待中的读取和拉取收到 `ProfileError::Closed` |
 | 应用任务编号 | `HostTaskId` | 应用为一次添加起的 UUID，同一配置和用户下唯一 |
-| 添加选项、文件选择 | `AddOptions`、`FileChoice` | 要下载的完整集合和初始运行或暂停要求 |
+| 添加选项、文件选择 | `AddOptions`、`FileChoice` | 要下载的完整集合、初始运行要求和上传策略 |
 | 添加回执 | `AddReceipt` | 首次存盘时的任务编号、控制版本、修订号和事件位置 |
 | 任务 | `Task` | 用户想下载的一个目标。编号不重复使用 |
 | 任务视图 | `TaskView` | 列表更新或 `client.task_view(task)` 给出的任务记录和状态 |
 | 列表更新 | `ListUpdate` | `Full` 给出完整列表，`Changed` 给出按顺序覆盖的行。每行都是任务视图 |
 | 持久变化 | `Projection` | 按修订号保存的任务记录，底层运行时按订阅批次 `Batch` 交付 |
 | 状态更新 | `Latest`（内部） | 匹配当前执行、控制版本和修订号的实时观测，中间值可以丢失 |
-| 任务状态 | `TaskStatus` | 当前活动、发现状态，以及能取得的进度和流量 |
+| 任务状态 | `TaskStatus` | 当前活动、发现状态、上传情况，以及能取得的进度和流量 |
+| 上传状态 | `SharingView`、`UploadState` | [上传策略](../design/seeding.md)、实际状态和累计值。已获许可时也可能没有对端请求 |
+| 流量 | `Traffic` | 当前会话的速率和连接数。累计收发字节和时长看 `SharingTotals` |
 | 当前活动 | `Activity` | 任务正在做什么，是否在等待或受阻 |
 | 等待原因 | `WaitReason` | 等待空闲会话或稍后重试。Ito 会自动安排 |
 | 任务受阻原因 | `TaskBlocker` | 妨碍任务继续的原因。调用 `action()` 查看建议操作 |
 | 发现状态 | `Discovery` | 通过跟踪器寻找对端的情况。发现失败时，已有连接仍可传输 |
 | 意图 | `Desired` | 用户希望任务运行、暂停还是移除 |
 | 执行 | `Execution` | 任务的一次运行。重新交接后是新的一次 |
-| 控制版本 | `ControlVersion` | 每次改变意图加一，防止旧操作覆盖新操作 |
+| 控制版本 | `ControlVersion` | 受理改变任务的用户操作时加一，防止旧操作覆盖新操作 |
 | 修订号 | `Revision` | 任务记录每变化一次加一 |
 | 回执 | `Receipt` | “你的操作已记下”的凭证，不代表已执行 |
 | 请求窗口 | `WindowId` | 首次提交请求的有效期 |

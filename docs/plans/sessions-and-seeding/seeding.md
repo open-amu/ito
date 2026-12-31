@@ -58,27 +58,23 @@
 
 ## 应用怎样使用
 
+受管配置支持关闭和下载途中上传。选中的内容下完就停，部分选集也一样。做种会话还没通过全部实验，`Seed` 和 `Always` 返回 `UnsupportedSharing`。
+
 ```rust
-client.configure_sharing(task, SharingPolicy::Seed(goal), None)?;   // 返回时已经存盘
+let goal = SharingGoal::any(&[SharingCondition::UploadedBytes(1_048_576)])?;
+let policy = SharingPolicy::DuringDownload(goal);
+let version = client.configure_sharing(task, policy, None)?;
+let sharing = client.task_view(task)?.status.sharing;
 ```
 
-- 默认不上传。`add` 时可以一并指定。
-- 先存盘，条件满足后生效。任务没下完、没有联网或正在排队时都可以设置。
-- 重启和还原后保留。改策略不影响下载，也不用暂停。
-- 重复设置相同的策略不产生新版本。可以传入看到的控制版本，规定与[改变任务](../host-interface/calls.md#改变任务)相同。
+- 默认不上传。`add` 时可用 `AddOptions::sharing` 一起设置，重试要和原来的输入一致。
+- 排队、暂停和离线时都能改。一次主动复检尚未结束时先等它结束或取消。相同策略沿用原版本，显式版本按[改变任务](../host-interface/calls.md#改变任务)检查。
+- 存盘后保留下载意图和选集。改策略会改变控制版本，旧的播放读者仍须遵守版本检查。重启和还原后保留策略，联网要重新确认。
+- 可组合选集下完、上传量、有效上传时长和分享率。首次存盘确认达标后保持停发，下载量继续增加也不会自动恢复。应用可以改用别的策略。
+- 查询和订阅都提供[上传状态和累计值](../../design/seeding.md)。达到目标不等于所有在途发送都已结束。
+- 做种会话通过后再补做种位置、全选要求、空闲轮换和做种中的状态。
 
-任务视图里增加一组做种状态，不另加查询方法：累计上传量、分享率、有效做种时间，以及下面其中一种情况。
-
-| 情况 | 应用怎样显示 |
-|---|---|
-| 没有打开 | 不显示 |
-| 正在等待：没下完、只选了部分文件、等候位置、没有联网 | 说明原因 |
-| 正在做种 | 上传速度和连接数 |
-| 已达到目标 | 说明是哪个条件 |
-| 无法判断分享率 | 请用户改用数量或时长 |
-| 文件受阻 | 和下载时的提示相同 |
-
-## 要一起改的规则
+## 接入做种会话时再改的规则
 
 - [重启规则](../../../.agent/rules/behaviour.md#restart)和[全量核对的决定](../../../.agent/decisions/full-recheck-after-restart.md)：说明只读会话靠发送前核对。
 - [分享规则](../../../.agent/rules/behaviour.md#sharing)：下完之后下载量不再变化，强行结束只会少算上传量。这时分享率可以继续判断，最多多传一点。只有下载量有缺口时才停下等用户决定。

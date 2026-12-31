@@ -23,7 +23,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 任务视图、任务状态 | `TaskView`, `TaskStatus` | One authorized projection and observations for that intent | An observation cannot grant permission |
 | 当前活动、等待原因 | `Activity`, `WaitReason` | Exactly one current activity, including an automatic wait or a blocker | Not a command or a durable phase |
 | 发现状态、发现问题 | `Discovery`, `DiscoveryIssue` | Tracker availability and remaining interval independent of transfer | A discovery failure can coexist with downloading |
-| 流量、流量观测 | `Traffic`, `Flow` | Cumulative transferred bytes, sampled rates and a live peer count | A network limit is not a rate measurement |
+| 流量、流量观测 | `Traffic`, `Flow` | Sampled rates and a live peer count. Flow retains the sample behind them | Cumulative bytes belong to the sharing view |
 | 当前任务、当前投影 | `Watch::current`, `WatchStore::current` | The caller's authorized task and its public projection at the same committed revision, including that revision's sequence and selection refusal | Never a replay cursor |
 | 损坏的传输 | `Transfer::Damaged` | A failed piece readback requires a new writer and a paused recheck | Settle issued controls and drain readers before retirement. Removal still uses stop |
 | 连续损坏、连续健康观测 | `DamageWindow`, `Healthy`, `Parked::Damaged`, `TaskBlocker::Damaged` | The third damaged writer suspends automatic retries for this intent unless a replacement has stayed healthy for one minute | Count each retired writer once. Checking and repairing do not count as healthy time. A later command or profile reopen clears the count |

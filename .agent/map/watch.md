@@ -63,9 +63,13 @@ discard results after any running query. Shutdown takes precedence over cancella
   takes one to four credits by row width. No second retained replica.
 - Sixteen streams each reserve 1 MiB. Bound page input, replay queues and managed
   change delivery separately. Managed pulls queue at most one durable batch.
-- Join [immutable titles](../../adapters/ito-sqlite/src/sources/metainfo/names/titles.rs)
-  in pages of 64 with a fresh authorization. Charge each maximum title inline.
-  The final snapshot check still covers cancellation, revocation and age.
+- Join [immutable titles and upload commands](../../adapters/ito-sqlite/src/sources/metainfo/names/titles.rs)
+  in pages of 64 with a fresh authorization. Charge the title and fixed-width policy inline.
+  Match commands by control version, automatic stops by revision and live samples
+  by the exact task and seal. The current revision alone can fall back to
+  [durable totals](../../adapters/ito-sqlite/src/checkpoint/files.rs). A
+  [later sample](../../crates/ito-profile/src/subscription/polling.rs)
+  cannot undo a recorded stop. Keep the final cancellation, grant and age check.
 - Borrowed hosts [apply](../../crates/ito-runtime/src/watch/replay.rs) and save even
   empty filtered batches before acknowledging in order. A receipt is no cursor.
   Four batches fit. A fifth disconnects the stream. Resume from the paired view and

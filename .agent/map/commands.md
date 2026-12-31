@@ -13,6 +13,9 @@
   admission before changing [claim limits](../../adapters/ito-sqlite/src/quota.rs).
   Check the limit for new claims through commit. A replay with current
   authorization costs no additional claim. Count removal until release.
+- [Upload edits](sharing.md) match the original canonical policy on replay.
+  Keep completion, selection, run intent and suspension. The explicit
+  recheck owns its version through cancellation or completion.
 - [Local changes](../../crates/ito-profile/src/client/intent.rs) validate any supplied version first.
   Resolve an uncertain command under the same grant and request. A matching
   run can signal the [current suspension](../../crates/ito-profile/src/coordinator/parking/retry.rs).
