@@ -12,6 +12,29 @@ use super::*;
 const MARKER: &str = ".ito-owner";
 
 #[test]
+fn failure_to_read_a_stream_never_proves_a_different_stamp() {
+    use std::io::ErrorKind;
+    for kind in [ErrorKind::UnexpectedEof, ErrorKind::InvalidData] {
+        assert_eq!(stamp_error(kind.into()), StoreFailure::Unauthorized);
+    }
+    for kind in [
+        ErrorKind::NotFound,
+        ErrorKind::PermissionDenied,
+        ErrorKind::Other,
+    ] {
+        assert_eq!(stamp_error(kind.into()), StoreFailure::Unavailable);
+    }
+    for (code, expected) in [
+        (2, StoreFailure::Unauthorized), // ERROR_FILE_NOT_FOUND
+        (3, StoreFailure::Unavailable),  // ERROR_PATH_NOT_FOUND
+        (5, StoreFailure::Unavailable),  // ERROR_ACCESS_DENIED
+        (32, StoreFailure::Busy),        // ERROR_SHARING_VIOLATION
+    ] {
+        assert_eq!(stamp_error(io::Error::from_raw_os_error(code)), expected);
+    }
+}
+
+#[test]
 fn registration_creates_only_a_missing_leaf_and_counts_the_full_drive_prefix() -> Result<()> {
     let scratch = tempfile::tempdir().expect("scratch");
     let path = scratch.path().join("🗂");

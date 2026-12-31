@@ -59,6 +59,11 @@ Only a checked [physical group](../../adapters/ito-fs/src/container/saved.rs) ma
 Use the internal token for checkpoint equality. Verify the native ID and the stamp for a name.
 [Location reads](../../crates/ito-runtime/src/files/metainfo.rs) recheck authority after I/O.
 See the [decision](../decisions/saved-files.md) for the two search bounds.
+The [complete inventory](../../adapters/ito-fs/src/container/saved/search.rs) before
+[replacement](../decisions/replacing-missing-files.md) must resolve each matching file
+number. Never treat an unreadable name, object or stamp as proof of absence.
+[Directory probes](../../adapters/ito-fs/src/container/saved/tests/search/complete.rs)
+also cover a reused number and a second hard link.
 
 ## Physical custody for playback
 

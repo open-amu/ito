@@ -7,7 +7,9 @@ pinning and commit. Use the current choice or the [never sent choice](saved-file
 Keep the user's running or paused intent.
 
 Verify the original parent and search up to 4,096 entries for a renamed
-member. Stop if the search is inconclusive. Create only missing named
+member. A matching file number with an unreadable name, link conflict
+or indeterminate stamp blocks the group. Distinguish a verified stamp
+mismatch on a reused number. Create only missing named
 members, exclusively, respecting occupied and reserved names. Keep the
 logical claim and checkpoint fingerprint. Give the object a fresh stamp.
 Sync file and parent, then pin the entire group.

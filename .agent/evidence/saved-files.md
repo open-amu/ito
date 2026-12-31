@@ -23,6 +23,13 @@ The [decision](../decisions/saved-files.md) covers compatibility and rollback.
   the first beyond it and a copied or reused identity are covered separately.
   A decomposed spelling exceeding 255 component or 1,024 path bytes requires
   exact canonical equivalence and a verified original on macOS.
+- [Complete inventory](../../adapters/ito-fs/src/container/saved/tests/search/complete.rs)
+  allowed replacements after a rename from 1,024 to 1,025 relative bytes,
+  a hidden rename and a second hard link. All three now stop the group before
+  creation. A reused number with another member's stamp still permits replacing
+  only the missing member. Stamp read failures do not establish a mismatch.
+  Saved-file and Unix adapter tests passed on macOS arm64 (44) and Linux
+  arm64 (42). The Windows case renames from 259 to 260 visible UTF-16 units.
 - A displaced member never came back after either one or two reopens.
   [Store probes](../../adapters/ito-sqlite/src/commit/tests/sources/metainfo/names/saved/displaced.rs)
   cover a superseding choice, refusal by the driver, lost dispatch reply and

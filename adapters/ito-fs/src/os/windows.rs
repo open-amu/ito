@@ -184,10 +184,21 @@ pub(crate) fn create_stamp(file: &File, kind: StampKind, bytes: &[u8]) -> Result
 }
 
 pub(crate) fn read_stamp(file: &File, kind: StampKind, bytes: &mut [u8]) -> Result<()> {
-    open::read_stream(file, stream(kind), bytes).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData => {
+    open::read_stream(file, stream(kind), bytes).map_err(stamp_error)
+}
+
+// Only a missing stream or a different length proves a mismatch.
+fn stamp_error(error: io::Error) -> StoreFailure {
+    // Match open::check_stream_absent. NotFound includes a lost path.
+    const ERROR_FILE_NOT_FOUND: i32 = 2;
+    match (error.raw_os_error(), error.kind()) {
+        (Some(ERROR_FILE_NOT_FOUND), _)
+        | (None, io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData) => {
             StoreFailure::Unauthorized
         }
-        _ => failure(error),
-    })
+        _ => match failure(error) {
+            StoreFailure::Unauthorized => StoreFailure::Unavailable,
+            failure => failure,
+        },
+    }
 }

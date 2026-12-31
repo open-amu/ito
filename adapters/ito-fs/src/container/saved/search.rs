@@ -2,7 +2,7 @@
 //! across members, never their stamps, handles or output slots.
 
 use super::{File, OpenMode, Output, Payload, Result, SavedFile, StoreFailure, identity, os};
-use ito_ports::files::MAX_COMPONENT_BYTES;
+use ito_ports::files::{MAX_COMPONENT_BYTES, MAX_PATH_BYTES};
 use std::ffi::OsStr;
 use unicode_normalization::UnicodeNormalization;
 
@@ -44,7 +44,12 @@ impl<'a> Wanted<'a> {
         Ok(file)
     }
 
-    fn candidate(&self, output: &Output<'_>, name: &OsStr) -> Result<String> {
+    fn spelling(
+        &self,
+        output: &Output<'_>,
+        name: &OsStr,
+        require_complete: bool,
+    ) -> Result<String> {
         let leaf = name
             .to_str()
             .filter(|n| !n.contains('/'))
@@ -55,15 +60,41 @@ impl<'a> Wanted<'a> {
         if (leaf.len() > MAX_COMPONENT_BYTES || path.len() > output.anchor.payload_bytes)
             && self.saved.path.nfd().eq(path.nfd())
         {
-            self.verify(output, &self.saved.path)?;
             return Ok(self.saved.path.clone());
+        }
+        if require_complete && (leaf.len() > MAX_COMPONENT_BYTES || path.len() > MAX_PATH_BYTES) {
+            return Err(StoreFailure::OutOfRange);
         }
         SavedFile::check_path(&path).map_err(|_| StoreFailure::Unauthorized)?;
         if path.encode_utf16().count() > output.anchor.payload_units() {
-            return Err(StoreFailure::Unauthorized);
+            return Err(StoreFailure::OutOfRange);
         }
+        Ok(path)
+    }
+
+    fn candidate(&self, output: &Output<'_>, name: &OsStr) -> Result<String> {
+        let path = self.spelling(output, name, false)?;
         self.verify(output, &path)?;
         Ok(path)
+    }
+
+    // A complete inventory already holds the stamped original parent.
+    // Refuse a matching entry we cannot inspect. Only after opening the
+    // exact object can a different stamp establish file number reuse.
+    fn inspect(&mut self, output: &Output<'_>, parent: &File, name: &OsStr) -> Result<()> {
+        let path = self.spelling(output, name, true)?;
+        let leaf = path.rsplit('/').next().ok_or(StoreFailure::InvalidPlan)?;
+        let file = os::open_file(parent, leaf, OpenMode::Audit)?;
+        if identity(&file)?.inode() != self.saved.inode {
+            return Err(StoreFailure::Unauthorized);
+        }
+        let stamp = output.file_stamp(
+            parent,
+            self.payload.file_id,
+            &self.payload.artifact,
+            self.saved.identity,
+        )?;
+        self.accept(stamp.verify(&file).map(|()| path))
     }
 
     fn original(&self, output: &Output<'_>) -> Result<String> {
@@ -181,7 +212,11 @@ impl Output<'_> {
                     .iter_mut()
                     .take_while(|m| m.saved.inode == inode)
                 {
-                    member.accept(member.candidate(self, name))?;
+                    if require_complete {
+                        member.inspect(self, &parent, name)?;
+                    } else {
+                        member.accept(member.candidate(self, name))?;
+                    }
                     remaining = remaining.checked_sub(1).ok_or(StoreFailure::InvalidPlan)?;
                 }
                 Ok(remaining == 0)

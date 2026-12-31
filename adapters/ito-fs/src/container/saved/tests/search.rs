@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod complete;
+
 thread_local! {
     static SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

@@ -44,10 +44,21 @@ pub(crate) fn create_stamp(file: &File, kind: StampKind, bytes: &[u8]) -> Result
 }
 
 pub(crate) fn read_stamp(file: &File, kind: StampKind, bytes: &mut [u8]) -> Result<()> {
-    let length =
-        fgetxattr(file, attribute(kind), &mut *bytes).map_err(|_| StoreFailure::Unauthorized)?;
+    let length = fgetxattr(file, attribute(kind), &mut *bytes).map_err(stamp_error)?;
     if length != bytes.len() {
         return Err(StoreFailure::Unauthorized);
     }
     Ok(())
+}
+
+// A missing or oversized attribute cannot match the expected stamp.
+// An unreadable attribute proves neither mismatch nor absence.
+fn stamp_error(error: Errno) -> StoreFailure {
+    match error {
+        ABSENT | Errno::RANGE => StoreFailure::Unauthorized,
+        _ => match failure(error) {
+            StoreFailure::Unauthorized => StoreFailure::Unavailable,
+            failure => failure,
+        },
+    }
 }
