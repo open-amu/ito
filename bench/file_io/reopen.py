@@ -132,7 +132,9 @@ def prepare():
                and item["target"]["name"] == "file_io" and item.get("executable")]
     if len(targets) != 1 or targets[0]["features"]:
         raise ValueError("expected one file benchmark without native features")
-    return Path(targets[0]["executable"]).resolve(strict=True), ROOT / "target"
+    parent = ROOT / "target"
+    parent.mkdir(exist_ok=True)
+    return Path(targets[0]["executable"]).resolve(strict=True), parent
 
 
 def main():
@@ -146,8 +148,18 @@ def main():
     print(json.dumps(measure(binary, folder), allow_nan=False))
 
 
+def failure(error):
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "file diagnostic child timed out"
+    if isinstance(error, subprocess.CalledProcessError):
+        return f"file diagnostic child exited with code {error.returncode}"
+    if isinstance(error, OSError):
+        return f"file diagnostic I/O failed (errno {error.errno})"
+    return "file diagnostic requires --run, a supported local volume and complete evidence"
+
+
 if __name__ == "__main__":
     try:
         main()
     except (ValueError, OSError, subprocess.SubprocessError) as error:
-        sys.exit(f"FAIL: {error}")
+        sys.exit(f"FAIL: {failure(error)}")

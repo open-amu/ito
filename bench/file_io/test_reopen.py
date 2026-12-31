@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -25,6 +26,27 @@ def trial(count):
 
 
 class ReopenTests(unittest.TestCase):
+    def test_a_fresh_checkout_has_a_parent_for_the_diagnostic_after_the_contract_build(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            binary = base / "tests" / "target" / "file_io"
+            binary.parent.mkdir(parents=True)
+            binary.touch()
+            artifact = {"reason": "compiler-artifact", "executable": str(binary), "features": [],
+                        "target": {"kind": ["bench"], "name": "file_io"}}
+            with patch.object(reopen, "ROOT", base), patch.object(reopen.sys, "platform", "darwin"), \
+                    patch.object(subprocess, "check_output", return_value=json.dumps(artifact)):
+                executable, parent = reopen.prepare()
+            self.assertEqual(executable, binary.resolve())
+            self.assertTrue(parent.is_dir())
+
+    def test_failure_text_cannot_publish_the_private_path_or_command(self):
+        hidden = "private/test/filename"
+        for failure in [OSError(1, "detail", hidden), subprocess.CalledProcessError(2, hidden),
+                        subprocess.TimeoutExpired([hidden], 120), ValueError(hidden)]:
+            with self.subTest(failure=type(failure).__name__):
+                self.assertNotIn(hidden, reopen.failure(failure))
+
     def test_nearest_rank_and_signed_difference_use_the_actual_arm_order(self):
         rows = trial(2000)
         for index, entry in enumerate(rows):
