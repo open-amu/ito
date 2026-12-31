@@ -148,6 +148,12 @@ fn exercise_pair(pex: bool, seed: IpAddr, candidate: IpAddr) {
             u32::from(seed.is_ipv6()) + u32::from(candidate.is_ipv6())
         );
         assert!(route.policy.listener == grant);
+        owner
+            .discard_candidates(PeerOrigin::Pex)
+            .expect("retire PEX retries");
+        let retained = owner.inspect_route().expect("live peers");
+        assert_eq!((retained.http, retained.pex), (1, 1));
+        assert!(retained.policy == route.policy);
         if grant.is_none() {
             drop(stream);
             wait(|| owner.swarm().expect("disconnected").pex_peers == 0);
@@ -155,6 +161,10 @@ fn exercise_pair(pex: bool, seed: IpAddr, candidate: IpAddr) {
     } else {
         assert_eq!(owner.swarm().expect("no grant").pex_peers, 0);
         assert_eq!(owner.poll_pex(), Err(NativeError::Invalid));
+        assert_eq!(
+            owner.discard_candidates(PeerOrigin::Pex),
+            Err(NativeError::Invalid)
+        );
         assert_eq!(
             owner.connect_peers(PeerOrigin::Pex, &[next]).err(),
             Some(NativeError::Invalid)

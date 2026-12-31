@@ -135,6 +135,10 @@ fn finish(t: &Trial<()>, (release, _, peer): Held, expected: ito_libtorrent::Dht
         t.driver.pump(t.binding).expect("observe discovery").dht,
         Some(expected)
     );
+    // The first request is still held. Retiring this source's retry
+    // candidates must preserve that exact TCP and the original grant.
+    assert_eq!(cut::read(t, &physical.action), physical);
+    assert!(!peer.disconnected());
     assert_eq!(
         physical.connections,
         NetworkConnections {

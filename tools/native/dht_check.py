@@ -28,7 +28,8 @@ def executable(messages: list[dict], build: Path) -> Path:
 
 def check_pex(symbols: str) -> None:
     names = definitions(symbols)
-    require(names["ito_lt_torrent_poll_pex"] == names["ito_lt_torrent_connect_peers"] == 1,
+    require(names["ito_lt_torrent_poll_pex"] == names["ito_lt_torrent_connect_peers"]
+            == names["ito_lt_torrent_discard_candidates"] == 1,
             "missing or duplicate PEX admission boundary")
 
 

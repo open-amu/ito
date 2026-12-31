@@ -20,6 +20,45 @@ inline lt::tcp::endpoint endpoint(ito_lt_endpoint peer)
     return {ito::native::network::decode(peer), uint16_t(peer.port)};
 }
 
+inline void a_new_dht_generation_keeps_only_independent_retry_sources()
+{
+    auto settings = ito::native::network::closed_settings();
+    settings.set_bool(lt::settings_pack::allow_multiple_connections_per_ip, true);
+    lt::session backend(lt::session_params(settings, {}));
+    lt::add_torrent_params params;
+    auto const bytes = metadata();
+    params.ti = std::make_shared<lt::torrent_info>(lt::span<char const>(bytes), lt::from_span);
+    params.save_path = ".";
+    params.flags = lt::torrent_flags::paused | lt::torrent_flags::apply_ip_filter;
+    auto const handle = backend.add_torrent(params);
+    Roster roster;
+    Pex pex;
+    pex.configure(true);
+    // The retired pair's address and port both remain in the filters.
+    ito_lt_endpoint const old[]{wire_v4(0x0b000001, 4000), wire_v4(0x0b000001, 4001),
+                                wire_v4(0x0c000001, 4000)};
+    auto const fresh = wire_v4(0x0c000002, 4002);
+    verify(roster.update(backend, handle, pex, 8, old, 3) == ITO_LT_OK
+           && roster.update(backend, handle, pex, 16, old + 1, 1) == ITO_LT_OK
+           && roster.update(backend, handle, pex, 4, old + 2, 1) == ITO_LT_OK,
+           "mixed retry sources");
+    roster.connect(handle);
+    auto const ticket = pex.ticket(endpoint(old[1]));
+    verify(handle.status({}).list_peers == 3 && ticket && roster.origin(endpoint(old[1])) == 8,
+           "missing initial DHT retry");
+    // Replace only the DHT. No transport change occurs on this writer.
+    verify(roster.discard_candidates(backend, handle, pex, 8) == ITO_LT_OK
+           && roster.discard_candidates(backend, handle, pex, 8) == ITO_LT_OK
+           && handle.status({}).list_peers == 2, "DHT retries did not retire immediately");
+    verify(roster.update(backend, handle, pex, 8, &fresh, 1) == ITO_LT_OK, "next DHT worker");
+    roster.connect(handle);
+    verify(handle.status({}).list_peers == 3 && !roster.origin(endpoint(old[0]))
+           && !pex.authorized(endpoint(old[0])), "old DHT retry survived replacement");
+    verify(roster.origin(endpoint(old[1])) == 16 && pex.ticket(endpoint(old[1])) == ticket
+           && roster.origin(endpoint(old[2])) == 4 && roster.origin(endpoint(fresh)) == 8,
+           "lost an independent retry source");
+}
+
 inline void only_idle_entries_rotate_and_a_large_offer_retains_a_prefix()
 {
     Roster roster;

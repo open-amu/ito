@@ -10,6 +10,11 @@
 namespace ito::native::torrent::tracker {
 constexpr uint32_t maximum = 128;
 
+constexpr bool valid_origin(uint32_t source)
+{
+    return source && source <= 32 && !(source & (source - 1));
+}
+
 bool eligible(ito_lt_endpoint const& peer);
 bool eligible_from(uint32_t source, ito_lt_endpoint const& peer);
 class Pex;
@@ -18,7 +23,10 @@ class Roster {
     using Endpoint = lt::tcp::endpoint;
     struct Entry {
         Endpoint peer;
-        uint32_t origin;
+        uint32_t sources;
+        // A connected peer can outlive its last retry source.
+        uint32_t connected = 0;
+        uint32_t origin() const;
     };
     ito_lt_listener listener_{};
     // One grant owns at most 128 entries, in admission order. Withdrawal
@@ -26,6 +34,8 @@ class Roster {
     std::vector<Entry> entries_;
     lt::ip_filter addresses() const;
     lt::port_filter ports() const;
+    template <class Change>
+    uint32_t rotate(lt::session&, lt::torrent_handle const&, Pex&, Change);
 
 public:
     bool empty() const { return entries_.empty() && !listener_.port; }
@@ -37,6 +47,8 @@ public:
                     std::set<Endpoint> const& live = {});
     uint32_t update(lt::session& backend, lt::torrent_handle const& handle, Pex& pex,
                     uint32_t source, ito_lt_endpoint const* peers, uint32_t count);
+    uint32_t discard_candidates(lt::session& backend, lt::torrent_handle const& handle, Pex& pex,
+                                uint32_t source);
     void install(lt::session& backend) const;
     void connect(lt::torrent_handle const& handle) const;
     void inspect(lt::session& backend, lt::torrent_handle const& handle,

@@ -50,6 +50,7 @@ inline void even_rejected_mutations_invalidate_the_previous_readback()
     changed(ito_lt_torrent_listen_route(s, 1, 16, 16, 1, listener), ITO_LT_INVALID, "listener");
     ito_lt_endpoint peer{4, {192, 168, 1, 2}, 6881};
     changed(ito_lt_torrent_connect_peers(s, 32, &peer, 1), ITO_LT_INVALID, "peers");
+    changed(ito_lt_torrent_discard_candidates(s, 8), ITO_LT_INVALID, "withdraw candidates");
     ito_pex_page page{};
     changed(ito_lt_torrent_poll_pex(s, &page), ITO_LT_INVALID, "PEX");
     // Exercise the post-readback capacity check with the single-file

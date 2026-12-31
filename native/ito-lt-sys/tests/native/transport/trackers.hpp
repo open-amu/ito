@@ -105,6 +105,10 @@ inline void tracker_contract()
            "wire identity missing");
     // Keep every attempted dial non-routable even if the check regresses.
     ito_lt_endpoint bad[]{wire_v4(0x0a000001, 6881), wire_v4(0x7f000001, 6881)};
+    verify(ito_lt_torrent_discard_candidates(owner, 8) == ITO_LT_INVALID
+           && ito_lt_torrent_discard_candidates(owner, 1) == ITO_LT_OK
+           && ito_lt_torrent_discard_candidates(owner, 1) == ITO_LT_OK,
+           "invalid or repeated withdrawal changed the grant");
     verify(ito_lt_torrent_connect_peers(owner, 1, bad, 2) == ITO_LT_INVALID
            && ito_lt_torrent_connect_peers(owner, 2, bad, 1) == ITO_LT_INVALID
            && ito_lt_torrent_connect_peers(owner, 1, bad, 129) == ITO_LT_INVALID
@@ -123,15 +127,20 @@ inline void tracker_contract()
     // retired token. This reaches no socket or peer even for a valid bit.
     auto const valid = wire_v4(0x0b000001, 8181);
     for (uint32_t origin : {1u, 2u, 4u, 8u, 16u})
-        verify(ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_STALE,
+        verify(ito_lt_torrent_discard_candidates(owner, origin) == ITO_LT_STALE
+               && ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_STALE,
                "authorized origin dropped at ABI");
     auto const local = wire_v4(0xc0a8fd02u, 4000);
-    verify(ito_lt_torrent_connect_peers(owner, 32, &local, 1) == ITO_LT_STALE,
+    verify(ito_lt_torrent_discard_candidates(owner, 32) == ITO_LT_STALE
+           && ito_lt_torrent_connect_peers(owner, 32, &local, 1) == ITO_LT_STALE,
            "local multicast origin was not recognized");
     verify(ito_lt_torrent_connect_peers(owner, 1, &local, 1) == ITO_LT_INVALID,
            "public candidate escaped its address class");
     for (uint32_t origin : {0u, 3u, 9u, 17u, 32u, 64u, UINT32_MAX})
         verify(ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_INVALID,
                "invalid origin crossed ABI");
+    for (uint32_t origin : {0u, 3u, 9u, 17u, 64u, UINT32_MAX})
+        verify(ito_lt_torrent_discard_candidates(owner, origin) == ITO_LT_INVALID,
+               "invalid withdrawal crossed ABI");
 }
 }

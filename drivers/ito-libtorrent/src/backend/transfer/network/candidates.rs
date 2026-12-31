@@ -83,17 +83,18 @@ impl PublicCandidates {
         }
     }
 
-    pub(super) fn forget_dht(&mut self) {
-        if let Some(list) = &mut self.0 {
-            let remaining: NetworkCapabilities = NetworkCapability::ALL
-                .into_iter()
-                .filter(|&source| source != NetworkCapability::Dht)
-                .collect();
-            list.peers.retain_mut(|entry| {
-                entry.origins = entry.origins.intersect(remaining);
-                entry.origins != NetworkCapabilities::NONE
-            });
-        }
+    pub(super) fn discard_candidates(&mut self, source: PeerOrigin) {
+        let (Some(list), Some(origin)) = (&mut self.0, capability(source)) else {
+            return;
+        };
+        let remaining: NetworkCapabilities = NetworkCapability::ALL
+            .into_iter()
+            .filter(|&source| source != origin)
+            .collect();
+        list.peers.retain_mut(|entry| {
+            entry.origins = entry.origins.intersect(remaining);
+            entry.origins != NetworkCapabilities::NONE
+        });
     }
 
     fn offer(
@@ -116,6 +117,15 @@ impl PublicCandidates {
                 .iter()
                 .rev()
                 .filter(|entry| {
+                    // A new native roster sees one offer per endpoint.
+                    // Prefer a surviving origin when DHT can turn over
+                    // without replacing this grant.
+                    if origin == NetworkCapability::Dht
+                        && caps.contains(NetworkCapability::Pex)
+                        && entry.origins.contains(NetworkCapability::Pex)
+                    {
+                        return false;
+                    }
                     entry.origins.contains(origin)
                         && entry.offered != sequence
                         && families.allows(entry.peer)
@@ -149,7 +159,7 @@ impl<W: ManagedWrite> Live<W> {
     // Only start_transfer serializes the latest intent with a new dial.
     // Never replay from an idle disk turn, which could race a committed pause.
     pub(in crate::backend::transfer) fn reoffer(&mut self, mode: Mode) -> Result<()> {
-        self.refresh_candidates();
+        self.refresh_candidates()?;
         if self
             .candidates
             .0

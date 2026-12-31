@@ -96,4 +96,14 @@ uint32_t Owner::connect_peers(uint32_t origin, ito_lt_endpoint const* peers, uin
     roster.connect(source_.handle());
     return ITO_LT_OK;
 }
+
+uint32_t Owner::discard_candidates(uint32_t origin)
+{
+    if (!(transport_.protocols() & origin) || !source_.loaded()) return ITO_LT_INVALID;
+    auto& roster = transport_.roster();
+    auto const result = roster.discard_candidates(*backend_, source_.handle(), *transport_.pex(), origin);
+    if (result != ITO_LT_OK) return result;
+    ito_lt_route observed{};
+    return inspect_route(observed);
+}
 }

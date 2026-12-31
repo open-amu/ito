@@ -179,4 +179,10 @@ impl TorrentSession {
     ) -> Result<PeerAdmission, NativeError> {
         self.handle()?.connect_peers(origin, peers)
     }
+
+    /// Withdraw retries from one authorized origin. Keep existing connections
+    /// and any address independently confirmed by another current source.
+    pub fn discard_candidates(&mut self, origin: PeerOrigin) -> Result<(), NativeError> {
+        self.handle()?.discard_candidates(origin)
+    }
 }

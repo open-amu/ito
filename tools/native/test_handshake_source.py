@@ -82,11 +82,13 @@ class HandshakeSourceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "contents"):
                     handshake_source.verify_overlay(build)
 
-    def test_pex_fixture_requires_both_poll_and_explicit_admission(self):
+    def test_pex_fixture_requires_poll_explicit_admission_and_withdrawal(self):
         poll = "1234 T ito_lt_torrent_poll_pex\n"
         approve = "4321 T ito_lt_torrent_connect_peers\n"
-        check_pex(poll + approve)
-        for image in (poll, approve, poll * 2 + approve):
+        withdraw = "8765 T ito_lt_torrent_discard_candidates\n"
+        check_pex(poll + approve + withdraw)
+        for image in (poll + approve, poll + withdraw, approve + withdraw,
+                      poll * 2 + approve + withdraw, poll + approve + withdraw * 2):
             with self.assertRaisesRegex(ValueError, "admission"):
                 check_pex(image)
 

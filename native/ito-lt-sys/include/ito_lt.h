@@ -231,6 +231,8 @@ uint32_t ito_lt_torrent_tracker_identity(uint64_t session, ito_lt_identity* actu
  * endpoints if active connections cannot be evicted. */
 uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,
     ito_lt_endpoint const* peers, uint32_t count) ITO_LT_NOEXCEPT;
+/* Withdraw retry rights for one origin without closing live peers. */
+uint32_t ito_lt_torrent_discard_candidates(uint64_t session, uint32_t origin) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_tracker_peer_allowed(ito_lt_endpoint peer) ITO_LT_NOEXCEPT;
 
 /* Only outgoing TCP to 127.0.0.1:port. Magnet queries accept one hex btih,

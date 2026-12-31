@@ -134,6 +134,7 @@ try {
     contract::torrent::roster_limits();
     contract::torrent::invalid_encodings_never_reach_a_retired_owner();
     contract::torrent::both_filters_and_roster_follow_listener_families();
+    contract::torrent::rotation::a_new_dht_generation_keeps_only_independent_retry_sources();
     contract::torrent::rotation::only_idle_entries_rotate_and_a_large_offer_retains_a_prefix();
     contract::torrent::rotation::repeated_idle_peers_yield_in_admission_order_when_other_slots_run_out();
     for (bool ipv6 : {false, true})

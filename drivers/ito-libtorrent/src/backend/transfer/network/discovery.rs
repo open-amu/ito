@@ -102,18 +102,20 @@ impl<W: ManagedWrite> Live<W> {
         {
             return Ok(());
         }
-        self.candidates.forget_dht();
+        self.candidates.discard_candidates(PeerOrigin::Dht);
         self.discovery.stop()
     }
 
-    pub(super) fn refresh_candidates(&mut self) {
+    pub(super) fn refresh_candidates(&mut self) -> Result<()> {
         for (permit, generation) in &mut self.discovery.permits {
             let current = permit.generation();
             if *generation != current {
-                self.candidates.forget_dht();
+                self.candidates.discard_candidates(PeerOrigin::Dht);
+                self.native.discard_candidates(PeerOrigin::Dht)?;
                 *generation = current;
             }
         }
+        Ok(())
     }
 
     pub(in crate::backend::transfer) fn discover(&mut self) -> Result<()> {
@@ -121,11 +123,7 @@ impl<W: ManagedWrite> Live<W> {
             return Ok(());
         };
         let now = Instant::now();
-        if self.discovery.next.is_some_and(|at| now < at) {
-            return Ok(());
-        }
-        self.discovery.next = now.checked_add(Duration::from_millis(250));
-        if let Err(error) = self.ingest_discovery(caps) {
+        if let Err(error) = self.ingest_discovery(caps, now) {
             if error == DriverError::Pending {
                 return Ok(());
             }
@@ -137,16 +135,22 @@ impl<W: ManagedWrite> Live<W> {
         Ok(())
     }
 
-    fn ingest_discovery(&mut self, caps: NetworkCapabilities) -> Result<()> {
+    fn ingest_discovery(&mut self, caps: NetworkCapabilities, now: Instant) -> Result<()> {
+        // Withdrawal precedes the poll timer. A tracker can supply another
+        // batch on this same turn and the roster will retry prior entries.
+        self.refresh_candidates()?;
+        if self.discovery.next.is_some_and(|at| now < at) {
+            return Ok(());
+        }
+        self.discovery.next = now.checked_add(Duration::from_millis(250));
         if caps.contains(NetworkCapability::Dht) {
             let topic = self.native.tracker_identity()?.info_hash;
             if self.discovery.topic != Some(topic) {
                 return Err(DriverError::Unauthorized);
             }
-            self.refresh_candidates();
             for index in 0..self.discovery.permits.len() {
                 let page = self.discovery.permits[index].0.collect_at(Instant::now())?;
-                self.refresh_candidates();
+                self.refresh_candidates()?;
                 if let Some((generation, peers)) = page
                     && self.discovery.permits[index].1 == generation
                 {
