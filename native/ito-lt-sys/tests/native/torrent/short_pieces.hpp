@@ -89,6 +89,17 @@ inline void short_pieces(Stop stop)
     int reads = 0;
     while (reads != expected || !receiver.disk.idle() || (!paused && !handle.status({}).is_seeding)) {
         verify(steady_clock::now() < deadline, "short pieces did not resume");
+        // A loopback write may be split between kernel reads. Hold the
+        // second batch too, so even a split must reach the same mark.
+        if (!paused && reads == int(mark / 2) && writes == reads) {
+            if (receiver.disk.statistics().throttles < 2) {
+                std::this_thread::yield();
+                continue;
+            }
+            receiver.backend.get_torrents();
+            auto const again = receiver.disk.statistics();
+            verify(again.queued + again.jobs == 2 * mark, "second receive ignored the watermark");
+        }
         ito_lt_request job{};
         auto& bytes = receiver.bytes;
         verify(receiver.disk.poll(job, bytes.data()) == ITO_LT_OK, "short piece disk poisoned");

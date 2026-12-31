@@ -17,15 +17,20 @@ GENERATED = "ito_peer_connection.cpp"
 
 def received(source: bytes) -> bytes:
     header = b'#include "libtorrent/disk_interface.hpp"'
+    reserve = b"if (m_recv_buffer.capacity() < 100"
+    quota = b"request_bandwidth(download_channel, buffer_size);"
     arm = b"if (m_channel_state[download_channel] & peer_info::bw_network) return;"
     grow = b"if (grow_buffer)"
     start = (b"bool const prev_choked = m_peer_choked;\n\t\tint bytes = int(bytes_transferred);"
              b"\n\t\tint sub_transferred = 0;\n\t\tdo {")
     advance = b"sub_transferred = m_recv_buffer.advance_pos(bytes);"
     end = b"m_recv_buffer.normalize(force_shrink);"
-    sites = (header, arm, grow, start, advance, end)
+    sites = (header, reserve, arm, grow, start, advance, end)
     require(all(source.count(site) == 1 for site in sites)
             and list(map(source.index, sites)) == sorted(map(source.index, sites))
+            and source.count(quota) == 2
+            and source.index(reserve) < source.index(quota) < source.index(arm)
+            and source.index(grow) < source.rindex(quota) < source.index(start)
             and b"ito_receive" not in source, "unexpected peer receive sites")
     # The same gate covers the next async read, an optional immediate read
     # and each message of an already completed receive. Leave bw_network set
@@ -62,7 +67,11 @@ def received(source: bytes) -> bytes:
                     })) disconnect(errors::no_memory, operation_t::file_write);
                 return;
             }"""
+    # A write callback can re-enter setup_receive between messages. Both
+    # reserve and wanted_transfer require the normalized buffer. The input
+    # may also be parked before the first message, with a zero start offset.
     return (source.replace(header, header + b'\n#include "ito_receive.hpp"')
+            .replace(reserve, b"if (!m_recv_buffer.pos_at_end()) return;\n\t\t" + reserve)
             .replace(arm, arm + pause)
             .replace(grow, b"auto* const disk = dynamic_cast<::ito::native::disk::Receive*>(&m_disk_thread);"
                            b"\n\t\tif (grow_buffer && (!disk || !disk->blocked()))")

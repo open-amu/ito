@@ -12,14 +12,16 @@ LICENSE = b"/* BSD-3-Clause license header */\n"
 READ = b"m_disk_thread.async_read(t->storage(), r, callback, flags);"
 ERROR = b"write_dont_have(r.piece);"
 HEADER = b'#include "libtorrent/disk_interface.hpp"'
+RESERVE = b"if (m_recv_buffer.capacity() < 100"
+QUOTA = b"request_bandwidth(download_channel, buffer_size);"
 ARM = b"if (m_channel_state[download_channel] & peer_info::bw_network) return;"
 GROW = b"if (grow_buffer)"
 START = (b"bool const prev_choked = m_peer_choked;\n\t\tint bytes = int(bytes_transferred);"
          b"\n\t\tint sub_transferred = 0;\n\t\tdo {")
 ADVANCE = b"sub_transferred = m_recv_buffer.advance_pos(bytes);"
 END = b"m_recv_buffer.normalize(force_shrink);"
-SITES = (HEADER, ARM, GROW, START, ADVANCE, END, READ, ERROR)
-ORIGINAL = LICENSE + b"\n".join(SITES) + b"\n"
+SITES = (HEADER, RESERVE, ARM, GROW, START, ADVANCE, END, READ, ERROR)
+ORIGINAL = LICENSE + b"\n".join((HEADER, RESERVE, QUOTA, ARM, GROW, QUOTA, START, ADVANCE, END, READ, ERROR)) + b"\n"
 
 
 class PeerReadTests(unittest.TestCase):
@@ -48,6 +50,18 @@ class PeerReadTests(unittest.TestCase):
         self.assertLess(generated.index(ADVANCE), generated.index(END))
         with self.assertRaisesRegex(ValueError, "sites"):
             tagged(ORIGINAL.replace(END, b"").replace(ADVANCE, END + ADVANCE))
+
+    def test_callbacks_cannot_reserve_or_request_quota_with_unparsed_bytes(self):
+        generated = tagged(ORIGINAL)
+        guard = b"if (!m_recv_buffer.pos_at_end()) return;"
+        self.assertIn(guard, generated)
+        self.assertLess(generated.index(guard), generated.index(RESERVE))
+        self.assertLess(generated.index(guard), generated.index(QUOTA))
+        self.assertLess(generated.index(QUOTA), generated.index(ARM))
+        for drift in (ORIGINAL.replace(QUOTA, b"", 1), ORIGINAL + QUOTA,
+                      ORIGINAL.replace(RESERVE + b"\n" + QUOTA, QUOTA + b"\n" + RESERVE)):
+            with self.assertRaisesRegex(ValueError, "sites"):
+                tagged(drift)
 
     def test_audit_checks_the_entire_projection_and_rejects_symlinks(self):
         with tempfile.TemporaryDirectory() as temp:
