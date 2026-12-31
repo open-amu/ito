@@ -51,3 +51,9 @@ Android arm64 tracker and credential tests cross-checked with Clippy using
 freestanding Clang headers for ring. iOS arm64 simulator libraries cross-checked.
 These are adapter checks only. No Android installation, VM invocation, real
 account, device, power loss or Windows runtime in these probes.
+
+Quiet macOS arm64 release at a8ee7075, one test thread. All six
+resolver probes and sixteen managed key and process contracts passed.
+With the first insertion, 128 synthetic sources and 256 files, one
+paused addition took 1,145 ms. Replaying took 2.02 ms. No transfer.
+One sample with a process-local vault, no system key service timing.
