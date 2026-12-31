@@ -24,27 +24,31 @@ def _block(offset):
     return struct.pack("<I", offset // BLOCK) * (BLOCK // 4)
 
 
-def _pieces(piece_size):
+def _pieces(piece_size, length=None):
+    length = LENGTH if length is None else length
+    require(length in (LENGTH, 128 << 20), "unexpected length")
     require(piece_size in (256 << 10, 1 << 20, 4 << 20), "unexpected piece size")
-    return LENGTH // piece_size
+    return length // piece_size
 
 
-def torrent(path, piece_size):
+def torrent(path, piece_size, *, length=None):
+    length = LENGTH if length is None else length
     hashes = bytearray()
-    for index in range(_pieces(piece_size)):
+    for index in range(_pieces(piece_size, length)):
         digest = hashlib.sha1()
         for begin in range(0, piece_size, BLOCK):
             digest.update(_block(index * piece_size + begin))
         hashes.extend(digest.digest())
-    info = (f"d6:lengthi{LENGTH}e4:name1:x12:piece lengthi{piece_size}e6:pieces{len(hashes)}:".encode()
+    info = (f"d6:lengthi{length}e4:name1:x12:piece lengthi{piece_size}e6:pieces{len(hashes)}:".encode()
             + hashes + b"e")
     path.write_bytes(b"d4:info" + info + b"e")
     return hashlib.sha1(info).digest()
 
 
-def verify(path):
-    with payload(path, LENGTH, managed=True).open("rb") as stream:
-        for offset in range(0, LENGTH, BLOCK):
+def verify(path, *, length=None, managed=True):
+    length = LENGTH if length is None else length
+    with payload(path, length, managed=managed).open("rb") as stream:
+        for offset in range(0, length, BLOCK):
             require(stream.read(BLOCK) == _block(offset), "incorrect file content")
         require(not stream.read(1), "extra file content")
 

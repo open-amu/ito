@@ -80,6 +80,17 @@ pub(crate) fn run(mode: &str) {
     isolated();
     let port: u16 = input().parse().expect("tracker port");
     assert!(port >= 1024);
+    let grant = if mode == "connections" {
+        let peers: u32 = input().parse().expect("peer count");
+        assert!(matches!(peers, 16 | 32 | 64 | 100));
+        assert!(
+            peers <= NetworkLimits::MAX_SESSION_CONNECTIONS,
+            "use the isolated trial build"
+        );
+        Some(peers)
+    } else {
+        None
+    };
     let bytes = std::fs::read("sample.torrent").expect("controlled input");
     let (plain, original) = Metainfo::extract(&bytes).expect("fixture");
     assert!(original.entries().is_empty() && !plain.is_private());
@@ -100,12 +111,13 @@ pub(crate) fn run(mode: &str) {
         key_version: KeyVersion::new(1).expect("key"),
         settings: NetworkSettings::new(
             [HttpTracker, OutboundTcp].into(),
-            NetworkLimits::new(16, download_mib << 20, 8 << 20).expect("profile ceiling"),
+            NetworkLimits::new(grant.unwrap_or(16), download_mib << 20, 8 << 20)
+                .expect("profile ceiling"),
         )
         .expect("policy"),
     };
     match mode {
-        "manual" => manual::run(workload),
+        "manual" | "connections" => manual::run(workload, grant),
         "limited" => managed(workload, "managed"),
         "managed" | "control" | "linear" | "seek" => managed(workload, mode),
         _ => panic!("unknown candidate"),
