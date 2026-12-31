@@ -32,7 +32,7 @@ typedef struct ito_dht_reply {
 
 /* A worker owns one IPv4 or IPv6 routing table. The local endpoint must
  * have port zero. Nodes must match that family and have ports >= 1024.
- * Only a read-only local bind may use an RFC 1918 address. All remote
+ * Only a read-only local bind may use an RFC 1918 or RFC 6598 address. All remote
  * addresses must be public unicast. Inputs must be aligned and
  * disjoint from outputs. No pointer is retained. */
 uint32_t ito_lt_dht_open(ito_lt_endpoint local, ito_lt_endpoint const* nodes, uint32_t count,

@@ -61,7 +61,7 @@ pub struct DiscoverySession {
 
 impl DiscoverySession {
     /// Bind an assigned global unicast address or, in read-only mode, an
-    /// RFC 1918 IPv4 address. Bootstrap only from 1–16 distinct public
+    /// RFC 1918 or RFC 6598 IPv4 address. Bootstrap only from 1–16 distinct public
     /// endpoints of the same address family. Use separate
     /// workers for IPv4 and IPv6. Each owns a UDP socket, a routing table
     /// and up to 64 pages of pending replies until closed or retired.

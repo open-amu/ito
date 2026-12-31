@@ -66,6 +66,21 @@ fn dual_stack_bootstrap_counts_both_families_and_rejects_incomplete_grants() {
 }
 
 #[test]
+fn shared_ipv4_is_only_a_local_read_only_dht_source() {
+    let public = SocketAddr::new(V4.into(), 6881);
+    for ip in ["100.64.0.0", "100.64.0.1", "100.127.255.255"] {
+        let local: Ipv4Addr = ip.parse().expect("shared IPv4");
+        let peer = SocketAddr::new(local.into(), 6881);
+        assert!(!AddressScope::public_peer(peer));
+        assert!(DiscoveryConfig::new(V4.into(), &[public, peer]).is_err());
+        assert!(DiscoveryConfig::new(local.into(), &[peer]).is_err());
+        assert!(ListenerConfig::new(local, NonZeroU32::MIN, 6881).is_err());
+        let config = DiscoveryConfig::new(local.into(), &[public]).expect("read-only DHT bind");
+        assert!(config.supports(None, false));
+    }
+}
+
+#[test]
 fn local_nat_binding_never_makes_a_private_bootstrap_eligible() {
     let public = SocketAddr::new(V4.into(), 6881);
     for local in ["10.0.0.1", "172.16.0.1", "172.31.255.1", "192.168.1.1"] {
@@ -78,7 +93,7 @@ fn local_nat_binding_never_makes_a_private_bootstrap_eligible() {
     for invalid in [
         "0.0.0.0",
         "127.0.0.1",
-        "100.64.0.1",
+        "::ffff:100.64.0.1",
         "169.254.1.1",
         "192.0.2.1",
         "::ffff:10.0.0.1",

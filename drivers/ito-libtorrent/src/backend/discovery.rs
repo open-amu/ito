@@ -41,8 +41,8 @@ impl DiscoveryConfig {
     }
 
     /// Register one assigned address and same-family public bootstrap nodes.
-    /// A local RFC 1918 address may bind a read-only IPv4 lookup behind NAT.
-    /// It cannot authorize any private destination.
+    /// Local RFC 1918 and RFC 6598 addresses may bind read-only IPv4 lookups
+    /// behind NAT. All destinations must still be public.
     pub fn new(local: IpAddr, nodes: &[SocketAddr]) -> Result<Self> {
         Self::peer_exchange().with_family(local, nodes)
     }
@@ -54,7 +54,7 @@ impl DiscoveryConfig {
         let local_allowed = match local {
             IpAddr::V4(_) => matches!(
                 AddressScope::classify(local),
-                AddressScope::Global | AddressScope::Private
+                AddressScope::Global | AddressScope::Private | AddressScope::Shared
             ),
             IpAddr::V6(ip) => {
                 ip.to_ipv4_mapped().is_none()

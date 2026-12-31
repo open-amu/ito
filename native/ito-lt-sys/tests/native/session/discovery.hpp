@@ -19,17 +19,19 @@ inline void discovery_nat_contract()
     constexpr ito_lt_endpoint router{4, {12, 0, 0, 1}, 1024};
     uint64_t handle = 777;
     for (auto address : {"10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.254",
-                         "192.168.0.1", "192.168.255.254"}) {
+                         "192.168.0.1", "192.168.255.254",
+                         "100.64.0.0", "100.64.0.1", "100.127.255.255"}) {
         auto const ip = lt::make_address(address);
         auto const local = network::encode(ip, 0);
         auto const remote = network::encode(ip, 1024);
-        verify(discovery::may_bind(ip, true) && !discovery::may_bind(ip, false)
-               && !network::public_endpoint(ip, 1024), "private address granted remote authority");
+        verify(discovery::may_bind(ip, true), "read-only DHT rejected a NAT source");
+        verify(!discovery::may_bind(ip, false) && !network::public_endpoint(ip, 1024),
+               "NAT address granted announcement or remote authority");
         verify(ito_lt_dht_open(local, &router, 1, 0, &handle) == ITO_LT_INVALID
                && ito_lt_dht_open(local, &remote, 1, 1, &handle) == ITO_LT_INVALID
-               && handle == 777, "NAT binding allowed announcement or private router");
+               && handle == 777, "NAT binding allowed announcement or nonpublic router");
     }
-    for (auto address : {"100.64.0.1", "127.0.0.1", "169.254.0.1", "::ffff:192.168.0.1", "fd00::1"})
+    for (auto address : {"::ffff:100.64.0.1", "127.0.0.1", "169.254.0.1", "::ffff:192.168.0.1", "fd00::1"})
         verify(!discovery::may_bind(lt::make_address(address), true), "unexpected read-only source");
 }
 
