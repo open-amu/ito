@@ -17,7 +17,7 @@ from statistics import median
 
 import paced
 from check import finish, measured, message, require, send
-from download import ROOT, endpoint
+from download import ROOT, counters, endpoint
 from resources import sample
 from waits import number, percentiles
 
@@ -27,14 +27,19 @@ ORDER = (16, 32, 100, 64, 32, 64, 16, 100, 64, 100, 32, 16, 100, 16, 64, 32)
 DEADLINE_NS = 45_000_000_000
 
 
-def parse(report, sent):
+def parse(report, sent, limit):
     words = report.split()
     require(len(words) == 32 and words[0] == b"verified", "incomplete transfer report")
     received, written, peak, jobs, queue, throttles, blocked = map(number, words[1:8])
     require(sent == received and received % paced.BLOCK == 0 and received >= written == LENGTH,
             "unaccounted payload or writes")
-    require(jobs >= peak > 0 and throttles <= jobs and queue > 0, "missing native disk counters")
-    waits = []
+    require(jobs >= peak > 0 and queue > 0, "missing native disk counters")
+    # This workload has no direct writes. Each 64-job stall can park
+    # every peer once, with one interval shared by all of them.
+    watermark = (1 << 20) // paced.BLOCK
+    require(limit in LIMITS and throttles <= jobs // watermark * limit
+            and bool(throttles) == bool(blocked) and blocked < DEADLINE_NS, "invalid receive suspensions")
+    waits, starts = [], []
     earliest = 0
     for index, field in enumerate(words[8:]):
         parts = field.split(b",")
@@ -42,9 +47,11 @@ def parse(report, sent):
         offset, at, wait = map(number, parts)
         require(offset == index * (5 << 20) and at >= earliest and wait > 0 and at + wait < DEADLINE_NS,
                 "unexpected seek offset or order")
+        require(index or at * (768 << 10) < paced.BLOCK * 10**9, "late initial demand")
+        starts.append(at)
         waits.append(wait)
         earliest = at + wait + 50_000_000
-    return dict(waits=waits, queue_peak=peak, queue_ns=queue, jobs=jobs,
+    return dict(waits=waits, starts=starts, queue_peak=peak, queue_ns=queue, jobs=jobs,
                 throttles=throttles, throttled_ns=blocked)
 
 
@@ -53,6 +60,7 @@ def summary(rows):
     for r in rows:
         require(r["valid"] and r["senders"] == r["limit"] and len(r["waits"]) == 24
                 and min(r["waits"]) > 0 and r["rss_kib"] > 0 and r["jobs"] >= r["queue_peak"] > 0
+                and r["cpu_ns"] > 0 and r["logical_bytes"] >= LENGTH and r["disk_bytes"] >= 0
                 and r["payload_bytes"] >= LENGTH and r["have_ns"] < DEADLINE_NS
                 and r["have_ns"] * r["limit"] * (512 << 10) >= LENGTH * 10**9,
                 "unverified or physically impossible sample")
@@ -64,6 +72,9 @@ def summary(rows):
         rates.append(speed)
         results.append(dict(limit=limit, bytes_s=round(speed), rss_kib=median(r["rss_kib"] for r in arm),
                             wait_ns=percentiles(w for r in arm for w in r["waits"]),
+                            cpu_s_gib=median(r["cpu_ns"] for r in arm) * (1 << 30) / LENGTH / 1e9,
+                            disk_bytes=median(r["disk_bytes"] for r in arm),
+                            logical_bytes=median(r["logical_bytes"] for r in arm),
                             queue_peak=max(r["queue_peak"] for r in arm),
                             queue_mean_ns=sum(r["queue_ns"] for r in arm) // sum(r["jobs"] for r in arm),
                             throttles=sum(r["throttles"] for r in arm),
@@ -95,10 +106,12 @@ def trial(bench, address, limit):
         send(child, f"connections\n{tracker.getsockname()[1]}\n{limit}\n".encode())
         identity = peer.announce(tracker, seeds, topic)
         armed = []
+        before = {}
 
         def start():
             require(not armed and message(child, time.monotonic() + 15) == b"armed 0", "missing gate")
             require(sample(child.pid).sockets == limit, "wrong peer count at the gate")
+            before.update(counters(child.pid))
             send(child, b"next\n")
             require(message(child, time.monotonic() + 15) == b"started", "gate not acknowledged")
             armed.append(time.monotonic_ns())
@@ -108,7 +121,11 @@ def trial(bench, address, limit):
             require(armed == [wire["start_ns"]] and wire["senders"] == limit, "missing peer")
             require(0 < wire["have_ns"] <= time.monotonic_ns() - armed[0], "invalid verification time")
             send(child, f"{wire['payload_bytes']}\n".encode())
-            result = parse(message(child, time.monotonic() + 45), wire["payload_bytes"])
+            result = parse(message(child, time.monotonic() + 45), wire["payload_bytes"], limit)
+            after = counters(child.pid)
+            cost = {key: after[key] - before[key] for key in before}
+            require(min(cost.values()) >= 0 and cost.pop("timestamp_ns") >= wire["have_ns"],
+                    "inconsistent process measurements")
             rss = high_water(child.pid)
             send(child, b"next\n")
             require(message(child, time.monotonic() + 45) == b"closed 0", "missing shutdown")
@@ -116,7 +133,7 @@ def trial(bench, address, limit):
             send(child, b"next\n")
             finish(child, time.monotonic() + 15)
         paced.verify(root, length=LENGTH, managed=False)
-        return dict(**result, rss_kib=rss, **wire)
+        return dict(**result, rss_kib=rss, **cost, **wire)
 
 
 def compare(bench):

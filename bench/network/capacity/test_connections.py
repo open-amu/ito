@@ -13,7 +13,8 @@ from check import ProtocolError
 def row(limit, elapsed=20_000_000_000, rss=20000, wait=1000):
     return dict(limit=limit, senders=limit, rss_kib=rss, have_ns=elapsed, valid=True,
                 waits=[wait] * 24, queue_peak=10, jobs=9000, queue_ns=90000,
-                throttles=6, throttled_ns=500, payload_bytes=128 << 20)
+                throttles=6, throttled_ns=500, payload_bytes=128 << 20, cpu_ns=125_000_000,
+                disk_bytes=130 << 20, logical_bytes=129 << 20)
 
 
 def rows(**values):
@@ -74,13 +75,45 @@ class Comparison(unittest.TestCase):
         sent = 128 << 20
         times = " ".join(f"{i * (5 << 20)},{i * 100000000},1000" for i in range(24))
         good = f"verified {sent} {sent} 9 9000 90000 5 100 {times}".encode()
-        self.assertEqual(study.parse(good, sent)["waits"], [1000] * 24)
+        self.assertEqual(study.parse(good, sent, 16)["waits"], [1000] * 24)
         for line in [good[:-5], good + b" 1", good.replace(b"0,0,", b"1,0,", 1),
                      good.replace(b" 9 ", b" 0 "), good.replace(b"100000000,", b"1,", 1)]:
             with self.assertRaises(ProtocolError):
-                study.parse(line, sent)
+                study.parse(line, sent, 100)
         with self.assertRaises(ProtocolError):
-            study.parse(good, sent + 16384)
+            study.parse(good, sent + 16384, 16)
+
+    def test_report_process_costs_for_the_same_work_and_reject_missing_counters(self):
+        sample = rows()
+        result = study.summary(sample)["results"][0]
+        self.assertEqual(result["cpu_s_gib"], 1)
+        self.assertEqual(result["disk_bytes"], 130 << 20)
+        self.assertEqual(result["logical_bytes"], 129 << 20)
+        for key, value in dict(cpu_ns=0, disk_bytes=-1, logical_bytes=(128 << 20) - 1).items():
+            sample = rows()
+            sample[0][key] = value
+            with self.assertRaises(ProtocolError):
+                study.summary(sample)
+
+    def test_the_first_seek_must_start_before_the_fastest_block(self):
+        sent = 128 << 20
+        for first in [20_833_334, 100_000_000]:
+            times = " ".join(f"{i * (5 << 20)},{first + i * 100000000},1000" for i in range(24))
+            line = f"verified {sent} {sent} 9 9000 90000 5 100 {times}".encode()
+            with self.assertRaises(ProtocolError):
+                study.parse(line, sent, 100)
+
+    def test_each_of_a_hundred_peers_can_pause_for_the_same_64_disk_jobs(self):
+        sent = 128 << 20
+        times = " ".join(f"{i * (5 << 20)},{i * 100000000},1000" for i in range(24))
+        line = f"verified {sent} {sent} 64 9000 90000 14000 100 {times}".encode()
+        self.assertEqual(study.parse(line, sent, 100)["throttles"], 14000)
+        with self.assertRaises(ProtocolError):
+            study.parse(line, sent, 64)
+        for bad in [line.replace(b"14000 ", b"14001 "), line.replace(b"14000 ", b"0 "),
+                    line.replace(b"14000 100 ", b"1 45000000001 ")]:
+            with self.assertRaises(ProtocolError):
+                study.parse(bad, sent, 100)
 
     def test_the_large_object_uses_the_same_numbered_blocks_and_a_distinct_identity(self):
         with tempfile.TemporaryDirectory() as directory:

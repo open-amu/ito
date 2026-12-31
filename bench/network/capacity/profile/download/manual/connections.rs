@@ -36,8 +36,7 @@ pub(super) fn measure(
     sample("armed", Duration::ZERO);
     let mut times = String::new();
     let start = Instant::now();
-    println!("started");
-    std::io::stdout().flush().expect("release peers");
+    let mut released = false;
     let deadline = start + WAIT;
     for index in 0..24 {
         let offset = index * (5 << 20);
@@ -62,6 +61,14 @@ pub(super) fn measure(
                         );
                     }
                     break now;
+                }
+                Ok(RangeStatus::Waiting(_)) if !released => {
+                    // A seek installs the window. Only the first poll can
+                    // submit the demand. Keep all senders gated until then.
+                    assert_eq!(index, 0);
+                    println!("started");
+                    std::io::stdout().flush().expect("release peers");
+                    released = true;
                 }
                 Ok(RangeStatus::Waiting(_)) | Err(WorkerError::Storage(StoreFailure::Busy)) => {
                     waiter.wait(Duration::from_millis(1)).expect("media wake");
@@ -89,7 +96,7 @@ pub(super) fn measure(
             && host
                 .checkpoints(driver)
                 .completion(binding)
-                .expect("seal")
+                .expect("observe verified pieces")
                 .all_verified()
         {
             break;
