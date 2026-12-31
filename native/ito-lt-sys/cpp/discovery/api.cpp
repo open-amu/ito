@@ -3,15 +3,14 @@
 #include "session.hpp"
 #include "../session/outputs.hpp"
 #include "authority.hpp"
-#include "../session/slots.hpp"
+#include "../session/process.hpp"
 #include <algorithm>
 
 namespace {
 using namespace ito::native;
 Slots<discovery::Session, SessionKind::discovery>& sessions()
 {
-    static Slots<discovery::Session, SessionKind::discovery> registry;
-    return registry;
+    return process_slots<discovery::Session, SessionKind::discovery>();
 }
 }
 

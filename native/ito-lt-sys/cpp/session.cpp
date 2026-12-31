@@ -3,7 +3,7 @@
 #include "ito_lt.h"
 #include "session/offline.hpp"
 #include "session/outputs.hpp"
-#include "session/slots.hpp"
+#include "session/process.hpp"
 
 namespace {
 using ito::native::Offline;
@@ -12,8 +12,7 @@ using ito::native::disjoint;
 
 ito::native::Slots<Offline>& sessions()
 {
-    static ito::native::Slots<Offline> registry;
-    return registry;
+    return ito::native::process_slots<Offline>();
 }
 }
 

@@ -1,6 +1,8 @@
 //! Only the application confirms the current network. The profile drives
 //! transfer, verification, announcement, cancellation and clean closure.
 
+#[path = "managed/exit.rs"]
+mod exit;
 #[path = "managed/private.rs"]
 pub(super) mod private;
 #[path = "managed/reconnect.rs"]
