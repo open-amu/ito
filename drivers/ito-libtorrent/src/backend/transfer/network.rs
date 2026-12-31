@@ -106,7 +106,7 @@ impl<W: ManagedWrite> NetworkDriver for Libtorrent<W> {
             if mode.tracked() && !live.has_selection() {
                 return Some(NetworkHold::Selection);
             }
-            live.transport_hold(listener.current().is_some())
+            live.transport_hold(listener.current().as_ref())
         })
         .unwrap_or(Some(NetworkHold::Unavailable))
     }

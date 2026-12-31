@@ -33,6 +33,7 @@ pub(super) struct Route {
     started: Option<RouteVersion>,
     endpoint: Option<ito_libtorrent::ListenerConfig>,
     retry_listener: Option<Instant>,
+    refused_mapping: Option<ito_libtorrent::ListenerConfig>,
     listening: Listening,
 }
 
@@ -97,6 +98,16 @@ impl SessionWorker<'_> {
         let network =
             Network::new(&*shared.store, history, &shared.scheduler).with_drivers(&**self.driver);
         let target = network.prepare(&policy, binding)?;
+        // A closed policy may skip endpoint selection entirely. Forget a
+        // refused gateway on host opt-out, even in that case. A temporary
+        // hold or a changed budget alone must not reopen the same mapping.
+        let settings = policy.policy().settings();
+        if !settings
+            .capabilities()
+            .contains(NetworkCapability::PortMapping)
+        {
+            self.network.refused_mapping = None;
+        }
         let scope = shared.store.owner_scope(history, self.task_id)?;
         let owner = scope.is_some() && !shared.closing.load(Ordering::Acquire);
         let mut requested = self.route_context(owner)?;
@@ -104,7 +115,7 @@ impl SessionWorker<'_> {
         let effective = policy.policy().evaluate(requested).settings();
         let allowed = effective
             .capabilities()
-            .supports_route(policy.policy().settings().capabilities());
+            .supports_route(settings.capabilities());
         let running = target.can_open() && authorised && self.running(task, binding, allowed)?;
         let blocked = if running {
             self.share(binding, requested.driver, policy.policy(), allowed)?
@@ -150,7 +161,7 @@ impl SessionWorker<'_> {
             }
             return Ok(DriveOutcome::Retry);
         }
-        if self.network.listener_review(progress)? {
+        if self.network.listener_review(progress, settings)? {
             self.network.invalidate();
             return Ok(DriveOutcome::More);
         }

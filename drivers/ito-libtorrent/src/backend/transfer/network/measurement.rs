@@ -2,12 +2,30 @@
 //! counter from the target policy.
 
 use super::{Live, ManagedWrite, Mode, Result};
-use crate::DriverError;
+use crate::{DriverError, backend::listener::Proof};
 use ito_domain::{NetworkCapability, NetworkLimits, NetworkSettings};
-use ito_lt_sys::TrackerPolicy;
+use ito_lt_sys::{ListenerPolicy, TrackerPolicy};
 use ito_ports::network::NetworkConnections;
+use std::time::Instant;
 
 impl<W: ManagedWrite> Live<W> {
+    // The pump and a synchronous readback can each receive the first
+    // refusal. Neither may certify a partially installed route.
+    pub(super) fn inspect_listener(&mut self, actual: Option<ListenerPolicy>) -> Result<bool> {
+        match self.ingress.inspect(actual)? {
+            Proof::Verified => Ok(false),
+            Proof::Mapped(_) => Ok(true),
+            Proof::Pending => Err(DriverError::Pending),
+            Proof::Refused => {
+                self.cooldown
+                    .fail(Instant::now(), super::cooldown::Scope::Mapping);
+                self.withdraw_transport()?;
+                // Wait for a subsequent physical inspection of the fence.
+                Err(DriverError::Pending)
+            }
+        }
+    }
+
     pub(super) fn measure(&mut self, mode: Mode) -> Result<(NetworkSettings, NetworkConnections)> {
         let actual = if mode.tracked() {
             self.native.inspect_route()?
@@ -28,7 +46,7 @@ impl<W: ManagedWrite> Live<W> {
         {
             return Err(DriverError::Native);
         }
-        let mapped = self.ingress.inspect(actual.policy.listener)?;
+        let mapped = self.inspect_listener(actual.policy.listener)?;
         translate(actual, mapped).ok_or(DriverError::Native)
     }
 }

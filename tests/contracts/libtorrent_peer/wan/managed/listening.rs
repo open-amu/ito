@@ -3,12 +3,14 @@
 
 #[path = "listening/slots.rs"]
 mod block;
+#[path = "listening/mapping.rs"]
+mod mapping;
 #[path = "listening/wire.rs"]
 mod wire;
 
 use super::{super::tls::Dns, *};
 use ito_domain::NetworkCapability::{HttpsTracker, Listen, Utp};
-use ito_profile::Listening;
+use ito_profile::{Listening, Mapping};
 use std::{
     io::{ErrorKind, Read},
     net::{TcpListener, UdpSocket},
@@ -21,7 +23,7 @@ const LOCAL: &str = "11.0.0.1";
 enum Route {
     Tcp,
     Utp,
-    Occupied,
+    Outgoing,
     Private,
 }
 
@@ -30,7 +32,7 @@ fn isolated_wan_managed_listener_advertises_only_a_bound_port_and_survives_a_col
     if !isolated() || std::env::var_os("ITO_WAN_NETEM").is_some() {
         return;
     }
-    for route in [Route::Tcp, Route::Utp, Route::Occupied] {
+    for route in [Route::Tcp, Route::Utp, Route::Outgoing] {
         exercise(route);
     }
     eprintln!("ITO_LINK managed_listener=passed");
@@ -55,7 +57,7 @@ fn settings(route: Route) -> NetworkSettings {
     let capabilities = match route {
         Route::Tcp => [Listen, OutboundTcp, HttpTracker].into(),
         Route::Private => [Listen, OutboundTcp, HttpsTracker].into(),
-        Route::Utp | Route::Occupied => [Listen, OutboundTcp, HttpTracker, Utp].into(),
+        Route::Utp | Route::Outgoing => [Listen, OutboundTcp, HttpTracker, Utp].into(),
     };
     NetworkSettings::new(
         capabilities,
@@ -98,7 +100,7 @@ fn exercise(route: Route) {
     }
     vacant(port);
 
-    let occupied = (route == Route::Occupied).then(|| {
+    let occupied = (route == Route::Outgoing).then(|| {
         let holder = TcpListener::bind((LOCAL, port)).expect("foreign listener");
         holder.set_nonblocking(true).expect("inspect queue");
         holder
@@ -109,6 +111,7 @@ fn exercise(route: Route) {
         Listening::Active {
             port,
             utp: route == Route::Utp,
+            mapping: Mapping::Off,
         }
     };
     host.configure_network(settings(route), Default::default())
@@ -161,7 +164,8 @@ fn exercise(route: Route) {
     if route == Route::Tcp {
         assert_eq!(listening(), expected);
     }
-    let closing = host.configure_network(NetworkSettings::CLOSED, Default::default())
+    let closing = host
+        .configure_network(NetworkSettings::CLOSED, Default::default())
         .expect("withdraw");
     // Hiding the obsolete review is immediate. The writer's observation
     // of the new policy and kernel release can still be outstanding.
@@ -171,7 +175,10 @@ fn exercise(route: Route) {
             let status = app.task_view(task.task).expect("current").status;
             assert_eq!(status.listening, Listening::Off);
             let observed = status.network?;
-            assert_eq!(observed.network_version(), closing.policy().network_version());
+            assert_eq!(
+                observed.network_version(),
+                closing.policy().network_version()
+            );
             assert_eq!(observed.settings(), NetworkSettings::CLOSED);
             Some(())
         });

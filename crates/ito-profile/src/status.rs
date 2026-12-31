@@ -9,7 +9,8 @@ mod sharing;
 #[cfg(test)]
 pub(crate) use TaskBlocker::*;
 pub use model::{
-    Activity, Discovery, DiscoveryIssue, Listening, TaskStatus, TaskView, Traffic, WaitReason,
+    Activity, Discovery, DiscoveryIssue, Listening, Mapping, TaskStatus, TaskView, Traffic,
+    WaitReason,
 };
 #[cfg(test)]
 pub(crate) use reason::network;

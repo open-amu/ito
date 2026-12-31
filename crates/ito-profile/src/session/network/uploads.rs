@@ -30,7 +30,9 @@ impl SessionWorker<'_> {
         // A disabled writer never needs a new seal just to report that
         // its gate is closed. Still check for a previous physical grant.
         if policy == SharingPolicy::Disabled {
-            let peers = self.read_uploads(task, binding, false).inspect_err(inhibit)?;
+            let peers = self
+                .read_uploads(task, binding, false)
+                .inspect_err(inhibit)?;
             let sample = self.checkpoints.record_completion(binding)?;
             return Ok((sample, peers));
         }
@@ -41,7 +43,9 @@ impl SessionWorker<'_> {
         let (sample, active) = self
             .reconcile(task, binding, &policy)
             .inspect_err(inhibit)?;
-        let peers = self.read_uploads(task, binding, active).inspect_err(inhibit)?;
+        let peers = self
+            .read_uploads(task, binding, active)
+            .inspect_err(inhibit)?;
         Ok((sample, peers))
     }
 

@@ -5,6 +5,7 @@ mod bound;
 mod config;
 mod slot;
 use bound::Bound;
+pub(super) use bound::Proof;
 pub(super) use slot::ListenerSlot;
 #[cfg(test)]
 mod tests;
@@ -86,7 +87,7 @@ impl Listener {
         endpoint: SocketAddr,
         udp: Option<u16>,
         now: Instant,
-    ) -> Result<Option<MappedPorts>> {
+    ) -> Result<Proof> {
         let Phase::Bound(bound) = &mut self.0 else {
             return Err(DriverError::Unauthorized);
         };

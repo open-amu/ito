@@ -2,6 +2,7 @@
 //! chooses the next endpoint. Only a matching physical review publishes it.
 
 use super::*;
+use crate::Mapping;
 use ito_libtorrent::ListenerConfig;
 use ito_ports::network::{NetworkAction, NetworkHold, NetworkSessionStore};
 use ito_runtime::NetworkSnapshot;
@@ -30,7 +31,20 @@ impl SessionWorker<'_> {
             .shared
             .listener_port(binding.attempt.execution.session)?;
         let selected = ito_network_sys::observe().ok().and_then(|survey| {
-            endpoint::select(&survey, port, caps.contains(NetworkCapability::Ipv6))
+            let ipv6 = caps.contains(NetworkCapability::Ipv6);
+            let full = endpoint::select(
+                &survey,
+                port,
+                ipv6,
+                caps.contains(NetworkCapability::PortMapping),
+            );
+            // A quiet router should not tear down a healthy listener on
+            // each review. A new address, gateway or opt-in can try again.
+            if full.is_some() && full == self.network.refused_mapping {
+                return endpoint::select(&survey, port, ipv6, false);
+            }
+            self.network.refused_mapping = None;
+            full
         });
         self.network.listening = if selected.is_some() {
             Listening::Pending
@@ -91,8 +105,20 @@ impl Route {
     pub(super) fn listener_review(
         &mut self,
         progress: NetworkProgress,
+        requested: NetworkSettings,
     ) -> Result<bool, ProfileError> {
         match progress {
+            NetworkProgress::Deferred(NetworkHold::MappingUnavailable(_)) => {
+                // Only a physical closure can yield Deferred. Keep the
+                // same writer, then replace its endpoint without NAT-PMP.
+                let refused = self
+                    .endpoint
+                    .as_ref()
+                    .filter(|c| c.mapping_enabled())
+                    .ok_or(StoreFailure::InvalidPlan)?;
+                self.refused_mapping = Some(refused.clone());
+                return Ok(true);
+            }
             NetworkProgress::Deferred(NetworkHold::ListenerUnavailable(delay)) => {
                 let retry = Instant::now()
                     .checked_add(delay)
@@ -109,6 +135,21 @@ impl Route {
                 let config = self.endpoint.as_ref().ok_or(StoreFailure::InvalidPlan)?;
                 self.listening = Listening::Active {
                     port: config.endpoint().port(),
+                    mapping: if settings
+                        .capabilities()
+                        .contains(NetworkCapability::PortMapping)
+                    {
+                        Mapping::Active
+                    } else if !requested
+                        .capabilities()
+                        .contains(NetworkCapability::PortMapping)
+                    {
+                        Mapping::Off
+                    } else if self.refused_mapping.is_some() {
+                        Mapping::Failed
+                    } else {
+                        Mapping::Unavailable
+                    },
                     utp: settings.capabilities().contains(NetworkCapability::Utp),
                 };
             }

@@ -6,6 +6,74 @@ use crate::{Filter, ListUpdate, NetworkCapability::*, NetworkLimits};
 use ito_domain::{NetworkDenial, NetworkPolicy};
 
 #[test]
+fn closing_the_host_policy_forgets_a_refused_gateway_even_when_no_listener_is_selected() {
+    use ito_libtorrent::ListenerConfig;
+    use ito_ports::network::NetworkHold;
+    use std::num::NonZeroU32;
+
+    let _sessions = sessions();
+    let (_temp, app, _) = unscheduled();
+    let shared = &app.shared;
+    let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
+    let requested = NetworkSettings::new(
+        [Listen, PortMapping].into(),
+        NetworkLimits::new(16, 65_536, 8192).expect("budget"),
+    )
+    .expect("mapped listener");
+    let publish = |settings, shares, switching| {
+        let policy = network
+            .configure_shared(
+                &network.policy().expect("prior"),
+                settings,
+                crate::NetworkConditions {
+                    switching,
+                    ..Default::default()
+                },
+                shares,
+            )
+            .expect("confirm");
+        *shared.network.lock().expect("policy") = Some(policy);
+    };
+    let task_id = add(&app, 2).task;
+    writer(&app, task_id, |worker, binding| {
+        select(worker, binding);
+        let plain = ListenerConfig::new([10, 0, 0, 2].into(), NonZeroU32::MIN, 4101)
+            .expect("local listener");
+        let mapped = plain
+            .clone()
+            .with_mapping([10, 0, 0, 1].into())
+            .expect("gateway");
+        worker.network.endpoint = Some(mapped.clone());
+        let refused =
+            NetworkProgress::Deferred(NetworkHold::MappingUnavailable(Duration::from_secs(30)));
+        assert!(
+            worker
+                .network
+                .listener_review(refused, requested)
+                .expect("withdraw")
+        );
+        worker.network.invalidate();
+        worker.network.endpoint = Some(plain);
+
+        // Keep the physical route closed throughout. A budget change
+        // while switching networks does not request another gateway attempt.
+        for shares in [crate::SESSIONS, std::num::NonZeroU8::MIN] {
+            publish(requested, shares, true);
+            restrict(&app, worker, binding);
+            assert_eq!(worker.network.refused_mapping.as_ref(), Some(&mapped));
+        }
+        publish(NetworkSettings::CLOSED, std::num::NonZeroU8::MIN, false);
+        restrict(&app, worker, binding);
+        assert_eq!(worker.network.refused_mapping, None);
+        publish(requested, std::num::NonZeroU8::MIN, true);
+        restrict(&app, worker, binding);
+        assert_eq!(worker.network.refused_mapping, None);
+    });
+    shared.stop();
+    shared.announcers.join().expect("join");
+}
+
+#[test]
 fn unverified_protocols_do_not_prove_missing_sources_or_active_discovery() {
     let _sessions = sessions();
     let (_temp, app, _) = unscheduled();

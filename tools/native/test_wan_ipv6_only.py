@@ -19,7 +19,7 @@ class IPv6OnlyTests(unittest.TestCase):
     def test_ipv6_is_an_additional_namespace_not_a_plain_or_shaped_sample(self):
         for release in (False, True):
             self.assertEqual(wan.environment(release, False)["expected_modes"],
-                             ["plain", "netem", "ipv6"])
+                             ["plain", "netem", "ipv6", "gateway"])
             self.assertEqual(wan.environment(release, True)["expected_modes"], ["plain"])
         self.assertNotIn("isolated_wan", NAME)
 
@@ -58,7 +58,8 @@ class IPv6OnlyTests(unittest.TestCase):
         self.report = self.directory / "ipv6.json"
 
     def test_every_required_phase_is_checked_and_the_delivery_is_bounded(self):
-        with (patch.dict(os.environ, ITO_WAN_NETEM="1", ITO_LT_SEED="unused", ITO_ISOLATED_LAN="1"),
+        with (patch.dict(os.environ, clear=True, ITO_WAN_NETEM="1", ITO_LT_SEED="unused", ITO_ISOLATED_LAN="1",
+                         ITO_WAN_GATEWAY="1"),
               patch.object(wan, "capture", side_effect=["", f"{NAME}: test\n", ""]) as capture,
               patch.object(wan, "verify_target") as verify,
               patch.object(wan.subprocess, "run",
@@ -73,7 +74,7 @@ class IPv6OnlyTests(unittest.TestCase):
         env = run.call_args.kwargs["env"]
         self.assertEqual(env["ITO_ISOLATED_WAN"], "1")
         self.assertEqual(env["ITO_WAN_IPV6_ONLY"], "1")
-        for key in ("ITO_LT_SEED", "ITO_WAN_NETEM", "ITO_ISOLATED_LAN"):
+        for key in ("ITO_LT_SEED", "ITO_WAN_NETEM", "ITO_ISOLATED_LAN", "ITO_WAN_GATEWAY"):
             self.assertNotIn(key, env)
         result = json.loads(self.report.read_text())
         self.assertEqual(result["status"], "passed")

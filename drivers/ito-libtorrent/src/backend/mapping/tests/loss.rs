@@ -94,3 +94,22 @@ fn a_late_answer_cannot_restart_a_short_expired_lease() {
     assert_eq!(router.reply(&response(TCP, STREAM, 1, 100)), Releasing);
     assert_eq!(router.deleted(TCP), Failed);
 }
+
+#[test]
+fn a_tcp_delete_ack_starts_udp_but_leaves_a_duplicate_for_the_next_turn() {
+    let mut router = Router::new(true);
+    assert_eq!(router.assign(TCP, STREAM, 7200), Pending);
+    assert!(matches!(router.assign(UDP, DATAGRAM, 7200), Active(_)));
+    assert_eq!(router.mapping.revoke(router.now), Releasing);
+    router.expect(TCP, 0);
+    let ack = response(TCP, 0, 0, 130);
+    router.peer.send(&ack).expect("first acknowledgement");
+    assert_eq!(router.reply(&ack), Releasing);
+    router.expect(UDP, 0);
+    let mut queued = [0; 17];
+    assert_eq!(router.mapping.socket.peek(&mut queued).ok(), Some(16));
+    assert_eq!(queued[..16], ack);
+    assert_eq!(router.check(), Releasing);
+    assert_eq!(router.reply(&response(UDP, 0, 0, 130)), Released);
+    router.quiet();
+}

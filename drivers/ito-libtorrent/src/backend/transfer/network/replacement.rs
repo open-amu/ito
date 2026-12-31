@@ -57,6 +57,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             if !owner.allows_transport() {
                 return Err(DriverError::Unauthorized);
             }
+            let shutdown = owner.shutdown.clone();
             let live = owner.transport(&closed).ok_or(DriverError::Unauthorized)?;
             if !live.has_selection() || !live.route.allows_replacement(&closed) {
                 return Err(DriverError::Unauthorized);
@@ -69,7 +70,10 @@ impl<W: ManagedWrite> Libtorrent<W> {
             if live.read_pause()? {
                 return Err(DriverError::Unauthorized);
             }
-            slot.publish(&owner.shutdown, closed.sequence, config)
+            if slot.publish(&shutdown, closed.sequence, config)? {
+                live.cooldown.endpoint_changed();
+            }
+            Ok(())
         })?
     }
 }

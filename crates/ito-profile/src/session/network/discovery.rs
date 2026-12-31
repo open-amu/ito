@@ -15,6 +15,24 @@ pub(crate) fn trackers(caps: NetworkCapabilities) -> bool {
         .any(|cap| is_tracker(cap) && caps.contains(cap))
 }
 
+// A confirmed fallback listener has no mapping in its physical grant.
+// Retain the reason only while the application still requests one.
+fn mapping_matches(
+    mapping: crate::Mapping,
+    requested: NetworkCapabilities,
+    actual: NetworkCapabilities,
+) -> bool {
+    use crate::Mapping;
+    use NetworkCapability::PortMapping;
+    let requested = requested.contains(PortMapping);
+    let active = actual.contains(PortMapping);
+    match mapping {
+        Mapping::Off => !requested && !active,
+        Mapping::Unavailable | Mapping::Failed => requested && !active,
+        Mapping::Active => requested && active,
+    }
+}
+
 impl Route {
     pub(super) fn families(&self, caps: NetworkCapabilities) -> PeerFamilies {
         if !caps.contains(NetworkCapability::Ipv6) {
@@ -84,14 +102,19 @@ impl Route {
                 && context.user.contains(NetworkCapability::Listen)
             {
                 observation.listening = match self.listening {
-                    Listening::Active { utp, .. }
+                    Listening::Active { utp, mapping, .. }
                         if !matches!(fact, RouteFact::Active(_))
                             || !caps.contains(NetworkCapability::Listen)
-                            || utp != caps.contains(NetworkCapability::Utp) =>
+                            || utp != caps.contains(NetworkCapability::Utp)
+                            || !mapping_matches(mapping, requested, caps) =>
                     {
                         Listening::Off
                     }
-                    state => state,
+                    Listening::Off
+                    | Listening::Pending
+                    | Listening::Unavailable
+                    | Listening::PortUnavailable
+                    | Listening::Active { .. } => self.listening,
                 };
             }
         }

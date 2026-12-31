@@ -146,6 +146,12 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(evidence.locations(b"panicked at wan/discovery/announcement.rs:80:1:"),
                          " at announcement.rs:80")
         self.assertEqual(evidence.locations(b"panicked at wan/discovery/v2.rs:70:1:"), " at v2.rs:70")
+        listeners = b"\n".join([
+            b"panicked at wan/managed/listening/slots.rs:121:21:",
+            b"panicked at wan/tracker_ipv6/outbound.rs:47:9:",
+            b"panicked at wan/tracker_ipv6/outbound.rs:48:1: private",
+        ])
+        self.assertEqual(evidence.locations(listeners), " at slots.rs:121, outbound.rs:47")
         raw = b"\n".join([
             b"thread 'secret' panicked at /home/name/tests/contracts/libtorrent_peer/wan/profile.rs:53:9:",
             b"panicked at passkey.rs:2:10:", b"panicked at tracker.rs:0:1:",

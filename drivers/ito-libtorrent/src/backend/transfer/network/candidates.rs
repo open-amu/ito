@@ -191,7 +191,8 @@ impl<W: ManagedWrite> Live<W> {
             Ok(()) => Ok(()),
             Err(DriverError::Pending) => Err(DriverError::Pending),
             Err(_) => {
-                self.cooldown.start(Instant::now());
+                self.cooldown
+                    .fail(Instant::now(), super::cooldown::Scope::Transport);
                 self.withdraw_transport()?;
                 Err(DriverError::Pending)
             }

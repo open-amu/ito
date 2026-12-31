@@ -147,7 +147,7 @@ impl<W: ManagedWrite> Live<W> {
             if error == DriverError::Pending {
                 return Ok(());
             }
-            self.cooldown.start(now);
+            self.cooldown.fail(now, super::cooldown::Scope::Transport);
             // Never continue with partial observations or stale candidates.
             self.withdraw_transport()?;
             return Ok(());

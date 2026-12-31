@@ -29,6 +29,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     assert!(build.network.contains(NetworkCapability::Listen));
     assert!(build.network.contains(NetworkCapability::Utp));
+    assert!(build.network.contains(NetworkCapability::PortMapping));
     let workspace = tempfile::tempdir()?;
     let database = workspace.path().join("database");
     let downloads = workspace.path().join("downloads");
@@ -64,6 +65,8 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     // Public torrents use the default DHT contacts. PEX needs an existing connection.
     // IPv6 DHT and outbound TCP work without a listener. Add Listen to advertise
     // only on a matching global address, and Utp to accept that transport too.
+    // With Listen, opt into PortMapping for NAT-PMP. Listening::Active
+    // reports the local port and a separate Mapping result.
     let features = [OutboundTcp, Ipv6, HttpTracker, Dht, Pex];
     let budget = NetworkSettings::new(
         features.into(),

@@ -21,13 +21,7 @@ fn until<T>(mut poll: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-fn assignment(
-    router: &UdpSocket,
-    protocol: u8,
-    internal: u16,
-    external: u16,
-    mut advance: impl FnMut(),
-) {
+fn receive(router: &UdpSocket, size: usize, mut advance: impl FnMut()) -> ([u8; 13], SocketAddr) {
     let mut request = [0; 13];
     let (length, source) = until(|| match router.recv_from(&mut request) {
         Ok(value) => Some(value),
@@ -38,7 +32,20 @@ fn assignment(
         }
     });
     assert_eq!(source.ip(), HOST);
-    assert_eq!(length, 12);
+    assert_eq!(length, size);
+    (request, source)
+}
+
+fn assignment(
+    router: &UdpSocket,
+    client: SocketAddr,
+    protocol: u8,
+    internal: u16,
+    external: u16,
+    advance: impl FnMut(),
+) {
+    let (request, source) = receive(router, 12, advance);
+    assert_eq!(source, client);
     assert_eq!(request[..4], [0, protocol, 0, 0]);
     assert_eq!(request[4..6], internal.to_be_bytes());
     let seconds: u32 = if external == 0 { 0 } else { 7200 };
@@ -114,8 +121,19 @@ fn isolated_lan_mapping_is_confirmed_before_announcement_and_deleted_after_a_top
             .kind(),
         ErrorKind::WouldBlock
     );
+    let (query, client) = receive(&router, 2, || {
+        assert_eq!(owner.discover(TOPIC), Err(DriverError::Pending));
+        assert_eq!(
+            owner.inspect(tcp.into(), Some(udp), Instant::now()),
+            Err(DriverError::Pending)
+        );
+    });
+    assert_eq!(query[..2], [0, 0]);
+    router
+        .send_to(&[0, 128, 0, 0, 0, 0, 0, 100, 12, 0, 0, 1], client)
+        .expect("address response");
     for (protocol, internal, external) in [(2, tcp.port(), 48001), (1, udp, 48002)] {
-        assignment(&router, protocol, internal, external, || {
+        assignment(&router, client, protocol, internal, external, || {
             assert_eq!(owner.discover(TOPIC), Err(DriverError::Pending));
             assert_eq!(
                 owner.inspect(tcp.into(), Some(udp), Instant::now()),
@@ -125,7 +143,7 @@ fn isolated_lan_mapping_is_confirmed_before_announcement_and_deleted_after_a_top
     }
     let ports = until(
         || match owner.inspect(tcp.into(), Some(udp), Instant::now()) {
-            Ok(Some(ports)) => Some(ports),
+            Ok(crate::backend::listener::Proof::Mapped(ports)) => Some(ports),
             Err(DriverError::Pending) => None,
             _ => panic!("no mapping"),
         },
@@ -161,7 +179,7 @@ fn isolated_lan_mapping_is_confirmed_before_announcement_and_deleted_after_a_top
     remote.close().expect("remote closed");
     let _released = UdpSocket::bind(("239.192.152.143", 6771)).expect("local left before cleanup");
     for (protocol, internal) in [(2, tcp.port()), (1, udp)] {
-        assignment(&router, protocol, internal, 0, || {
+        assignment(&router, client, protocol, internal, 0, || {
             assert_eq!(owner.revoke(Instant::now()), Err(DriverError::Pending));
             assert!(!owner.inhibited());
         });

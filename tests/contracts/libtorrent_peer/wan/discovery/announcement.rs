@@ -9,8 +9,8 @@ use crate::wan::{
     tls::Dns,
 };
 use ito_profile::{
-    Activity, Discovery, Listening, ManagedProfile, NetworkLimits, NetworkSettings, ReadStatus,
-    ShutdownState,
+    Activity, Discovery, Listening, ManagedProfile, Mapping, NetworkLimits, NetworkSettings,
+    ReadStatus, ShutdownState,
 };
 use std::{
     io::{ErrorKind, Write},
@@ -91,6 +91,7 @@ fn isolated_wan_managed_dht_advertises_only_the_verified_listener_on_its_own_add
                 == Listening::Active {
                     port: advertised,
                     utp: false,
+                    mapping: Mapping::Off,
                 })
         .then_some(())
     });

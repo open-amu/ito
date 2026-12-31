@@ -61,6 +61,7 @@ fn a_listener_without_discovery_sources_does_not_report_a_search() {
     let active = crate::Listening::Active {
         port: 4101,
         utp: false,
+        mapping: crate::Mapping::Off,
     };
     sample.listening = active;
     let report = Report::Live(Hold::default(), RouteFact::Active(None), sample);
@@ -69,6 +70,35 @@ fn a_listener_without_discovery_sources_does_not_report_a_search() {
     assert_eq!(result.discovery, Discovery::Off);
     assert_eq!(result.listening, active);
     assert_eq!(result.network.expect("listener").denial(Listen), None);
+}
+
+#[test]
+fn a_verified_mapping_neither_needs_nor_supplies_tracker_authentication() {
+    let (_, task, binding) = fixture::confirmed(1);
+    let now = Instant::now();
+    let mut sample = Observation::transferring(&task, binding, now);
+    sample.network = Some(review(2, [Listen, PortMapping, HttpTracker]));
+    sample.listening = crate::Listening::Active {
+        port: 4101,
+        utp: false,
+        mapping: crate::Mapping::Active,
+    };
+    for (tracker, expected, visible) in [
+        (Some(AnnounceResult::Authenticating), Discovery::Off, false),
+        (
+            Some(AnnounceResult::Keys),
+            Discovery::Failed(DiscoveryIssue::Keys),
+            false,
+        ),
+        (None, Discovery::Active, true),
+    ] {
+        let report = Report::Live(Hold::default(), RouteFact::Active(tracker), sample.clone());
+        let mut result = reason::status(&task, report, now);
+        current(&mut result, None);
+        assert_eq!(result.listening, sample.listening);
+        assert_eq!(result.discovery, expected);
+        assert_eq!(result.network.is_some(), visible);
+    }
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 use super::{
     Live, ManagedWrite, Mode, NetworkAction, NetworkCapability, NetworkSettings, Result,
-    TrackerPolicy, Transport,
+    TrackerPolicy, Transport, cooldown::Scope,
 };
 use crate::backend::{ListenerConfig, listener::GatewayReceipt};
 use ito_ports::network::NetworkHold;
@@ -21,16 +21,19 @@ impl<W: ManagedWrite> Live<W> {
                 .native
                 .inspect_route()
                 .map_err(crate::DriverError::from)
-                .and_then(|proof| self.ingress.inspect(proof.policy.listener));
+                .and_then(|proof| self.inspect_listener(proof.policy.listener));
             if matches!(result, Err(error) if error != crate::DriverError::Pending) {
-                self.cooldown.start(Instant::now());
+                self.cooldown.fail(Instant::now(), Scope::Transport);
                 self.withdraw_transport()?;
             }
         }
         Ok(())
     }
 
-    pub(super) fn transport_hold(&mut self, registered: bool) -> Option<NetworkHold> {
+    pub(super) fn transport_hold(
+        &mut self,
+        registered: Option<&ListenerConfig>,
+    ) -> Option<NetworkHold> {
         // A failed renewal can start a cooldown and leave cleanup unconfirmed.
         // Expiry cannot reopen a listener whose retirement is irreversible.
         if self.ingress.inhibited() {
@@ -72,7 +75,7 @@ impl<W: ManagedWrite> Live<W> {
                     .any(|c| settings.capabilities().contains(c)))
             && self.permits_policy(mode, &action)
             && self.route.permits(&action)
-            && self.transport_hold(listener.is_some()).is_none()
+            && self.transport_hold(listener).is_none()
             && self
                 .measure(mode)
                 .is_ok_and(|(actual, _)| self.route.matches(actual))
@@ -86,14 +89,29 @@ impl<W: ManagedWrite> Live<W> {
         // Consume the sequence even when native acceptance is uncertain.
         self.route.fence(action.sequence);
         self.proxy = proxy.filter(|_| settings != NetworkSettings::CLOSED);
-        let mut listener_failed = false;
+        let mut failure = grant
+            .filter(|_| settings != NetworkSettings::CLOSED)
+            .map(|_| Scope::Transport);
         if let Some(transport) = grant
             && self.restrict_discovery(settings.capabilities()).is_ok()
-            && self.ingress.revoke().is_ok()
+            && self
+                .ingress
+                .revoke()
+                .inspect_err(|error| {
+                    // A restriction may preserve listening. Deleting the old
+                    // leases takes more than one turn even on a healthy route.
+                    // Fence this attempt, then wait for withdrawal readback.
+                    if *error == crate::DriverError::Pending {
+                        failure = None;
+                    }
+                })
+                .is_ok()
             && self
                 .configure(mode, transport, &action, listener)
                 .inspect_err(|_| {
-                    listener_failed = settings.capabilities().contains(NetworkCapability::Listen)
+                    if settings.capabilities().contains(NetworkCapability::Listen) {
+                        failure = Some(Scope::Listener);
+                    }
                 })
                 .is_ok()
             && self
@@ -111,10 +129,8 @@ impl<W: ManagedWrite> Live<W> {
         } else {
             // Only back off a locally attempted opening. Never delay
             // withdrawal, or penalize a stale or unauthorized action.
-            if listener_failed {
-                self.cooldown.listener_failed(Instant::now());
-            } else if grant.is_some() && settings != NetworkSettings::CLOSED {
-                self.cooldown.start(Instant::now());
+            if let Some(scope) = failure {
+                self.cooldown.fail(Instant::now(), scope);
             }
             let _ = self.withdraw_transport();
         }

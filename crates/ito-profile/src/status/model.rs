@@ -68,7 +68,25 @@ pub enum Listening {
         port: u16,
         /// Whether the same port also accepts uTP.
         utp: bool,
+        /// NAT-PMP result on this listener and its current transports.
+        mapping: Mapping,
     },
+}
+
+/// The latest mapping observation on a confirmed listener. A gateway
+/// reply does not establish public reachability.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Mapping {
+    /// No mapping was requested.
+    #[default]
+    Off,
+    /// No eligible IPv4 gateway was observed for the listening address.
+    Unavailable,
+    /// The attempt failed and cleanup is complete. The local listener remains open.
+    Failed,
+    /// The driver verified the mapping for every requested transport.
+    Active,
 }
 
 /// What the host can expect from the current intent.

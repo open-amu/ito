@@ -34,6 +34,9 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 只连出的 IPv6 | `outbound_ipv6` | Direct TCP grant for IPv6 peers without a bound listener | No incoming socket, proxy permission or new source |
 | 监听端口组 | `ListenerPorts`, `ProfileOptions::listening_port` | Stable base followed by one port per live writer slot | A reservation grants no transport |
 | 监听状态 | `Listening`, `TaskStatus::listening` | The latest matching listener observation, including its bound port | Independent of public reachability |
+| 映射状态 | `Mapping`, `Listening::Active` | Off, no eligible gateway, failed attempt or confirmed lease | The listener port is local |
+| 映射暂缓 | `NetworkHold::MappingUnavailable` | A failed mapping on this endpoint after verified closure can drop just the mapping | Unconfirmed deletion inhibits reuse |
+| 端口映射 | `NatPmp`, `MappingGrant`, `MappingStatus` | An authorized same-link gateway leases and deletes ports | A successful address query proves no lease |
 | 监听设置 | `ListenerConfig`, `ListenerSlot`, `replace_listener` | One endpoint choice per verified closed route on a live writer | No port is opened by replacement |
 | 本机网络观察 | `NetworkSurvey`, `InterfaceAddress`, `DefaultRoute`, `Interfaces`, `AddressList` | A bounded sample of assigned addresses, prefixes and default next hops by OS interface index | No address selection, bind authority or reachability proof |
 | 对端地址族 | `PeerFamilies` | Endpoint families usable by this transfer, sharing one candidate budget | The tracker's own family does not decide the peers' |

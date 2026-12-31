@@ -58,6 +58,7 @@ fn build_information_matches_acceptance_of_every_network_capability() {
             Pex,
             Listen,
             Utp,
+            PortMapping,
             Ipv6
         ]
         .into()

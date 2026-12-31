@@ -38,7 +38,7 @@ impl ListenerSlot {
         shutdown: &Fence,
         closed: NetworkSequence,
         config: Option<ListenerConfig>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut current = self.0.lock().map_err(|_| DriverError::Closed)?;
         // A shutdown request can run during physical inspection. Order
         // publication against it before releasing the snapshot to readers.
@@ -49,10 +49,11 @@ impl ListenerSlot {
         {
             return Err(DriverError::Unauthorized);
         }
+        let changed = current.config != config;
         *current = Choice {
             config,
             used: Some(closed),
         };
-        Ok(())
+        Ok(changed)
     }
 }

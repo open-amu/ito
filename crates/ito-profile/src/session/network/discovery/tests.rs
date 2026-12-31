@@ -1,6 +1,8 @@
 //! An incoming port and the authenticated sources can become available
 //! independently. Close both views on a stale review or shutdown.
 
+mod mapping;
+
 use super::*;
 use crate::{Discovery, NetworkLimits, Projection, TaskView, fixture, status};
 use NetworkCapability::{HttpTracker, Listen, OutboundTcp, Utp};
@@ -77,6 +79,7 @@ fn check_late_delivery(stopping: bool) {
     let active = Listening::Active {
         port: 4101,
         utp: true,
+        mapping: crate::Mapping::Off,
     };
     let mut route = Route::default();
     let now = Instant::now();

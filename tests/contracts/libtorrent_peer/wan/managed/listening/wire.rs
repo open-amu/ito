@@ -1,5 +1,5 @@
-//! The HTTP station replies with no peers except in the collision case.
-//! Only then may an outgoing connection account for the payload.
+//! The HTTP station provides a candidate only when an outgoing connection
+//! must account for the payload, including after a mapping failure.
 
 use super::*;
 use std::{
@@ -84,11 +84,31 @@ impl Drop for Seed {
     }
 }
 
+pub(super) fn respond(mut socket: TcpStream, candidate: Option<[u8; 2]>) {
+    let mut body = if let Some(port) = candidate {
+        assert!(u16::from_be_bytes(port) >= 1024);
+        let mut bytes = b"d8:intervali1800e5:peers6:".to_vec();
+        bytes.extend([12, 0, 0, 1]);
+        bytes.extend(port);
+        bytes
+    } else {
+        b"d8:intervali1800e5:peers0:".to_vec()
+    };
+    body.push(b'e');
+    write!(
+        socket,
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .expect("HTTP status");
+    socket.write_all(&body).expect("candidate list");
+}
+
 pub(super) fn transfer(route: Route, port: u16, request: Option<TcpStream>) {
     let mode = match route {
         Route::Tcp => "tcp4",
         Route::Utp => "utp4",
-        Route::Occupied => "outgoing",
+        Route::Outgoing => "outgoing",
         Route::Private => "private4",
     };
     // Load the lower-level seed as a module. This entry point checks the
@@ -110,26 +130,15 @@ pub(super) fn transfer(route: Route, port: u16, request: Option<TcpStream>) {
             .expect("isolated peer"),
     );
     let mut signal = seed.0.stdout.take().expect("peer signals");
-    if let Some(mut socket) = request {
-        let mut body = if route == Route::Occupied {
+    if let Some(socket) = request {
+        let candidate = if route == Route::Outgoing {
             let mut port = [0; 2];
             signal.read_exact(&mut port).expect("outbound target");
-            assert!(u16::from_be_bytes(port) >= 1024);
-            let mut bytes = b"d8:intervali1800e5:peers6:".to_vec();
-            bytes.extend([12, 0, 0, 1]);
-            bytes.extend(port);
-            bytes
+            Some(port)
         } else {
-            b"d8:intervali1800e5:peers0:".to_vec()
+            None
         };
-        body.push(b'e');
-        write!(
-            socket,
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        )
-        .expect("HTTP status");
-        socket.write_all(&body).expect("candidate list");
+        respond(socket, candidate);
     }
     let mut ready = [0];
     signal.read_exact(&mut ready).expect("handshake");

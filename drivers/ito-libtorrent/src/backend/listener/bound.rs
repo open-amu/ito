@@ -15,7 +15,9 @@ pub(super) struct Bound {
     proof: Proof,
 }
 
-enum Proof {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::backend) enum Proof {
+    Refused,
     Pending,
     Verified,
     Mapped(MappedPorts),
@@ -55,7 +57,12 @@ impl Bound {
             None
         };
         let gateway = if caps.contains(NetworkCapability::PortMapping) {
-            Some(NatPmp::open(config.mapping(udp)?, settings)?)
+            match NatPmp::open(config.mapping(udp)?, settings) {
+                Ok(mapping) => Some(mapping),
+                // A local socket failure precedes even the initial query.
+                Err(DriverError::Native) => None,
+                Err(error) => return Err(error),
+            }
         } else {
             None
         };
@@ -63,8 +70,12 @@ impl Bound {
             endpoint,
             udp,
             local,
+            proof: if gateway.is_none() && caps.contains(NetworkCapability::PortMapping) {
+                Proof::Refused
+            } else {
+                Proof::Pending
+            },
             gateway,
-            proof: Proof::Pending,
         })
     }
 
@@ -80,7 +91,10 @@ impl Bound {
         endpoint: SocketAddr,
         udp: Option<u16>,
         now: Instant,
-    ) -> Result<Option<MappedPorts>> {
+    ) -> Result<Proof> {
+        if self.proof == Proof::Refused {
+            return Ok(Proof::Refused);
+        }
         self.proof = Proof::Pending;
         if self.endpoint != endpoint || self.udp != udp {
             return Err(DriverError::Unauthorized);
@@ -90,24 +104,26 @@ impl Bound {
         }
         let Some(gateway) = &mut self.gateway else {
             self.proof = Proof::Verified;
-            return Ok(None);
+            return Ok(self.proof);
         };
         match gateway.check(Some(gateway.grant()), now) {
             MappingStatus::Active(ports) => {
                 self.proof = Proof::Mapped(ports);
-                Ok(Some(ports))
+                Ok(self.proof)
             }
             MappingStatus::Pending => Err(DriverError::Pending),
-            MappingStatus::Releasing
-            | MappingStatus::Released
-            | MappingStatus::Failed
-            | MappingStatus::CleanupFailed => Err(DriverError::Native),
+            MappingStatus::Releasing | MappingStatus::Failed => {
+                self.proof = Proof::Refused;
+                Ok(self.proof)
+            }
+            MappingStatus::Released | MappingStatus::CleanupFailed => Err(DriverError::Native),
         }
     }
 
     pub(super) fn discover(&mut self, topic: [u8; 20]) -> Result<Vec<SocketAddrV4>> {
         match self.proof {
             Proof::Pending => return Err(DriverError::Pending),
+            Proof::Refused => return Err(DriverError::Native),
             Proof::Mapped(ports) if Instant::now() >= ports.expires() => {
                 return Err(DriverError::Native);
             }

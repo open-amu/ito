@@ -16,6 +16,7 @@
 - HTTPS: [TLS selection](../../adapters/ito-tracker/src/tls.rs), [Windows proxy trust](../../adapters/ito-wintrust-sys/src/lib.rs) and its [checked patch](../../adapters/ito-wintrust-sys/build.rs)
 - Extraction from user input: [magnet.rs](../../drivers/ito-libtorrent/src/sources/magnet.rs), [metainfo.rs](../../drivers/ito-libtorrent/src/sources/metainfo.rs)
 - Discovery: DHT in [backend/discovery.rs](../../drivers/ito-libtorrent/src/backend/discovery.rs), local peers in [backend/local.rs](../../drivers/ito-libtorrent/src/backend/local.rs), NAT-PMP in [backend/mapping.rs](../../drivers/ito-libtorrent/src/backend/mapping.rs)
+- [Probe and leases](../../drivers/ito-libtorrent/src/backend/mapping/exchange.rs) share the authorized socket. [Measurement](../../drivers/ito-libtorrent/src/backend/transfer/network/measurement.rs) withdraws a refused mapping. [Managed fallback](../../crates/ito-profile/src/session/network/listening.rs) requires confirmed closure.
 
 ## Owns
 

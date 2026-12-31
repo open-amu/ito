@@ -116,8 +116,9 @@ fn confirm(
         let mut refused = 0;
         for row in rows(app, tasks) {
             match row.status.listening {
-                Listening::Active { port, utp } => {
+                Listening::Active { port, utp, mapping } => {
                     assert!(utp);
+                    assert_eq!(mapping, Mapping::Off);
                     assert_ne!(Some(port), conflict);
                     let review = row.status.network.expect("reviewed listener");
                     assert_eq!(review.settings().capabilities(), caps);

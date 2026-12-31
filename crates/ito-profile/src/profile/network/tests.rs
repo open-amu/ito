@@ -19,7 +19,7 @@ fn a_managed_listener_requires_an_explicit_switch_and_enables_only_its_own_trans
     use NetworkCapability::*;
     let (_sessions, _temp, host, _) = profile();
     let policy = NetworkSettings::new(
-        [Listen, Utp, OutboundTcp].into(),
+        [Listen, Utp, OutboundTcp, PortMapping].into(),
         NetworkLimits::new(16, 65_536, 8_192).expect("limits"),
     )
     .expect("direct listener");
@@ -32,10 +32,10 @@ fn a_managed_listener_requires_an_explicit_switch_and_enables_only_its_own_trans
         policy
     );
     let info = crate::info();
-    for capability in [Listen, Utp] {
+    for capability in [Listen, Utp, PortMapping] {
         assert!(info.network.contains(capability));
     }
-    for capability in [LocalNetwork, LocalDiscovery, PortMapping, Proxy] {
+    for capability in [LocalNetwork, LocalDiscovery, Proxy] {
         assert!(!info.network.contains(capability));
     }
     assert_eq!(

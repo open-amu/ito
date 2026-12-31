@@ -40,3 +40,34 @@ sibling pauses. A prior bind probe races the real bind. A second
 watcher would duplicate the existing review and require a shutdown
 protocol of its own. Revisit if one session can own several downloads,
 or if OS route preferences become observable. See [measurements](../evidence/managed-listening.md).
+
+## Optional NAT-PMP
+
+Require Listen and PortMapping. Restrict the survey's IPv4 default to
+one next hop on the selected link. Exclude conflicting owners, local
+addresses, ambiguous prefixes and non-host endpoints. An unusable
+gateway leaves a local listener. Never guess the first host, discover
+peers, or import an external address from a router.
+
+Before changing state, use the [NAT-PMP address request](https://www.rfc-editor.org/rfc/rfc6886#section-3.2)
+on the authorized socket. The reply only permits starting an exchange.
+A silent router cannot leave a lease from this query. A speculative
+lease instead would incur a deletion obligation on every unsupported
+router. Use the existing short exchange budget, three sends over
+1.75 s. Reject even a queued success at the deadline. Limit each
+`NatPmp::check` or `revoke` to one receive and one send.
+
+Only publish the translated TCP port to the tracker after all requested
+protocols have valid leases. The task reports its local port. A refusal
+withdraws the transport. Require a positive deletion reply per attempted
+lease, even if a request was denied. An unconfirmed cleanup inhibits the
+binding. Ordinary pending deletion fences the attempt without a transport
+cooldown. Another action must follow observed closure.
+
+After verified closure, remember a failed mapping for the same endpoint
+on that worker. Keep the local listener and any authorized outgoing path.
+Clear the refusal on a different endpoint or observed opt-out. Budget
+changes alone cannot force repeated retries. The driver's 30 s mapping
+hold belongs only to the failed choice. A successful change retires that
+hold, never an unrelated cooldown. No new durable state. See
+[refusal, retry and cleanup](../evidence/managed-mapping.md).

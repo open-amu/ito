@@ -50,7 +50,7 @@
 | DHT、PEX | [wan/discovery.rs](../../tests/contracts/libtorrent_peer/wan/discovery.rs)、[wan/pex.rs](../../tests/contracts/libtorrent_peer/wan/pex.rs) |
 | 只连出的 IPv6 | [独立检查无监听和撤权](../../tests/contracts/libtorrent_peer/wan/tracker_ipv6/outbound.rs) |
 | 监听、uTP、IPv6 | [驱动](../../tests/contracts/libtorrent_peer/wan/inbound.rs)和[受管端口与站点](../../tests/contracts/libtorrent_peer/wan/managed/listening.rs) |
-| NAT-PMP 端口映射 | [wan/gateway.rs](../../tests/contracts/libtorrent_peer/wan/gateway.rs) |
+| NAT-PMP 端口映射 | [申请与回收](../../tests/contracts/libtorrent_peer/wan/gateway.rs)和[受管网关与失败回退](../../tests/contracts/libtorrent_peer/wan/managed/listening/mapping.rs) |
 | SOCKS5 代理 | [wan/proxy.rs](../../tests/contracts/libtorrent_peer/wan/proxy.rs) |
 | 本地发现 | [wan_lan.py](../../tools/native/wan_lan.py) |
 | 地址过滤 | [libtorrent/address.rs](../../tests/contracts/libtorrent/address.rs) |

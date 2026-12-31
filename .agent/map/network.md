@@ -72,6 +72,7 @@ one survey. [Change](../../crates/ito-profile/src/session/network/listening.rs)
 after closure, [start](../../crates/ito-profile/src/session/network/activation.rs)
 after another verified grant. See [port ownership](../decisions/managed-listening.md)
 and [isolated checks](../evidence/managed-listening.md).
+[Mapping fallback](../evidence/managed-mapping.md) keeps the same writer and local port after verified closure.
 
 ## Windows listeners
 
@@ -112,7 +113,7 @@ preparation with the safe overlap, then an activation after every participant co
 
 ## Not open
 
-Port mapping without an explicit gateway, UPnP, WebSeed payload, public bootstrap from a bare
+Guessing a gateway for port mapping, UPnP, WebSeed payload, public bootstrap from a bare
 magnet, forced peer encryption on the public network, and anonymous mode stay closed. The
 per-platform state is in [platforms](../evidence/platforms.md).
 

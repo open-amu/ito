@@ -6,7 +6,7 @@ use super::{
 };
 use crate::backend::{
     DriverError, ListenerConfig,
-    listener::{GatewayReceipt, Listener},
+    listener::{GatewayReceipt, Listener, Proof},
 };
 use ito_domain::SourcePrivacy;
 use ito_lt_sys::ListenerPolicy;
@@ -105,14 +105,14 @@ impl Ingress {
         Ok(())
     }
 
-    pub(super) fn inspect(&mut self, actual: Option<ListenerPolicy>) -> Result<bool> {
+    pub(super) fn inspect(&mut self, actual: Option<ListenerPolicy>) -> Result<Proof> {
         self.port = None;
         if actual != self.granted {
             return Err(DriverError::Native);
         }
         let Some(grant) = actual else {
             self.revoke()?;
-            return Ok(false);
+            return Ok(Proof::Verified);
         };
         let result = self.resources.inspect(
             grant.endpoint,
@@ -120,9 +120,13 @@ impl Ingress {
             Instant::now(),
         );
 
-        let mapped = result?;
-        self.port = NonZeroU16::new(mapped.map_or(grant.endpoint.port(), |pair| pair.tcp()));
-        Ok(mapped.is_some())
+        let proof = result?;
+        self.port = match proof {
+            Proof::Verified => NonZeroU16::new(grant.endpoint.port()),
+            Proof::Mapped(ports) => NonZeroU16::new(ports.tcp()),
+            Proof::Pending | Proof::Refused => None,
+        };
+        Ok(proof)
     }
 
     // Only use after a physical readback matched this exact grant.
