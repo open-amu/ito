@@ -14,7 +14,7 @@ const LOCAL: Ipv4Addr = Ipv4Addr::new(12, 0, 0, 1);
 struct Lookup {
     node: [u8; 20],
     topic: [u8; 20],
-    transaction: [u8; 8],
+    transaction: [u8; 16],
 }
 
 // These are the pinned get_peers and bootstrap layouts. Every binary
@@ -25,7 +25,7 @@ fn get_peers(packet: &[u8]) -> Option<Lookup> {
     let (node, args) = args.strip_prefix(b"2:id20:")?.split_first_chunk()?;
     let (topic, query) = args.strip_prefix(b"9:info_hash20:")?.split_first_chunk()?;
     let (transaction, tail) = query
-        .strip_prefix(b"e1:q9:get_peers2:roi1e1:t8:")?
+        .strip_prefix(b"e1:q9:get_peers2:roi1e1:t16:")?
         .split_first_chunk()?;
     let (_, end) = tail.strip_prefix(b"1:v4:LT")?.split_first_chunk::<2>()?;
     (end == b"1:y1:qe").then_some(Lookup {
@@ -78,7 +78,7 @@ impl Router {
             response.extend_from_slice(&peer.port().to_be_bytes());
             response.push(b'e');
         }
-        response.extend_from_slice(b"e1:t8:");
+        response.extend_from_slice(b"e1:t16:");
         response.extend_from_slice(&lookup.transaction);
         response.extend_from_slice(b"1:y1:re");
         self.socket.send_to(&response, origin).expect("response");

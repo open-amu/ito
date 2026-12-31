@@ -35,8 +35,13 @@ class DiscoveryAuditTests(unittest.TestCase):
         body = b"\n".join([header, invoke, send, b"}"])
         guarded = dht_source.lookups(body)
         self.assertIn(b'#include "ito_lookup.hpp"', guarded)
-        self.assertLess(guarded.index(b"m_data_callback.target<"), guarded.index(send))
-        self.assertLess(guarded.index(b"expired()"), guarded.index(send))
+        guarded_send = b"return m_node.m_rpc.invoke(e, o->target_ep(), o, grant ? &grant->permission : nullptr);"
+        self.assertIn(guarded_send, guarded)
+        self.assertLess(guarded.index(b"m_data_callback.target<"), guarded.index(guarded_send))
+        self.assertLess(guarded.index(b"expired()"), guarded.index(guarded_send))
+        self.assertNotIn(send, guarded)
+        obfuscated = b"bool obfuscated_get_peers::invoke(observer_ptr o)\n{\n\t" + send + b"\n}"
+        self.assertEqual(dht_source.lookups(body + obfuscated), guarded + obfuscated)
         for drift in (body * 2, body.replace(invoke, b""), body.replace(header, b""),
                       body.replace(send, b""), body.replace(invoke, send + invoke)):
             with self.assertRaisesRegex(ValueError, "DHT lookup"):

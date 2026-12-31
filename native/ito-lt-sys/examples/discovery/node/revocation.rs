@@ -22,7 +22,7 @@ fn query(node: &Node, port: u16, topic: [u8; 20]) -> Vec<u8> {
     let tx = field(message, b"t")
         .and_then(Bencode::bytes)
         .expect("transaction");
-    assert_eq!(tx.len(), 8);
+    assert_eq!(tx.len(), 16);
     tx.to_vec()
 }
 
@@ -56,6 +56,12 @@ pub(crate) fn exercise() {
     respond(&node, port, &old, 16001);
     respond(&node, port, &old, 16002);
     respond(&node, port, &new[..2], 16003);
+    // A new owner can get the same local port and restart its serials.
+    // Even the exact same first eight bytes must not consume its observer.
+    let mut prior = new.clone();
+    prior[15] ^= 1;
+    respond(&node, port, &prior, 16008);
+    respond(&node, port, &new[..8], 16009);
     respond(&node, port, &live, 16004);
     respond(&node, port, &new, 16005);
     respond(&node, port, &new, 16006);

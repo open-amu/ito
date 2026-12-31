@@ -33,7 +33,8 @@ def lookups(source: bytes) -> bytes:
     auto const* grant = m_data_callback.target<::ito::native::discovery::LookupGrant>();
     if (grant && grant->expired()) return false;"""
     return (source.replace(header, header + b'\n#include "ito_lookup.hpp"')
-            .replace(invoke, invoke + gate))
+            .replace(invoke, invoke + gate)
+            .replace(send, b"return m_node.m_rpc.invoke(e, o->target_ep(), o, grant ? &grant->permission : nullptr);", 1))
 
 
 def filtered(source: bytes) -> bytes:

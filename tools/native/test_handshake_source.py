@@ -41,6 +41,8 @@ private:
         void account_received_bytes(int bytes_transferred);
 """
 RPC = b"""
+bool invoke(entry& e, udp::endpoint const& target
+\t\t, observer_ptr o);
 private:
     std::unordered_multimap<std::uint16_t, observer_ptr> m_transactions;
 """
@@ -60,7 +62,9 @@ class HandshakeSourceTests(unittest.TestCase):
                 output = build / handshake_source.OVERLAY / "libtorrent/kademlia/rpc_manager.hpp"
                 self.assertTrue(output.is_file(), "missing shared RPC manager header")
                 projected = output.read_bytes()
-                self.assertIn(b"std::unordered_multimap<std::uint64_t, observer_ptr>", projected)
+                self.assertIn(b"std::unordered_multimap<std::uint64_t, ito_request>", projected)
+                self.assertIn(b"observer_ptr reply;", projected)
+                self.assertIn(b"std::weak_ptr<void> permission;", projected)
                 self.assertEqual(inputs["RPC"].read_bytes(), RPC)
                 output.write_bytes(RPC)
                 with self.assertRaisesRegex(ValueError, "RPC"):

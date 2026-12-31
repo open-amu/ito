@@ -16,13 +16,13 @@ struct Download {
 
 #[test]
 fn a_transaction_prefix_in_the_node_id_cannot_redirect_a_reply() {
-    let mut bytes = b"d1:ad2:bsi1e2:id20:1:t8:trapped!12345679:info_hash20:ABCDEFGHIJKLMNOPQRST\
-        e1:q9:get_peers2:roi1e1:t8:accepted1:v4:LT\x02\x0f1:y1:qe"
+    let mut bytes = b"d1:ad2:bsi1e2:id20:1:t16:trapped!1234569:info_hash20:ABCDEFGHIJKLMNOPQRST\
+        e1:q9:get_peers2:roi1e1:t16:acceptedaccepted1:v4:LT\x02\x0f1:y1:qe"
         .to_vec();
     let request = get_peers(&bytes).expect("read-only bootstrap");
-    assert_eq!(&request.node, b"1:t8:trapped!1234567");
+    assert_eq!(&request.node, b"1:t16:trapped!123456");
     assert_eq!(&request.topic, b"ABCDEFGHIJKLMNOPQRST");
-    assert_eq!(&request.transaction, b"accepted");
+    assert_eq!(&request.transaction, b"acceptedaccepted");
     assert!(get_peers(&bytes[..bytes.len() - 1]).is_none());
     bytes.push(b'e');
     assert!(get_peers(&bytes).is_none());
@@ -258,8 +258,14 @@ fn isolated_wan_eight_downloads_share_one_dht_and_a_ninth_reuses_it_after_withdr
     trap.set_nonblocking(true).expect("inspect backlog");
     let stale = trap.local_addr().expect("stale peer").port();
     let mut wrong = current;
-    wrong[7] ^= 1;
-    for id in [&cancelled[..], &cancelled, &current[..2], &wrong] {
+    wrong[15] ^= 1;
+    for id in [
+        &cancelled[..],
+        &cancelled,
+        &current[..2],
+        &current[..8],
+        &wrong,
+    ] {
         answer(&router, origin, id, stale);
     }
     let peer = Peer::topic_seed(ninth.topic);
