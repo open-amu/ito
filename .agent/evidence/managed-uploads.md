@@ -90,3 +90,25 @@ Keep 043 intact. Name all six replacement triggers distinctly in 048.
 At dd934fa9 on macOS arm64, 43 SQLite tests passed including collision
 rollback on either event rebuild, the earlier completion constraints,
 receipt cross-checks, watch replay, forced exits and all ten cases.
+
+## Sampling after a refused write
+
+Run 52924303196 on 53ad9dfc failed at the same wait for Files on Linux
+debug and release and macOS debug. No trace of the hosted thread order.
+On macOS arm64 the seven original interruption tests passed locally.
+Holding [the worker](../../crates/ito-profile/src/playback/tests/transfer/interruption.rs)
+before the upload sample let the disk watcher deny a second write first.
+Sampling then ended the worker with Driver(Native). The task displayed
+Backend and the same wait failed. The [driver probe](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/ordinary.rs)
+returned Native instead of Storage(Unauthorized).
+
+At f5ea4bdb the native observation still closes the gate and stops
+crediting time. Both the sample and the next pump preserve the cause
+of a persistent disk failure. Two samples for each of denied, unavailable
+and full, one denied write each. An uncertain sync with and without an
+intervening sample still prevented retirement. The managed worker kept
+its original claim and execution. After return of the file the successor
+verified the first 16 KiB again and completed the missing 16 KiB.
+macOS arm64 debug passed 24 driver and 24 managed tests. Isolated Linux
+arm64 Btrfs release passed the same 24 driver and all eight interruption
+cases, one test thread. No changes to waits or the durable format.

@@ -38,6 +38,9 @@ that rehashes a whole piece before any block leaves.
 - Pause, reselection, shutdown and restore all revoke. A new writer needs a new grant.
 - Unknown intervals stay unknown. Without a reliable denominator the verdict is `HoldForRatio`, never "reached".
 - Native counters that go backwards start a new baseline.
+- A swarm observation can race ahead of a [failed write](../../drivers/ito-libtorrent/src/backend/transfer/tickets.rs).
+  Retain the original disk cause through native withdrawal and repeated
+  samples. Leave an uncertain result for its original collector.
 - Verify each piece before sending. A hash mismatch or persistent short read marks it suspect.
   A [refused read](../../drivers/ito-libtorrent/src/backend/transfer/tickets/request.rs) closes the grant
   before the empty reply. Preserve the selection and require a new grant after the files return.

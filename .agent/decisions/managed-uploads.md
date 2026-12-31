@@ -55,6 +55,12 @@ a new seal and its live report, the original registered session can still
 supply the exact totals at that seal. A successor registration cannot
 cover it. The [tests](../evidence/managed-uploads.md) include both cases.
 
+A disabled policy still needs a readback to find an older upload gate.
+If the disk failed first, the native call fences the gate and the
+[driver](../../drivers/ito-libtorrent/src/backend/transfer/sharing.rs)
+keeps the precise persistent error for the worker. Consuming a one-shot
+error here could lose an uncertain sync before shutdown.
+
 ## Rejected
 
 A writer-only setter cannot serve a paused addition, and a restored
