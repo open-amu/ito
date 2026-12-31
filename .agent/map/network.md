@@ -76,6 +76,10 @@ preparation with the safe overlap, then an activation after every participant co
 - One address registry classifies destinations for every path, and it is checked again on use. A candidate is never permission to connect.
 - `NetworkHold` is advice for the next sample, never durable authority.
 - Limits live in [`limits/`](../../limits): 16 connections per session and 1,431,655,764 bytes per second, two thirds of what libtorrent can represent. Rust and C++ include the same files.
+- [Receive pressure](../decisions/session-connections.md) is independent of the connection grant.
+  Projected peers check the managed disk before reading and between messages. Keep the
+  unread bytes on the same peer until its [queue drains](../evidence/receive-pressure.md).
+  Changing the ceiling also requires checking persisted activation history.
 
 ## Not open
 

@@ -50,6 +50,24 @@ use their own fences. A successful hash alone does not establish durability.
 See the [live setting](../../native/ito-lt-sys/tests/native/session/alerts.hpp)
 and [partial download followed by pause](../../native/ito-lt-sys/tests/native/torrent/write_cache.hpp).
 
+## When a peer has to stop reading
+
+The [peer projection](../../tools/native/peer_source.py) checks the
+[managed disk](../../native/ito-lt-sys/cpp/disk/interface.hpp) before arming
+the socket, extending a read and advancing the next message. A single
+receive may include many short v2 file tails. Only the current message
+can finish after it crosses the write and hash watermark.
+
+[DownloadPressure](../../native/ito-lt-sys/cpp/disk/pressure.hpp) keeps
+at most one weak entry per peer, bounded by the write credits. A parked
+suffix stays in the peer's buffer with the read still marked outstanding.
+Return from a reentrant setup before any buffer reservation or bandwidth
+query when the parser has unread bytes. Both require a normalized buffer.
+When the last write or hash callback returns, detach the waiters first.
+Each surviving peer checks pressure again. A previous disk notification
+and resumption of the buffered input are separate obligations. Closing
+discards both. See [receive checks](../evidence/receive-pressure.md).
+
 ## Must not break
 
 - Session-free [metainfo](../../native/ito-lt-sys/cpp/torrent/metainfo.cpp) returns a v2 root per slot.
@@ -70,7 +88,10 @@ and [partial download followed by pause](../../native/ito-lt-sys/tests/native/to
   [Refusing an upload](../../native/ito-lt-sys/tests/native/disk/upload.hpp) revokes the grant before
   answering the ticket. A cancelled read under that old grant cannot diagnose damage.
 - A piece counts only after it was read back through the managed descriptor and hashed. See [reads-through-own-handles](../decisions/reads-through-own-handles.md).
-- Job credits are checked before the picker writes. Defaults: 1,024 writes, 1,024 hashes, 519 read blocks, 1,024 flushes. Peers are throttled at 64 queued write and hash jobs.
+- Check [job credits](../../native/ito-lt-sys/cpp/disk/budget.hpp) before the picker writes.
+  Preserve 1,024 writes, 1,024 hashes, 519 read blocks and 1,024 flushes.
+  The [receive limit](../../native/ito-lt-sys/cpp/torrent/receive.hpp) uses the
+  64 outstanding writes and hashes independently of the connection count.
 - `seed_mode` counts unverified pieces as present. Never treat it as possession.
 - One process links exactly one libtorrent. The build audits symbols and flags.
 
