@@ -278,9 +278,7 @@ fn isolated_wan_eight_downloads_share_one_dht_and_a_ninth_reuses_it_after_withdr
     answer(&router, origin, &current, stale);
     wait_for_requests(std::slice::from_ref(&ninth), std::slice::from_ref(&peer));
     let grant = cut::action(&ninth.trial);
-    config
-        .update(&[])
-        .expect("drop UDP with TCP in flight");
+    config.update(&[]).expect("drop UDP with TCP in flight");
     assert!(ports(bootstrap).is_empty());
     let missing = Ipv4Addr::new(100, 64, 1, 1);
     config
