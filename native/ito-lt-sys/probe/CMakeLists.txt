@@ -70,3 +70,7 @@ foreach(target IN ITEMS probe_disk probe_disk_tests probe_address probe_scale pr
         probe_seed probe_client probe_segment probe_contention)
     ito_bridge_options(${target})
 endforeach()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    add_subdirectory(seeding EXCLUDE_FROM_ALL)
+endif()

@@ -15,6 +15,32 @@ from sources import BRIDGE, ROOT
 
 
 class NetworkTests(unittest.TestCase):
+    def test_seed_session_rejects_external_hosts_and_requires_a_release_probe(self):
+        for mode in ("isolation", "paired"):
+            with (patch.object(sys, "platform", "linux"),
+                  patch.object(sys, "argv", ["network", "seed-session", mode]),
+                  patch.object(network, "seed_session", create=True) as run):
+                network.check()
+                run.assert_called_once_with(mode)
+        for platform, options in (("linux", []), ("linux", ["isolation", "host"]),
+                                  ("win32", ["paired"])):
+            with (patch.object(sys, "platform", platform),
+                  patch.object(sys, "argv", ["network", "seed-session", *options]),
+                  patch.object(network, "seed_session", create=True) as run,
+                  patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit)):
+                network.check()
+            run.assert_not_called()
+
+    def test_seed_measurement_uses_only_the_audited_native_probe(self):
+        with (patch("contention.build_probe", return_value=Path("experiment")) as build,
+              patch.object(network, "run") as run):
+            network.seed_session("paired")
+        build.assert_called_once_with(Path("seeding/probe_seed_session"))
+        self.assertEqual(run.call_args_list, [
+            call(sys.executable, "-B", "-m", "unittest", "discover", "-s", "bench/network/seed_session"),
+            call(sys.executable, "-B", "-m", "bench.network.seed_session.trial", "experiment", "paired"),
+        ])
+
     def test_profile_capacity_uses_the_audited_candidate_and_an_isolated_download(self):
         for mode, platform in (("idle", "darwin"), ("download", "linux"), ("playback", "linux"),
                                ("shares", "linux"), ("connections", "linux")):

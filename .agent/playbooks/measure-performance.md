@@ -20,6 +20,7 @@
 | Download and backpressure | `./tools/check.sh network throughput --pressure owner --reuse-slots` |
 | Seeding, paired or by receivers | `./tools/check.sh network throughput --seeding {paired,receivers}` |
 | Download plus upload or playback | `./tools/check.sh network mixed {duplex,playback} {owner,pump,wait}` |
+| Read-only seeding with 100 receivers | `./tools/check.sh network seed-session isolation` then `paired` on macOS. [Trial design](../../docs/guides/profile-measurements.md#只读做种实验) |
 | Foreground reads against uploads | `./tools/check.sh network contention` |
 | Windows buffered file I/O, diagnostic | `python -X utf8 -B tools/check.py windows-io` |
 | Windows running checkpoint and playback waits | `python -X utf8 -B tools/check.py network throughput --checkpoints` |

@@ -138,7 +138,7 @@ Tests and benchmarks name the scenario they cover. "None" means that no test may
 | B02 | Control latency with 10,000 records, 100 active tasks, 100 commands per second, 10 minutes | Accepted p99 at most 100 ms, refusals and timeouts below 0.1% |
 | B03 | Subscriber paused for 60 seconds, also with a pruned log | Budget kept, no gap in key changes, a rebuilt view matches the store |
 | B04 | First range, seek, two readers, repeated cancel | No wrong byte, no stale wakeup, p95 at most 10% above the reference |
-| B05 | Sharing 100 and 1,000 tasks for 24 hours, 72 for a release candidate | Handles and memory return to their baseline |
+| B05 | Sharing 100 and 1,000 records for 24 hours, 72 for release. Count loaded and parked separately, cycle playback and subscriptions | Leases, subscriptions, handles and memory return to baseline. Report idle CPU, uploads, recovery time and rechecked bytes |
 | B06 | One driver blocked, slow disk, full disk, disconnects | No confirmed command lost, healthy instances stay controllable |
 | B07 | 1, 2 and 4 machines | Single ownership and no double writer before any efficiency number |
 

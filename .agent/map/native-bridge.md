@@ -11,6 +11,9 @@
   [needs no working directory](../../native/ito-lt-sys/tests/admission.rs).
   The [managed disk](../../native/ito-lt-sys/cpp/disk/interface.cpp) uses the
   layout and the host's handles. The placeholder grants no filesystem access.
+- [Read-only experiment](../../native/ito-lt-sys/probe/seeding/session.cpp) owns the reserved
+  role in an isolated executable. Its [storage table](../../native/ito-lt-sys/probe/seeding/disk.cpp)
+  correlates each callback with a grant. Keep it outside the product archives.
 - Managed disk: [disk/disk.hpp](../../native/ito-lt-sys/cpp/disk/disk.hpp), [disk/jobs.hpp](../../native/ito-lt-sys/cpp/disk/jobs.hpp), [disk/exchange.hpp](../../native/ito-lt-sys/cpp/disk/exchange.hpp), [disk/hash_buffers.hpp](../../native/ito-lt-sys/cpp/disk/hash_buffers.hpp)
 - Build: [build.rs](../../native/ito-lt-sys/build.rs), [CMakeLists.txt](../../native/ito-lt-sys/CMakeLists.txt), pinned inputs in [sources.lock](../../native/ito-lt-sys/sources.lock)
 

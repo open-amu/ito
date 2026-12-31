@@ -1,0 +1,13 @@
+# Standalone POSIX experiment. No probe objects enter the bridge.
+add_library(seed_disk STATIC disk.cpp disk/interface.cpp disk/worker.cpp)
+target_link_libraries(seed_disk PUBLIC ito_lt torrent-rasterbar)
+add_executable(probe_seed_disk disk/test.cpp)
+target_link_libraries(probe_seed_disk PRIVATE seed_disk)
+add_executable(probe_seed_session main.cpp session.cpp observe.cpp download.cpp)
+target_link_libraries(probe_seed_session PRIVATE seed_disk probe_fixture)
+foreach(target IN ITEMS seed_disk probe_seed_disk probe_seed_session)
+    ito_bridge_options(${target})
+endforeach()
+add_dependencies(ito_lt_checks probe_seed_disk probe_seed_session)
+add_test(NAME seed_disk_contract COMMAND probe_seed_disk)
+set_tests_properties(seed_disk_contract PROPERTIES TIMEOUT 30)
