@@ -122,6 +122,16 @@ only slot still in use. Opening the target under the same retry deadline
 as the copy slot released that slot before sleeping. All 12 export tests
 passed with the new check on macOS arm64 APFS.
 
+The original [folder contract](../../tests/contracts/libtorrent/profile/deletion/folder.rs)
+sometimes saw an absent support file at close on macOS arm64. Forcing
+the coordinator to finish on reopen reproduced it. Both internal entries
+had reached Removed. A release confirms writer exit and relinquishes the
+claim. It does not keep the next cleanup turn from running. At `d37f8f5d`,
+outside readers pin surviving support files through all original assertions.
+After they close, reopen and check both terminal records, the empty stamped
+container, the original payload and any moved files. All 21 profile
+deletion contracts passed. No timeout or production delay changed.
+
 ## Limits
 
 Windows received MSVC cross-compilation checks only. These results do not
