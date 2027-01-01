@@ -23,6 +23,7 @@ use crate::{
 };
 pub(crate) use manifest::{check_count, check_held, insert, load};
 pub(crate) use replay::check_replay;
+pub(crate) use roots::check_claimed_roots;
 
 pub(crate) fn managed(db: &Connection, execution: ExecutionId) -> crate::Result<bool> {
     Ok(db.query_row(

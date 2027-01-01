@@ -1,11 +1,27 @@
 //! A count used for admission must come from a valid root and group,
 //! even before a worker tries to acquire physical custody.
 
+mod startup;
+
 use super::*;
 use ito_ports::{
     acceptance::Remove,
     files::{MAX_TARGETS, ManifestHeader},
+    store::History,
 };
+
+fn check(
+    store: &SqliteStore,
+    history: History,
+    roots: &[FileIdentity],
+) -> std::result::Result<(), StoreFailure> {
+    store
+        .read(|db| {
+            crate::authority::check_history(db, history)?;
+            crate::files::check_claimed_roots(db, roots)
+        })
+        .map_err(Into::into)
+}
 
 #[test]
 fn a_damaged_header_cannot_set_the_admission_budget() -> Result<()> {
@@ -35,7 +51,7 @@ fn a_damaged_header_cannot_set_the_admission_budget() -> Result<()> {
             "{change}"
         );
         assert_eq!(
-            store.check_claimed_roots(history, &[root()]),
+            check(&store, history, &[root()]),
             Err(StoreFailure::Corrupt),
             "{change}"
         );
@@ -50,7 +66,7 @@ fn every_claim_needs_its_own_registered_root_through_release() -> Result<()> {
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let history = store.history();
     let other = FileIdentity::new(u128::MAX).expect("second root");
-    assert_eq!(store.check_claimed_roots(history, &[]), Ok(()));
+    assert_eq!(check(&store, history, &[]), Ok(()));
     let receipt = store
         .commit_files(request, plan.clone(), manifest(), None)
         .expect("first root");
@@ -102,50 +118,23 @@ fn every_claim_needs_its_own_registered_root_through_release() -> Result<()> {
     );
     for registered in [&[][..], &[root()], &[other]] {
         assert_eq!(
-            store.check_claimed_roots(history, registered),
+            check(&store, history, registered),
             Err(StoreFailure::Unauthorized)
         );
     }
-    assert_eq!(store.check_claimed_roots(history, &[other, root()]), Ok(()));
+    assert_eq!(check(&store, history, &[other, root()]), Ok(()));
     assert_acceptance(&open::reader(&path)?, 2);
-    let command = Remove {
-        request: RequestId::new(6).expect("remove"),
-        task: receipt.task,
-        expected: receipt.control_version,
-    };
-    let remove = CommitPlan::remove(plan.next(), command).expect("remove");
-    let release = CommitPlan::release(remove.next()).expect("no writer");
-    store
-        .commit(
-            Request {
-                command: Command::Remove(command),
-                ..request
-            },
-            remove,
-        )
-        .expect("remove");
-    assert_eq!(
-        store.check_claimed_roots(history, &[other]),
-        Err(StoreFailure::Unauthorized)
-    );
-    assert!(store.writer.transact(move |db| release_with_files(
-        db,
-        &release,
-        Some(&manifest())
-    ))?);
+    release(&store, request, &plan, receipt)?;
     store.close()?;
-    assert_eq!(
-        store.check_claimed_roots(history, &[]),
-        Err(StoreFailure::Closed)
-    );
+    assert_eq!(check(&store, history, &[]), Err(StoreFailure::Closed));
     assert_eq!(
         store.manifest_header(history, task),
         Err(StoreFailure::Closed)
     );
 
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    assert_eq!(store.check_claimed_roots(history, &[other]), Ok(()));
-    assert_eq!(store.check_claimed_roots(history, &[root(), other]), Ok(()));
+    assert_eq!(check(&store, history, &[other]), Ok(()));
+    assert_eq!(check(&store, history, &[root(), other]), Ok(()));
     assert_eq!(
         store.manifest_header(history, receipt.task),
         Ok(ManifestHeader {
@@ -168,6 +157,44 @@ fn every_claim_needs_its_own_registered_root_through_release() -> Result<()> {
     store.close()
 }
 
+fn release(
+    store: &SqliteStore,
+    request: Request,
+    plan: &CommitPlan,
+    receipt: Receipt,
+) -> Result<()> {
+    let command = Remove {
+        request: RequestId::new(6).expect("remove"),
+        task: receipt.task,
+        expected: receipt.control_version,
+    };
+    let remove = CommitPlan::remove(plan.next(), command).expect("remove");
+    let release = CommitPlan::release(remove.next()).expect("no writer");
+    store
+        .commit(
+            Request {
+                command: Command::Remove(command),
+                ..request
+            },
+            remove,
+        )
+        .expect("remove");
+    assert_eq!(
+        check(
+            store,
+            store.history(),
+            &[FileIdentity::new(u128::MAX).expect("other root")]
+        ),
+        Err(StoreFailure::Unauthorized)
+    );
+    assert!(store.writer.transact(move |db| release_with_files(
+        db,
+        &release,
+        Some(&manifest())
+    ))?);
+    Ok(())
+}
+
 #[test]
 fn a_bare_claim_cannot_disappear_from_a_managed_open() -> Result<()> {
     let (directory, mode, request, plan) = example();
@@ -177,10 +204,7 @@ fn a_bare_claim_cannot_disappear_from_a_managed_open() -> Result<()> {
     let mut stale = history;
     stale.epoch = StoreEpoch::new(3).expect("other epoch");
     let task = plan.next().execution().task;
-    assert_eq!(
-        store.check_claimed_roots(stale, &[]),
-        Err(StoreFailure::WrongEpoch)
-    );
+    assert_eq!(check(&store, stale, &[]), Err(StoreFailure::WrongEpoch));
     assert_eq!(
         store.manifest_header(stale, task),
         Err(StoreFailure::WrongEpoch)
@@ -195,7 +219,7 @@ fn a_bare_claim_cannot_disappear_from_a_managed_open() -> Result<()> {
         Err(StoreFailure::InvalidPlan)
     );
     assert_eq!(
-        store.check_claimed_roots(history, &[root()]),
+        check(&store, history, &[root()]),
         Err(StoreFailure::InvalidPlan)
     );
     assert_acceptance(&open::reader(&path)?, 1);
@@ -213,12 +237,12 @@ fn a_lost_claim_or_inactive_execution_is_not_a_release() -> Result<()> {
     let db = Connection::open(&path)?;
     db.execute("UPDATE executions SET active=0", [])?;
     assert_eq!(
-        store.check_claimed_roots(store.history(), &[root()]),
+        check(&store, store.history(), &[root()]),
         Err(StoreFailure::Corrupt)
     );
     db.execute_batch("UPDATE executions SET active=1; DELETE FROM claims;")?;
     assert_eq!(
-        store.check_claimed_roots(store.history(), &[]),
+        check(&store, store.history(), &[]),
         Err(StoreFailure::Corrupt)
     );
     store.close()

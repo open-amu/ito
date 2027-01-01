@@ -58,10 +58,15 @@ pub(super) fn preflight(db: &Connection, mode: OpenMode) -> Result<i32> {
     Ok(schema_version)
 }
 
+pub(super) fn check_objects(db: &Connection, schema_version: i32) -> Result<()> {
+    check_definitions(db, schema_version)?;
+    catalog::validate(db, schema_version)
+}
+
 // A version number alone cannot establish that a required index, CHECK or
 // trigger is still present. Compare the persisted objects to the frozen DDL,
 // ignoring additional objects and differences in checkout line endings.
-pub(super) fn check_objects(db: &Connection, schema_version: i32) -> Result<()> {
+pub(super) fn check_definitions(db: &Connection, schema_version: i32) -> Result<()> {
     let reference = catalog::reference(schema_version)?;
     let mut expected = reference.prepare(
         "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
@@ -80,7 +85,7 @@ pub(super) fn check_objects(db: &Connection, schema_version: i32) -> Result<()> 
             return Err(StoreError::UnsupportedFormat);
         }
     }
-    catalog::validate(db, schema_version)
+    Ok(())
 }
 
 pub(crate) fn activate(db: &Transaction<'_>, mode: OpenMode, schema_version: i32) -> Result<()> {

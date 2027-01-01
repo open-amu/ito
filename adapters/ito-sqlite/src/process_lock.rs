@@ -4,16 +4,14 @@
 mod authority;
 mod close;
 mod file;
+mod registration;
 mod survey;
 #[cfg(test)]
 mod tests;
 
-use crate::{ProfileIdentity, Result, SqliteStore, StoreError, open::Startup};
+use crate::{Result, SqliteStore, StoreError, open::Startup};
 use ito_domain::Session;
-use ito_ports::{
-    clock::Clock,
-    store::{History, ProfileId},
-};
+use ito_ports::{clock::Clock, store::History};
 use std::{
     path::Path,
     process,
@@ -25,6 +23,7 @@ pub use authority::{ExitReview, HolderStart};
 #[cfg(test)]
 pub(crate) use file::cut;
 pub(crate) use file::{Reservation, reserve};
+pub use registration::Registration;
 
 // Losing coverage is part of the transaction that admits an ordinary
 // host or retains a shutdown-certified writer, even if the sidecar is gone.
@@ -86,27 +85,34 @@ impl ProcessLock {
 
     /// Open an existing profile. Contention returns [`StoreError::Busy`].
     /// A missing or replaced lock starts coverage after the last execution.
-    pub fn open(
+    /// With [Registration::Downloads], a missing claimed root is refused
+    /// before the clean marker or original process observation is consumed.
+    pub fn open<'a>(
         path: &Path,
-        expected: Option<ProfileId>,
+        expected: impl Into<Registration<'a>>,
         clock: impl Clock + Send + Sync + 'static,
     ) -> Result<(SqliteStore, Self)> {
-        Self::start(
-            path,
-            Startup::Open(ProfileIdentity::Stored(expected)),
-            clock,
-        )
+        Self::start(path, Startup::Open(expected.into()), clock)
     }
 
     /// Restore a separate backup with a new storage epoch. No inherited
     /// execution is covered. After interruption inspect the destination first.
-    pub fn restore(
+    /// [Registration::Downloads] must cover the backup and readable
+    /// displaced claims, plus every group in a captured restore inventory.
+    pub fn restore<'a>(
         path: &Path,
         backup: &Path,
-        expected: Option<ProfileId>,
+        expected: impl Into<Registration<'a>>,
         clock: impl Clock + Send + Sync + 'static,
     ) -> Result<(SqliteStore, Self)> {
-        Self::start(path, Startup::Restore { backup, expected }, clock)
+        Self::start(
+            path,
+            Startup::Restore {
+                backup,
+                registration: expected.into(),
+            },
+            clock,
+        )
     }
 
     fn start(

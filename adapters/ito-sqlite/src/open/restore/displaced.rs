@@ -6,7 +6,7 @@ mod identity;
 mod tests;
 
 use super::{archive, file, schema};
-use crate::{Result, StoreError};
+use crate::{Registration, Result, StoreError, files};
 use ito_ports::store::{ProfileId, StoreEpoch};
 use rusqlite::{Error, ErrorCode};
 #[cfg(not(windows))]
@@ -23,14 +23,19 @@ pub(super) struct Displaced {
     pub(super) store_epoch: Option<StoreEpoch>,
 }
 
-pub(super) fn inspect(path: &Path, profile: ProfileId) -> Result<Option<Displaced>> {
-    inspect_original(path, profile, |_| {})
+pub(super) fn inspect(
+    path: &Path,
+    profile: ProfileId,
+    registration: Registration<'_>,
+) -> Result<Option<Displaced>> {
+    inspect_original(path, profile, registration, |_| Ok(()))
 }
 
 pub(super) fn inspect_original(
     path: &Path,
     profile: ProfileId,
-    inspect: impl FnOnce(&rusqlite::Connection),
+    registration: Registration<'_>,
+    inspect: impl FnOnce(&rusqlite::Connection) -> Result<()>,
 ) -> Result<Option<Displaced>> {
     if !archive::present(path)? {
         return Ok(None);
@@ -49,6 +54,7 @@ pub(super) fn inspect_original(
     #[cfg(not(windows))]
     let copy = directory.path().join("db");
     copy_file(path, &copy)?;
+    let complete = whole_main(&copy)?;
     let mut intact = true;
     for suffix in ["-wal", "-journal", "-shm"] {
         let source = archive::sibling(path, suffix);
@@ -70,8 +76,21 @@ pub(super) fn inspect_original(
     }
     let result = file::inspect_copy(&copy).and_then(|db| {
         let result = identity::read(&db, profile)?;
-        if intact && result.is_some() {
-            inspect(&db);
+        if intact && let Registration::Downloads { roots, .. } = registration {
+            // A readable omitted claim can veto replacement even if damage
+            // elsewhere rules out a survey. Keep any known epoch floor.
+            let checked = schema::read_version(&db, false)
+                .and_then(|version| schema::check_definitions(&db, version))
+                .and_then(|()| files::check_claimed_roots(&db, roots));
+            match checked {
+                Ok(()) => {}
+                Err(StoreError::Corrupt | StoreError::UnsupportedFormat) => return Ok(result),
+                Err(StoreError::Database(error)) if unreadable(&error) => return Ok(result),
+                Err(error) => return Err(error),
+            }
+        }
+        if intact && complete && result.is_some() {
+            inspect(&db)?;
         }
         Ok(result)
     });
@@ -92,6 +111,32 @@ fn unreadable(error: &Error) -> bool {
         Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
     ) || matches!(error, Error::SqliteFailure(code, Some(reason))
         if code.extended_code.get() == rusqlite::ffi::SQLITE_ERROR && reason == "unsupported file format")
+}
+
+// A WAL can supply even page one of a truncated main file. Check the
+// private copy before opening SQLite, which can replay or checkpoint it.
+// Only an inventory needs this evidence. Readable claims and epochs
+// must still constrain the replacement.
+fn whole_main(path: &Path) -> Result<bool> {
+    let mut main = read_file(path)?;
+    let length = main.metadata()?.len();
+    let mut header = [0; 100];
+    if length < header.len() as u64 {
+        return Ok(false);
+    }
+    main.read_exact(&mut header)?;
+    if &header[..16] != b"SQLite format 3\0" {
+        return Ok(false);
+    }
+    // SQLite encodes 64 KiB as 1. Its in-header page count is valid
+    // only when the change counter and version-valid-for number agree.
+    let size = match u16::from_be_bytes([header[16], header[17]]) {
+        1 => 65_536,
+        n if n >= 512 && n.is_power_of_two() => u64::from(n),
+        _ => return Ok(false),
+    };
+    let pages = u32::from_be_bytes([header[28], header[29], header[30], header[31]]);
+    Ok(header[24..28] == header[92..96] && u64::from(pages) * size == length)
 }
 
 fn unsupported_wal(path: &Path) -> Result<bool> {
