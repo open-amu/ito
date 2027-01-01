@@ -9,6 +9,7 @@ mod lease;
 mod managed;
 mod manifest;
 mod payload;
+mod preference;
 mod read;
 pub mod routing;
 mod saved;
@@ -24,6 +25,7 @@ pub use lease::{
 pub use managed::{ClosedGroup, GroupClosure, ManagedWrite};
 pub(crate) use manifest::portable;
 pub use payload::{Payload, PayloadLease, PayloadRoot};
+pub use preference::FilePreference;
 pub use read::ManagedRead;
 pub use saved::{PayloadNames, SavedFile};
 pub use selection::{

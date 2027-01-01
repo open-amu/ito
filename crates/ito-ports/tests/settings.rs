@@ -36,3 +36,59 @@ fn independent_caps_cannot_confer_an_upload_policy() {
         Err(DomainError::InvalidSharingGoal)
     );
 }
+
+#[test]
+fn preferred_files_are_a_canonical_subset_and_do_not_replace_the_selection() {
+    use ito_domain::FileId;
+    use ito_ports::{
+        files::{FilePreference, MAX_TARGETS},
+        store::StoreFailure,
+    };
+    let all: Vec<_> = (1..=MAX_TARGETS as u64 + 1)
+        .map(|n| FileId::new(n * 3).expect("file"))
+        .collect();
+    let selected = &all[..MAX_TARGETS];
+    let first = [
+        selected[0],
+        selected[7],
+        selected[8],
+        selected[MAX_TARGETS - 1],
+    ];
+    let mut reversed = first;
+    reversed.reverse();
+    let order = FilePreference::new(selected, &reversed).expect("priority");
+    assert_eq!(FilePreference::new(selected, &first), Ok(order));
+    assert_eq!(order.files(selected).expect("subset"), first);
+    assert_eq!(FilePreference::from_bytes(order.bytes()), order);
+    assert_eq!(
+        FilePreference::new(selected, &[]),
+        Ok(FilePreference::default())
+    );
+    assert_eq!(
+        FilePreference::new(selected, &[first[0], first[0]]),
+        Err(StoreFailure::InvalidPlan)
+    );
+    assert_eq!(
+        FilePreference::new(selected, &all[MAX_TARGETS..]),
+        Err(StoreFailure::InvalidPlan)
+    );
+    assert_eq!(
+        FilePreference::new(&reversed, &[]),
+        Err(StoreFailure::InvalidPlan)
+    );
+    assert_eq!(
+        FilePreference::new(&all, &[]),
+        Err(StoreFailure::OutOfRange)
+    );
+    assert_eq!(
+        order.files(&selected[..MAX_TARGETS - 1]),
+        Err(StoreFailure::InvalidPlan)
+    );
+    assert_eq!(
+        FilePreference::new(selected, selected)
+            .expect("all")
+            .files(selected)
+            .expect("decode"),
+        selected
+    );
+}

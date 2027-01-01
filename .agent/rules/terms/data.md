@@ -26,7 +26,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 磁盘标识 | `DiskIdentity` | Complete ordered set of filesystem device numbers and their disks' sequence numbers | A Btrfs subvolume's synthetic device number cannot identify its disks |
 | 创建私有目录 | `create_private_directory` | Create one empty directory for application state or a future managed root | No owner seal or registration |
 | 保存目录组、默认保存目录 | `OutputRoots`, `OutputRoot`, `RootInspection`, `InspectedRoot`, `ProfileOptions::additional_roots`, `AddOptions::output` | One default and optional private download directories. Bind a new task to one accepted root | Never route an existing task by current order or by a path alone |
-| 清单头、占用的根 | `ManifestHeader`, `manifest_header`, `check_claimed_roots` | Root token and target count for routing and admission. Every live claim needs its original registered root | No permission to read or write |
+| 清单头、占用的根 | `ManifestHeader`, `manifest_header`, `Registration::Downloads`, `check_claimed_roots` | Root token and target count for routing and admission. Every live claim needs its original registered root | No permission to read or write |
 | 受管根、对象令牌 | `FileRoot`, `FileIdentity` | A directory the host may manage, and the durable object token | Verify a token with volume, object and ownership stamp |
 | 容器、清单、目标、产物 | `Container`, `Manifest`, `Target`, `Artifact` | The private directory and every file one execution may touch | |
 | 文件占用、写租约 | `Files`, `WriteLease` | Reserve the group per execution and hold handles while authorized | |
@@ -55,6 +55,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 派发前改选 | `replace_before_dispatch`, `superseded` | A paused task can replace an explicit choice before the first dispatch. Earlier versions keep their own receipts and claims but cannot receive priority readback | Neither a rejection nor a confirmation |
 | 待放回的文件 | `DeliverySnapshot::displaced`, `displaced_files`, `dispatch_returned` | Last choice refused before a send for missing files. A successor with no newer choice can inherit it after the files return | No grant for the previous execution |
 | 继承选集 | `Stage::Inherited` | A retired writer's files remain the default for its unsent successor. Its first explicit choice or first dispatch fixes the new execution's initial version | No new user command or priority readback |
+| 文件先后、先下载 | `FilePreference`, `prefer_files`, `inspect_preferences` | Raise the baseline for pieces of a subset of the current selection, below playback deadlines | Never changes selection, completion or access |
 | 选集状态 | `SelectionStatus`, `SelectionKey` | Pending or confirmed. The key is manifest ID plus version | A `Select` control only sets priorities and cannot open the payload barrier |
 | 选集历史、选集拒绝 | `SelectionHistory`, `SelectionRejection` | Last accepted version and the still valid confirmation. A rejection only withdraws the pending choice | An unknown result is not a rejection |
 | 选集受理 | `SelectionStore`, `SelectionAdmission` | `Files::select` verifies choice and receipt at the claim boundary | The header alone is not admissible |

@@ -26,6 +26,16 @@ pub enum TaskSetting {
     Queue(QueueMove),
     /// Individual transfer ceilings, independent of the profile shares.
     Limits(TaskLimits),
+    /// Preference within this selection only. The store checks the
+    /// exact execution and selection at acceptance.
+    Files {
+        /// Writer generation observed by the caller.
+        execution: ito_domain::ExecutionId,
+        /// Effective requested selection.
+        selection: ito_domain::SelectionKey,
+        /// Canonical membership positions.
+        first: crate::files::FilePreference,
+    },
 }
 
 impl TaskSetting {
@@ -37,7 +47,7 @@ impl TaskSetting {
             Self::Queue(QueueMove::Before(anchor)) if anchor == task => {
                 Err(DomainError::TaskMismatch)
             }
-            Self::Sharing(_) | Self::Queue(_) | Self::Limits(_) => Ok(()),
+            Self::Sharing(_) | Self::Queue(_) | Self::Limits(_) | Self::Files { .. } => Ok(()),
         }
     }
 }
