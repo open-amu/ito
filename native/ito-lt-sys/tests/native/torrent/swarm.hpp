@@ -3,10 +3,17 @@
 #pragma once
 
 #include "loopback.hpp"
+#include "../../../cpp/torrent/registry.hpp"
 #include "../../../cpp/torrent/selection.hpp"
 #include <array>
+#include <chrono>
+#include <future>
+#include <thread>
 
 namespace contract::torrent {
+static_assert(ITO_LT_MAX_CONNECTED_PEERS == ITO_LT_SESSION_CONNECTIONS
+              && sizeof(ito_lt_connected_peer) == 104
+              && offsetof(ito_lt_connected_peer, client_size) == 36);
 static_assert(sizeof(ito_lt_swarm) == 72 && offsetof(ito_lt_swarm, eligible) == 32
               && offsetof(ito_lt_swarm, upload_limit) == 48
               && offsetof(ito_lt_swarm, accepted_bytes) == 56
@@ -98,6 +105,32 @@ inline void controlled_peers_cannot_expand_the_network()
            && ports.access(0) && ports.access(2) && ports.access(65534), "peer port filter");
 }
 
+// Hold an owner turn so close must wait. Once revoked, a competing
+// observation must fail stale, even before the owner has been destroyed.
+inline void closing_rejects_new_peer_observations(uint64_t session)
+{
+    using namespace std::chrono;
+    using namespace ito::native::torrent;
+    std::future<uint32_t> closing;
+    ito_lt_connected_peers page{};
+    page.count = UINT32_MAX;
+    auto const result = torrents().call(session, [&](Owner&) -> uint32_t {
+        if (ito_lt_torrent_connected_peers(session, &page) != ITO_LT_BUSY) return ITO_LT_FAILED;
+        closing = std::async(std::launch::async, [session] { return ito_lt_torrent_close(session); });
+        auto const deadline = steady_clock::now() + seconds(10);
+        while (steady_clock::now() < deadline) {
+            auto const status = ito_lt_torrent_connected_peers(session, &page);
+            if (status == ITO_LT_STALE && closing.wait_for(seconds(0)) == std::future_status::timeout)
+                return ITO_LT_OK;
+            if (status != ITO_LT_BUSY) return ITO_LT_FAILED;
+            std::this_thread::yield();
+        }
+        return ITO_LT_FAILED;
+    });
+    verify(result == ITO_LT_OK && closing.get() == ITO_LT_OK && page.count == UINT32_MAX,
+           "closing let a late peer observation enter the owner");
+}
+
 inline void peer_admission_and_observations_are_bounded()
 {
     uint64_t session = 777;
@@ -120,16 +153,25 @@ inline void peer_admission_and_observations_are_bounded()
         verify(open(1, bound, 1) == ITO_LT_INVALID && open(1, 1, bound) == ITO_LT_INVALID,
                "unlimited rate");
     verify(session == 777, "failed admission touched output");
-    verify(ito_lt_torrent_open_swarm(8, ports, 4, 1, 1, 1, &session) == ITO_LT_OK
-           && ito_lt_torrent_close(session) == ITO_LT_OK, "plain loopback opt-in failed");
+    verify(ito_lt_torrent_open_swarm(8, ports, 4, 1, 1, 1, &session) == ITO_LT_OK,
+           "plain loopback opt-in failed");
+    auto const retired = session;
+    closing_rejects_new_peer_observations(session);
 
     ito_lt_swarm observed{};
+    ito_lt_connected_peers page{};
+    page.count = UINT32_MAX;
     uint32_t constexpr max = ITO_LT_SESSION_RATE;
     for (auto limit : {1u, max}) {
         auto const up = limit == 1 ? max : 1;
         verify(open(ITO_LT_MAX_SEEDS, limit, up) == ITO_LT_OK, "failed to open bounded swarm");
+        verify(session != retired && ito_lt_torrent_connected_peers(retired, &page) == ITO_LT_STALE
+               && page.count == UINT32_MAX, "stale peer observation reached a new generation");
         verify(ito_lt_torrent_swarm(session, nullptr) == ITO_LT_INVALID, "null swarm output");
         verify(ito_lt_torrent_swarm(session, &observed) == ITO_LT_INVALID, "observed an empty swarm");
+        verify(ito_lt_torrent_connected_peers(session, nullptr) == ITO_LT_INVALID
+               && ito_lt_torrent_connected_peers(session, &page) == ITO_LT_INVALID
+               && page.count == UINT32_MAX, "published a page without a torrent");
         verify(ito_lt_torrent_set_upload(session, 1) == ITO_LT_INVALID, "armed an empty swarm");
         verify(admit(session, "magnet:?xt=urn:btih:" + std::string(40, '4')) == ITO_LT_OK
                && ito_lt_torrent_set_upload(session, 2) == ITO_LT_INVALID
@@ -137,12 +179,16 @@ inline void peer_admission_and_observations_are_bounded()
                && ito_lt_torrent_set_upload(session, 0) == ITO_LT_OK
                && ito_lt_torrent_set_upload(session, 0) == ITO_LT_OK, "unexpected upload rights");
         reject_managed_transport(session);
+        verify(ito_lt_torrent_connected_peers(session, &page) == ITO_LT_BUSY
+               && page.count == UINT32_MAX, "disclosed metadata peers");
         verify(ito_lt_torrent_swarm(session, &observed) == ITO_LT_OK
                && observed.download_limit == limit && observed.upload_limit == up
                && !observed.pex_peers
                && !observed.upload_enabled && !observed.eligible && !observed.uploaded_bytes
                && !observed.upload_fault && !observed.upload_pending, "swarm observation mismatch");
         verify(ito_lt_torrent_close(session) == ITO_LT_OK
+               && ito_lt_torrent_connected_peers(session, &page) == ITO_LT_STALE
+               && page.count == UINT32_MAX
                && ito_lt_torrent_swarm(session, &observed) == ITO_LT_STALE
                && ito_lt_torrent_set_upload(session, 1) == ITO_LT_STALE, "stale session admitted");
     }

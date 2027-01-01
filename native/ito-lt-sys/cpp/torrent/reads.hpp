@@ -14,12 +14,13 @@ namespace ito::native::torrent {
 class Reads {
     struct Waiting {
         bool scheduled;
-        void restore(lt::torrent_handle const& handle, lt::piece_index_t piece) const
+        void restore(lt::torrent_handle const& handle, lt::piece_index_t piece,
+                     lt::download_priority_t baseline) const
         {
             if (!scheduled) return;
             // Removing a deadline can drop a selected piece to low priority.
             handle.reset_piece_deadline(piece);
-            handle.piece_priority(piece, lt::default_priority);
+            handle.piece_priority(piece, baseline);
         }
     };
     struct Reading {};
@@ -39,6 +40,8 @@ class Reads {
     ReadHealth health_;
     disk::PlaybackStats stats_;
     std::vector<Slot> slots_;
+    // Only for an active preference. At most one bit per torrent piece.
+    std::vector<bool> preferred_;
     uint64_t latest_ = 0;
     bool borrowed_ = false;
 
@@ -48,6 +51,23 @@ class Reads {
     }
 
 public:
+    static constexpr lt::download_priority_t first{6};
+    lt::download_priority_t baseline(lt::piece_index_t piece) const
+    {
+        return !preferred_.empty() && preferred_.at(static_cast<int>(piece))
+            ? first : lt::default_priority;
+    }
+    void prefer(std::vector<bool> preferred) { preferred_ = std::move(preferred); }
+
+    template<class Priorities>
+    void keep_deadlines(Priorities& priorities) const
+    {
+        for (auto const& slot : slots_) {
+            auto const* waiting = std::get_if<Waiting>(&slot.phase);
+            if (waiting && waiting->scheduled) priorities[slot.piece] = lt::top_priority;
+        }
+    }
+
     disk::PlaybackStats& statistics() { return stats_; }
     ReadHealth const& health() const { return health_; }
     void reset_health() { health_ = {}; }
@@ -105,7 +125,7 @@ public:
         for (auto& slot : slots_) {
             auto* pending = std::get_if<Waiting>(&slot.phase);
             if (!pending || borrowed_ || !handle.have_piece(slot.piece)) continue;
-            pending->restore(handle, slot.piece);
+            pending->restore(handle, slot.piece, baseline(slot.piece));
             // Request one read_piece_alert. Losing the piece between this
             // check and the read must not install a time-critical deadline.
             handle.read_piece(slot.piece);
@@ -121,7 +141,7 @@ public:
                 continue;
             }
             if (auto* pending = std::get_if<Waiting>(&it->phase))
-                pending->restore(handle, it->piece);
+                pending->restore(handle, it->piece, baseline(it->piece));
             if (std::holds_alternative<Reading>(it->phase)) it->phase = Draining{stats_.retire()};
             if (draining(*it)) ++it;
             else it = slots_.erase(it);

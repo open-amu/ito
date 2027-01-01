@@ -1,5 +1,6 @@
 // Session control accepts borrowed inputs only for the duration of a call.
 #include "entry.hpp"
+#include "preferences.hpp"
 #include "policy.hpp"
 #include "../session/outputs.hpp"
 #include <algorithm>
@@ -127,6 +128,22 @@ extern "C" uint32_t ito_lt_torrent_select(uint64_t session, uint8_t const* enabl
     }, enabled && count && count <= ITO_LT_MAX_FILES);
 }
 
+extern "C" uint32_t ito_lt_torrent_prefer_files(uint64_t session, uint8_t const* flags,
+                                                uint32_t count) noexcept
+{
+    return call(session, Entry::prefer, [&](Owner& current) {
+        return current.preferences(flags, count, nullptr);
+    }, flags && count && count <= ITO_LT_MAX_FILES);
+}
+
+extern "C" uint32_t ito_lt_torrent_inspect_preferences(uint64_t session, uint8_t const* flags,
+                                                       uint32_t count, uint32_t* matches) noexcept
+{
+    return call(session, Entry::inspect_preferences, [&](Owner& current) {
+        return current.preferences(flags, count, matches);
+    }, count && count <= ITO_LT_MAX_FILES && disjoint(matches, flags, count));
+}
+
 extern "C" uint32_t ito_lt_torrent_pause(uint64_t session, uint32_t paused) noexcept
 {
     return call(session, Entry::pause, [&](Owner& current) {
@@ -158,6 +175,12 @@ try {
                   : ito::native::torrent::loopback::Mode::encrypted));
 } catch (...) {
     return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_torrent_connected_peers(uint64_t session, ito_lt_connected_peers* page) noexcept
+{
+    if (!aligned(page)) return ITO_LT_INVALID;
+    return call(session, Entry::connected_peers, [&](Owner& current) { return current.connected_peers(*page); });
 }
 
 extern "C" uint32_t ito_lt_torrent_swarm(uint64_t session, ito_lt_swarm* observation) noexcept

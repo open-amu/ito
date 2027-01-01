@@ -187,7 +187,7 @@ def check_linkage(platform: str, libraries: str, symbols: str,
     if managed or managed_peer:
         methods = {"close", "inspect", "select", "pause", "paused", "have", "poll",
                    "complete", "reset", "recheck", "request_read", "poll_read", "cancel_read", "collect"}
-        methods.update({"open_loopback", "open_swarm", "swarm", "set_upload",
+        methods.update({"open_loopback", "open_swarm", "swarm", "connected_peers", "set_upload",
                         "load_magnet", "start",
                         "capture", "restart_piece", "restart_ready"} if managed_peer
                        else {"open", "load", "inspect_metainfo", "verify_piece", "piece", "post_stats",

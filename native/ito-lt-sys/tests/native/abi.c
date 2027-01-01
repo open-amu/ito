@@ -2,6 +2,11 @@
 #include "ito_lt.h"
 #include <stddef.h>
 
+_Static_assert(sizeof(ito_lt_connected_peer) == 104
+               && offsetof(ito_lt_connected_peer, progress_ppm) == 24
+               && offsetof(ito_lt_connected_peer, client) == 40, "connected peer layout");
+_Static_assert(sizeof(ito_lt_connected_peers) == 4 + 104 * ITO_LT_MAX_CONNECTED_PEERS
+               && offsetof(ito_lt_connected_peers, rows) == 4, "connected peers layout");
 _Static_assert(sizeof(ito_lt_disk_stats) == 152
                && offsetof(ito_lt_disk_stats, read_requests) == 88
                && offsetof(ito_lt_disk_stats, playback_drain_ns) == 128

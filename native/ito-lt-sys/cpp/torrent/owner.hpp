@@ -24,6 +24,10 @@ class Owner {
     Source source_;
     Observations observations_;
     Selection selection_;
+    // Store exact file flags even for empty and overlapping files. Only
+    // the session owner may replace them after a complete picker check.
+    std::vector<uint8_t> preferred_;
+    std::optional<lt::settings_pack> ordinary_;
     Recheck recheck_;
     Restart restart_;
     Ingest ingest_;
@@ -42,6 +46,22 @@ class Owner {
     bool readback(Priorities& actual);
     void revoke();
     void fail();
+
+    void clear_preferences()
+    {
+        if (!ordinary_) return;
+        // force_recheck retains piece ranks. libtorrent skips rebuilding
+        // them for an unchanged file mask. Restore only promoted ranks
+        // before submitting the next mask, with no file update in flight.
+        auto const& handle = source_.handle();
+        lt::aux::vector<lt::download_priority_t, lt::piece_index_t> ranks(handle.get_piece_priorities());
+        std::replace(ranks.begin(), ranks.end(), Reads::first, lt::default_priority);
+        handle.prioritize_pieces(ranks);
+        backend_->apply_settings(*ordinary_);
+        ordinary_.reset();
+        preferred_.clear();
+        observations_.reads().prefer({});
+    }
 
 public:
     explicit Owner(uint32_t limit, uint16_t port = 0)
@@ -114,10 +134,15 @@ public:
         if (!ready() || !motion_.stable() || selection_.pending() || ingest_.pending()
             || network_.granted()) return ITO_LT_BUSY;
         auto const result = selection_.submit(source_.handle(), source_.metadata().files(), enabled, count,
-            [&] { observations_.reads().cancel(source_.handle()); });
+            [&] {
+                observations_.reads().cancel(source_.handle());
+                clear_preferences();
+            });
         if (result == ITO_LT_OK) restart_.select();
         return result;
     }
+
+    uint32_t preferences(uint8_t const* flags, uint32_t count, uint32_t* matches);
 
     uint32_t start();
     uint32_t pause(bool paused);
@@ -141,6 +166,7 @@ public:
     uint32_t inspect_transport(ito_lt_transport& actual);
     uint32_t reset();
     uint32_t swarm(ito_lt_swarm& observation);
+    uint32_t connected_peers(ito_lt_connected_peers& page);
     uint32_t set_upload(bool enabled);
 
     enum class Ingress { offline, retained, restart };

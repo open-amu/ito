@@ -4,6 +4,28 @@
 use super::{NativeError, Torrent, TorrentSession, TorrentSlot};
 use core::num::NonZeroU16;
 
+/// One completed handshake at the time of an explicit inspection. Never
+/// persist it or use the observation as authority to connect.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ConnectedPeer {
+    /// Remote endpoint observed on this connection.
+    pub address: core::net::SocketAddr,
+    /// Untrusted display name. Empty if absent, unsafe or over 64 bytes.
+    pub client: String,
+    /// Advertised piece fraction in millionths, independent of local verification.
+    pub progress_ppm: u32,
+    /// Current download payload rate from this peer.
+    pub download_bytes_per_second: u32,
+    /// Current upload payload rate to this peer.
+    pub upload_bytes_per_second: u32,
+}
+
+impl core::fmt::Debug for ConnectedPeer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ConnectedPeer").finish_non_exhaustive()
+    }
+}
+
 /// Current evidence from a controlled peer session. Counter baselines
 /// are per session and never imply permission to share a piece.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +104,12 @@ impl TorrentSlot {
 }
 
 impl TorrentSession {
+    /// Read completed handshakes on the active transfer, up to the build's
+    /// connection limit. No observation is retained by the bridge.
+    pub fn connected_peers(&mut self) -> Result<Vec<ConnectedPeer>, NativeError> {
+        self.handle()?.connected_peers()
+    }
+
     /// Read the controlled swarm without authorizing transfer. Non-swarm
     /// sessions return [NativeError::Invalid].
     pub fn swarm(&mut self) -> Result<SwarmStatus, NativeError> {

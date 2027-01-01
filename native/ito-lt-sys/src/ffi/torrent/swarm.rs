@@ -1,6 +1,8 @@
 //! The C boundary copies a bounded list of ports during registration and
 //! fills one fixed-width observation per readback. No borrowed storage escapes.
 
+mod connected_peers;
+
 use super::{MAX_QUEUE, NativeError, NonZeroU64, Torrent, check_abi, flag, limit, status};
 use crate::SwarmStatus;
 use core::num::NonZeroU16;
