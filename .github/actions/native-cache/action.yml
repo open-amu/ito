@@ -27,8 +27,8 @@ runs:
           echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
           echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
         } >> "$GITHUB_ENV"
-    # Parallel jobs cannot append to the same immutable archive. Prefer
-    # this build's previous objects, then compatible builds on this host.
+    # Parallel jobs cannot append to the same immutable archive. Linux
+    # can restore compatible builds. Apple jobs keep separate SDK inputs.
     - name: Scope the cache to the host, compiler flags and build
       id: scope
       shell: bash
@@ -37,6 +37,9 @@ runs:
         LANE: ${{ inputs.lane }}
       run: |
         family="native-objects-v2-$RUNNER_OS-$RUNNER_ARCH-${FAMILY:?}-"
+        if [ "$RUNNER_OS" = macOS ]; then
+          family="${GITHUB_JOB:?}-$family"
+        fi
         image="${family}${ImageOS:-unknown}-${ImageVersion:-unknown}-"
         {
           echo "family=$family"

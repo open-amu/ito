@@ -97,7 +97,7 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
 ## CI
 
 [ci.yml](../../.github/workflows/ci.yml) has one required result, `CI result`.
-Both core jobs and the entire Linux core replay matrix must succeed on every run.
+Linux core, every Linux core replay and both Windows core suites run every time.
 [Core replays](../decisions/linux-replays.md) each get a Linux runner and prebuild both
 workspaces before changing the temporary directory to the noexec volume.
 When native is selected, require a separate Linux replay job. Prebuild its
@@ -105,22 +105,29 @@ four suites once with `native --prepare-replay`, then run all three mounted pass
 The ordinary debug job still runs WAN verification on the same build as its checks.
 Linux ASan uses the [same two-suite overlap](../../tools/native/check.py)
 as the mounted checks. It retains doctests and both ignored-test scans.
-The native plan also requires an Android engine link and, on a ready Apple job,
-both the device link and simulator recovery [exercise](bindings.md).
-Ready pull requests use one Mac. On manual runs and pushes to main,
-the native plan also requires an independent macOS Release job and its
-Release step. The gate derives this from the event and ref. Keep separate
-object cache lanes for both builds. See [Apple timings](../evidence/bindings.md#apple-ci).
-The Windows job loads the x64 MSVC environment
-and checks the default members and non-native test workspace, including style self-tests and the
-ignored-test guard for both. Unix continues to run both workspaces.
-Check [gate.py](../../tools/native/gate.py) and [workflow tests](../../tools/native/test_workflow.py)
-when changing required jobs.
-[changes.py](../../tools/native/changes.py) takes the union of native and platform changes
-plus Windows file fixtures for the MSVC jobs. Drafts skip macOS. The Windows
-release job requires separate native, local file and elevated file results.
-The address job also requires its native result on pushes to main and manual runs.
-[Gate tests](../../tools/native/test_gate.py) check the event, ref and expected outcomes.
+The native plan also requires an Android engine link, even on drafts.
+
+Drafts skip all Apple jobs. Otherwise `macos_core` runs both workspaces.
+Native changes select `macos_debug` and the device link and simulator recovery
+[exercise](bindings.md) in `macos_ios`. Platform changes select the three platform
+steps in that same job. Each step must report its own outcome when the job runs.
+
+Windows core checks the default members and non-native test workspace separately
+on x64 MSVC. Retain the style tests and both ignored-test guards.
+[changes.py](../../tools/native/changes.py) selects both Release jobs
+for native, platform or Windows file changes. Each builds and audits its own bridge.
+`windows_workspace` runs CTest, the three packages and examples. Require separate
+results for native, local files and elevated files. `windows_contracts` runs the
+restart fixture and both contract binaries, including both managed PE audits.
+The [suite tests](../../tools/native/test_windows_suites.py) compare the two runs
+with the full local command. Apple and Windows jobs each have their own Boost
+cache key, object cache key and object restore prefixes.
+
+On manual runs and pushes to main, require `macos_release` for native scope
+and `windows_address` for Windows scope. [gate.py](../../tools/native/gate.py)
+uses the event and ref to check both jobs and their steps. Check the
+[workflow](../../tools/native/test_workflow.py), [gate outcomes](../../tools/native/test_gate.py)
+and [command coverage](../evidence/parallel-ci.md) together.
 
 The [iOS store probe](../../tools/network/store_ios.py) allows 240 seconds for the first
 installation on a fresh simulator. A timeout fails the check and discards that device.

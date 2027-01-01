@@ -1,0 +1,88 @@
+# Parallel CI
+
+Compare the [baseline](https://github.com/open-amu/ito/actions/runs/53197926479)
+at `28a84722` with the ready pull request for the [split](../../.github/workflows/ci.yml).
+The base `1d93b348` has the same tree. Use job start to completion for each row,
+run creation to completion for the total. Parallel job durations overlap.
+Keep the post-change timings in the review so measuring the final commit
+does not require another change to that commit.
+
+## Before and after
+
+Each row runs the same command on both sides except the two Windows selectors.
+Every new job checks out the proposed tree and needs only the plan.
+The existing 90 minutes per Apple job and 60 per Windows Release job still apply.
+
+| Before | After | Command or action |
+|---|---|---|
+| Apple | Core | `.github/actions/check-core` |
+| Apple | Core | `git fetch --no-tags --depth=1 origin "$BASE_SHA"` and `git diff --exit-code --no-renames --diff-filter=MDT "$BASE_SHA" HEAD -- adapters/ito-sqlite/migrations/` on PRs and existing branches with a base |
+| Apple | Core | `./tools/check.sh` |
+| Apple | Core | `python3 -B tools/style/check_ignored.py` |
+| Apple | Debug | `./tools/check.sh native` |
+| Apple | iOS | `./tools/check.sh platform aarch64-apple-darwin --exercise` |
+| Apple | iOS | `./tools/check.sh platform aarch64-apple-ios` |
+| Apple | iOS | `./tools/check.sh platform aarch64-apple-ios-sim --exercise` |
+| Apple | iOS | `./tools/check.sh mobile aarch64-apple-ios` |
+| Apple | iOS | `./tools/check.sh mobile aarch64-apple-ios-sim --exercise` |
+| Apple | Debug and iOS | `ccache --show-stats` after native work |
+| Windows Release | Workspace and contracts | `python -X utf8 -B tools/check.py native --release` becomes the two commands below |
+| Windows Release | Workspace | `python -X utf8 -B tools/check.py windows-files local` |
+| Windows Release | Workspace | `python -X utf8 -B tools/check.py windows-files admin` |
+| Windows Release | Workspace and contracts | `python -X utf8 -B tools/windows/native_cache.py report` |
+
+Apple core took 30:11, native Debug 26:52 and the three store steps
+7:45. Device and simulator engine checks took 4:18 and 9:01. Total Apple
+time including setup and cleanup was 79:35. Install the original three
+Rust targets on the iOS job. Each native job prepares its own locked
+dependencies and compiler cache. The three store steps follow platform
+scope, the two engine steps follow native scope. Drafts still omit Apple.
+Manual and main native runs keep the independent `./tools/check.sh native --release`.
+
+## Windows workloads
+
+Both use LF checkout and `RUST_TEST_THREADS=1`. Load `. ./tools/windows/msvc.ps1`
+before each check. Windows Release previously took 30:39. The profile
+binary took 375.15 s, local and elevated file checks 173 and 4 s.
+Together those account for 552.15 s. The contract binaries took 315.01
+and 240.54 s, or 555.55 s. Build costs and smaller tests are additional.
+
+```powershell
+python -X utf8 -B tools/check.py native --release --windows-suite workspace
+python -X utf8 -B tools/check.py native --release --windows-suite contracts
+```
+
+The [CLI test](../../tools/native/test_windows_suites.py) compares the
+exact command lists including arguments, repeats and the paths to the
+products of each build. The combined calls equal the full check plus
+a second copy of the common setup and audits.
+
+| Former single invocation | New owner |
+|---|---|
+| Pinned sources, `rustc -vV`, MSVC configuration, locked offline ABI example build | Both |
+| Compile audit, `cmake --build … --target ito_lt_checks`, dependency audit | Both |
+| `linkage.py` against ABI with bridge bundle, archive and three peer probes, then execute ABI | Both |
+| `ctest --show-only=json-v1`, `ctest --output-on-failure --no-tests=error --parallel 1` | Workspace |
+| `cargo test` for each of `ito-lt-sys`, `ito-libtorrent`, `ito-profile` including doctests and their separate `--ignored --list` checks | Workspace |
+| `cargo metadata` and `cargo run` for every profile example | Workspace |
+| Driver-free `restart_fixture` build and isolation before building native contracts | Contracts |
+| `cargo test --no-run` for `libtorrent` and `libtorrent_peer`, compilation audit and both managed PE checks | Contracts |
+| Both contract binaries with `--test-threads=1` and a separate `--ignored --list` | Contracts |
+
+Neither job consumes build products from the other. Scope both Boost and
+compiler keys to the job, including fallback prefixes. Linux retains its
+existing cache policy. Keep the complete, unsplit release command for
+local runs and the Windows `native --release --sanitizer address` command
+for manual and main checks. No Linux, Android or other platform invocation changed.
+
+## Evidence of failure
+
+The original [gate](../../tools/native/test_gate.py) had no `windows_workspace`
+result. The original CLI rejected `--windows-suite` with exit code 2.
+Restoring objects by a shared prefix matched both Windows Release caches
+and all three Apple caches. A false draft exemption also passed on a
+ready pull request. Verify all five job reports, each section, the draft
+event and both cache namespaces. Reject missing, cancelled, skipped or
+failed required checks, and require an explicit skip outside the plan.
+[Workflow tests](../../tools/native/test_workflow.py) bind the commands
+to the same guards and outputs the gate consumes.

@@ -175,7 +175,7 @@ def bundle_args(messages: list[dict]) -> list[str]:
     return ["--bridge-bundle", str(bridge_bundle(messages))] if sys.platform == "win32" else []
 
 
-def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
+def check(release: bool, sanitizer: str, *, mounted_data=False, windows_suite=None) -> None:
     host = prepare(release, sanitizer)
     common = native_arguments(host, release)
     options, driver, profile, contracts = rust_suites(common, False)
@@ -202,11 +202,17 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
     for executable in ("probe_seed", "probe_client", "probe_address"):
         run(*audit, "--peer", str(build / "probe" / executable_name(executable)))
     run(str(probe))
-    check_contracts(build)
-    # The Windows fixtures reserve paired TCP and UDP ports. A concurrent
-    # test can acquire the companion port before the second bind.
-    run("ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
-        "--parallel", "1" if sys.platform == "win32" else "3")
+    # Each Windows worker needs its own audited probes. Only the workspace
+    # runs CTest, whose fixtures reserve paired TCP and UDP ports serially.
+    if windows_suite != "contracts":
+        check_contracts(build)
+        run("ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
+            "--parallel", "1" if sys.platform == "win32" else "3")
+    if windows_suite == "workspace":
+        for suite in (options, driver, profile):
+            run_suite(suite)
+        run_profile_examples(profile)
+        return
     with driver_free_host(host, release):
         report = capture("cargo", "test", *contracts, "--no-run",
                          "--message-format=json-render-diagnostics")
@@ -222,6 +228,9 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
         for name in ("SEED", "ADDRESS"):
             path = build / "probe" / executable_name("probe_" + name.lower())
             os.environ["ITO_LT_" + name] = str(path.resolve(strict=True))
+        if windows_suite == "contracts":
+            run_suite(contracts)
+            return
         run_rust_suites(common, mounted_data)
         run_profile_examples(profile)
 
@@ -229,18 +238,24 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", action="store_true")
+    parser.add_argument("--windows-suite", choices=("workspace", "contracts"), action="append",
+                        help="run one independently built Windows release suite")
     parser.add_argument("--sanitizer", choices=["address", "undefined"], default="")
     parser.add_argument("--mounted-data", action="store_true",
                         help="replay compiled suites with a noexec data directory")
     parser.add_argument("--prepare-replay", action="store_true",
                         help="precompile debug test targets before mounting a test filesystem")
     args = parser.parse_args()
+    if args.windows_suite and (len(args.windows_suite) != 1 or sys.platform != "win32"
+                               or not args.release or args.sanitizer or args.mounted_data or args.prepare_replay):
+        parser.error("select one Windows suite only for a plain Windows release build")
     if args.prepare_replay and (args.mounted_data or args.release or args.sanitizer):
         parser.error("replay preparation is a separate debug build")
     try:
         if args.prepare_replay:
             prepare_replay()
         else:
-            check(args.release, args.sanitizer, mounted_data=args.mounted_data)
+            check(args.release, args.sanitizer, mounted_data=args.mounted_data,
+                  windows_suite=args.windows_suite[0] if args.windows_suite else None)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"FAIL: {error}")
