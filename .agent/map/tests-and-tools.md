@@ -10,11 +10,11 @@ Both workspaces use the [same Cargo setting](../../.cargo/config.toml) to optimi
 the bundled SQLite library in local debug builds, including test replays.
 The [managed profile](../../crates/ito-profile/Cargo.toml) keeps the native driver optional.
 [Native checks](../../tools/native/check.py) test the package with `native` and run its examples.
-On Linux, UBSan needs a free descriptor to check virtual calls during native startup.
-[The runner](../../tools/native/descriptor_tests.py) builds and audits a plain native test
-binary for just the [two startup children](../../crates/ito-profile/src/coordinator/tests/root/descriptors.rs)
-that consume this budget. Their parent and the pause case keep UBSan. Each child must
-exit successfully and print its own completion marker.
+Linux UBSan may need a pipe to check virtual calls during native startup.
+[The runner](../../tools/native/descriptor_tests.py) audits a plain native test binary for
+[three startup cases](../../crates/ito-profile/src/coordinator/tests/root/descriptors.rs), including
+[pause at the first seal](../evidence/parallel-ci.md#descriptor-pressure). Their parent and pause
+after the first live sample keep UBSan. Require success and the exact marker from each child.
 The [offline example](../../crates/ito-profile/examples/managed_profile.rs) uses a temporary profile
 and a source-free torrent. It must run without a host-driven loop or a session identifier.
 Add [profile contracts](../../tests/contracts/libtorrent/profile.rs) to the audited `libtorrent`

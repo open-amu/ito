@@ -86,3 +86,28 @@ event and both cache namespaces. Reject missing, cancelled, skipped or
 failed required checks, and require an explicit skip outside the plan.
 [Workflow tests](../../tools/native/test_workflow.py) bind the commands
 to the same guards and outputs the gate consumes.
+
+## Descriptor pressure
+
+The [first split run](https://github.com/open-amu/ito/actions/runs/53210566617/job/164778265359)
+lost the pause child's completion marker. The Linux x64 sanitizer failed
+its own `pipe(fds)` check under real descriptor exhaustion and exited
+with status zero. The marker caught it. On isolated Linux arm64, GCC 12
+reported an invalid virtual pointer in a C++ future on trial 10. In a
+second diagnostic series, all 40 first completions preceded the first
+live sample. Seven runs failed virtual call checks in futures or shared
+pointers. These reports alone do not establish a product lifetime error.
+
+Keep both points in the [CI fixture](../../crates/ito-profile/src/coordinator/tests/root/descriptors.rs).
+The first completion can overlap native startup, so use the same audited
+startup child as for the other two exhaustion tests. Its initial registration
+check failed on the missing third case. Keep the existing UBSan pause test
+instrumented and require a current sample from this writer before exhausting
+descriptors. Both cases exercise real `EMFILE` at a soft limit of at most
+256. Each checks the obstacle, original writer, seal, receipt, duplicate
+pause and clean close. Neither needs a sleep or a longer deadline.
+
+Run the two pause cases 100 times with each of the Linux UBSan and plain
+test runners. All 400 child checks passed on arm64. All seven descriptor
+tests passed together under the UBSan runner. The early child still runs
+in the ordinary instrumented binary in the address sanitizer job.

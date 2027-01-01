@@ -1,4 +1,4 @@
-"""The two real descriptor limits cannot silently change another suite's instrumentation."""
+"""The real descriptor limits cannot silently change another suite's instrumentation."""
 
 import os
 import tempfile
@@ -45,7 +45,7 @@ class DescriptorTests(unittest.TestCase):
 
     @patch("descriptor_tests.sys.platform", "linux")
     @patch("descriptor_tests.subprocess.check_output")
-    def test_only_the_startup_binary_is_plain_and_both_cases_must_be_registered_once(self, output):
+    def test_only_the_startup_binary_is_plain_and_each_case_must_be_registered_once(self, output):
         suite = rust_suites([*COMMON, "--release"], True)[2]
         with patch("descriptor_tests.startup_binary", return_value=self.binary) as audit, \
                 patch("builtins.print") as announce:
@@ -62,13 +62,19 @@ class DescriptorTests(unittest.TestCase):
             self.assertNotIn(START_TEST, plain)
             self.assertEqual(env, {**os.environ, START_TEST: str(self.binary)})
             self.assertEqual(os.environ[START_TEST], "untrusted")
-            self.assertEqual(len(self.listing), 2)
+            self.assertEqual(START_CASES, (
+                "a_granted_start_without_descriptors_recovers_its_selection_and_releases",
+                "eight_starts_near_the_descriptor_limit_keep_their_choices_and_release",
+                "a_pause_at_first_completion_survives_startup_descriptor_exhaustion",
+            ))
             self.assertEqual([message.args[0].split("::")[-1] for message in announce.call_args_list],
                              list(START_CASES))
-            for invalid in (self.listing[1:], self.listing[:-1], self.listing * 2):
-                output.side_effect = ["{}", "\n".join(invalid)]
-                with self.assertRaisesRegex(ValueError, "startup test"):
-                    suite_environment(suite)
+            for index, row in enumerate(self.listing):
+                invalid = self.listing[:index] + self.listing[index + 1:]
+                for variant in (invalid, self.listing + [row], self.listing * 2):
+                    output.side_effect = ["{}", "\n".join(variant)]
+                    with self.assertRaisesRegex(ValueError, "startup test"):
+                        suite_environment(suite)
 
     @patch("descriptor_tests.sys.platform", "linux")
     @patch("descriptor_tests.audit_compilation")
