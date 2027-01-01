@@ -134,15 +134,12 @@ deletion contracts passed. No timeout or production delay changed.
 
 ## Exact spelling across a kill
 
-On `3178f845` the Windows Release profile test returned
-`Storage(RequestConflict)` at the first expected publication. The parent
-joined two components and the child joined a string with a forward slash.
-The [destination digest](../../adapters/ito-fs/src/export.rs) covers the raw
-spelling, while the slot is shared by equivalent names. A doubled separator
-on APFS reproduced the same failure at the same assertion. Passing the
-parent's exact OS string to the child passed three rounds. Before each
-recovery the fixture now also checks that the alias is refused. Neither
-the stamp nor the original recovery assertions changed.
+Windows Release at `3178f845` returned `Storage(RequestConflict)` instead of
+`Published`. Only the child used a forward slash. The [digest](../../adapters/ito-fs/src/export.rs)
+covers the exact spelling. Equivalent names share one slot. A doubled separator
+on APFS reproduced the same failure. Passing the parent's OS string passed
+three rounds. Before each recovery the fixture also checks that the alias is
+refused. The stamp and all original recovery assertions are unchanged.
 
 ## Limits
 
