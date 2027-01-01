@@ -5,11 +5,11 @@
 #endif
 import Foundation
 
-private struct Failure: Error {
+struct Failure: Error {
     let line: Int
 }
 
-private func check(_ condition: Bool, line: Int = #line) throws {
+func check(_ condition: Bool, line: Int = #line) throws {
     if !condition { throw Failure(line: line) }
 }
 
@@ -24,7 +24,7 @@ private func add(_ client: ProfileClient) throws -> AddReceipt {
                           options: AddOptions(files: .all, start: .paused, sharing: .disabled, output: nil))
 }
 
-private func record(_ profile: ManagedProfile, _ receipt: AddReceipt) -> String {
+func record(_ profile: ManagedProfile, _ receipt: AddReceipt) -> String {
     "\(profile.profileId()) \(receipt.task) \(receipt.controlVersion) \(receipt.revision) \(receipt.sequence)"
 }
 
@@ -116,10 +116,12 @@ private enum MobileProbe {
         let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
                                                     appropriateFor: nil, create: false)
         guard let phase = ProcessInfo.processInfo.environment["ITO_MOBILE_PHASE"],
-              ["writer", "remove", "reopen", "repeat"].contains(phase) else { return }
+              ["writer", "remove", "reopen", "repeat"].contains(phase) || ChoiceProbe.phases.contains(phase) else { return }
         var step = 0
         do {
-            let profile = try run(documents, phase, &step)
+            let profile = try ChoiceProbe.phases.contains(phase)
+                ? ChoiceProbe.run(documents, phase, &step)
+                : run(documents, phase, &step)
             try withExtendedLifetime(profile) {
                 try Data("ok".utf8).write(to: documents.appendingPathComponent(phase), options: .atomic)
                 while true { Thread.sleep(forTimeInterval: 1) }

@@ -22,7 +22,9 @@
    verifies exports once per library and inspects Android loader dependencies
    and alignment or Apple platform, deployment target and architecture.
    [Simulator checks](../../tools/native/mobile_ios.py) run the generated Swift
-   calls against the static archive. The simulator belongs to this run.
+   calls against the static archive. The [second root](../../tools/native/mobile_choices.swift)
+   checks selection and recheck across forced termination. The simulator
+   belongs to this run. Inspect only copies after termination.
 4. [Mobile directory traversal](../../adapters/ito-fs/src/os/unix/lineage/mobile.rs)
    and [SQLite file checks](../../adapters/ito-sqlite/src/open/file/mobile.rs)
    rely on the [private parent contract](../decisions/mobile-storage.md).

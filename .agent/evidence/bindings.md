@@ -51,6 +51,23 @@ file and reopened twice. Both runs refused to certify shutdown. One original
 binding and claim remained, with no exit record. Only the intent advanced
 from version 2 to 3. This does not model background suspension.
 
+On 2027-01-01 the [secondary-root probe](../../tools/native/mobile_choices.swift)
+was added to local build `f985559a`. Its first test found shutdown
+instead of the fifth launch and no second Swift input. The first real
+recheck failed on a missing path. Swift lifts an optional PathBuf as
+`String??`. A ternary returned a present inner nil. Check outer absence
+separately. All eleven simulator phases passed on macOS arm64.
+
+The new profile selects only the second file on the extra root. Two
+forced reopens before dispatch, including one with reversed defaults,
+retain the path, control version and claim with no binding. After a
+running checkpoint the runner kills the process and moves the file
+aside. A new recheck and two more reopens retain one pending request,
+binding and generation. The [observer tests](../../tools/native/test_mobile_ios.py)
+reject 25 inconsistent states in the new phases. The payload is synthetic,
+with no peer or external traffic. This exercises interrupted control
+and custody. It does not time a live scan or qualify device storage.
+
 In a separate Android TV API 36 arm64 experiment, a disposable instrumentation
 app without permissions loaded a single engine, checked the UniFFI ABI and
 method checksums and called `info`. The initial ready check failed. On a fresh

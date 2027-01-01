@@ -68,4 +68,4 @@
 
 ## 当前状态
 
-[目录恢复和队列重开](../../.agent/evidence/task-management.md)已验证。隔离网络中，单任务限制为每秒 24 KiB 时，从允许对端答复到计数达到 192 KiB，两次分别用了 [8.08 秒和 7.09 秒](../../.agent/evidence/task-transfer.md)，计入首尾两个调度周期的误差。未验证热拔盘。独立做种会话和私有地址修改保持关闭。
+[目录恢复和队列重开](../../.agent/evidence/task-management.md)已验证。[iOS 模拟器](../../.agent/evidence/bindings.md)还验证了在第二个目录改选和请求复检后强退。隔离网络中，单任务限制为每秒 24 KiB 时，从允许对端答复到计数达到 192 KiB，两次分别用了 [8.08 秒和 7.09 秒](../../.agent/evidence/task-transfer.md)，计入首尾两个调度周期的误差。未验证热拔盘。独立做种会话和私有地址修改保持关闭。
