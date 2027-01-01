@@ -106,7 +106,6 @@ covers seven phases, four observations and both acknowledgement states.
   filesystem tests passed. So did 28 managed tests including real child
   exits. These tests used a fresh build directory after discovering that
   switching to an older generated header set rejected a stale include.
-
 - [A lost deletion reply](../../crates/ito-runtime/src/service/tests/deletion.rs)
   returned a generic receipt with the same task and window even though it
   belonged to a different intent. `d99371f3` preserves `OutcomeUnknown`.
@@ -116,11 +115,13 @@ covers seven phases, four observations and both acknowledgement states.
   `6366b520` all 33 slot tests passed. The old binding, claim and two
   network shares survived the failed shutdown.
 
-At `e83759ab` in the combined tree, an [exclusive parent lock](../../crates/ito-profile/src/export/tests.rs)
-forced target admission to wait. The first competing reservation saw the
-only slot still in use. Opening the target under the same retry deadline
-as the copy slot released that slot before sleeping. All 12 export tests
-passed with the new check on macOS arm64 APFS.
+- At `e83759ab` [waiting for a parent lock](../../crates/ito-profile/src/export/tests.rs)
+  occupied the only copy slot. One retry deadline now releases the slot before
+  sleeping. All 12 export tests passed on macOS arm64 APFS.
+- The [grant plan](../../adapters/ito-sqlite/src/deletion/grant/tests.rs) on
+  SQLite 3.55.0 materialized every managed manifest for one member at
+  `1e90095a`. A correlated lookup retained the count and ownership checks.
+  Both reopen and cleanup use indexed lookups. The regression passed in 0.19 s.
 
 The original [folder contract](../../tests/contracts/libtorrent/profile/deletion/folder.rs)
 sometimes saw an absent support file at close on macOS arm64. Forcing

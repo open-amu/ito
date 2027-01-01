@@ -1,6 +1,9 @@
 //! The immutable receipt and host group anchor this work even after
 //! release erases all source names and a client obtains a new scope.
 
+#[cfg(test)]
+mod tests;
+
 use crate::{Result, StoreError, columns, files};
 use ito_domain::{ControlVersion, ExecutionId, TaskId};
 use ito_ports::{
@@ -98,10 +101,13 @@ pub(super) fn managed(db: &Connection, task: TaskId, execution: ExecutionId) -> 
         .exists([task.get(), execution.get()])?)
 }
 
-pub(super) fn load(db: &Connection, task: TaskId) -> Result<Option<(Grant, Manifest)>> {
-    let mut query = db.prepare_cached(
-        "SELECT g.*, r.profile_id,
-                (t.task_id IS NOT NULL AND m.task_id IS NOT NULL AND h.profile_id IS NOT NULL) AS anchored,
+// Correlate the group check to this grant. An outer join materializes
+// every managed manifest each time we advance a single deletion member.
+const LOAD: &str = "SELECT g.*, r.profile_id,
+                (t.task_id IS NOT NULL AND h.profile_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM managed_cleanup m WHERE m.task_id=g.task_id
+                     AND m.execution_id=g.execution_id AND m.principal_id=g.principal_id
+                )) AS anchored,
                 (SELECT count(*) FROM deletions d WHERE d.task_id=g.task_id) AS members,
                 hex(r.fingerprint)=printf(CASE WHEN g.payload_count=0 THEN '02%016X%016X'
                    ELSE '08%016X%016X' END,g.task_id,g.control_version-1) AS approved
@@ -111,11 +117,11 @@ pub(super) fn load(db: &Connection, task: TaskId) -> Result<Option<(Grant, Manif
            LEFT JOIN receipts r ON r.operation_id=o.operation_id AND r.control_version=g.control_version
              AND r.store_epoch=g.store_epoch AND r.task_id=g.task_id AND r.principal_id=g.principal_id
            LEFT JOIN store_meta h ON h.profile_id=r.profile_id
-           LEFT JOIN managed_cleanup m ON m.task_id=g.task_id AND m.execution_id=g.execution_id
-             AND m.principal_id=g.principal_id
            LEFT JOIN tasks t ON t.task_id=g.task_id AND t.desired='removed' AND t.control_version=g.control_version
-           WHERE g.task_id=?1"
-    )?;
+           WHERE g.task_id=?1";
+
+pub(super) fn load(db: &Connection, task: TaskId) -> Result<Option<(Grant, Manifest)>> {
+    let mut query = db.prepare_cached(LOAD)?;
     let mut entries = query.query([task.get()])?;
     let Some(row) = entries.next()? else {
         return Ok(None);
