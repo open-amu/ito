@@ -68,7 +68,7 @@
 | 同一编号换了内容或文件时报冲突，不改动已有任务 | 契约测试 |
 | 连续读取超过 30 秒不用重开读者，空闲的读者不妨碍移除 | 受控时钟 |
 | 名字含 `../`、保留名、超长、重名或旧编码时，三个平台都能保存，不写到目录外面，也不覆盖已有文件 | 契约测试，三个平台得到相同的名字 |
-| 用户改名后仍能播放和做种。移走时说明缺哪个文件，放回后恢复。删除后可以重新下载 | [三处强退后各重开两次](../../tests/faults/profile/recheck.rs)，[同名文件保留](../../crates/ito-profile/src/playback/tests/completion/direct/recheck/missing.rs) |
+| 用户改名后仍能播放。改名后的做种待[只读会话](sessions-and-seeding/seeding.md)接入后验证。移走时说明缺哪个文件，放回后恢复。删除后可以重新下载 | [三处强退后各重开两次](../../tests/faults/profile/recheck.rs)，[同名文件保留](../../crates/ito-profile/src/playback/tests/completion/direct/recheck/missing.rs) |
 | 慢订阅者、游标过期和重新授权之后，应用看到的列表仍与数据库一致 | [分段期间的提交和撤权](../../tests/contracts/watch/wake/pages.rs)、[强退后重开](../../tests/faults/profile/subscription.rs)和[过期后重取](../../crates/ito-profile/src/subscription/tests/replay.rs)，对应[场景 T08](../../.agent/rules/behaviour.md) |
 | 域名解析卡住时，关闭、移除和其他任务不受影响 | [卡住两次查询并跨重开核实名额](../../crates/ito-profile/src/resolver/tests.rs)和[并发移除](../../crates/ito-profile/src/resolver/tests/managed.rs) |
 | 旧持锁者确实退出后才接受确认。缺证时保留占用和还原屏障 | [真实子进程存活、强退和迟到确认](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/review.rs)，[还原中断](../../tests/faults/profile/restore.rs) |
