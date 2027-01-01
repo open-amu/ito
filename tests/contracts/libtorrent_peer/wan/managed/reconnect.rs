@@ -12,32 +12,82 @@ use ito_domain::NetworkCapability::HttpsTracker;
 use ito_profile::{Desired, NetworkConditions};
 use std::{io::ErrorKind, net::TcpListener};
 
+fn together<T: Send>(cases: [T; 4], run: impl Fn(T) + Sync) {
+    std::thread::scope(|scope| {
+        for case in cases {
+            let run = &run;
+            scope.spawn(move || run(case));
+        }
+    });
+}
+
+// Every public scenario owns one native slot and a private profile.
+// Bind all station, initial and replacement sockets before allowing a
+// withdrawal. A sibling must never reuse a released candidate's address.
+fn public(cases: [(Change, Candidate); 4]) {
+    let batch = cases.map(|case| (case, Tracker::new(), Peer::reconnectable(false)));
+    together(batch, |((change, candidate), tracker, peer)| {
+        let _slot = slots::Slot::acquire();
+        reconnect(change, candidate, tracker, peer);
+    });
+}
+
+#[test]
+fn a_public_batch_starts_all_four_cases_before_any_needs_to_finish() {
+    use std::sync::mpsc;
+    let (started, arrivals) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            together([0, 1, 2, 3], |index| {
+                let (allow, gate) = mpsc::channel();
+                started.send((index, allow)).expect("announce");
+                gate.recv_timeout(WAIT).expect("all four have started");
+            });
+        });
+        let mut batch = std::array::from_fn::<_, 4, _>(|_| {
+            arrivals.recv_timeout(WAIT).expect("four independent cases")
+        });
+        batch.sort_by_key(|(index, _)| *index);
+        for (expected, (index, allow)) in batch.into_iter().enumerate() {
+            assert_eq!(index, expected);
+            allow.send(()).expect("finish");
+        }
+    });
+}
+
 #[test]
 fn isolated_wan_a_managed_writer_reconnects_before_the_regular_tracker_interval() {
     if !isolated() || std::env::var_os("ITO_WAN_NETEM").is_some() {
         return;
     }
-    let _slot = slots::Slot::acquire();
-    for change in [Change::Pause, Change::Switch, Change::Limits] {
-        reconnect(change, Candidate::Available);
-        reconnect(change, Candidate::Replace);
-    }
-    reconnect(Change::Rates, Candidate::Available);
-    reconnect(Change::Switch, Candidate::Gone);
+    use Change::{Limits, Pause, Rates, Switch};
+    public([Pause, Switch, Limits, Rates].map(|change| (change, Candidate::Available)));
+    let replacement = || Candidate::Replace(TcpListener::bind((peer::NEAR, 0)).expect("new peer"));
+    public([
+        (Pause, replacement()),
+        (Switch, replacement()),
+        (Limits, replacement()),
+        (Switch, Candidate::Gone),
+    ]);
     eprintln!("ITO_LINK managed_reconnect=passed");
 }
 
 pub(in crate::wan) fn private(port: u16) {
     let _slot = slots::Slot::acquire();
     for change in [Change::Pause, Change::Switch, Change::Limits] {
-        reconnect(change, Candidate::Private(port));
+        reconnect(
+            change,
+            Candidate::Private(port),
+            Tracker::new(),
+            Peer::reconnectable(true),
+        );
     }
 }
 
 enum Candidate {
     Available,
     Gone,
-    Replace,
+    Replace(TcpListener),
     Private(u16),
 }
 
@@ -50,17 +100,23 @@ enum Change {
 }
 
 fn quiet(listener: &TcpListener) {
+    listener
+        .set_nonblocking(true)
+        .expect("observe pending connections");
     assert!(matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock));
 }
 
-fn reconnect(change: Change, candidate: Candidate) {
+fn reconnect(
+    change: Change,
+    candidate: Candidate,
+    tracker: Tracker,
+    (partial, listener): (Peer, TcpListener),
+) {
     let db = ManagedDir::new().expect("database");
     let root = ManagedDir::new().expect("root");
     let host = ManagedProfile::create(options(&db, &root).resolver(Arc::new(Dns::default())))
         .expect("profile");
     let app = client(&host);
-    let tracker = Tracker::new();
-    let (partial, listener) = Peer::reconnectable(matches!(candidate, Candidate::Private(_)));
     let (selected, policy) = if let Candidate::Private(port) = candidate {
         let endpoint = format!(
             "https://tracker.invalid:{port}/announce?passkey=synthetic%2Fsealed&fixture={}",
@@ -83,7 +139,7 @@ fn reconnect(change: Change, candidate: Candidate) {
         .expect("first route");
     let announced = match candidate {
         Candidate::Private(_) => None,
-        Candidate::Replace => Some(tracker.start_long(&partial, 2)),
+        Candidate::Replace(_) => Some(tracker.start_long(&partial, 2)),
         Candidate::Available | Candidate::Gone => Some(tracker.start_long(&partial, 1800)),
     };
     let reader = app.open_reader(task, file(), WAIT).expect("prefix");
@@ -166,8 +222,10 @@ fn reconnect(change: Change, candidate: Candidate) {
     assert_eq!(partial.finish(), PARTIAL);
     let (seed, next) = match candidate {
         Candidate::Available => (Peer::resume_on(retained.expect("same endpoint")), original),
-        Candidate::Replace => {
-            let seed = Peer::resume();
+        Candidate::Replace(replacement) => {
+            quiet(&replacement);
+            let seed = Peer::resume_on(replacement);
+            assert_ne!(seed.port(), peers[0].address.port());
             let next = tracker.update(&seed);
             (seed, next)
         }

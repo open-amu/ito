@@ -121,6 +121,9 @@ per-platform state is in [platforms](../evidence/platforms.md).
   [Reconnection](../../tests/contracts/libtorrent_peer/wan/managed/reconnect.rs) replaces the
   peer after pause, a network switch and a limit change. At a long station minimum
   reuse a reachable public peer, wait for a lost peer and exclude private peers.
+  The eight public cases run in two groups of four with a profile and a native slot per case.
+  Bind all tracker and peer endpoints in a group before any withdrawal. Keep private cases
+  serial, as they share a TLS fixture. [Timing evidence](../evidence/linux-replays.md#isolated-reconnection).
   Join the [peer](../../tests/contracts/libtorrent_peer/wan/peer.rs) before checking byte totals.
   Never request the verified prefix. Only concurrent playback may repeat a cancelled block.
   [Namespace counters and sockets](../../tests/contracts/libtorrent_peer/wan/managed/tracker.rs)
