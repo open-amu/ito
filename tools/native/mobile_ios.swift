@@ -21,7 +21,7 @@ private func add(_ client: ProfileClient) throws -> AddReceipt {
     data.append(Data("ee".utf8))
     return try client.add(hostTaskId: "03ff51b5-c1b1-4638-9ad2-f0b842abbeb4",
                           torrent: Torrent.parse(input: data),
-                          options: AddOptions(files: .all, start: .paused, sharing: .disabled))
+                          options: AddOptions(files: .all, start: .paused, sharing: .disabled, output: nil))
 }
 
 private func record(_ profile: ManagedProfile, _ receipt: AddReceipt) -> String {
@@ -42,7 +42,7 @@ private func run(_ documents: URL, _ phase: String, _ step: inout Int) throws ->
     let original = documents.appendingPathComponent("original")
     var options = OpenInputs(database: parent.appendingPathComponent("tasks.db").path,
                              root: parent.appendingPathComponent("downloads").path,
-                             expected: nil, waitBudget: nil)
+                             additional: [], expected: nil, waitBudget: nil)
     if phase == "writer" {
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])

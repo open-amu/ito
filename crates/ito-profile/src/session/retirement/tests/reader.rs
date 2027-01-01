@@ -14,7 +14,7 @@ impl SessionWorker<'_> {
         mut sample: impl FnMut(),
     ) {
         let shared = &app.shared;
-        let root = shared.root().expect("root");
+        let root = shared.output(task_id).expect("root").root;
         let store = &*shared.store;
         let history = store.history();
         let task = app.task(task_id).expect("queued");

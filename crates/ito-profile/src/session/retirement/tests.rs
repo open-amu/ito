@@ -83,7 +83,7 @@ fn eight_retiring_writers_keep_their_claims_across_shutdown_timeout_retry_and_re
         app.shared.lock.check(),
         Err(ito_sqlite::StoreError::Closed)
     ));
-    assert!(matches!(app.shared.root(), Err(ProfileError::Closed)));
+    assert!(matches!(app.shared.roots(), Err(ProfileError::Closed)));
 
     let options = ProfileOptions::new(temp.path().join("db/tasks.db"), temp.path().join("output"))
         .expected(host.profile_id());

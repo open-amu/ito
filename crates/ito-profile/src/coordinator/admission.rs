@@ -219,7 +219,7 @@ fn start(
 
 fn release(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<(), ProfileError> {
     let task_id = task.execution().task;
-    let root = shared.root()?;
+    let root = shared.output(task_id)?.root;
     match shared.files(&root).release(task_id) {
         Ok(true) => slots.forget(shared, task_id),
         Ok(false) => slots.defer(shared, task, Parked::Files),

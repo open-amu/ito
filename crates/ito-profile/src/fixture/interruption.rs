@@ -52,7 +52,7 @@ pub(crate) fn reopen_after_kill(root: &Path) -> ManagedProfile {
     barrier::retry_busy(
         || {
             ManagedProfile::open(ProfileOptions::new(
-                root.join("db/tasks.db"),
+                root.join("db").join("tasks.db"),
                 root.join("output"),
             ))
         },

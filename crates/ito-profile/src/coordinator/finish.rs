@@ -52,15 +52,13 @@ pub(super) fn check_reservation(
 }
 
 pub(super) fn certify(shared: &Arc<Shared>, slots: &mut Slots) -> Result<(), ProfileError> {
-    let root = shared.root()?;
-    let mut shutdown = ManagedShutdown::new(
+    let mut shutdown = ManagedShutdown::<_, _, ito_fs::Root>::with_roots(
         &*shared.store,
         shared.store.history(),
         &shared.scheduler,
         &Empty,
         &shared.clock,
-        &*root,
-        &[],
+        std::iter::empty(),
     )?;
     let mut delay = Duration::from_millis(10);
     let mut checked_exits = false;
@@ -90,7 +88,11 @@ pub(super) fn certify(shared: &Arc<Shared>, slots: &mut Slots) -> Result<(), Pro
             Err(error) => return Err(error.into()),
         }
     }
-    shared.root.lock().map_err(|_| ProfileError::Thread)?.take();
+    shared
+        .roots
+        .lock()
+        .map_err(|_| ProfileError::Thread)?
+        .take();
     shared.lock.close()?;
     Ok(())
 }

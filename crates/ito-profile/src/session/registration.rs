@@ -19,13 +19,13 @@ impl SessionWorker<'_> {
         signal: &Signal,
     ) -> Result<SessionExit, ProfileError> {
         let cleanup = Cleanup(shared, task_id);
-        let root = shared.root()?;
         // Close can also start this worker to settle a proven old exit.
         // Keep its slot until the initial read can classify the reservation.
         let task = reread(shared, || shared.task(task_id))?;
         if task.is_released() {
             return Ok(SessionExit::Finished);
         }
+        let root = reread(shared, || shared.output(task_id))?.root;
         let session = match shared.registration_path(&task) {
             RegistrationPath::Skip => return Ok(SessionExit::Finished),
             RegistrationPath::SettleExit => {

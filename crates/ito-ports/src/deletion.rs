@@ -141,12 +141,13 @@ pub type DeletionPlan = CommitPlan<DeletionRecord, ()>;
 /// One removal receipt and the complete reviewed set are indivisible.
 /// Recheck caller before replay and exact ownership before an effect.
 pub trait DeletionStore: AcceptanceStore {
-    /// All named allocations in file order, including deselected members.
+    /// Original root and all named allocations, including deselected members,
+    /// in file order from the same authorized snapshot.
     fn deletion_review(
         &self,
         scope: Scope,
         task: TaskId,
-    ) -> Result<(Task, Vec<Payload>), StoreFailure>;
+    ) -> Result<(Task, FileIdentity, Vec<Payload>), StoreFailure>;
     /// Revalidate the removal, claim and complete inventory atomically.
     /// Bound all fields before retaining anything from the borrowed review.
     fn commit_deletion(

@@ -35,7 +35,10 @@ impl ProfileClient {
     // Neither an absolute spelling nor a byte count grants read authority.
     fn finished_file(&self, task: TaskId, file: FileId) -> Result<PlaybackGrant, ProfileError> {
         let observe = self.shared.parking.observe(task);
-        let root = self.shared.root()?;
+        if self.task(task)?.is_released() {
+            return Err(ProfileError::ReaderClosed);
+        }
+        let root = self.shared.output(task)?.root;
         let listing = self
             .shared
             .files(&root)

@@ -72,10 +72,7 @@ fn review(shared: &Shared) -> Result<Option<RestoreReview>, ProfileError> {
     if original.watermark != watermark {
         return Ok(None);
     }
-    if !shared
-        .root()?
-        .check_containers(original.containers.iter().map(|(_, group)| group))?
-    {
+    if !shared.roots()?.check_containers(&original.containers)? {
         return Ok(None);
     }
     shared.ensure_open()?;

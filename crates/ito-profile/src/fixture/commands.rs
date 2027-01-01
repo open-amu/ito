@@ -62,8 +62,8 @@ pub(crate) fn unselected(app: &ProfileClient, bytes: &[u8]) -> Receipt {
             },
         }),
     };
-    let root = app.shared.root().expect("root");
-    let files = app.shared.files(&root);
+    let roots = app.shared.roots().expect("registrations");
+    let files = app.shared.files(&roots.select(None).expect("default").root);
     files
         .create_with_metainfo(
             header,
@@ -108,7 +108,7 @@ pub(crate) fn reselect_writer(
         assert_eq!(current.control_version(), task.control_version());
         assert_eq!(current.confirmed_selection(), task.confirmed_selection());
         let input = app.selection_input(&current, files)?;
-        let root = app.shared.root()?;
+        let root = app.shared.output(task_id)?.root;
         match app.shared.files(&root).select(request, input) {
             Err(ito_runtime::ServiceError::Storage(ito_ports::store::StoreFailure::StalePlan))
                 if app.task(task_id)?.revision() != current.revision() =>

@@ -10,9 +10,10 @@ use crate::{
 };
 use ito_ports::{
     acceptance::{Command, Remove, Request},
-    files::Payload,
+    files::{FileIdentity, Payload},
 };
 use ito_runtime::Deletion;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 /// Immutable list of registered names, including files no longer selected.
@@ -31,6 +32,8 @@ use std::sync::{Arc, OnceLock};
 pub struct DeletionReview {
     client: ProfileClient,
     task: Task,
+    root: FileIdentity,
+    output: PathBuf,
     files: Vec<Payload>,
     request: OnceLock<Request>,
 }
@@ -44,6 +47,12 @@ impl DeletionReview {
     /// Original intent version. Any intervening edit requires another review.
     pub fn control_version(&self) -> ControlVersion {
         self.task.control_version()
+    }
+
+    /// Registered output directory for the reviewed files. For display
+    /// only. This spelling grants no authority and holds no directory lock.
+    pub fn output(&self) -> &Path {
+        &self.output
     }
 
     /// Registered relative paths in file order. A renamed or replaced
@@ -79,11 +88,14 @@ impl ProfileClient {
     /// Request the exact allocation list for separate confirmation.
     pub fn deletion_review(&self, task: TaskId) -> Result<DeletionReview, ProfileError> {
         self.shared.call(|| {
-            let (task, files) = entry(&self.shared).review(self.scope, task)?;
+            let (task, token, files) = entry(&self.shared).review(self.scope, task)?;
+            let output = self.shared.roots()?.by_token(token)?.path.clone();
             self.shared.ensure_open()?;
             Ok(DeletionReview {
                 client: self.clone(),
                 task,
+                root: token,
+                output,
                 files,
                 request: OnceLock::new(),
             })
@@ -117,9 +129,10 @@ impl ManagedProfile {
                 Err(ServiceError::Storage(StoreFailure::StalePlan)) => {
                     // The same version can have a newer checkpoint. Only
                     // retry if the reviewed inventory is still exact.
-                    let (current, files) =
+                    let (current, root, files) =
                         entry(&self.shared).review(request.scope, review.task())?;
                     if current.control_version() != review.control_version()
+                        || root != review.root
                         || files != review.files
                     {
                         return Err(StoreFailure::StalePlan.into());

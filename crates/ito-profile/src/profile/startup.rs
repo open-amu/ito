@@ -5,11 +5,10 @@
 mod tests;
 
 use super::{ManagedProfile, ProfileError, Shared};
-use crate::ProfileOptions;
-use ito_fs::Root;
-use ito_ports::{clock::MonotonicClock, files::FileRoot, store::StoreFailure};
+use crate::{ProfileId, ProfileOptions, options::roots::OutputRoots};
+use ito_ports::{clock::MonotonicClock, store::StoreFailure};
 use ito_runtime::{ElapsedClock, SystemClock};
-use ito_sqlite::{ProcessLock, SqliteStore};
+use ito_sqlite::{ProcessLock, Registration, SqliteStore};
 use std::{path::Path, sync::Arc, time::Duration};
 
 enum Startup<'a> {
@@ -23,7 +22,7 @@ enum Startup<'a> {
 
 #[cfg_attr(feature = "bindings", uniffi::export)]
 impl ManagedProfile {
-    /// Create a fresh database and register the private root. The first
+    /// Create a fresh database and register the private roots. The first
     /// sourced addition or explicit rotation initializes the keys.
     /// Inspect a failed creation before retrying.
     #[cfg_attr(feature = "bindings", uniffi::constructor)]
@@ -31,6 +30,7 @@ impl ManagedProfile {
         if options.expected.is_some() {
             return Err(StoreFailure::InvalidPlan.into());
         }
+        options.validate_roots()?;
         Self::start(options, Startup::Create)
     }
 
@@ -74,51 +74,46 @@ impl ManagedProfile {
                     .and_then(crate::AndroidContext::trust),
             );
         let announcers = crate::announce::Announcers::new()?;
-        let (store, lock, root) = match startup {
+        let (store, lock, roots) = match startup {
             Startup::Restore(path) => {
-                let root = existing(&options)?.ok_or(StoreFailure::Unauthorized)?;
+                let inspected = options.open_roots()?;
+                let expected = inspected.expected();
+                let tokens: Vec<_> = inspected.identities().collect();
+                let roots = inspected.registered()?;
                 let (store, lock) = ProcessLock::restore(
                     &options.database,
                     path,
-                    Some(root.profile()),
+                    Registration::Downloads {
+                        expected,
+                        roots: &tokens,
+                    },
                     SystemClock,
                 )?;
-                (store, lock, root)
+                (store, lock, roots)
             }
             Startup::Create => register(
-                &options,
                 ProcessLock::create(&options.database, SystemClock)?,
+                |owner| options.create_roots(owner),
             )?,
             Startup::Open { clock, wait } => open(&options, clock, wait)?,
         };
-        let shared = Arc::new(Shared::new(store, lock, root, options, tracker, announcers));
+        let shared = Arc::new(Shared::new(
+            store, lock, roots, options, tracker, announcers,
+        ));
         Self::spawn(shared)
     }
 }
 
-fn existing(options: &ProfileOptions) -> Result<Option<Root>, ProfileError> {
-    let root = match Root::open_downloads(&options.root) {
-        Ok(Some(root)) => root,
-        Ok(None) => return Ok(None),
-        Err(StoreFailure::InvalidPlan) => return Err(ProfileError::UnsupportedLayout),
-        Err(error) => return Err(error.into()),
-    };
-    if options.expected.is_some_and(|id| id != root.profile()) {
-        return Err(StoreFailure::Unauthorized.into());
-    }
-    Ok(Some(root))
-}
-
 fn register(
-    options: &ProfileOptions,
     (store, lock): (SqliteStore, ProcessLock),
-) -> Result<(SqliteStore, ProcessLock, Root), ProfileError> {
-    match Root::register_downloads(&options.root, store.history().profile) {
-        Ok(root) => Ok((store, lock, root)),
+    finish: impl FnOnce(ProfileId) -> Result<OutputRoots, ProfileError>,
+) -> Result<(SqliteStore, ProcessLock, OutputRoots), ProfileError> {
+    match finish(store.history().profile) {
+        Ok(roots) => Ok((store, lock, roots)),
         Err(error) => {
             store.close()?;
             lock.cancel_startup()?;
-            Err(error.into())
+            Err(error)
         }
     }
 }
@@ -129,7 +124,7 @@ fn open(
     options: &ProfileOptions,
     clock: &dyn MonotonicClock,
     wait: &mut dyn FnMut(Duration),
-) -> Result<(SqliteStore, ProcessLock, Root), ProfileError> {
+) -> Result<(SqliteStore, ProcessLock, OutputRoots), ProfileError> {
     let started = clock.elapsed();
     crate::shared::retry(
         || {
@@ -142,23 +137,18 @@ fn open(
             Ok(())
         },
         || {
-            use ito_ports::recovery::RecoveryStore;
-            let root = existing(options)?;
-            let expected = root.as_ref().map(FileRoot::profile).or(options.expected);
-            let (store, lock) = ProcessLock::open(&options.database, expected, SystemClock)?;
-            if let Some(root) = root {
-                return Ok((store, lock, root));
-            }
-            // Creation may have published the database before root registration
-            // failed. Never replace a missing root while a task can own files.
-            match store.recovery_page(store.history(), None, std::num::NonZeroU16::MIN) {
-                Ok(ids) if ids.is_empty() => register(options, (store, lock)),
-                result => {
-                    store.close()?;
-                    lock.cancel_startup()?;
-                    Err(result.err().unwrap_or(StoreFailure::Unauthorized).into())
-                }
-            }
+            // Only already sealed directories can satisfy existing claims.
+            // Register new empty directories after that check succeeds.
+            let inspected = options.open_roots()?;
+            let tokens: Vec<_> = inspected.identities().collect();
+            let registration = Registration::Downloads {
+                expected: inspected.expected(),
+                roots: &tokens,
+            };
+            register(
+                ProcessLock::open(&options.database, registration, SystemClock)?,
+                |owner| inspected.register(owner),
+            )
         },
     )
 }

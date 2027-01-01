@@ -29,7 +29,7 @@ fn direct_workers_are_bounded_and_siblings_share_the_same_charged_piece() {
         .map(|&task| app.open_reader(task, file, TIMEOUT).expect("admitted"))
         .collect::<Vec<_>>();
     let full = charged(&app);
-    let root = app.shared.root().expect("root");
+    let root = app.shared.output(tasks[0]).expect("root").root;
     let input = app
         .shared
         .files(&root)

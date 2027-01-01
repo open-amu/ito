@@ -296,8 +296,9 @@ fn a_removed_task_never_waits_for_a_new_selection_but_retains_the_previous_recei
     let group = store.manifest(store.history(), row.task).expect("claim");
     let pin = app
         .shared
-        .root()
+        .output(row.task)
         .expect("root")
+        .root
         .guard_payloads(&group)
         .expect("pin");
     let removed = app.remove(row.task, Some(accepted)).expect("remove");

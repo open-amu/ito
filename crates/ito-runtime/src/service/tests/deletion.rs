@@ -31,7 +31,11 @@ impl AcceptanceStore for Lost {
 }
 
 impl DeletionStore for Lost {
-    fn deletion_review(&self, _: Scope, _: TaskId) -> Result<(Task, Vec<Payload>), StoreFailure> {
+    fn deletion_review(
+        &self,
+        _: Scope,
+        _: TaskId,
+    ) -> Result<(Task, FileIdentity, Vec<Payload>), StoreFailure> {
         panic!("must use the supplied review")
     }
     fn commit_deletion(

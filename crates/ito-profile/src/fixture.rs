@@ -126,7 +126,6 @@ pub(crate) fn profile_with(
 
 pub(crate) fn unscheduled() -> (tempfile::TempDir, ProfileClient, Receipt) {
     use crate::announce::Announcers;
-    use ito_fs::Root;
     use ito_runtime::SystemClock;
     use ito_sqlite::ProcessLock;
 
@@ -140,12 +139,15 @@ pub(crate) fn unscheduled() -> (tempfile::TempDir, ProfileClient, Receipt) {
     let scope = store
         .authorize(PrincipalId::new(1).expect("principal"))
         .expect("grant");
-    let output = Root::register_downloads(&root, store.history().profile).expect("register");
+    let options = ProfileOptions::new(database, root);
+    let output = options
+        .create_roots(store.history().profile)
+        .expect("register");
     let shared = Arc::new(Shared::new(
         store,
         lock,
         output,
-        ProfileOptions::new(database, root),
+        options,
         ito_tracker::Client::new(Duration::from_secs(1)).expect("tracker"),
         Announcers::new().expect("announcers"),
     ));

@@ -14,6 +14,7 @@ pub(crate) use waiting::retry;
 #[cfg(test)]
 mod tests;
 use crate::announce::Announcers;
+use crate::options::roots::{OutputRoot, OutputRoots};
 use crate::{
     ProfileError, ProfileOptions, Task, TaskId, coordinator::Parking, options::Provider,
     playback::Demand, playback::Readers,
@@ -21,6 +22,7 @@ use crate::{
 use ito_fs::Root;
 use ito_ports::{
     delivery::{DeliverySnapshot, DeliveryStore},
+    files::FileStore,
     store::StoreFailure,
     watch::WatchStore,
 };
@@ -81,8 +83,7 @@ pub(crate) struct Shared {
     pub(crate) configuration: Mutex<NetworkShares>,
     pub(crate) network: Mutex<Option<NetworkSnapshot>>,
     pub(crate) database: std::path::PathBuf,
-    pub(crate) output: std::path::PathBuf,
-    pub(crate) root: Mutex<Option<Arc<Root>>>,
+    pub(crate) roots: Mutex<Option<Arc<OutputRoots>>>,
     pub(crate) failure: Mutex<Option<ProfileError>>,
     provisional: Mutex<std::collections::BTreeMap<u64, ito_domain::InstanceEpoch>>,
     replacement_owner: Mutex<Option<crate::PrincipalId>>,
@@ -95,7 +96,7 @@ impl Shared {
     pub(crate) fn new(
         store: SqliteStore,
         lock: ProcessLock,
-        root: Root,
+        roots: OutputRoots,
         options: ProfileOptions,
         tracker: ito_tracker::Client,
         announcers: Announcers,
@@ -148,11 +149,8 @@ impl Shared {
             replacement_owner: Mutex::default(),
             editing: Mutex::default(),
             announcers,
-            // A verified root has at most 128 components. Discard
-            // redundant separators before copying it into file entries.
             database: options.database,
-            output: options.root.components().collect(),
-            root: Mutex::new(Some(Arc::new(root))),
+            roots: Mutex::new(Some(Arc::new(roots))),
             keys,
             configuration: Mutex::default(),
             network: Mutex::new(None),
@@ -179,12 +177,19 @@ impl Shared {
         self.clock.elapsed()
     }
 
-    pub(crate) fn root(&self) -> Result<Arc<Root>, ProfileError> {
-        self.root
+    pub(crate) fn roots(&self) -> Result<Arc<OutputRoots>, ProfileError> {
+        self.roots
             .lock()
             .map_err(|_| ProfileError::Thread)?
             .clone()
             .ok_or(ProfileError::Closed)
+    }
+
+    // This host-only lookup does not confer read authority. Callers with
+    // an application scope must establish task visibility first.
+    pub(crate) fn output(&self, task: TaskId) -> Result<OutputRoot, ProfileError> {
+        let header = self.store.manifest_header(self.store.history(), task)?;
+        Ok(self.roots()?.by_token(header.root)?.clone())
     }
 
     pub(crate) fn files<'a>(&'a self, root: &'a Root) -> Files<'a, SqliteStore, Root> {

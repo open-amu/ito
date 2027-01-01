@@ -38,8 +38,9 @@ fn release_without_original_root(replace: bool) {
     let group = store.manifest(history, task).expect("group");
     let pin = app
         .shared
-        .root()
+        .output(task)
         .expect("root")
+        .root
         .guard_payloads(&group)
         .expect("hold drain");
     let root = temp.path().join("output");

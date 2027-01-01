@@ -11,7 +11,7 @@ use std::{
 #[cfg_attr(feature = "bindings", uniffi::export)]
 impl ManagedProfile {
     /// Stop admission and interrupt outstanding waits. A clean shutdown
-    /// releases the store, output root and process lock even if old clients,
+    /// releases the store, output roots and process lock even if old clients,
     /// subscriptions and readers remain alive. Concurrent callers share
     /// the final result. On `TimedOut`, retry on this profile.
     pub fn shutdown(&self, timeout: Duration) -> Result<ShutdownState, ProfileError> {

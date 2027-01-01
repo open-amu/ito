@@ -17,7 +17,7 @@ use ito_ports::{
     deletion::{
         DeletionId, DeletionKey, DeletionPhase, DeletionPlan, DeletionRecord, DeletionStore,
     },
-    files::{DrainLease, FileRoot, Manifest, Payload},
+    files::{DrainLease, FileIdentity, FileRoot, Manifest, Payload},
     store::{CommitPlan, History, StoreFailure},
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -28,7 +28,7 @@ impl DeletionStore for SqliteStore {
         &self,
         scope: Scope,
         task: TaskId,
-    ) -> std::result::Result<(Task, Vec<Payload>), StoreFailure> {
+    ) -> std::result::Result<(Task, FileIdentity, Vec<Payload>), StoreFailure> {
         self.read(|db| inventory::review(db, scope, task))
             .map_err(Into::into)
     }

@@ -73,8 +73,9 @@ fn removal_keeps_the_claim_until_the_last_pin_is_released() {
     let group = store.manifest(store.history(), first.task).expect("claim");
     let pin = app
         .shared
-        .root()
+        .output(first.task)
         .expect("root")
+        .root
         .guard_payloads(&group)
         .expect("hold claim");
     let removed = app

@@ -5,17 +5,18 @@ use super::{Deletion, DeletionStore, StoreFailure};
 use ito_engine::deletion::reconcile_deletion;
 use ito_ports::{
     deletion::{DeletionFiles, DeletionId, DeletionPhase, DeletionPlan, DeletionRecord},
-    files::DrainLease,
+    files::{DrainLease, FileIdentity},
 };
 
 impl<S: DeletionStore> Deletion<'_, S> {
     /// Visit the next member strictly after the cursor. Advance even on a
-    /// busy file. At the end reset the cursor and return false so the host
+    /// busy file or an omitted root. Resolve only the recorded root after
+    /// release. At the end reset the cursor and return false so the host
     /// can wait before another pass. Each exclusive drain must be dropped
     /// before any wait. Shutdown prevents new rights and calls.
-    pub fn step<F: DeletionFiles>(
+    pub fn step<'r, F: DeletionFiles + 'r>(
         &self,
-        root: &F,
+        resolve: impl FnOnce(FileIdentity) -> Result<&'r F, StoreFailure>,
         cursor: &mut Option<DeletionId>,
         active: impl Fn() -> bool,
     ) -> Result<bool, StoreFailure> {
@@ -31,6 +32,7 @@ impl<S: DeletionStore> Deletion<'_, S> {
             return Err(StoreFailure::InvalidPlan);
         }
         *cursor = Some(record.number);
+        let root = resolve(base.root)?;
         let lease = DrainLease::acquire(root, base)?;
         let (_, base) = lease.verified();
         let mut acknowledged = false;

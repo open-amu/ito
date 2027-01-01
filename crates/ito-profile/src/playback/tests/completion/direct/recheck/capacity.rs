@@ -33,7 +33,7 @@ fn holding_all_delivery_bytes_defers_one_direct_owner_until_a_window_closes() {
         .confirmed_selection()
         .expect("key");
     let driver = driver(&app, live);
-    let root = app.shared.root().expect("root");
+    let root = app.shared.output(live).expect("root").root;
     let mut owner = app
         .shared
         .files(&root)

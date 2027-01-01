@@ -147,7 +147,7 @@ fn a_rejected_successor_cannot_keep_a_reader_waiting_for_its_inherited_choice() 
     let session = ready.execution().session;
     let store = &*shared.store;
     let history = store.history();
-    let root = shared.root().expect("root");
+    let root = shared.output(id).expect("root").root;
     let claim = store.manifest(history, id).expect("claim");
     // The content matches the grant, but the driver rejects the wrong
     // download identity before starting a writer.
@@ -221,7 +221,7 @@ fn an_unproven_exit_stops_playback_retries_until_the_current_intent_changes() {
     let session = ready.execution().session;
     let store = &*shared.store;
     let history = store.history();
-    let root = shared.root().expect("root");
+    let root = shared.output(id).expect("root").root;
     // The coordinator cannot certify the exit of a writer registered
     // in this process. Stop before the inherited choice is read back.
     shared.lock.register(session).expect("registration");

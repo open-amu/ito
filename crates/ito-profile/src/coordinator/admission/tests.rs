@@ -65,7 +65,7 @@ fn check_publication(renew: bool, substitute: Option<Attempt>) {
     fs::write(&original, b"stranger").expect("occupied");
     let accepted = app.recheck(task).expect("queued");
     let queued = app.task(task).expect("queued");
-    let root = shared.root().expect("root");
+    let root = shared.output(task).expect("root").root;
     let mut slots = Slots::default();
     shared
         .refuse_replacement

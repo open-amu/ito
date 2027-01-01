@@ -7,7 +7,7 @@ use crate::{ControlVersion, FileId, HostTaskId, ProfileError, StoreFailure, Task
 use ito_domain::Start;
 use ito_ports::files::{InitialSelection, MAX_TARGETS, SelectionInput};
 use ito_runtime::AddInput;
-use std::num::NonZeroU64;
+use std::{num::NonZeroU64, path::PathBuf};
 
 /// Choose all payloads or a nonempty set of their IDs. Padding cannot be selected.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -25,12 +25,23 @@ pub enum FileChoice {
 /// use ito_profile::{AddOptions, FileChoice};
 /// let options = AddOptions::new(FileChoice::All).paused();
 /// ```
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 #[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 pub struct AddOptions {
     files: FileChoice,
     start: Start,
     sharing: crate::SharingPolicy,
+    output: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for AddOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AddOptions")
+            .field("files", &self.files)
+            .field("start", &self.start)
+            .field("sharing", &self.sharing)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for AddOptions {
@@ -46,7 +57,16 @@ impl AddOptions {
             files,
             start: Start::Run,
             sharing: crate::SharingPolicy::Disabled,
+            output: None,
         }
+    }
+
+    /// Choose a directory registered at startup. The default applies only
+    /// when omitted. A replay must select the original physical directory.
+    #[must_use]
+    pub fn output(mut self, path: PathBuf) -> Self {
+        self.output = Some(path);
+        self
     }
 
     /// Reserve the full choice without starting a writer.
@@ -117,9 +137,10 @@ impl ProfileClient {
         &self,
         host_task_id: HostTaskId,
         torrent: &Torrent,
-        options: AddOptions,
+        mut options: AddOptions,
     ) -> Result<AddReceipt, ProfileError> {
         self.shared.ensure_open()?;
+        let output = options.output.take();
         let mut input = AddInput::new(
             self.scope,
             options.resolve(host_task_id, torrent)?,
@@ -127,8 +148,9 @@ impl ProfileClient {
         );
         let mut inserted = None;
         self.shared.call(|| {
-            let root = self.shared.root()?;
-            let receipt = self.shared.files(&root).add(&mut input, |access| {
+            let roots = self.shared.roots()?;
+            let root = &roots.select(output.as_deref())?.root;
+            let receipt = self.shared.files(root).add(&mut input, |access| {
                 self.shared.source_vault(access, &mut inserted)
             })?;
             Ok(AddReceipt {

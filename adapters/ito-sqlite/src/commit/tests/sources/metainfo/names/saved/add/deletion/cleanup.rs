@@ -9,7 +9,7 @@ mod restore;
 
 fn granted(store: &SqliteStore, request: Request, create: CommitPlan) -> Result<CommitPlan> {
     let (request, plan) = prepare(store, request, create)?;
-    let (_, files) = store
+    let (_, _, files) = store
         .deletion_review(request.scope, plan.next().execution().task)
         .expect("review");
     store

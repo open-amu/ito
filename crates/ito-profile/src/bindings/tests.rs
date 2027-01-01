@@ -45,6 +45,7 @@ fn only_plain_open_inputs_are_rebuilt_with_the_default_providers() {
     let data = OpenInputs {
         database: PathBuf::from("profile.db"),
         root: PathBuf::from("data"),
+        additional: vec![],
         expected: ProfileId::new(5),
         wait_budget: Some(Duration::ZERO),
     };
@@ -151,4 +152,25 @@ fn a_foreign_policy_receipt_never_becomes_a_trusted_snapshot() {
     };
     let value = <NetworkReceipt as Lower<UniFfiTag>>::lower(receipt);
     assert!(<NetworkSnapshot as Lift<UniFfiTag>>::try_lift(value).is_err());
+}
+
+#[test]
+fn a_foreign_root_list_cannot_redirect_a_task_through_an_empty_path() {
+    use crate::AddOptions;
+    let dir = std::env::temp_dir();
+    let second = dir.join("second");
+    let options = ProfileOptions::new(dir.join("profile.db"), dir.join("downloads"))
+        .additional_roots(std::slice::from_ref(&second))
+        .expect("roots");
+    let lowered = <ProfileOptions as Lower<UniFfiTag>>::lower(options);
+    let mut inputs = <OpenInputs as Lift<UniFfiTag>>::try_lift(lowered).expect("input");
+    assert_eq!(inputs.additional, [second.clone()]);
+    let add = AddOptions::default().output(second.clone());
+    assert_eq!(convert(add.clone()), add);
+    inputs.additional.push(second);
+    let bytes = <OpenInputs as Lower<UniFfiTag>>::lower(inputs);
+    assert!(<ProfileOptions as Lift<UniFfiTag>>::try_lift(bytes).is_err());
+    let invalid = AddOptions::default().output(PathBuf::new());
+    let bytes = <AddOptions as Lower<UniFfiTag>>::lower(invalid);
+    assert!(<AddOptions as Lift<UniFfiTag>>::try_lift(bytes).is_err());
 }
