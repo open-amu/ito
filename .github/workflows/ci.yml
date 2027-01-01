@@ -147,13 +147,6 @@ jobs:
             address|undefined) ./tools/check.sh native --sanitizer "$MODE" ;;
             *) exit 2 ;;
           esac
-      - name: Replay native contracts on XFS, ext4 and Btrfs
-        if: matrix.mode == 'debug'
-        run: |
-          sudo -n apt-get update -qq
-          sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
-          cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
-          ./tools/ci/remount.sh tests/target/debug/remount_probe native
       - name: Verify tracker contracts with no external route and calibrated netem
         if: matrix.mode == 'debug' || matrix.mode == 'release'
         id: wan
@@ -171,6 +164,32 @@ jobs:
           path: target/ci/wan/${{ matrix.mode }}/run-*/*.json
           if-no-files-found: error
           retention-days: 14
+      - name: Report native object reuse
+        if: always()
+        run: ccache --show-stats
+
+  # Retain one audited debug build for all three mounted passes. WAN
+  # shares the ordinary debug build and no longer waits for the mounts.
+  native_replay:
+    name: Native replay (Linux, XFS, ext4 and Btrfs)
+    needs: plan
+    if: needs.plan.outputs.native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-native
+      - uses: ./.github/actions/native-cache
+        with:
+          family: plain
+          lane: replay
+      - name: Replay native contracts on XFS, ext4 and Btrfs
+        run: |
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
+          cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
+          ./tools/check.sh native --prepare-replay
+          ./tools/ci/remount.sh tests/target/debug/remount_probe native
       - name: Report native object reuse
         if: always()
         run: ccache --show-stats
@@ -387,7 +406,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [plan, core, core_replay, windows_core, native, network, platforms, windows_release, windows_address, macos]
+    needs: [plan, core, core_replay, windows_core, native, native_replay, network, platforms, windows_release, windows_address, macos]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

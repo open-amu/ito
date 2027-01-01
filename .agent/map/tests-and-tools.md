@@ -98,6 +98,9 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
 Both core jobs and the entire Linux core replay matrix must succeed on every run.
 [Core replays](../decisions/linux-replays.md) each get a Linux runner and prebuild both
 workspaces before changing the temporary directory to the noexec volume.
+When native is selected, require a separate Linux replay job. Prebuild its
+four suites once with `native --prepare-replay`, then run all three mounted passes.
+The ordinary debug job still runs WAN verification on the same build as its checks.
 The Windows job loads the x64 MSVC environment
 and checks the default members and non-native test workspace, including style self-tests and the
 ignored-test guard for both. Unix continues to run both workspaces.
