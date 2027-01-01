@@ -10,7 +10,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 网络设置、网络预算、网络条件 | `NetworkSettings`, `NetworkLimits`, `NetworkConditions` | Allowed capabilities, finite limits, and conditions that can only narrow them | Zero never means unlimited |
 | 网络预算份数 | `budget_shares`, `configure_shared` | Versioned divisor of the connection and transfer limits before applying each session ceiling | Physical authority still requires confirmation |
 | 会话网络份额 | `NetworkShares`, `budget_shares` | One candidate per eligible binding, combined before changing the managed divisor | A pending withdrawal remains charged |
-| 单个任务的上限 | `TaskLimits` | Optional positive connection and payload ceilings applied to one session share | Cannot enlarge or enable the profile budget |
+| 单个任务的上限 | `TaskLimits`, `TransferSettings` | Optional positive connection and payload ceilings applied to one session share | Cannot enlarge or enable the profile budget |
 | 对端预算 | `uses_peer_budget`, `supports_route` | A listener or a transport with a peer source can consume the profile budget | The activation transaction checks the aggregate |
 | 网络能力、网络能力集 | `NetworkCapability`, `NetworkCapabilities` | A behaviour and its canonical set with fixed durable bits | Compiled in is not authorized |
 | 来源属性、网络约束、有效网络能力、拒绝原因 | `SourcePrivacy`, `NetworkContext`, `EffectiveNetwork`, `NetworkDenial`, `TaskStatus.network` | Intersection for one task and environment, with reasons per capability | Actual effect needs a session readback |
@@ -77,6 +77,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 跟踪器信任配置不可用 | `ito_wintrust_sys::TrustUnavailable`, `TrackerError::TrustUnavailable`, `DiscoveryIssue::Trust`, `TaskAction::CheckTrust` | Check platform trust and reopen before retrying HTTPS | Neither a site failure nor a policy exclusion |
 | 公告路径不可用 | `TrackerError::RouteUnavailable` | A local outage or an unconfirmed private timeout. Retry on the same route | No permission to replace a private site |
 | 客户端满载 | `TrackerError::Busy` | Local announcement capacity is occupied. Retry on the same site | No evidence of tracker failure |
+| 公告间隔、站点标识 | `TrackerKey`, `TrackerTiming`, `tracker_timing` | Private in-memory correspondence of one writer and one authenticated tracker across ordinal changes. Inspect the last definite result and wait without reserving a send | No key, URL, address or identifier in public diagnostics |
+| 修改跟踪器、跟踪器域名 | `TrackerEdit`, `TrackerSite`, `TrackerBatch`, `TrackerStatus`, `edit_trackers`, `tracker_sites` | Add one public tracker, replace one authenticated slot or remove it. Expose only the host after verifying the entire batch | Never reveal credentials or repurpose a private site |
 | 跟踪器协议 | `TrackerProtocol`, `TrackerProtocol::capability`, `Vault::tracker_protocols` | Authenticated transport of each tracker slot in one batch | No endpoint disclosure or permission to send |
 | 公告目标、公告、公告结果 | `TrackerTarget`, `Announce`, `TrackerReply`, `AnnounceProgress` | Binding and slot pick the target. The host sees only progress and interval | Never returns an address, URL or remote message |
 | 最短公告间隔、等待重新公告 | `TrackerReply::min_interval`, `AnnounceProgress::WaitingForInterval`, `Discovery::Waiting` | A replacement route with no peers must respect a delay before requesting fresh candidates | Neither a failed site nor an ordinary periodic deferral |

@@ -13,6 +13,8 @@ pub use metainfo::{
 };
 pub use names::{FileListing, FileName, TaskTitle, TorrentNames};
 mod sealed;
+mod trackers;
+pub use trackers::TrackerBatch;
 #[cfg(test)]
 mod tests;
 

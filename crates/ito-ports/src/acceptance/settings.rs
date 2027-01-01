@@ -26,6 +26,9 @@ pub enum TaskSetting {
     Queue(QueueMove),
     /// Individual transfer ceilings, independent of the profile shares.
     Limits(TaskLimits),
+    /// Identity of the replacement source batch. Acceptance also
+    /// requires the matching encrypted attachment, even on replay.
+    Trackers(crate::sources::TrackerBatch),
     /// Preference within this selection only. The store checks the
     /// exact execution and selection at acceptance.
     Files {
@@ -47,7 +50,11 @@ impl TaskSetting {
             Self::Queue(QueueMove::Before(anchor)) if anchor == task => {
                 Err(DomainError::TaskMismatch)
             }
-            Self::Sharing(_) | Self::Queue(_) | Self::Limits(_) | Self::Files { .. } => Ok(()),
+            Self::Sharing(_)
+            | Self::Queue(_)
+            | Self::Limits(_)
+            | Self::Trackers(_)
+            | Self::Files { .. } => Ok(()),
         }
     }
 }

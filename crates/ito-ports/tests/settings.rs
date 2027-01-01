@@ -92,3 +92,16 @@ fn preferred_files_are_a_canonical_subset_and_do_not_replace_the_selection() {
         selected
     );
 }
+
+#[test]
+fn removing_the_final_tracker_is_explicit_and_the_receipt_keeps_no_plaintext() {
+    use ito_ports::sources::TrackerBatch;
+    let empty = TrackerBatch::new(0, [0; 32]).expect("cleared");
+    assert_eq!(TrackerBatch::new(0, [1; 32]), None);
+    assert_eq!(TrackerBatch::new(129, [2; 32]), None);
+    let full = TrackerBatch::new(128, [91; 32]).expect("full");
+    assert_ne!(empty, full);
+    assert_eq!(empty.count(), 0);
+    assert_eq!(full.tag(), &[91; 32]);
+    assert!(!format!("{:?}", TaskSetting::Trackers(full)).contains("91"));
+}
