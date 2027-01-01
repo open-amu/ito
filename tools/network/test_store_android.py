@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -44,6 +45,10 @@ class AndroidStoreTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, "fresh\nOK\n")
             if "run-as" in command:
                 return subprocess.CompletedProcess(command, 0, b"\x01")
+            if "instrument" in command:
+                self.assertEqual(command[-1], store_android.PROBE)
+                operations.append(command[-2])
+                return subprocess.CompletedProcess(command, 0, b"INSTRUMENTATION_CODE: -1\n")
             if "install" in command or "am" in command:
                 operations.append(command[-1])
             return subprocess.CompletedProcess(command, 0, b"")
@@ -62,13 +67,15 @@ class AndroidStoreTests(unittest.TestCase):
                     return subprocess.CompletedProcess(command, 0, "fresh\nOK\n")
                 if "am" in command:
                     operations.append(command[command.index("am") + 1])
+                if "instrument" in command:
+                    return subprocess.CompletedProcess(command, 0, b"INSTRUMENTATION_CODE: -1\n")
                 return subprocess.CompletedProcess(command, 0, receipt)
 
             with (self.subTest(receipt=receipt), patch.object(store_android, "await_boot"),
                   patch.object(subprocess, "run", side_effect=adb)):
                 with self.assertRaisesRegex(RuntimeError, "invalid receipt.*provision"):
                     store_android.exercise(["adb"], "fixture.apk", "fresh")
-                self.assertEqual(operations, ["start", "force-stop"])
+                self.assertEqual(operations, ["instrument", "force-stop"])
 
     def test_a_missing_or_empty_marker_can_finish_without_another_activity_start(self):
         command = ["adb", "shell", "run-as", store_android.APP, "cat", "files/verified"]
@@ -76,8 +83,28 @@ class AndroidStoreTests(unittest.TestCase):
                    for code, data in [(1, b""), (0, b""), (0, b"\x01")]]
         with (patch.object(subprocess, "run", side_effect=replies) as adb,
               patch.object(store_android.time, "sleep")):
-            store_android.await_receipt(["adb"], "verify", "verified")
+            store_android.await_receipt(["adb"], "verify", "verified", time.monotonic() + 30)
         self.assertEqual([call.args[0] for call in adb.call_args_list], [command] * 3)
+
+    def test_a_launch_acknowledgement_cannot_prove_the_probe_ran(self):
+        for status in (b"Status: ok\nLaunchState: UNKNOWN (0)\n", b"INSTRUMENTATION_CODE: 0\n",
+                       b"INSTRUMENTATION_CODE: -1\nINSTRUMENTATION_CODE: -1\n",
+                       b"INSTRUMENTATION_FAILED: broken\nINSTRUMENTATION_CODE: -1\n"):
+            operations = []
+
+            def adb(command, **_):
+                if "emu" in command:
+                    return subprocess.CompletedProcess(command, 0, "fresh\nOK\n")
+                if "am" in command:
+                    operations.append(command[command.index("am") + 1])
+                    return subprocess.CompletedProcess(command, 0, status)
+                return subprocess.CompletedProcess(command, 0, b"\x01")
+
+            with (self.subTest(status=status), patch.object(store_android, "await_boot"),
+                  patch.object(subprocess, "run", side_effect=adb)):
+                with self.assertRaisesRegex(RuntimeError, "execution failed at provision"):
+                    store_android.exercise(["adb"], "fixture.apk", "fresh")
+                self.assertEqual(operations, ["instrument", "force-stop"])
 
     def test_an_unrelated_instance_never_receives_the_application(self):
         for name in ("other\nOK\n", ""):

@@ -70,6 +70,15 @@ class GateTests(unittest.TestCase):
         needs.pop("core_replay", None)
         self.assertEqual(problems(needs, *PR), ["core_replay: expected success, got None"])
 
+    def test_native_scope_needs_both_the_regular_build_and_the_linux_volume_run(self):
+        for required in (False, True):
+            scope = dict.fromkeys(SCOPES, required)
+            expected = "success" if required else "skipped"
+            for job in ("native", "native_replay"):
+                needs = planned(scope)
+                needs.pop(job, None)
+                self.assertEqual(problems(needs, *PR), [f"{job}: expected {expected}, got None"])
+
     def test_native_jobs_need_android_and_both_ios_engine_checks(self):
         for native in (True, False):
             scope = dict.fromkeys(SCOPES, True)

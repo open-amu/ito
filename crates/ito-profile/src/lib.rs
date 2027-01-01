@@ -79,8 +79,8 @@ pub use playback::{PlaybackReader, ReadStatus};
 pub use profile::{DeletionReview, ManagedProfile, RestoreReview};
 use shared::Shared;
 pub use status::{
-    Activity, Discovery, DiscoveryIssue, SharingView, TaskAction, TaskBlocker, TaskStatus,
-    TaskView, Traffic, UploadState, WaitReason,
+    Activity, Discovery, DiscoveryIssue, Listening, Mapping, SharingView, TaskAction, TaskBlocker,
+    TaskStatus, TaskView, Traffic, UploadState, WaitReason,
 };
 pub use subscription::{Filter, ListUpdate, Subscription};
 

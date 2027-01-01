@@ -3,7 +3,8 @@
 
 use super::{NativeError, NonZeroU64, check_abi, endpoint::Endpoint, limit, status};
 use crate::{
-    DiscoveryReply, DiscoveryStatus, MAX_DHT_BOOTSTRAP, MAX_DHT_PEERS, tracker_peer_allowed,
+    DiscoveryMode, DiscoveryReply, DiscoveryStatus, MAX_DHT_BOOTSTRAP, MAX_DHT_PEERS,
+    tracker_peer_allowed,
 };
 use core::net::{IpAddr, SocketAddr};
 
@@ -13,7 +14,7 @@ struct Status {
     sent: u64,
     dropped: u64,
     running: u32,
-    read_only: u32,
+    mode: u32,
     port: u32,
     lost: u32,
     bootstrapped: u32,
@@ -39,13 +40,35 @@ unsafe extern "C" {
         local: Endpoint,
         nodes: *const Endpoint,
         count: u32,
-        read_only: u32,
+        mode: u32,
         session: *mut u64,
     ) -> u32;
     fn ito_lt_dht_inspect(session: u64, output: *mut Status) -> u32;
-    fn ito_lt_dht_query(session: u64, topic: *const u8, length: u32, port: u32) -> u32;
+    fn ito_lt_dht_query(
+        session: u64,
+        topic: *const u8,
+        length: u32,
+        port: u32,
+        grant: *mut u64,
+    ) -> u32;
+    fn ito_lt_dht_release(session: u64, grant: u64) -> u32;
     fn ito_lt_dht_poll(session: u64, output: *mut Reply) -> u32;
     fn ito_lt_dht_close(session: u64) -> u32;
+}
+
+/// One public query or announcement on its original DHT session. Copies address
+/// the same permission. Releasing it once invalidates every copy. A
+/// session close invalidates all its grants, even on a reused slot.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct DiscoveryGrant {
+    session: NonZeroU64,
+    serial: NonZeroU64,
+}
+
+impl core::fmt::Debug for DiscoveryGrant {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("DiscoveryGrant")
+    }
 }
 
 pub(crate) struct Handle {
@@ -57,7 +80,7 @@ impl Handle {
     pub(crate) fn open(
         local: IpAddr,
         nodes: &[SocketAddr],
-        read_only: bool,
+        mode: DiscoveryMode,
     ) -> Result<Self, NativeError> {
         check_abi()?;
         let count = limit(nodes.len(), MAX_DHT_BOOTSTRAP)?;
@@ -68,9 +91,7 @@ impl Handle {
         let bind = Endpoint::new(SocketAddr::new(local, 0))?;
         let mut token = 0;
         // SAFETY: count fits the initialized stack array, independent of the token.
-        status(unsafe {
-            ito_lt_dht_open(bind, raw.as_ptr(), count, read_only.into(), &mut token)
-        })?;
+        status(unsafe { ito_lt_dht_open(bind, raw.as_ptr(), count, mode as u32, &mut token) })?;
         Ok(Self {
             token: Some(NonZeroU64::new(token).ok_or(NativeError::Protocol)?),
             ipv6: local.is_ipv6(),
@@ -87,7 +108,6 @@ impl Handle {
         status(unsafe { ito_lt_dht_inspect(self.token()?, &mut output) })?;
         let port = u16::try_from(output.port).map_err(|_| NativeError::Protocol)?;
         if output.reserved != 0
-            || output.read_only > 1
             || output.bootstrapped > output.running
             || !matches!(
                 (output.running, output.lost, port),
@@ -99,7 +119,12 @@ impl Handle {
         Ok(DiscoveryStatus {
             running: output.running != 0,
             bootstrapped: output.bootstrapped != 0,
-            read_only: output.read_only != 0,
+            mode: match output.mode {
+                0 => DiscoveryMode::Node,
+                1 => DiscoveryMode::ReadOnly,
+                2 => DiscoveryMode::Client,
+                _ => return Err(NativeError::Protocol),
+            },
             port,
             sent: output.sent,
             dropped: output.dropped,
@@ -107,9 +132,31 @@ impl Handle {
         })
     }
 
-    pub(crate) fn query(&mut self, topic: [u8; 20], port: u16) -> Result<(), NativeError> {
-        // SAFETY: The fixed array remains live until the synchronous copy.
-        status(unsafe { ito_lt_dht_query(self.token()?, topic.as_ptr(), 20, port.into()) })
+    pub(crate) fn query(
+        &mut self,
+        topic: [u8; 20],
+        port: u16,
+    ) -> Result<DiscoveryGrant, NativeError> {
+        let session = self.token.ok_or(NativeError::Stale)?;
+        let mut grant = 0;
+        // SAFETY: The fixed array and disjoint scalar output remain live
+        // through the call. Native retains neither pointer.
+        status(unsafe {
+            ito_lt_dht_query(session.get(), topic.as_ptr(), 20, port.into(), &mut grant)
+        })?;
+        Ok(DiscoveryGrant {
+            session,
+            serial: NonZeroU64::new(grant).ok_or(NativeError::Protocol)?,
+        })
+    }
+
+    pub(crate) fn release(&mut self, grant: DiscoveryGrant) -> Result<(), NativeError> {
+        if self.token != Some(grant.session) {
+            return Err(NativeError::Stale);
+        }
+        // SAFETY: This session issued the token. Native also checks
+        // session generation and the still-current grant serial.
+        status(unsafe { ito_lt_dht_release(grant.session.get(), grant.serial.get()) })
     }
 
     pub(crate) fn poll(&mut self) -> Result<Option<DiscoveryReply>, NativeError> {

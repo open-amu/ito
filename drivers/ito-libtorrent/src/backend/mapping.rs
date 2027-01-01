@@ -11,6 +11,7 @@ mod socket;
 mod tests;
 
 use super::DriverError;
+use exchange::{Exchange, Turn};
 pub use grant::MappingGrant;
 use lifetime::GatewayClock;
 pub use lifetime::MappedPorts;
@@ -22,7 +23,7 @@ use std::{net::UdpSocket, time::Instant};
 /// a terminal result, even if the original grant becomes available again.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MappingStatus {
-    /// Waiting for all requested protocols.
+    /// Checking gateway support or waiting for all requested protocols.
     Pending,
     /// Both the current authorization and gateway replies have been checked.
     Active(MappedPorts),
@@ -38,6 +39,7 @@ pub enum MappingStatus {
 }
 
 enum Phase {
+    Probing(Exchange),
     Granted,
     Retiring,
     Failing,
@@ -63,7 +65,7 @@ impl NatPmp {
         Ok(Self {
             grant,
             socket,
-            phase: Phase::Granted,
+            phase: Phase::Probing(Exchange::new()),
             clock: None,
             gateway_clock: GatewayClock::default(),
             tcp: Port::New(Request::new(grant, Protocol::Tcp).ok_or(DriverError::Invalid)?),
@@ -86,17 +88,18 @@ impl NatPmp {
             return status;
         }
         let previous = self.clock.unwrap_or(now);
-        self.clock = Some(now.max(previous));
-        if matches!(self.phase, Phase::Granted) {
+        let mut turn = Turn::new(now.max(previous));
+        self.clock = Some(turn.now);
+        if matches!(self.phase, Phase::Probing(_) | Phase::Granted) {
             if current != Some(self.grant) {
                 self.phase = Phase::Retiring;
-            } else if now < previous || self.advance(now).is_err() {
+            } else if now < previous || self.advance(&mut turn).is_err() {
                 self.phase = Phase::Failing;
             } else {
                 return self.status();
             }
         }
-        self.cleanup(now.max(previous))
+        self.cleanup(&mut turn)
     }
 
     /// Begin or continue retirement. No later call can send a new grant.
@@ -104,7 +107,15 @@ impl NatPmp {
         self.check(None, now)
     }
 
-    fn advance(&mut self, now: Instant) -> Result<(), ()> {
+    fn advance(&mut self, turn: &mut Turn) -> Result<(), ()> {
+        if let Phase::Probing(probe) = &mut self.phase {
+            if probe.probe(&self.socket, turn)? {
+                self.phase = Phase::Granted;
+            }
+            // The first lease needs its own turn and fresh authorization.
+            return Ok(());
+        }
+        let now = turn.now;
         let mut ports = std::iter::once(&mut self.tcp).chain(&mut self.udp);
         let mut next = None;
         for port in &mut ports {
@@ -118,7 +129,7 @@ impl NatPmp {
             }
         }
         if let Some((_, port)) = next {
-            port.advance(&self.socket, &mut self.gateway_clock, now)?;
+            port.advance(&self.socket, &mut self.gateway_clock, turn)?;
         }
         Ok(())
     }
@@ -139,12 +150,12 @@ impl NatPmp {
         MappingStatus::Active(MappedPorts::combine(tcp, udp))
     }
 
-    fn cleanup(&mut self, now: Instant) -> MappingStatus {
-        if !self.tcp.release(&self.socket, now)
+    fn cleanup(&mut self, turn: &mut Turn) -> MappingStatus {
+        if !self.tcp.release(&self.socket, turn)
             || self
                 .udp
                 .as_mut()
-                .is_some_and(|port| !port.release(&self.socket, now))
+                .is_some_and(|port| !port.release(&self.socket, turn))
         {
             return MappingStatus::Releasing;
         }

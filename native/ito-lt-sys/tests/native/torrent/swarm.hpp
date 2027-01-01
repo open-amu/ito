@@ -7,9 +7,10 @@
 #include <array>
 
 namespace contract::torrent {
-static_assert(sizeof(ito_lt_swarm) == 64 && offsetof(ito_lt_swarm, eligible) == 32
+static_assert(sizeof(ito_lt_swarm) == 72 && offsetof(ito_lt_swarm, eligible) == 32
               && offsetof(ito_lt_swarm, upload_limit) == 48
-              && offsetof(ito_lt_swarm, accepted_bytes) == 56);
+              && offsetof(ito_lt_swarm, accepted_bytes) == 56
+              && offsetof(ito_lt_swarm, pex_peers) == 64);
 
 inline void controlled_peers_cannot_expand_the_network()
 {
@@ -138,6 +139,7 @@ inline void peer_admission_and_observations_are_bounded()
         reject_managed_transport(session);
         verify(ito_lt_torrent_swarm(session, &observed) == ITO_LT_OK
                && observed.download_limit == limit && observed.upload_limit == up
+               && !observed.pex_peers
                && !observed.upload_enabled && !observed.eligible && !observed.uploaded_bytes
                && !observed.upload_fault && !observed.upload_pending, "swarm observation mismatch");
         verify(ito_lt_torrent_close(session) == ITO_LT_OK

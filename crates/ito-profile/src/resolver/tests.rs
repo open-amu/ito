@@ -3,23 +3,36 @@
 
 use super::*;
 use crate::fixture::eventually;
-use lookup::addresses;
 use std::{net::SocketAddr, sync::mpsc};
 
+mod bootstrap;
+mod dual;
 mod managed;
 
-fn controlled() -> (Lookups, mpsc::Receiver<(String, mpsc::Sender<Reply>)>) {
+type Ipv4Reply = Result<Vec<Ipv4Addr>, TrackerError>;
+
+fn addresses(result: impl IntoIterator<Item = SocketAddr>) -> Ipv4Reply {
+    Ok(lookup::addresses(result)?.tracker()?.to_vec())
+}
+
+fn answer(values: Vec<Ipv4Addr>) -> Reply {
+    lookup::addresses(values.into_iter().map(|ip| SocketAddr::from((ip, 0))))
+}
+
+fn controlled() -> (Lookups, mpsc::Receiver<(String, mpsc::Sender<Ipv4Reply>)>) {
     let (tx, rx) = mpsc::channel();
     let mut lookups = Lookups::default();
     lookups.query = Arc::new(move |name| {
-        let (give, take) = mpsc::channel();
+        let (give, take) = mpsc::channel::<Ipv4Reply>();
         tx.send((name.to_owned(), give)).expect("accept");
-        take.recv().unwrap_or(Err(TrackerError::Unavailable))
+        take.recv()
+            .unwrap_or(Err(TrackerError::Unavailable))
+            .and_then(answer)
     });
     (lookups, rx)
 }
 
-fn read(cache: &Cache, name: &str) -> Result<Vec<Ipv4Addr>, TrackerError> {
+fn read(cache: &dyn Resolver, name: &str) -> Result<Vec<Ipv4Addr>, TrackerError> {
     let mut answer = [Ipv4Addr::UNSPECIFIED; MAX_DNS_ANSWERS];
     let count = cache.lookup(name, &mut answer)?;
     Ok(answer[..count].to_vec())
@@ -153,7 +166,8 @@ fn an_overdue_query_keeps_its_slot_and_late_addresses_do_not_escape() {
         Record {
             name: "late.invalid.".into(),
             completed: now + DEADLINE,
-            reply: Ok(vec![Ipv4Addr::new(11, 0, 0, 1)]),
+            retry_ipv4: false,
+            reply: answer(vec![Ipv4Addr::new(11, 0, 0, 1)]),
         },
         now,
     );
@@ -166,6 +180,7 @@ fn an_overdue_query_keeps_its_slot_and_late_addresses_do_not_escape() {
 
 #[test]
 fn a_full_rotation_retains_every_answer_and_then_evicts_the_least_recently_read() {
+    let rotation = SESSIONS.get() as usize * 2 * MAX_SOURCES + 16;
     let (lookups, requests) = controlled();
     let cache = Cache::new(lookups.clone());
     let now = Instant::now();
@@ -176,19 +191,20 @@ fn a_full_rotation_retains_every_answer_and_then_evicts_the_least_recently_read(
             Record {
                 name: format!("{index}.invalid.").into(),
                 completed: now,
-                reply: Ok(vec![ip]),
+                retry_ipv4: false,
+                reply: answer(vec![ip]),
             },
             now,
         );
     };
-    for index in 0..CAPACITY {
+    for index in 0..rotation {
         insert(index);
     }
-    for index in 0..CAPACITY {
+    for index in 0..rotation {
         assert_eq!(read(&cache, &format!("{index}.invalid")), Ok(vec![ip]));
     }
     assert_eq!(read(&cache, "0.invalid"), Ok(vec![ip]));
-    insert(CAPACITY);
+    insert(rotation);
     assert_eq!(read(&cache, "0.invalid"), Ok(vec![ip]));
     assert_eq!(read(&cache, "1.invalid"), Err(TrackerError::Busy));
     let (name, give) = requests
@@ -198,6 +214,7 @@ fn a_full_rotation_retains_every_answer_and_then_evicts_the_least_recently_read(
     give.send(Ok(vec![ip])).expect("restored");
     eventually(|| lookups.idle());
     let table = cache.answers.lock().expect("answers");
+    assert_eq!(rotation, CAPACITY);
     assert_eq!(table.as_ref().expect("open").len(), CAPACITY);
     assert!(requests.try_recv().is_err());
 }

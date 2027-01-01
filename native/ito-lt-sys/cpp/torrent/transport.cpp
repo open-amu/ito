@@ -136,8 +136,10 @@ ito_lt_transport Transport::read(lt::session& backend, lt::torrent_handle const&
 }
 
 uint32_t Transport::configure(lt::session& backend, lt::torrent_handle const& handle,
-                              ito_lt_transport request, uint16_t proxy, ito_lt_listener listener) noexcept
+                              ito_lt_transport request, uint16_t proxy, ito_lt_listener listener,
+                              bool* listener_submitted) noexcept
 try {
+    if (listener_submitted) *listener_submitted = false;
     if (!valid(request)) return ITO_LT_INVALID;
     if (request.connections) {
         if (!equal(read(backend, handle, true), approved_)) throw std::runtime_error("transport changed");
@@ -145,6 +147,7 @@ try {
         if (!tracker::listener::assigned(backend, listener)) throw std::runtime_error("unbound interface");
         roster_.listen(listener);
         backend.apply_settings(envelope(request, proxy, listener));
+        if (listener_submitted) *listener_submitted = listener.port != 0;
         quota_.configure(backend, approved_, request);
         if (listener.port) {
             tracker::binding(listener).verify(backend);
@@ -182,6 +185,7 @@ bool Transport::observe(lt::session& backend, lt::torrent_handle const& handle,
     if (!equal(actual, approved_)) return false;
     observed.transport = actual;
     observed.protocols = protocols_;
+    if (roster_.outbound_ipv6()) observed.protocols |= ITO_LT_OUTBOUND_IPV6;
     observed.proxy_port = proxy_port_;
     result = observed;
     return true;

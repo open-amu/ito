@@ -9,6 +9,7 @@
 
 namespace contract::torrent::exchange {
 using ito::native::torrent::tracker::Pex;
+using ito::native::torrent::tracker::PeerFamilies;
 using namespace std::chrono_literals;
 static_assert(sizeof(ito_pex_page) == 3076 && offsetof(ito_pex_page, peers) == 4);
 
@@ -31,10 +32,11 @@ struct Sender {
 
     void authorize(ito_lt_listener listener = {})
     {
-        pex.configure(true, listener);
+        pex.configure(PeerFamilies::granted(listener));
         pex.replace({&origin, 1});
         ticket = pex.ticket(origin);
-        verify(ticket && pex.enabled() && pex.authorized(origin), "no source ticket");
+        verify(ticket && pex.families() == PeerFamilies::granted(listener)
+               && pex.authorized(origin), "no source ticket");
     }
     bool publish(std::string const& message)
     {
@@ -47,7 +49,7 @@ inline void grants()
     Sender sender;
     ito_pex_page pending{};
     auto const offer = additions(1024, 1);
-    verify(!sender.pex.enabled() && !sender.publish(offer) && !sender.pex.poll(pending),
+    verify(!sender.pex.families().enabled() && !sender.publish(offer) && !sender.pex.poll(pending),
            "PEX message without a grant");
     sender.authorize();
     Pex::Endpoint const unapproved(sender.origin.address(), 1025);
@@ -75,7 +77,7 @@ inline void grants()
     verify(sender.publish(offer), "revocation setup");
     auto stale = sender.ticket;
     sender.pex.revoke();
-    verify(!sender.pex.enabled() && !sender.pex.poll(pending) && !sender.pex.authorized(sender.origin),
+    verify(!sender.pex.families().enabled() && !sender.pex.poll(pending) && !sender.pex.authorized(sender.origin),
            "retained grant");
     sender.authorize();
     verify(!sender.pex.receive(stale, sender.origin, offer, sender.now)
@@ -118,7 +120,7 @@ inline void limits()
 inline void rotating_publishers_cannot_reset_the_one_minute_budget()
 {
     Pex pex;
-    pex.configure(true);
+    pex.configure(PeerFamilies::granted({}));
     auto const message = additions(3030, 1);
     auto const first = Pex::Clock::time_point{};
     Pex::Endpoint from{lt::address_v4(0x0b000001), 1024};

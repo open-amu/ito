@@ -4,7 +4,7 @@
 use super::{NativeError, Torrent, TorrentSession, TorrentSlot};
 use core::num::NonZeroU16;
 
-/// Current evidence from a controlled loopback session. Counter baselines
+/// Current evidence from a controlled peer session. Counter baselines
 /// are per session and never imply permission to share a piece.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SwarmStatus {
@@ -19,6 +19,9 @@ pub struct SwarmStatus {
     pub accepted_bytes: u64,
     /// Subset of connected peers that initiated the connection.
     pub incoming_peers: u32,
+    /// Outgoing peers with a completed handshake, negotiated `ut_pex` and
+    /// current authorization to supply suggestions, regardless of origin.
+    pub pex_peers: u32,
     /// Current authorization for verified, selected pieces.
     pub upload_enabled: bool,
     /// Upload is authorized and at least one complete selected piece is held.

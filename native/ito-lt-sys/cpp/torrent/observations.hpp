@@ -6,7 +6,9 @@
 #include "../disk/disk.hpp"
 #include "reads.hpp"
 #include "source.hpp"
+#include <boost/asio/error.hpp>
 #include <libtorrent/torrent_status.hpp>
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -31,12 +33,43 @@ public:
     enum class Batch { replies, changed, failed };
 
 private:
-    Batch pop(lt::session& backend, Source const& source, ManagedDisk const& disk, Notices& seen)
+    // Only the immediate, fenced rollback of this exact endpoint may
+    // consume its bind failure. All other listener alerts stay fatal.
+    static bool refused_bind(lt::listen_failed_alert const& error, ito_lt_listener& pending)
+    {
+        if (!pending.port || error.port != int(pending.port)) return false;
+        bool const tcp = error.socket_type == lt::socket_type_t::tcp;
+        if (!tcp && error.socket_type != lt::socket_type_t::utp) return false;
+        if (error.op != lt::operation_t::sock_bind
+            && !(tcp && error.op == lt::operation_t::sock_listen)) return false;
+        if (error.error != boost::asio::error::address_in_use
+#ifdef _WIN32
+            // An existing exclusive Windows listener can refuse another bind this way.
+            && error.error != boost::asio::error::access_denied
+#endif
+            && error.error != boost::system::errc::address_not_available) return false;
+        // setup_listener stops at the first failed operation in each family.
+        if (error.address.is_v4()) {
+            if (!pending.address || error.address.to_v4() != lt::address_v4(pending.address)) return false;
+            pending.address = 0;
+            return true;
+        }
+        auto const ip = error.address.to_v6();
+        auto const bytes = ip.to_bytes();
+        if (ip.is_unspecified() || ip.scope_id()
+            || !std::equal(bytes.begin(), bytes.end(), pending.ipv6)) return false;
+        std::fill_n(pending.ipv6, bytes.size(), uint8_t{0});
+        return true;
+    }
+
+    Batch pop(lt::session& backend, Source const& source, ManagedDisk const& disk, Notices& seen,
+              ito_lt_listener const* refused = nullptr)
     {
         std::vector<lt::alert*> borrowed;
         backend.pop_alerts(&borrowed);
         if (borrowed.empty()) return Batch::replies;
         reads_.rotated();
+        auto pending = refused ? *refused : ito_lt_listener{};
         auto batch = Batch::replies;
         for (auto const* alert : borrowed) {
             if (lt::alert_cast<lt::session_stats_alert>(alert)) continue;
@@ -46,8 +79,11 @@ private:
                 seen.loss = true;
                 continue;
             }
-            if (lt::alert_cast<lt::session_error_alert>(alert)
-                || lt::alert_cast<lt::listen_failed_alert>(alert)) return Batch::failed;
+            if (lt::alert_cast<lt::session_error_alert>(alert)) return Batch::failed;
+            if (auto const* failure = lt::alert_cast<lt::listen_failed_alert>(alert)) {
+                if (!refused_bind(*failure, pending)) return Batch::failed;
+                continue;
+            }
             auto const* item = dynamic_cast<lt::torrent_alert const*>(alert);
             if (!item) continue;
             if (item->handle != source.handle() || lt::alert_cast<lt::file_error_alert>(alert)
@@ -95,10 +131,11 @@ public:
         return ITO_LT_OK;
     }
 
-    Batch collect(lt::session& backend, Source const& source, ManagedDisk const& disk)
+    Batch collect(lt::session& backend, Source const& source, ManagedDisk const& disk,
+                  ito_lt_listener const* refused = nullptr)
     {
         bool const settled = disk.idle();
-        auto const batch = pop(backend, source, disk, carried_);
+        auto const batch = pop(backend, source, disk, carried_, refused);
         if (batch != Batch::replies) return batch;
         // A piece read may still be queued. Only a fence can prove loss
         // or advance cold reads that need a synchronous picker query.

@@ -27,13 +27,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         build.backends,
         Session::MAX_DOWNLOADS
     );
+    assert!(build.network.contains(NetworkCapability::Listen));
+    assert!(build.network.contains(NetworkCapability::Utp));
+    assert!(build.network.contains(NetworkCapability::PortMapping));
     let workspace = tempfile::tempdir()?;
     let database = workspace.path().join("database");
     let downloads = workspace.path().join("downloads");
     create_private_directory(&database)?;
     // This input needs no keys. For sourced torrents on macOS, pass an
     // unlocked Keychain via options.keys. Keep old slots after rotate_key.
+    // Omit listening_port to derive a stable block from the profile ID.
+    // Choosing the first port alone grants no permission to listen.
     let options = ProfileOptions::new(database.join("tasks.db"), downloads)
+        .listening_port(25000)?
         .wait_budget(Duration::from_secs(10));
     let profile = ManagedProfile::create(options)?;
     let operation = add_download(&profile, &database, &workspace.path().join("copies"));
@@ -59,12 +65,15 @@ fn add_download(
 ) -> Result<(), Box<dyn Error>> {
     // Set shared limits at each open. Keep this example offline.
     assert_eq!(profile.network_settings()?, NetworkSettings::CLOSED);
+    use NetworkCapability::{Dht, HttpTracker, Ipv6, OutboundTcp, Pex};
+    // Public torrents use the default DHT contacts. PEX needs an existing connection.
+    // IPv6 DHT and outbound TCP work without a listener. Add Listen to advertise
+    // only on a matching global address, and Utp to accept that transport too.
+    // With Listen, opt into PortMapping for NAT-PMP. Listening::Active
+    // reports the local port and a separate Mapping result.
+    let features = [OutboundTcp, Ipv6, HttpTracker, Dht, Pex];
     let budget = NetworkSettings::new(
-        [
-            NetworkCapability::OutboundTcp,
-            NetworkCapability::HttpTracker,
-        ]
-        .into(),
+        features.into(),
         NetworkLimits::new(12, 8 << 20, 1 << 20).ok_or("invalid limits")?,
     )
     .ok_or("empty capabilities")?;
@@ -86,6 +95,8 @@ fn add_download(
     let wait = Duration::from_secs(1);
     assert_eq!(list.next(wait)?, Some(ListUpdate::Full(Vec::new())));
 
+    // The host supplies the original bytes for v1, v2 and hybrid torrents.
+    // Ito selects the wire topic and retains the complete content identity.
     let torrent = Torrent::parse(TORRENT)?;
     let [file] = torrent.files() else {
         return Err("expected one selectable file".into());
@@ -188,11 +199,13 @@ fn add_download(
     // Use verified bytes for progress. Payload can include duplicate blocks.
     let task = client.task_view(receipt.task)?;
     if let Some(review) = task.status.network {
-        println!(
-            "TCP restriction {:?}",
-            review.denial(NetworkCapability::OutboundTcp)
-        );
+        for feature in features {
+            println!("{feature:?} restriction {:?}", review.denial(feature));
+        }
     }
+    // Online, one usable source can keep discovery active if another fails.
+    assert_eq!(task.status.discovery, ito_profile::Discovery::Off);
+    assert_eq!(task.status.listening, ito_profile::Listening::Off);
     println!(
         "activity {:?}, discovery {:?}, verified {:?}, last completion {:?}",
         task.status.activity,

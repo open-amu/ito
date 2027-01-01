@@ -17,6 +17,7 @@ UI or remote API in this repository.
 | `adapters/ito-uniffi`, `adapters/ito-ffi` | [bindings and mobile builds](bindings.md) | converters, generator and linkage |
 | `adapters/ito-sqlite` | the store and [process lifetime lock](recovery.md#process-lifetime-lock) | one database per profile |
 | [adapters/ito-process-sys](../../adapters/ito-process-sys/src/lib.rs) | process identity | Linux, macOS and Windows observations for the SQLite adapter |
+| [adapters/ito-network-sys](../../adapters/ito-network-sys/src/lib.rs) | local network observations | interface assignments and default routes only |
 | `adapters/ito-fs`, [adapters/ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs) | managed files and stable volume identity | Linux, macOS and Windows x64 on NTFS. SQLite also checks the volume on Unix |
 | `adapters/ito-winfs-sys` | Windows handle operations, ACLs, locks, streams and flushing | file and SQLite adapters only |
 | `adapters/ito-tracker`, `adapters/ito-credentials` | tracker client, source vault and key stores | |

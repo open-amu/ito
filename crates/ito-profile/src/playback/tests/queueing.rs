@@ -1,10 +1,9 @@
 //! One pending reader competes with an earlier ordinary download. Use live
 //! verified counts, including a smaller picker already serving a reader.
 
-use super::*;
+use super::{offline_profile as profile, *};
 use crate::{
-    Activity, Completion, Desired, ShutdownState, VerifiedBytes, WaitReason,
-    fixture::{eventually, profile},
+    Activity, Completion, Desired, ShutdownState, VerifiedBytes, WaitReason, fixture::eventually,
 };
 use ito_domain::Creation;
 use ito_ports::files::FileStore;

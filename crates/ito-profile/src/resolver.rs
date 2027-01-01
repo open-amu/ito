@@ -1,10 +1,15 @@
 //! A system lookup may never return. Its caller must not wait for it.
 
+pub(crate) mod bootstrap;
+mod family;
 mod lookup;
 #[cfg(test)]
 mod tests;
 
 use crate::{MAX_DNS_ANSWERS, Resolver, SESSIONS, TrackerError};
+pub(crate) use family::BootstrapDns;
+use family::DnsReply;
+use ito_libtorrent::MAX_DHT_BOOTSTRAP;
 use ito_ports::sources::MAX_SOURCES;
 use ito_tracker::Client;
 pub(crate) use lookup::Lookups;
@@ -15,29 +20,37 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Each of eight sessions can rotate through two batches of 128 sources,
-// one per second. Keep a successful answer across a complete rotation.
-const CAPACITY: usize = SESSIONS.get() as usize * 2 * MAX_SOURCES;
+// Hold one full tracker rotation per session and one bootstrap list
+// per profile. Probes must not evict trackers before their next turn.
+const CAPACITY: usize = SESSIONS.get() as usize * 2 * MAX_SOURCES + MAX_DHT_BOOTSTRAP;
 const FRESH: Duration = Duration::from_secs(600);
 const DEADLINE: Duration = Duration::from_secs(45);
 
-type Reply = Result<Vec<Ipv4Addr>, TrackerError>;
+type Reply = Result<DnsReply, TrackerError>;
 type Answers = Mutex<Option<VecDeque<Record>>>;
 
 struct Record {
     name: Arc<str>,
     completed: Instant,
     reply: Reply,
+    retry_ipv4: bool,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Origin {
+    Tracker,
+    Bootstrap,
 }
 
 /// One open profile owns at most CAPACITY hostnames and complete replies.
 /// Close discards them and refuses publication, including by late workers.
 /// A result can outlive one task or route. Using it always requires a
-/// fresh authorized announcement. Nothing here holds a network grant,
+/// fresh authorization. Nothing here holds a network grant,
 /// tracker path or profile handle.
 pub(crate) struct Cache {
     lookups: Lookups,
     answers: Arc<Answers>,
+    origin: Origin,
 }
 
 impl Cache {
@@ -45,19 +58,38 @@ impl Cache {
         tracker: Client,
         lookups: Lookups,
         supplied: Option<Arc<dyn Resolver>>,
-    ) -> (Client, Option<Arc<Self>>) {
+    ) -> (Client, Option<Arc<Self>>, BootstrapDns) {
         if let Some(resolver) = supplied {
-            return (tracker.with_resolver(resolver), None);
+            return (
+                tracker.with_resolver(resolver.clone()),
+                None,
+                BootstrapDns::Custom(resolver),
+            );
         }
         let cache = Arc::new(Self::new(lookups));
-        (tracker.with_direct_resolver(cache.clone()), Some(cache))
+        (
+            tracker.with_direct_resolver(cache.clone()),
+            Some(cache.clone()),
+            BootstrapDns::System(cache.bootstrap()),
+        )
     }
 
     fn new(lookups: Lookups) -> Self {
         Self {
             lookups,
             answers: Arc::new(Mutex::new(Some(VecDeque::new()))),
+            origin: Origin::Tracker,
         }
+    }
+
+    /// Share the tracker cache and its cancellation, with a narrower
+    /// worker allowance for bootstrap misses.
+    fn bootstrap(&self) -> Arc<Self> {
+        Arc::new(Self {
+            lookups: self.lookups.clone(),
+            answers: self.answers.clone(),
+            origin: Origin::Bootstrap,
+        })
     }
 
     pub(crate) fn close(&self) {
@@ -73,6 +105,16 @@ impl Cache {
         addresses: &mut [Ipv4Addr; MAX_DNS_ANSWERS],
         now: Instant,
     ) -> Result<usize, TrackerError> {
+        let reply = self.answer(host, now)?;
+        let ipv4 = reply.tracker()?;
+        addresses
+            .get_mut(..ipv4.len())
+            .ok_or(TrackerError::Unavailable)?
+            .copy_from_slice(ipv4);
+        Ok(ipv4.len())
+    }
+
+    fn answer(&self, host: &str, now: Instant) -> Reply {
         // Endpoint has already checked DNS labels. Keep the original
         // spelling for HTTP and TLS and query only the absolute name.
         let mut name = host.trim_end_matches('.').to_ascii_lowercase();
@@ -81,22 +123,25 @@ impl Cache {
             let mut guard = self.answers.lock().map_err(|_| TrackerError::Unavailable)?;
             let entries = guard.as_mut().ok_or(TrackerError::Cancelled)?;
             if let Some(index) = entries.iter().position(|r| *r.name == name) {
-                let record = entries.remove(index).ok_or(TrackerError::Unavailable)?;
+                let mut record = entries.remove(index).ok_or(TrackerError::Unavailable)?;
                 let age = now.saturating_duration_since(record.completed);
                 if age < FRESH {
                     // Deliver a temporary failure once. The tracker
-                    // scheduler already owns the retry delay for it.
-                    let reply = record.reply.as_ref().map_err(|e| *e)?;
-                    let count = reply.len();
-                    addresses
-                        .get_mut(..count)
-                        .ok_or(TrackerError::Unavailable)?
-                        .copy_from_slice(reply);
+                    // scheduler owns its retry delay. A cached AAAA
+                    // answer must neither expire nor suppress that retry.
+                    let retry = self.origin == Origin::Tracker && record.retry_ipv4;
+                    let reply = record.reply.as_ref().map_err(|error| *error)?;
+                    if self.origin == Origin::Tracker && reply.tracker().is_err() {
+                        record.retry_ipv4 = true;
+                    }
+                    let cached = (!retry).then(|| reply.clone());
                     entries.push_back(record);
-                    return Ok(count);
+                    if let Some(reply) = cached {
+                        return Ok(reply);
+                    }
                 }
             }
-            self.lookups.reserve(name, now)?
+            self.lookups.reserve(name, now, self.origin)?
         };
         self.lookups
             .start(permit, Arc::downgrade(&self.answers), now)?;
@@ -121,6 +166,16 @@ fn publish(answers: &Answers, mut record: Record, started: Instant) {
     };
     if record.completed.saturating_duration_since(started) >= DEADLINE {
         record.reply = Err(TrackerError::Unavailable);
+    }
+    if let Some(index) = entries.iter().position(|r| r.name == record.name)
+        && let Some(mut old) = entries.remove(index)
+        && old.retry_ipv4
+        && record.reply.is_err()
+        && record.completed.saturating_duration_since(old.completed) < FRESH
+    {
+        // Keep the original AAAA lifetime across a failed IPv4 retry.
+        old.retry_ipv4 = false;
+        record = old;
     }
     if entries.len() == CAPACITY {
         entries.pop_front();

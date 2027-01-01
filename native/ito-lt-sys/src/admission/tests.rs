@@ -1,6 +1,54 @@
 //! Exercise the same two filters that guard raw pointers at the FFI boundary.
 
-use super::{validate_metainfo, validate_topics};
+use super::{
+    validate_metainfo, validate_private_metainfo, validate_topics, validate_tracker_metainfo,
+};
+
+#[test]
+fn tracker_registration_keeps_the_privacy_boundary_for_all_three_formats() {
+    let tree = "9:file treed1:xd0:d6:lengthi3e11:pieces root32:0123456789abcdef0123456789abcdefeee";
+    let version = "12:meta versioni2e";
+    let pieces = "6:pieces20:abcdefghijklmnopqrst";
+    let files = "5:filesld6:lengthi3e4:pathl1:xeee";
+    let envelope = |layout: &str, hashes: &str, private: &str| {
+        format!("d4:infod{layout}4:name1:x12:piece lengthi16384e{hashes}{private}ee")
+    };
+    for (layout, hashes) in [
+        ("6:lengthi3e".to_owned(), pieces),
+        ("6:lengthi3e12:meta versioni1e".to_owned(), pieces),
+        (files.to_owned(), pieces),
+        (format!("{tree}6:lengthi3e{version}"), pieces),
+        (format!("{tree}{files}{version}"), pieces),
+        (format!("{tree}{version}"), ""),
+    ] {
+        for (privacy, site) in [("", false), ("7:privatei0e", false), ("7:privatei1e", true)] {
+            let input = envelope(&layout, hashes, privacy);
+            assert_eq!(validate_tracker_metainfo(input.as_bytes()), !site);
+            assert_eq!(validate_private_metainfo(input.as_bytes()), site);
+        }
+    }
+    for (layout, hashes) in [
+        (tree.to_owned(), ""),
+        (version.to_owned(), ""),
+        (format!("{tree}12:meta versioni1e"), ""),
+        (format!("9:file treede{version}"), ""),
+        (format!("9:file treele{version}"), ""),
+        (format!("{tree}6:lengthi3e{version}"), ""),
+        (format!("{tree}{files}{version}"), ""),
+        (format!("{tree}{files}6:lengthi3e{version}"), pieces),
+        (format!("{tree}5:filesle{version}"), ""),
+        (format!("{tree}{version}"), pieces),
+        (format!("{tree}{version}"), "6:pieces0:"),
+        (format!("{tree}{version}"), "6:pieces1:a"),
+        (format!("{tree}{version}"), "6:piecesle"),
+    ] {
+        for privacy in ["", "7:privatei1e"] {
+            let input = envelope(&layout, hashes, privacy);
+            assert!(!validate_tracker_metainfo(input.as_bytes()));
+            assert!(!validate_private_metainfo(input.as_bytes()));
+        }
+    }
+}
 
 #[test]
 fn only_one_nonzero_hex_digest_per_kind_survives_the_magnet_gate() {

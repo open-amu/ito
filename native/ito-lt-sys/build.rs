@@ -88,14 +88,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         "../../tools/native/sources.py",
         "../../tools/native/peer_source.py",
         "../../tools/native/dht_source.py",
+        "../../tools/native/dht_transactions.py",
         "../../tools/native/handshake_source.py",
+        "../../tools/native/asio_source.py",
         "../../tools/native/boost.py",
         "../../target/native-src",
     ] {
         println!("cargo::rerun-if-changed={input}");
-    }
-    if msvc {
-        println!("cargo::rerun-if-changed=../../tools/native/asio_source.py");
     }
     println!("cargo::rerun-if-env-changed=ITO_LT_SANITIZER");
     let sanitizer = env::var("ITO_LT_SANITIZER").unwrap_or_default();

@@ -18,8 +18,9 @@ pub struct NetworkReadback {
     pub actual: NetworkSettings,
     /// A listener is bound on the approved interfaces.
     pub listening: bool,
-    /// The authorized discovery path is running.
-    pub dht_running: bool,
+    /// The physical driver and service agree on a live query permit.
+    /// A permit does not assert that the UDP worker has bootstrapped.
+    pub dht_authorized: bool,
     /// A live port mapping belongs to this listener.
     pub port_mapping: bool,
     /// Resource counts by direction, transport, family, scope and source.
@@ -38,7 +39,7 @@ impl NetworkReadback {
             && self.actual == expected.settings()
             && expected.within_session_budget()
             && self.listening == caps.contains(Listen)
-            && self.dht_running == caps.contains(Dht)
+            && self.dht_authorized == caps.contains(Dht)
             && self.port_mapping == caps.contains(PortMapping)
             && self.connections.matches(self.actual)
     }

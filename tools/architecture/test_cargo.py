@@ -117,6 +117,11 @@ class CargoArchitectureTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("workspace (2 members, 1 internal declarations)", result.stdout)
 
+    def test_only_the_managed_profile_may_sample_local_interfaces(self):
+        for peer in ("ito-profile", "ito-runtime", "ito-domain", "ito-engine", "ito-sqlite", "ito-libtorrent"):
+            self.check_edge(peer, "ito-network-sys", allowed=peer == "ito-profile")
+            self.check_edge("ito-network-sys", peer, allowed=False)
+
     def test_only_the_lock_and_root_owners_can_observe_the_volume(self):
         for peer in ("ito-fs", "ito-sqlite", "ito-runtime", "ito-domain", "ito-libtorrent"):
             self.check_edge(peer, "ito-volume-sys", allowed=peer in {"ito-fs", "ito-sqlite"})

@@ -10,6 +10,25 @@ import wan_tls
 
 
 class TrackerHandshakeTests(unittest.TestCase):
+    def test_a_private_listener_advertises_exactly_its_bound_port_and_gets_no_candidates(self):
+        digest = bytes.fromhex("3f04505adca01d654febeae2a46dffc4cf1ab325")
+
+        def answer(ports: bytes) -> bytes:
+            wire = MagicMock()
+            wire.recv.return_value = (
+                b"GET /announce?passkey=synthetic%2Fsealed&fixture=12345&info_hash="
+                + b"".join(b"%%%02X" % byte for byte in digest)
+                + b"&peer_id=test" + ports + b"&uploaded=0&event=started HTTP/1.1\r\n"
+                + b"Host: tracker.invalid:4443\r\n\r\n"
+            )
+            wan_tls.answer(wire, 4443, 4444, "private_listener")
+            return wire.sendall.call_args.args[0].split(b"\r\n\r\n", 1)[1]
+
+        self.assertEqual(answer(b"&port=12345"), b"d8:intervali1800e5:peers0:e")
+        for ports in (b"", b"&port=0", b"&port=12344", b"&port=12345&port=12345"):
+            with self.subTest(ports=ports), self.assertRaisesRegex(ValueError, "listener port"):
+                answer(ports)
+
     def test_a_private_reconnect_gets_one_candidate_and_a_long_minimum(self):
         digest = bytes.fromhex("3f04505adca01d654febeae2a46dffc4cf1ab325")
         wire = MagicMock()

@@ -11,11 +11,12 @@ workspace = true
 [features]
 default = []
 bindings = ["native", "dep:ito-uniffi"]
-native = ["dep:ito-libtorrent", "ito-credentials/system-store"]
+native = ["dep:ito-libtorrent", "dep:ito-network-sys", "ito-credentials/system-store"]
 
 [dependencies]
 ito-uniffi = { workspace = true, optional = true, features = ["bindings"] }
 ito-domain.workspace = true
+ito-network-sys = { workspace = true, optional = true }
 ito-ports.workspace = true
 ito-engine.workspace = true
 ito-runtime.workspace = true

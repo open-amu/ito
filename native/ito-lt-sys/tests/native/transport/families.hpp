@@ -4,9 +4,65 @@
 
 #include "../torrent/fixture.hpp"
 #include "endpoint.hpp"
+#include "topics.hpp"
 #include "../../../cpp/torrent/tracker/roster.hpp"
 
 namespace contract::torrent {
+inline void an_outbound_family_is_not_a_source_or_a_listener(bool site)
+{
+    constexpr uint32_t ipv6 = 128;
+    auto bytes = metadata();
+    if (site) bytes.insert(bytes.size() - 2, "7:privatei1e");
+    uint64_t owner = 0;
+    verify(ito_lt_torrent_open_trackers(128, &owner) == ITO_LT_OK
+           && load(owner, bytes) == ITO_LT_OK, "outbound IPv6 fixture");
+    ito_lt_route actual{};
+    auto const configure = [&](uint32_t mask) {
+        return ito_lt_torrent_tracker_route(owner, 4, 128, 256, mask);
+    };
+    auto const observed = [&](uint32_t mask) {
+        return ito_lt_torrent_inspect_route(owner, &actual) == ITO_LT_OK
+            && actual.protocols == mask && !actual.listener.port && !actual.proxy_port
+            && !actual.candidates && !actual.inbound && !actual.utp_out && !actual.ipv6;
+    };
+    uint32_t const sources = site ? 4 : 1 | 8 | 16;
+    verify(configure(sources | ipv6) == ITO_LT_OK && observed(sources | ipv6),
+           "listener-free IPv6 route rejected or not confirmed");
+    auto id = topics::select_and_identify(owner, 3);
+    verify(ito_lt_torrent_tracker_route(owner, 0, 0, 0, ipv6) == ITO_LT_INVALID
+           && ito_lt_torrent_proxy_route(owner, 4, 128, 256, 4 | ipv6, 1080) == ITO_LT_INVALID
+           && ito_lt_torrent_listen_route(owner, 4, 128, 256, 4 | ipv6, dual_listener()) == ITO_LT_INVALID
+           && configure(32 | ipv6) == ITO_LT_INVALID && configure(64 | ipv6) == ITO_LT_INVALID
+           && configure(256 | ipv6) == ITO_LT_INVALID && observed(sources | ipv6),
+           "family bit widened or replaced a conflicting route");
+    if (site) {
+        for (uint32_t denied : {1u, 2u, 8u, 16u, 4u | 8u, 4u | 16u})
+            verify(configure(denied | ipv6) == ITO_LT_INVALID, "IPv6 bypassed site privacy");
+    }
+    verify(configure(ipv6) == ITO_LT_OK && observed(ipv6)
+           && ito_lt_torrent_tracker_identity(owner, &id) == ITO_LT_INVALID
+           && ito_lt_torrent_start(owner) == ITO_LT_INVALID
+           && ito_lt_torrent_discard_candidates(owner, ipv6) == ITO_LT_INVALID,
+           "bare outbound TCP disclosed identity or granted payload");
+    verify(configure(sources) == ITO_LT_OK && observed(sources)
+           && configure(sources | ipv6) == ITO_LT_OK
+           && ito_lt_torrent_start(owner) == ITO_LT_OK
+           && ito_lt_torrent_pause(owner, 1) == ITO_LT_OK && observed(0)
+           && !actual.transport.connections, "pause retained an IPv6 grant");
+    for (int i = 0; i < 2; ++i)
+        verify(ito_lt_torrent_tracker_route(owner, 0, 0, 0, 0) == ITO_LT_OK && observed(0),
+               "repeated IPv6 withdrawal");
+    verify(ito_lt_torrent_close(owner) == ITO_LT_OK && configure(sources | ipv6) == ITO_LT_STALE,
+           "closed owner accepted IPv6");
+    verify(ito_lt_torrent_open_trackers(128, &owner) == ITO_LT_OK
+           && load(owner, bytes) == ITO_LT_OK && configure(sources) == ITO_LT_OK,
+           "bare IPv6 pause fixture");
+    topics::select_and_identify(owner, 3);
+    verify(configure(ipv6) == ITO_LT_OK && ito_lt_torrent_pause(owner, 1) == ITO_LT_OK
+           && observed(0) && !actual.transport.connections
+           && ito_lt_torrent_close(owner) == ITO_LT_OK, "pause retained bare IPv6 transport");
+}
+
 inline void invalid_encodings_never_reach_a_retired_owner()
 {
     using ito::native::network::encode;

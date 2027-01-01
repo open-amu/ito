@@ -31,6 +31,10 @@ fn only_selection_and_control_holds_wait_for_the_writer() {
             NetworkHold::Cooldown(Duration::from_secs(1)),
             RouteFact::Restricted,
         ),
+        (
+            NetworkHold::ListenerUnavailable(Duration::from_secs(1)),
+            RouteFact::Restricted,
+        ),
         (NetworkHold::ListenerCleanupFailed, RouteFact::Restricted),
         (NetworkHold::Unavailable, RouteFact::Restricted),
         (NetworkHold::Shutdown, RouteFact::Restricted),

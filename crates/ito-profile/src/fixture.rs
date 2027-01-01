@@ -77,6 +77,22 @@ pub(crate) fn sessions() -> MutexGuard<'static, ()> {
     SESSIONS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+// Use the real offline ingress for local pieces, including on reopen.
+// V1 siblings and normal profile fixtures still register tracked drivers.
+pub(crate) fn offline_v2(mut options: ProfileOptions) -> ProfileOptions {
+    options.offline_v2 = true;
+    options
+}
+
+pub(crate) fn offline_profile() -> (
+    std::sync::MutexGuard<'static, ()>,
+    tempfile::TempDir,
+    ManagedProfile,
+    ProfileClient,
+) {
+    profile_with(offline_v2)
+}
+
 pub(crate) fn profile() -> (
     MutexGuard<'static, ()>,
     tempfile::TempDir,

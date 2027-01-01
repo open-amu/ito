@@ -8,6 +8,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import asio_build
 from compilation import audit as audit_compilation
 from descriptor_tests import suite_environment
 from missing_driver import driver_free_host
@@ -109,6 +110,22 @@ def rust_suites(common, mounted_data):
     return (*packages, contracts)
 
 
+def native_arguments(host: str, release: bool) -> list[str]:
+    common = ["--locked", "--offline", "--target", host, "--no-default-features",
+              "--features", "native"]
+    if release:
+        common.append("--release")
+    return common
+
+
+def prepare_replay() -> None:
+    """Build outside the small noexec volumes. Each mount still runs the full audited pass."""
+    host = prepare(False, "")
+    common = native_arguments(host, False)
+    for suite in rust_suites(common, True):
+        run("cargo", "test", *suite, "--no-run")
+
+
 def run_suite(suite: list[str]) -> None:
     env = suite_environment(suite)
     run("cargo", "test", *suite, *harness_arguments(suite), env=env)
@@ -158,10 +175,7 @@ def bundle_args(messages: list[dict]) -> list[str]:
 
 def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
     host = prepare(release, sanitizer)
-    common = ["--locked", "--offline", "--target", host, "--no-default-features",
-              "--features", "native"]
-    if release:
-        common.append("--release")
+    common = native_arguments(host, release)
     options, driver, profile, contracts = rust_suites(common, False)
     # Keep compilation of the actual probe independent of clippy's artifact tree.
     if not release and not sanitizer:
@@ -177,9 +191,7 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
     audit_compilation(build, sanitizer, messages)
     run("cmake", "--build", str(build), "--target", "ito_lt_checks",
         "--parallel", os.environ["CARGO_BUILD_JOBS"])
-    if sys.platform == "win32":
-        import windows_build
-        windows_build.check_asio(build, probes=True)
+    asio_build.check_dependencies(build, probes=True)
     audit = [sys.executable, "-B", "tools/native/linkage.py"]
     if sanitizer:
         audit.extend(["--sanitizer", sanitizer])
@@ -218,8 +230,15 @@ if __name__ == "__main__":
     parser.add_argument("--sanitizer", choices=["address", "undefined"], default="")
     parser.add_argument("--mounted-data", action="store_true",
                         help="replay compiled suites with a noexec data directory")
+    parser.add_argument("--prepare-replay", action="store_true",
+                        help="precompile debug test targets before mounting a test filesystem")
     args = parser.parse_args()
+    if args.prepare_replay and (args.mounted_data or args.release or args.sanitizer):
+        parser.error("replay preparation is a separate debug build")
     try:
-        check(args.release, args.sanitizer, mounted_data=args.mounted_data)
+        if args.prepare_replay:
+            prepare_replay()
+        else:
+            check(args.release, args.sanitizer, mounted_data=args.mounted_data)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"FAIL: {error}")

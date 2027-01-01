@@ -2,7 +2,10 @@
 //! configuration lock serializes policy commits, never driver calls.
 
 mod admission;
+mod discovery;
+use discovery::PublicDiscovery;
 mod keys;
+mod ports;
 mod shares;
 pub(crate) use shares::NetworkShares;
 mod waiting;
@@ -31,6 +34,8 @@ use std::sync::{
 use std::sync::{OnceLock, mpsc::Sender};
 
 pub(crate) struct Shared {
+    #[cfg(test)]
+    pub(crate) offline_v2: bool,
     #[cfg(all(test, unix))]
     pub(crate) before_create: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(all(test, unix))]
@@ -69,8 +74,10 @@ pub(crate) struct Shared {
     pub(crate) demand: Demand,
     pub(crate) closing: Arc<AtomicBool>,
     pub(crate) abandoned: AtomicBool,
+    pub(crate) discovery: PublicDiscovery,
     pub(crate) tracker: ito_tracker::Client,
     resolver: Option<Arc<crate::resolver::Cache>>,
+    first_port: Option<u16>,
     pub(crate) configuration: Mutex<NetworkShares>,
     pub(crate) network: Mutex<Option<NetworkSnapshot>>,
     pub(crate) database: std::path::PathBuf,
@@ -97,7 +104,7 @@ impl Shared {
         let store = Arc::new(store);
         let service = Service::per_task(store.clone(), &scheduler);
         let keys = options.keys.clone().or_else(|| keys::platform(&options));
-        let (tracker, resolver) =
+        let (tracker, resolver, bootstrap_dns) =
             crate::resolver::Cache::attach(tracker, options.dns, options.resolver);
         Self {
             #[cfg(all(test, unix))]
@@ -106,6 +113,8 @@ impl Shared {
             before_upload_sample: Mutex::default(),
             #[cfg(all(test, unix))]
             before_yield: Mutex::default(),
+            #[cfg(test)]
+            offline_v2: options.offline_v2,
             #[cfg(test)]
             queue_time: Mutex::default(),
             #[cfg(test)]
@@ -133,6 +142,8 @@ impl Shared {
             service,
             tracker,
             resolver,
+            first_port: options.first_port,
+            discovery: PublicDiscovery::new(options.bootstrap, bootstrap_dns),
             provisional: Mutex::default(),
             replacement_owner: Mutex::default(),
             editing: Mutex::default(),

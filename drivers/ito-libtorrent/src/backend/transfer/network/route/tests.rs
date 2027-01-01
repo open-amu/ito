@@ -7,6 +7,7 @@ use ito_domain::{
     InstanceEpoch, InstanceId, NetworkCapabilities, NetworkCapability, NetworkContext,
     NetworkLimits, NetworkPolicy, Revision, Session, SourcePrivacy, TaskId,
 };
+use ito_ports::network::{NetworkConnections, NetworkInspection};
 use ito_ports::store::{History, ProfileId, StoreEpoch};
 
 fn open() -> NetworkSettings {
@@ -60,12 +61,41 @@ fn query(sequence: u64) -> NetworkAction {
 }
 
 #[test]
+fn a_prepared_outbound_range_must_respect_pinned_families_even_without_a_port() {
+    use super::super::ingress::policy;
+    use crate::ListenerConfig;
+    use std::num::NonZeroU32;
+    let v4 =
+        ListenerConfig::new("11.0.0.1".parse().expect("IPv4"), NonZeroU32::MIN, 4381).expect("v4");
+    let ip = "2001:4860:1::1".parse().expect("IPv6");
+    let v6 = ListenerConfig::new_ipv6(ip, NonZeroU32::MIN, 4381).expect("v6");
+    let dual = v4.clone().with_ipv6(ip).expect("dual");
+    let mut action = query(2);
+    action.stage = NetworkStage::Prepare(
+        NetworkSettings::new(
+            [NetworkCapability::OutboundTcp, NetworkCapability::Ipv6].into(),
+            open().limits().expect("limits"),
+        )
+        .expect("direct"),
+    );
+    assert!(policy(Some(&v4), &action).is_err());
+    assert!(policy(Some(&v6), &action).is_err());
+    assert!(matches!(policy(Some(&dual), &action), Ok(None)));
+    assert!(matches!(policy(None, &action), Ok(None)));
+    action.stage = NetworkStage::Prepare(open());
+    assert!(policy(Some(&v6), &action).is_err());
+    assert!(matches!(policy(Some(&v4), &action), Ok(None)));
+    action.stage = NetworkStage::Prepare(NetworkSettings::CLOSED);
+    assert!(matches!(policy(Some(&v6), &action), Ok(None)));
+}
+
+#[test]
 fn a_failed_withdrawal_is_inconsistent_for_older_current_and_newer_queries() {
     for sequence in [1, 2, 3] {
         let mut route = Route::default();
         let mut installed = query(2);
         installed.stage = NetworkStage::Activate(query(1).sequence);
-        route.install(installed);
+        route.install(installed, true);
         assert!(route.inhibit());
         let action = query(sequence);
         assert_eq!(
@@ -116,7 +146,7 @@ fn late_queries_do_not_mistake_a_new_installation_for_a_failed_withdrawal() {
     let mut route = Route::default();
     let mut current = query(2);
     current.stage = NetworkStage::Activate(query(1).sequence);
-    route.install(current.clone());
+    route.install(current.clone(), true);
     assert_eq!(
         route.inspect(query(1), Some(open()), false, NetworkConnections::default()),
         NetworkInspection::Pending
@@ -132,7 +162,7 @@ fn shutdown_cannot_confirm_an_open_grant_or_hide_a_failed_withdrawal() {
     let mut route = Route::default();
     let mut action = query(2);
     action.stage = NetworkStage::Activate(query(1).sequence);
-    route.install(action.clone());
+    route.install(action.clone(), true);
     assert_eq!(
         route.inspect(
             action.clone(),
@@ -174,7 +204,7 @@ fn a_replacement_cannot_reoffer_before_readback_or_after_inhibition() {
     let mut route = Route::default();
     let mut action = query(2);
     action.stage = NetworkStage::Activate(query(1).sequence);
-    route.install(action.clone());
+    route.install(action.clone(), true);
     assert!(route.verified().is_none());
     route.inspect(
         action.clone(),
@@ -185,4 +215,31 @@ fn a_replacement_cannot_reoffer_before_readback_or_after_inhibition() {
     assert_eq!(route.verified(), Some(&action));
     assert!(route.inhibit());
     assert!(route.verified().is_none());
+}
+
+#[test]
+fn even_a_delayed_inspection_cannot_keep_an_unproven_port_eligible_for_publication() {
+    for (actual, closing) in [
+        (None, false),
+        (Some(NetworkSettings::CLOSED), false),
+        (Some(open()), true),
+    ] {
+        let mut route = Route::default();
+        let mut fresh = query(2);
+        fresh.stage = NetworkStage::Activate(query(1).sequence);
+        route.install(fresh.clone(), true);
+        route.inspect(
+            fresh.clone(),
+            Some(open()),
+            false,
+            NetworkConnections::default(),
+        );
+        assert_eq!(route.verified(), Some(&fresh));
+        route.inspect(query(1), Some(open()), false, NetworkConnections::default());
+        assert_eq!(route.verified(), Some(&fresh));
+        route.inspect(query(1), actual, closing, NetworkConnections::default());
+        assert!(route.verified().is_none());
+        route.inspect(query(1), Some(open()), false, NetworkConnections::default());
+        assert!(route.verified().is_none());
+    }
 }

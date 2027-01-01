@@ -50,8 +50,8 @@
 - [x] **默认的域名解析和密钥库。** 使用系统提供的能力，可以更换密钥，见[默认能力](host-interface/calls.md#默认能力)。
 - [x] **错误和引擎信息。** [`error.action()`](../reference/errors-and-limits.md#受管配置出错时) 给出建议，`info()` 列出支持的联网能力。`configure_network` 不再忽略不支持的能力，见[告诉应用](host-interface/network.md#告诉应用)。能读回已保存的联网设置，也能限制每个用户的任务数。
 - [x] **受阻后能解开。** 应用可以请求重新核实旧程序、清点原地还原的配置，也可以主动核对任务并补回缺失文件。证据不足时仍保留占用或冻结，见[受阻之后](host-interface/unblocking.md)。
-- [ ] **PEX 和 DHT。** 八个任务共用一套 DHT 服务，应用只打开开关，见[找到对端](host-interface/network.md)。
-- [ ] **纯 v2 种子能找到对端。** 公告、DHT 查询和握手[使用同一个标识](host-interface/network.md#pex-和纯-v2-种子)。
+- [x] **PEX 和 DHT。** 八个任务共用一套 DHT 服务，应用只打开开关，见[找到对端](host-interface/network.md)。
+- [x] **纯 v2 种子能找到对端。** 公告、DHT 查询和握手[使用同一个标识](host-interface/network.md#pex-和纯-v2-种子)。
 - [x] **跨语言导出。** `ito-profile` 可选 `bindings` 开关，`ito-ffi` 只负责转出和打包。[已标记的方法](../../.agent/map/bindings.md)生成 Kotlin、Swift 并实际编译。[Kotlin 接口](kotlin-sdk/api.md)仍属单独的 SDK 计划。
 
 每一步在同一次改动里更新[接入宿主](../guides/embedding.md)、示例程序和受影响的说明页。
@@ -86,7 +86,7 @@
 
 ## 当前状态
 
-[复检提速](../../.agent/evidence/engine-recheck.md)已完成。[换容器接手未封存任务](host-interface/reopening.md#容器重启)已在 Linux arm64 的 Btrfs 和 Linux x64 的三种文件系统上验证。Windows 11 x64 在本地 NTFS 上的[实测范围](../../.agent/evidence/windows-exit-proof.md)单独记录。联网仍然只用跟踪器和主动连出的 IPv4 TCP。
+[复检提速](../../.agent/evidence/engine-recheck.md)已完成。[换容器接手未封存任务](host-interface/reopening.md#容器重启)已在 Linux arm64 的 Btrfs 和 Linux x64 的三种文件系统上验证。Windows 11 x64 在本地 NTFS 上的[实测范围](../../.agent/evidence/windows-exit-proof.md)单独记录。公开种子还能通过[共用的 DHT 和 PEX](host-interface/network.md)找人。
 
 应用已经可以持有并共享四个对象。Ito 负责在时限内重试短暂的拒绝，空闲后再读时重新核对权限和文件。配置订阅从完整列表开始，每次拉取都确认上一份更新。[应用提交任务](../guides/embedding.md#提交操作)时指定最初的选集，暂停、继续、改选和移除可以按目标状态重复调用。[主动复检](host-interface/unblocking.md#主动重新核对)保留运行或暂停意图。
 

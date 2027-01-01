@@ -1,8 +1,9 @@
-"""Pin the incoming connection view and keep retries under roster authority."""
+"""Pin the shared libtorrent headers and keep retries under roster authority."""
 
 from pathlib import Path
 import sys
 
+import dht_transactions
 from sources import BRIDGE, ROOT, require
 
 UPSTREAM = ROOT / BRIDGE / "vendor/libtorrent"
@@ -17,6 +18,8 @@ TORRENT_HEADER = Path("libtorrent/torrent.hpp")
 TORRENT = UPSTREAM / "include" / TORRENT_HEADER
 PEER_HEADER = Path("libtorrent/peer_connection.hpp")
 PEER = UPSTREAM / "include" / PEER_HEADER
+RPC_HEADER = Path("libtorrent/kademlia/rpc_manager.hpp")
+RPC = UPSTREAM / "include" / RPC_HEADER
 
 RETRY = b"""\t\t// there is supposed to be a remote listen port
 \t\tint const listen_port = int(root.dict_find_int_value("p"));
@@ -111,8 +114,10 @@ def verify_copy(output: Path) -> None:
 def verify_overlay(build: Path) -> Path:
     """Require all generated files and no symlinks or extra headers."""
     root = build / OVERLAY
-    for path, names in ((root, {"libtorrent"}), (root / "libtorrent", {"aux_", "torrent.hpp", "peer_connection.hpp"}),
-                        (root / HEADER.parent, {"session_impl.hpp"})):
+    for path, names in ((root, {"libtorrent"}),
+                        (root / "libtorrent", {"aux_", "kademlia", "torrent.hpp", "peer_connection.hpp"}),
+                        (root / HEADER.parent, {"session_impl.hpp"}),
+                        (root / RPC_HEADER.parent, {"rpc_manager.hpp"})):
         require(not path.is_symlink() and path.is_dir() and {p.name for p in path.iterdir()} == names,
                 "unexpected session overlay contents")
     path = root / HEADER
@@ -127,6 +132,10 @@ def verify_overlay(build: Path) -> Path:
     require(not path.is_symlink() and path.is_file()
             and path.read_bytes() == peer_header(PEER.read_bytes()),
             "modified peer receive interface")
+    path = root / RPC_HEADER
+    require(not path.is_symlink() and path.is_file()
+            and path.read_bytes() == dht_transactions.header(RPC.read_bytes()),
+            "modified DHT RPC manager layout")
     return root
 
 
@@ -143,12 +152,13 @@ def generate(build: Path) -> None:
     write(build / GENERATED, restricted(ORIGINAL.read_bytes()))
     write(build / PEER_LIST, port_filter(PEERS.read_bytes()))
     root = build / OVERLAY
-    for directory in (root, root / HEADER.parts[0], root / HEADER.parent):
+    for directory in (root, root / HEADER.parts[0], root / HEADER.parent, root / RPC_HEADER.parent):
         require(not directory.is_symlink(), "unexpected session overlay link")
         directory.mkdir(exist_ok=True)
     write(root / HEADER, session_header(SESSION.read_bytes()))
     write(root / TORRENT_HEADER, torrent_header(TORRENT.read_bytes()))
     write(root / PEER_HEADER, peer_header(PEER.read_bytes()))
+    write(root / RPC_HEADER, dht_transactions.header(RPC.read_bytes()))
     verify_overlay(build)
 
 

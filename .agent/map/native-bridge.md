@@ -20,7 +20,9 @@
 libtorrent is a submodule at `native/ito-lt-sys/vendor/libtorrent`, v2.0.16. Never edit it. Two
 build-time patches come from [handshake_source.py](../../tools/native/handshake_source.py) and
 [peer_source.py](../../tools/native/peer_source.py), and the DHT guard from
-[dht_source.py](../../tools/native/dht_source.py). Linux v2 leaf hashing calls back into Rust
+[dht_source.py](../../tools/native/dht_source.py) and [transaction checks](../../tools/native/dht_transactions.py).
+Reject stale observers before dispatch, routing table updates and IP votes.
+Linux v2 leaf hashing calls back into Rust
 through [leaf.rs](../../native/ito-lt-sys/src/leaf.rs).
 
 On x64 Windows [BridgeOptions.cmake](../../native/ito-lt-sys/cmake/BridgeOptions.cmake)
@@ -34,10 +36,12 @@ sockets. Require both refusal and successful rebind on the original port.
 The [Windows loopback helper](../../native/ito-lt-sys/cpp/torrent/loopback/port.hpp)
 checks a TCP and UDP pair for each test listener. Keep public routes separate.
 
-On MSVC [FindBoost.cmake](../../native/ito-lt-sys/cmake/FindBoost.cmake) adds one
+[FindBoost.cmake](../../native/ito-lt-sys/cmake/FindBoost.cmake) adds one
 [generated Asio header](../../tools/native/asio_source.py) ahead of pinned Boost.
-Check the [search order](../../tools/native/msvc.py) and the [actual Ninja dependencies](../../tools/native/windows_build.py)
-for libraries and tests. The [inheritance test](../../native/ito-lt-sys/tests/native/transport/inheritance.hpp)
+Check the [socket lifetime](../decisions/listener-replacement.md) on Unix.
+Check the [search order and Make dependencies](../../tools/native/asio_build.py)
+or [Ninja dependencies](../../tools/native/windows_build.py) for libraries and tests.
+Darwin marks descriptors before return, with a window for a concurrent fork. The [inheritance test](../../native/ito-lt-sys/tests/native/transport/inheritance.hpp)
 holds a child open across parent close, rebind and peer EOF. For adapter and
 membership ownership see [network](network.md#windows-listeners).
 
@@ -80,7 +84,11 @@ discards both. See [receive checks](../evidence/receive-pressure.md).
 - [Slots](../../native/ito-lt-sys/cpp/session/slots.hpp) derives the index width from the
   [download limit](../../limits/bt_session_slots.inc). Decode before checking the role's
   capacity, generation and admission phase. See [session roles](../decisions/session-slots.md).
-- The ABI version (22 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
+- The ABI version (24 today) changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
+- The [fixed tables](../../native/ito-lt-sys/cpp/session/process.hpp) stay in
+  process storage. No static destructor may join a session behind the
+  [closer](../../native/ito-lt-sys/cpp/session/slots.hpp). An abandoned
+  process supplies no clean shutdown proof. See [exit checks](../evidence/shared-discovery.md#process-exit).
 - No C++ exception crosses the ABI. No pointer outlives its call.
 - Both transport setups must finish their synchronous worker checks
   before [startup alerts](../../native/ito-lt-sys/cpp/torrent/observations.hpp)
@@ -100,6 +108,11 @@ discards both. See [receive checks](../evidence/receive-pressure.md).
   64 outstanding writes and hashes independently of the connection count.
 - `seed_mode` counts unverified pieces as present. Never treat it as possession.
 - One process links exactly one libtorrent. The build audits symbols and flags.
+
+The [DHT grant table](../../native/ito-lt-sys/cpp/discovery/grants.hpp) bounds
+active keys separately from outstanding traversals. Check the generated
+[announcement dispatch](../../tools/native/dht_source.py) and
+[RPC lifetime](../../tools/native/dht_transactions.py) together when updating libtorrent.
 
 ## Tests
 

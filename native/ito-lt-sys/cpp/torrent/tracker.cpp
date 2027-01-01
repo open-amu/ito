@@ -45,7 +45,7 @@ try {
         return ITO_LT_OK;
     }
     if (!source_.loaded()) return ITO_LT_INVALID;
-    if (transport_.pex()->enabled() != bool(transport_.protocols() & 16)) return ITO_LT_FAILED;
+    if (!(transport_.pex()->families() == transport_.pex_families())) return ITO_LT_FAILED;
     if (transport_.protocols()) {
         ito_lt_identity identity{};
         if (!transport_.identify(*backend_, identity)) return ITO_LT_FAILED;
@@ -71,7 +71,7 @@ uint32_t Owner::tracker_identity(ito_lt_identity& actual)
     if (!network_.observe(status) || !transport_.identify(*backend_, result)
         || status.total_done < 0 || status.total_done > status.total || status.total > metadata.total_size())
         return ITO_LT_FAILED;
-    auto const& hash = metadata.info_hashes().v1;
+    auto const hash = wire_topic(metadata.info_hashes());
     std::copy(hash.begin(), hash.end(), result.info_hash);
     result.downloaded = network_.payload();
     result.uploaded = network_.uploaded();
@@ -95,5 +95,15 @@ uint32_t Owner::connect_peers(uint32_t origin, ito_lt_endpoint const* peers, uin
     if (inspect_route(observed) != ITO_LT_OK) return ITO_LT_FAILED;
     roster.connect(source_.handle());
     return ITO_LT_OK;
+}
+
+uint32_t Owner::discard_candidates(uint32_t origin)
+{
+    if (!(transport_.protocols() & origin) || !source_.loaded()) return ITO_LT_INVALID;
+    auto& roster = transport_.roster();
+    auto const result = roster.discard_candidates(*backend_, source_.handle(), *transport_.pex(), origin);
+    if (result != ITO_LT_OK) return result;
+    ito_lt_route observed{};
+    return inspect_route(observed);
 }
 }

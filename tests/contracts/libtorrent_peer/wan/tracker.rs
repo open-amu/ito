@@ -1,7 +1,7 @@
 //! Real compact announce responses, each with just one eligible peer.
 //! Each listener accepts just one request and retains only its peer identity.
 
-use super::peer::{NEAR6, Peer};
+use super::peer::{HASH, NEAR6, Peer};
 use ito_ports::network::TrackerProtocol;
 use std::{
     io::{BufRead, BufReader, Write},
@@ -21,12 +21,17 @@ pub(super) struct Station {
 
 impl Station {
     pub(super) fn empty() -> Self {
-        Self::respond(b"d8:intervali30e5:peers0:e".to_vec())
+        Self::respond(b"d8:intervali30e5:peers0:e".to_vec(), *HASH)
     }
 
     pub(super) fn http(peer: &Peer) -> Self {
+        Self::http_topic(peer, *HASH)
+    }
+
+    pub(super) fn http_topic(peer: &Peer, topic: [u8; 20]) -> Self {
         let peers = compact(peer.port());
-        Self::respond([b"d8:intervali30e5:peers12:".as_slice(), &peers, b"e"].concat())
+        let body = [b"d8:intervali30e5:peers12:".as_slice(), &peers, b"e"].concat();
+        Self::respond(body, topic)
     }
 
     pub(super) fn http_peers6(peer: &Peer) -> Self {
@@ -34,10 +39,10 @@ impl Station {
         body.extend(NEAR6.octets());
         body.extend(peer.port().to_be_bytes());
         body.push(b'e');
-        Self::respond(body)
+        Self::respond(body, *HASH)
     }
 
-    fn respond(body: Vec<u8>) -> Self {
+    fn respond(body: Vec<u8>, topic: [u8; 20]) -> Self {
         let server = TcpListener::bind((ADDRESS, 0)).expect("isolated HTTP");
         let port = server.local_addr().expect("HTTP").port();
         let url = format!("http://{ADDRESS}:{port}/announce?testkey=fixture");
@@ -47,14 +52,14 @@ impl Station {
             let mut reader = BufReader::new(&socket);
             let mut line = String::new();
             reader.read_line(&mut line).expect("announce");
-            assert!(line.starts_with("GET /announce?testkey=fixture&info_hash="));
             assert!(line.contains("&event=started "));
-            let wire = line.split_once("&peer_id=").expect("peer identity").1;
-            let identity = std::array::from_fn(|i| {
-                let index = 3 * i;
-                assert_eq!(wire.as_bytes()[index], b'%');
-                u8::from_str_radix(&wire[index + 1..index + 3], 16).expect("escaped byte")
-            });
+            let (hash, wire) = line
+                .strip_prefix("GET /announce?testkey=fixture&info_hash=")
+                .expect("announce target")
+                .split_once("&peer_id=")
+                .expect("peer identity");
+            assert_eq!(decode(hash), topic);
+            let identity = decode(wire.split_once('&').expect("peer ID terminator").0);
             for header in reader.lines() {
                 if header.expect("header").is_empty() {
                     break;
@@ -77,6 +82,10 @@ impl Station {
     }
 
     pub(super) fn udp(peer: &Peer) -> Self {
+        Self::udp_topic(peer, *HASH)
+    }
+
+    pub(super) fn udp_topic(peer: &Peer, topic: [u8; 20]) -> Self {
         let socket = UdpSocket::bind((ADDRESS, 0)).expect("isolated UDP");
         // This station is bound before the first download, kill and recheck.
         // Its protocol deadline starts only once the new writer makes contact.
@@ -101,6 +110,7 @@ impl Station {
             assert_eq!(other, origin);
             assert_eq!(packet[..8], id);
             assert_eq!(packet[8..12], 1u32.to_be_bytes());
+            assert_eq!(packet[16..36], topic);
             assert_eq!(packet[80..84], 2u32.to_be_bytes());
             socket
                 .send_to(
@@ -129,6 +139,15 @@ impl Station {
         let announced = self.id.join().expect("station");
         assert_eq!(peer.peer_id(), Some(announced));
     }
+}
+
+fn decode(wire: &str) -> [u8; 20] {
+    assert_eq!(wire.len(), 60);
+    std::array::from_fn(|i| {
+        let index = 3 * i;
+        assert_eq!(wire.as_bytes()[index], b'%');
+        u8::from_str_radix(&wire[index + 1..index + 3], 16).expect("escaped byte")
+    })
 }
 
 fn compact(port: u16) -> Vec<u8> {

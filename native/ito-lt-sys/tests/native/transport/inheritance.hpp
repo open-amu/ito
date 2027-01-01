@@ -1,19 +1,24 @@
-// A child that inherits ordinary handles must not extend any network grant.
-// The inherited event holds it alive until the parent's sockets are released.
+// Executing another program must not extend any network grant.
 #pragma once
 
+#include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/ip/udp.hpp>
+#include <iostream>
+#include <stdexcept>
+#ifdef _WIN32
 #include <windows.h>
 #include <cstdint>
-#include <iostream>
 #include <memory>
-#include <stdexcept>
 #include <string>
+#else
+#include <fcntl.h>
+#endif
 
 namespace contract::inheritance {
 using boost::asio::ip::tcp;
 using boost::asio::ip::udp;
+#ifdef _WIN32
 using Handle = std::unique_ptr<void, decltype(&::CloseHandle)>;
 
 inline bool inheritable(SOCKET socket)
@@ -30,16 +35,27 @@ inline int wait_for_parent(char const* argument)
     return ::WaitForSingleObject(event, 15000) == WAIT_OBJECT_0 ? 0 : 1;
 }
 
-inline void parent_releases_ports_while_child_lives()
+#else
+inline bool inheritable(int socket)
+{
+    int const flags = ::fcntl(socket, F_GETFD);
+    if (flags < 0) throw std::runtime_error("socket descriptor flags unavailable");
+    return (flags & FD_CLOEXEC) == 0;
+}
+#endif
+
+inline void network_sockets_stay_with_the_parent()
 {
     boost::asio::io_context io;
     auto const local = boost::asio::ip::address_v4::loopback();
     tcp::acceptor listener(io, {local, 0}, false);
     udp::socket datagram(io, {local, 0});
+#ifdef _WIN32
     auto const tcp_bind = listener.local_endpoint();
     auto const udp_bind = datagram.local_endpoint();
+#endif
 
-    // Keep TIME_WAIT on a separate port. Exercise both accept and IOCP AcceptEx.
+    // Keep TIME_WAIT on a separate port. Exercise both accept paths.
     tcp::acceptor server(io, {local, 0}, false);
     tcp::socket first(io);
     first.connect(server.local_endpoint());
@@ -56,6 +72,8 @@ inline void parent_releases_ports_while_child_lives()
     bool const accepts = inheritable(synchronous.native_handle());
     bool const completes = inheritable(asynchronous.native_handle());
 
+#ifdef _WIN32
+    // The inherited event holds the child alive until the parent's sockets are released.
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     Handle event(::CreateEventW(&security, TRUE, FALSE, nullptr), &::CloseHandle);
     wchar_t path[32768];
@@ -98,5 +116,15 @@ inline void parent_releases_ports_while_child_lives()
                   << " EOF=" << eof << '\n';
         throw std::runtime_error("child could retain a network socket");
     }
+#else
+    // Also usable where spawning a child is unavailable. The Linux WAN
+    // contract separately exercises exec while a real connection is open.
+    if (listens || sends || connects || accepts || completes) {
+        std::cerr << "inheritable listener=" << listens << " udp=" << sends
+                  << " client=" << connects << " accept=" << accepts
+                  << " async_accept=" << completes << '\n';
+        throw std::runtime_error("socket missing FD_CLOEXEC");
+    }
+#endif
 }
 }

@@ -29,8 +29,13 @@ FAULTS = [
 
 LINKS = [b"ITO_LINK tcp=passed", b"..ITO_LINK utp=passed",
          b"test wan::local ... ITO_LINK discovery=passed"]
-CONTRACTS = [b"ITO_LINK dht_download=passed", b"ITO_LINK dht_ipv6=passed", b"ITO_LINK dht_nat=passed",
+CONTRACTS = [b"ITO_LINK dht_download=passed", b"ITO_LINK shared_dht=passed",
+             b"ITO_LINK managed_dht=passed", b"ITO_LINK v2_discovery=passed",
+             b"ITO_LINK dht_ipv6=passed", b"ITO_LINK dht_nat=passed",
+             b"ITO_LINK dht_announcement=passed",
              b"ITO_LINK independent_pex=passed", b"ITO_LINK tracker_ipv6=passed",
+             b"ITO_LINK outbound_ipv6=passed", b"ITO_LINK listener_replacement=passed",
+             b"ITO_LINK managed_listener=passed", b"ITO_LINK managed_ports=passed",
              b"ITO_LINK slow_handshake=passed", b"ITO_LINK network_switch=passed",
              b"ITO_LINK private_listener=passed", b"ITO_LINK utp_out=passed",
              b"ITO_LINK socks5=passed", b"ITO_LINK mapping_stop=passed",
@@ -116,6 +121,16 @@ class EvidenceTests(unittest.TestCase):
                   patch("builtins.print"), self.assertRaisesRegex(ValueError, "missing link")):
                 evidence.collect(["fixture"], {}, {"mode": "plain", "listed_tests": PLAIN_TESTS})
 
+    def test_an_older_binary_cannot_omit_shared_dht_even_if_every_listed_test_passes(self):
+        contracts = [row for row in CONTRACTS if row != b"ITO_LINK shared_dht=passed"]
+        result = subprocess.CompletedProcess([], 0, b"\n".join(ROWS + FAULTS + LINKS + contracts))
+        count = 1 + len(FAULTS) + len(LINKS) + len(contracts)
+        report = {"mode": "plain", "listed_tests": count}
+        with (patch.object(subprocess, "run", return_value=result), patch("builtins.print"),
+              self.assertRaisesRegex(ValueError, "^missing link evidence: shared_dht$")):
+            evidence.collect(["fixture"], {}, report)
+        self.assertNotIn("verified_tests", report)
+
     def test_every_listed_test_needs_evidence_from_the_current_namespace(self):
         for mode, output, count in (("netem", ROWS, 1), ("plain", ROWS + FAULTS + LINKS + CONTRACTS, PLAIN_TESTS)):
             result = subprocess.CompletedProcess([], 0, b"\n".join(output))
@@ -127,6 +142,16 @@ class EvidenceTests(unittest.TestCase):
     def test_failure_exposes_only_known_source_locations(self):
         self.assertEqual(evidence.locations(b"panicked at wan/managed.rs:12:1:"), " at managed.rs:12")
         self.assertEqual(evidence.locations(b"panicked at managed/upload.rs:23:1:"), " at upload.rs:23")
+        self.assertEqual(evidence.locations(b"panicked at wan/discovery/shared.rs:30:1:"), " at shared.rs:30")
+        self.assertEqual(evidence.locations(b"panicked at wan/discovery/announcement.rs:80:1:"),
+                         " at announcement.rs:80")
+        self.assertEqual(evidence.locations(b"panicked at wan/discovery/v2.rs:70:1:"), " at v2.rs:70")
+        listeners = b"\n".join([
+            b"panicked at wan/managed/listening/slots.rs:121:21:",
+            b"panicked at wan/tracker_ipv6/outbound.rs:47:9:",
+            b"panicked at wan/tracker_ipv6/outbound.rs:48:1: private",
+        ])
+        self.assertEqual(evidence.locations(listeners), " at slots.rs:121, outbound.rs:47")
         raw = b"\n".join([
             b"thread 'secret' panicked at /home/name/tests/contracts/libtorrent_peer/wan/profile.rs:53:9:",
             b"panicked at passkey.rs:2:10:", b"panicked at tracker.rs:0:1:",

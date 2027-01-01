@@ -124,7 +124,7 @@ during recheck or without a live sample. Rates require the same intent too.
    and bars live [retirement](checkpoint-and-restart.md#retire-one-writer).
    A paused successor can [change its choice repeatedly](selection.md) until dispatch.
    A [network review](../../crates/ito-profile/src/session/network.rs) requires fresh host
-   [confirmation and budget allocation](network.md#managed-confirmation). See [announcements](sources-and-trackers.md), [playback](playback.md)
+   [confirmation and budget allocation](network.md#managed-confirmation). For [ports](../decisions/managed-listening.md) see [network](network.md#changing-the-listening-address). See [announcements](sources-and-trackers.md), [playback](playback.md)
    and [subscriptions](watch.md).
 5. The coordinator [certifies shutdown](../../crates/ito-profile/src/coordinator/finish.rs)
    only after sessions and announcement workers have joined. A stale reservation never

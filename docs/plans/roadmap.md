@@ -47,7 +47,7 @@
 - [ ] [会话、排队和做种](sessions-and-seeding.md)：下完就能播放，没有来源的任务让位，一个会话给很多种子做种
 - [ ] [任务管理](task-management.md)：多个保存目录、排队顺序、单任务限速和跟踪器管理
 - [x] [边下边播时的重复下载](playback-cancels.md)，已测量受管宿主首次读取和拖动后的等待时间，以及多收的字节数。是否调整调度留给维护者决定。
-- [ ] [监听、uTP 和 IPv6](listening-and-ipv6.md)：让别人能连进来，在只有 IPv6 的网络里也能下载
+- [x] [监听、uTP 和 IPv6](listening-and-ipv6.md)已接入受管配置，已在隔离网络验证入站连接、纯 IPv6 下载和端口映射。手机和双网卡另行验收。
 - [ ] [移动端引擎](mobile-engine.md)：已交叉编译，私有路径、挂起和恢复仍待真机核对
 - [ ] [各平台待验收项目](mobile-and-desktop-checks.md)
 - [ ] [磁盘支持](volume-support.md)：exFAT、FAT32 和网络共享

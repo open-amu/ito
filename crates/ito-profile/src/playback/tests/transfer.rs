@@ -1,13 +1,10 @@
 //! A missing output root during a native payload write must keep the old
 //! registration until it can release its pins and hand the claim over.
 
-use super::*;
+use super::{offline_profile as profile, *};
 #[cfg(unix)]
 use crate::{Filter, ListUpdate, Projection, Subscription};
-use crate::{
-    ManagedProfile, PrincipalId, ProfileOptions, ShutdownState,
-    fixture::{eventually, profile},
-};
+use crate::{ManagedProfile, PrincipalId, ProfileOptions, ShutdownState, fixture::eventually};
 use ito_ports::files::FileStore;
 #[cfg(unix)]
 use std::{fs, time::Instant};
@@ -178,8 +175,11 @@ fn write_during_outage(close_early: bool) {
     }
     let timeout = Duration::from_secs(10);
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
-    let host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
-        .expect("reopen in the same process");
+    let host = ManagedProfile::open(offline_v2(ProfileOptions::new(
+        temp.path().join("db/tasks.db"),
+        root,
+    )))
+    .expect("reopen in the same process");
     let app = host
         .client(PrincipalId::new(1).expect("principal"))
         .expect("client");

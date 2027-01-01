@@ -6,7 +6,7 @@ mod interruption;
 use crate::{
     Completion, FileId, ManagedProfile, PrincipalId, ProfileClient, ProfileError, ProfileOptions,
     ShutdownState, StoreFailure, TaskId,
-    fixture::{add, eventually, profile},
+    fixture::{add, eventually, offline_profile as profile, offline_v2},
 };
 use std::{
     fs,
@@ -29,10 +29,10 @@ fn destination(path: &Path) -> PathBuf {
 }
 
 fn reopen(path: &Path) -> (ManagedProfile, ProfileClient) {
-    let host = ManagedProfile::open(ProfileOptions::new(
+    let host = ManagedProfile::open(offline_v2(ProfileOptions::new(
         path.join("db/tasks.db"),
         path.join("output"),
-    ))
+    )))
     .expect("open");
     let client = host
         .client(PrincipalId::new(1).expect("principal"))

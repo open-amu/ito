@@ -97,7 +97,7 @@ inline void separate_process(lt::address const& local, uint16_t port, Owner owne
 inline uint16_t observed_port(ito::native::discovery::Session& session)
 {
     ito_dht_status status{};
-    if (session.status(status) != ITO_LT_OK || !status.running || !status.read_only || status.lost
+    if (session.status(status) != ITO_LT_OK || !status.running || status.mode != ITO_DHT_READ_ONLY || status.lost
         || status.sent || status.dropped || status.port < 1024 || status.port > UINT16_MAX)
         throw std::runtime_error("expected an idle read-only DHT listener");
     return static_cast<uint16_t>(status.port);
@@ -109,7 +109,7 @@ inline void discovery(lt::io_context& io, lt::address const& local, uint16_t tra
     {
         // The internal owner accepts a test-only loopback address. Its closed
         // settings clear bootstrap defaults, and the explicit node list is empty.
-        ito::native::discovery::Session session(true, local, {});
+        ito::native::discovery::Session session(ITO_DHT_READ_ONLY, local, {});
         port = observed_port(session);
         if (port == transfer_port) throw std::runtime_error("DHT shared the uTP endpoint");
         probe<lt::udp::socket>(io, {local, port}, Owner::live, "DHT");

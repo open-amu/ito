@@ -86,3 +86,17 @@ image removal. A vanished sysfs attribute raised ENODEV. Retain the
 former image and require fresh proof of absence for the latter. The same 41 CI, selection and
 workflow tool tests passed on macOS arm64 and isolated Linux arm64.
 They require no block devices. Actual remounts remain Linux x64 CI work.
+
+## Native replay and WAN verification
+
+At `eea55c6d`, the [debug job](https://github.com/open-amu/ito/actions/runs/52987760975/job/164062697623)
+started at 15:09:30 UTC. Ordinary checks finished at 15:30:53.
+XFS, ext4 and Btrfs passed by 15:52:09. Discovery and DHT/PEX ran.
+WAN verification was cancelled at 15:54:42 at the job limit.
+There was no failed assertion. The previous gate accepted a missing
+native replay job. Workflow and preparation tests first failed on
+the absent job and missing `prepare_replay` function.
+[Gate tests](../../tools/native/test_gate.py) require the same scope for
+native builds and replay. [Tool tests](../../tools/native/test_replay.py)
+compare the exact four target lists and reject mixed preparation and execution.
+Keep 45 minutes per job and retain all three full mounted checks.

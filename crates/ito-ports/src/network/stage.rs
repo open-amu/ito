@@ -12,8 +12,11 @@ pub enum NetworkStage {
     /// Install the complete decision after the named preparation passed
     /// the group barrier. This consumes a new, separate sequence.
     Activate(NetworkSequence),
-    /// A recorded expansion above the current rate ceiling. Preserve
-    /// the preparation and exact physical limits for inspection only.
+    /// A preparation under an earlier IPv6 or rate rule. Preserve the
+    /// original overlap without making it eligible for activation.
+    HistoricalPreparation(NetworkSettings),
+    /// A recorded expansion under an earlier rule. Preserve the
+    /// preparation and exact physical limits for inspection only.
     HistoricalActivation(NetworkSequence, NetworkSettings),
 }
 
@@ -21,18 +24,22 @@ impl NetworkAction {
     /// The sole settings the driver may apply or report for this sequence.
     pub fn settings(&self) -> NetworkSettings {
         match self.stage {
-            NetworkStage::Prepare(range) | NetworkStage::HistoricalActivation(_, range) => range,
+            NetworkStage::Prepare(range)
+            | NetworkStage::HistoricalPreparation(range)
+            | NetworkStage::HistoricalActivation(_, range) => range,
             NetworkStage::Activate(_) => self.effective().settings(),
         }
     }
 
-    /// Historical physical limits may be inspected and fenced, never issued
+    /// Historical physical settings may be inspected and fenced, never issued
     /// again or used as confirmation of the current allocation.
     pub fn within_session_budget(&self) -> bool {
         match self.stage {
             NetworkStage::Prepare(range) => range.intersect(self.effective().settings()) == range,
             NetworkStage::Activate(_) => true,
-            NetworkStage::HistoricalActivation(..) => false,
+            NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
+                false
+            }
         }
     }
 
@@ -40,7 +47,9 @@ impl NetworkAction {
     pub fn needs_activation(&self) -> bool {
         match self.stage {
             NetworkStage::Prepare(range) => range != self.effective().settings(),
-            NetworkStage::Activate(_) | NetworkStage::HistoricalActivation(..) => false,
+            NetworkStage::Activate(_)
+            | NetworkStage::HistoricalPreparation(_)
+            | NetworkStage::HistoricalActivation(..) => false,
         }
     }
 }

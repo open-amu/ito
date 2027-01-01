@@ -1,6 +1,10 @@
 """Fail closed when a replacement no longer covers the pinned call sites."""
+import io
+import json
+import shlex
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import check
@@ -8,6 +12,41 @@ import egress
 
 
 class EgressTests(unittest.TestCase):
+    def test_discovery_variants_require_the_socket_headers_of_the_current_build(self):
+        with tempfile.TemporaryDirectory(prefix="discovery build ") as directory:
+            build = Path(directory).resolve()
+            for name, body in egress.inputs().items():
+                egress.emit(build / name, body)
+            boost = (check.CACHE / check.load()["boost"]["directory"]).resolve()
+            overlay = build / "ito_asio_headers"
+            flags = ["c++", "-DTORRENT_NO_DEPRECATE", "-DTORRENT_DISABLE_MUTABLE_TORRENTS",
+                     "-DTORRENT_USE_I2P=0", "-fexceptions", "-isystem", str(overlay),
+                     "-isystem", str(boost)]
+            commands = []
+
+            def record(target, source, options):
+                output = f"CMakeFiles/{target}.dir/{source.name}.o"
+                command = shlex.join([*flags, *options, "-o", output, "-c", str(source)])
+                commands.append({"file": str(source), "command": command})
+
+            for target, source in (("original_exit", build / egress.CONTROL),
+                                   ("checked_exit", build / egress.GENERATED),
+                                   ("original_listener", egress.LISTENER),
+                                   ("udp_listener", build / egress.UDP_ONLY)):
+                record(target, source, [])
+            warnings = ["-Wall", "-Wextra", "-Wpedantic", "-Werror"]
+            for name, (defines, _, _) in check.VARIANTS.items():
+                record(name, check.HERE / "discovery.cpp", [*warnings, *defines])
+            database = build / "compile_commands.json"
+            database.write_text(json.dumps(commands), encoding="utf-8")
+            # Keep the synthetic audit out of the real build's evidence.
+            with redirect_stdout(io.StringIO()):
+                check.audit(build, "")
+            commands[-1]["command"] = commands[-1]["command"].replace(str(overlay), str(build / "stale"))
+            database.write_text(json.dumps(commands), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Boost socket headers"):
+                check.audit(build, "")
+
     def test_both_send_branches_follow_the_session_gate_and_loopback_cap(self):
         original = egress.SOURCE.read_bytes()
         for control in (False, True):

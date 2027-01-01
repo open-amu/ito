@@ -110,8 +110,23 @@ class LayoutTests(unittest.TestCase):
             './tools/ci/remount.sh tests/target/debug/remount_probe core "$FILESYSTEM"',
         ]
         self.assertEqual([line.strip() for line in step.splitlines() if line.strip() in required], required)
-        self.required_step("native", "./tools/ci/remount.sh tests/target/debug/remount_probe native",
-                           condition="matrix.mode == 'debug'")
+
+    def test_native_replay_builds_once_apart_from_debug_and_runs_every_volume(self):
+        self.assertIn("native_replay", job_names())
+        replay = section("native_replay")
+        self.assertIn("    runs-on: ubuntu-latest\n", replay)
+        self.assertIn("    timeout-minutes: 45\n", replay)
+        self.assertIn("    if: needs.plan.outputs.native == 'true'\n", replay)
+        self.assertNotIn("remount.sh", section("native"))
+        self.required_step("native_replay", "uses: ./.github/actions/prepare-native")
+        step = self.required_step("native_replay", "./tools/ci/remount.sh tests/target/debug/remount_probe native")
+        required = [
+            "sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux",
+            "cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe",
+            "./tools/check.sh native --prepare-replay",
+            "./tools/ci/remount.sh tests/target/debug/remount_probe native",
+        ]
+        self.assertEqual([line.strip() for line in step.splitlines() if line.strip() in required], required)
 
     @unittest.skipUnless(os.name == "posix", "Linux remount harness")
     def test_only_an_explicit_core_filesystem_can_narrow_the_full_remount_list(self):
@@ -284,13 +299,14 @@ class LayoutTests(unittest.TestCase):
     def test_sanitizer_objects_never_share_the_plain_cache(self):
         self.assertIn("family: ${{ (matrix.mode == 'address' || matrix.mode == 'undefined') "
                       "&& matrix.mode || 'plain' }}", section("native"))
-        for job in ("network", "macos"):
+        for job in ("network", "macos", "native_replay"):
             self.assertIn("family: plain\n", section(job))
 
     def test_each_native_build_saves_its_own_objects(self):
         lanes = {
             "native": "${{ matrix.mode }}",
             "network": "network",
+            "native_replay": "replay",
             "macos": "${{ needs.plan.outputs.macos_release == 'true' && 'full' || 'debug' }}",
         }
         for job, lane in lanes.items():

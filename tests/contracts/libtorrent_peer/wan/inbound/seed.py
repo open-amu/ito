@@ -64,7 +64,7 @@ def receive(stream, size):
     return bytes(data)
 
 
-def seed(stream, inbound):
+def seed(stream, inbound, pieces):
     reserved = bytearray(8)
     if inbound:
         reserved[5] = 0x10
@@ -85,8 +85,11 @@ def seed(stream, inbound):
     sys.stdout.buffer.write(b"H")
     sys.stdout.buffer.flush()
     assert sys.stdin.buffer.read(1) == b"S"
-    stream.sendall(b"\x00\x00\x00\x03\x05\xff\xff\x00\x00\x00\x01\x01")
-    wanted = set(range(16))
+    # The replacement case splits the same sixteen blocks across two
+    # addresses. Neither seed may deliver a block from the other interval.
+    wanted = set(pieces)
+    bitfield = sum(1 << (15 - index) for index in wanted)
+    stream.sendall(struct.pack("!IBHIB", 3, 5, bitfield, 1, 1))
     while wanted:
         length = int.from_bytes(receive(stream, 4), "big")
         assert length <= 1024
@@ -111,7 +114,8 @@ if __name__ == "__main__":
     mode, port, advertised = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     if (not __debug__ or os.environ.get("ITO_ISOLATED_WAN") != "1"
             or "ITO_WAN_NETEM" in os.environ
-            or mode not in {"tcp4", "tcp6", "utp4", "utp6", "local", "utp_local", "private6"}
+            or mode not in {"tcp4", "tcp6", "utp4", "utp6", "local", "utp_local", "private6",
+                            "prefix4", "tail6"}
             or not 1024 <= port <= 65535 or advertised not in (0, port)
             or [name for _, name in socket.if_nameindex()] != ["lo"]):
         raise SystemExit("isolated loopback fixture required")
@@ -121,4 +125,5 @@ if __name__ == "__main__":
                 probe.bind((ip, 0))
     if mode == "private6":
         HASH = bytes.fromhex("3f04505adca01d654febeae2a46dffc4cf1ab325")
-    seed(connect(mode, port, advertised), mode not in ("local", "utp_local"))
+    pieces = {"prefix4": range(4), "tail6": range(4, 16)}.get(mode, range(16))
+    seed(connect(mode, port, advertised), mode not in ("local", "utp_local"), pieces)

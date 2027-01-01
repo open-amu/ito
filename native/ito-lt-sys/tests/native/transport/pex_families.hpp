@@ -3,6 +3,7 @@
 #pragma once
 
 #include "pex.hpp"
+#include "../../../cpp/torrent/transport.hpp"
 
 namespace contract::torrent::exchange {
 inline std::string mixed(unsigned ipv4, unsigned ipv6)
@@ -17,6 +18,42 @@ inline std::string mixed(unsigned ipv4, unsigned ipv6)
         frame.push_back(char(i));
     }
     return frame + "8:added6.f" + std::to_string(ipv6) + ":" + std::string(ipv6, '\x10') + "e";
+}
+
+inline void outbound_ipv6_follows_the_grant_across_roster_and_pex()
+{
+    using ito::native::network::encode;
+    ito::native::torrent::Transport route;
+    route.protocols(128 | 1 | 2 | 16);
+    auto& roster = route.roster();
+    auto& pex = *route.pex();
+    auto const v4 = lt::make_address("11.0.0.2");
+    auto const v6 = lt::make_address("2001:4860::2");
+    ito_lt_endpoint const batch[]{encode(v4, 1024), encode(v6, 1024)};
+    verify(roster.append(2, batch, 2) == ITO_LT_INVALID && roster.empty(),
+           "listener-free IPv6 widened the UDP tracker");
+    verify(roster.append(1, batch, 2) == ITO_LT_OK
+           && roster.origin({v4, 1024}) == 1 && roster.origin({v6, 1024}) == 1,
+           "outbound IPv6 lost an authorized family");
+    Pex::Endpoint const peer(v6, 1024);
+    pex.replace({&peer, 1});
+    auto const ticket = pex.ticket(peer);
+    auto const two = mixed(1, 1);
+    ito_pex_page page{};
+    Pex::Clock::time_point const now{};
+    verify(ticket && pex.receive(ticket, peer, two, now) && pex.poll(page)
+           && page.count == 2 && page.peers[1].family == 6
+           && pex.receive(ticket, peer, two, now + 60s),
+           "outbound IPv6 sender or suggestion rejected");
+    roster.clear();
+    route.protocols(1 | 16);
+    verify(!pex.receive(ticket, peer, two, now + 120s) && pex.poll(page) && page.count == 0
+           && roster.append(1, batch, 2) == ITO_LT_INVALID && roster.empty(),
+           "a withdrawn address family survived on the old roster or PEX page");
+    route.protocols(128 | 16);
+    pex.replace({&peer, 1});
+    verify(pex.ticket(peer) && pex.ticket(peer) != ticket && !pex.receive(ticket, peer, two, now + 120s),
+           "old PEX ticket revived under a new IPv6 grant");
 }
 
 inline void families_are_gated_by_the_current_grant()

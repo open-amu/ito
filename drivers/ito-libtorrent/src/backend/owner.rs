@@ -22,6 +22,10 @@ enum Stage<W: ManagedWrite> {
 }
 
 impl<W: ManagedWrite> Lifetime<W> {
+    pub(super) fn registering(&self) -> bool {
+        matches!(self.0, Stage::Registered(_))
+    }
+
     pub(super) fn registered_for(
         &self,
         download: Download,

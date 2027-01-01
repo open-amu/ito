@@ -10,6 +10,8 @@ mod waiting;
 use super::{wake::PlaybackWake, *};
 use std::{thread, time::Duration};
 
+use crate::fixture::{offline_profile, offline_v2};
+
 // A predecessor's result is still visible during a replacement scan.
 // A reader or an offline piece requires this writer's own seal and resume.
 fn running(app: &ProfileClient, task: TaskId) -> bool {

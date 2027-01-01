@@ -18,14 +18,15 @@ TARGETS = {
     "x86_64-pc-windows-msvc": "win32",
     "aarch64-linux-android": "linux",
 }
-LIBRARIES = {"ito_credentials", "ito_tracker", "rustls", "rustls_platform_verifier", "ring"}
+LIBRARIES = {"ito_network_sys", "ito_credentials", "ito_tracker", "rustls", "rustls_platform_verifier", "ring"}
 # The macOS NDK uses this directory on both Apple Silicon and Intel.
 ANDROID_TOOLS = {"darwin": "darwin-x86_64", "linux": "linux-x86_64"}
 
 
 def cargo(command, target, *extra):
     base = ["cargo", command, "--locked", "--release", "--target", target,
-            "-p", "ito-tracker", "-p", "ito-credentials", "--features", "system-store"]
+            "-p", "ito-network-sys", "-p", "ito-tracker", "-p", "ito-credentials",
+            "--features", "system-store"]
     return base + list(extra)
 
 
@@ -49,7 +50,7 @@ def archive_sizes(messages, target):
                 raise RuntimeError("wrong target or ambiguous library")
             sizes[name] = path.stat().st_size
     if sizes.keys() != required or not all(sizes.values()):
-        raise RuntimeError("expected TLS and system vault archives were not built")
+        raise RuntimeError("expected local network, TLS and system vault archives were not built")
     return sizes
 
 
@@ -115,6 +116,12 @@ def exercise_trust(target, simulator=None):
               flush=True)
 
 
+def exercise_simulator(target, launch):
+    exercise_trust(target, launch)
+    exercise_tests(target, "ito-network-sys", ("tests::the_simulator_reads_its_own_interface_table_twice",),
+                   simulator=launch)
+
+
 def run_fixture(target):
     if target in ("aarch64-apple-darwin", WINDOWS, "x86_64-unknown-linux-gnu"):
         exercise_trust(target)
@@ -149,7 +156,7 @@ def run_fixture(target):
     binary, = [Path(item["executable"]) for item in messages if item.get("executable")
                and item["target"]["name"] == "system_store_probe"]
     if target == "aarch64-apple-ios-sim":
-        fixture.check(binary, lambda spawn: exercise_trust(target, spawn))
+        fixture.check(binary, lambda spawn: exercise_simulator(target, spawn))
     else:
         fixture.check(binary)
         if target == WINDOWS:

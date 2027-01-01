@@ -71,6 +71,10 @@ pub(super) fn negotiate(stream: &mut TcpStream, port: u16) -> Option<u8> {
     panic!("missing extended handshake");
 }
 
+pub(super) fn renegotiate(stream: &mut TcpStream, id: u8) {
+    send(stream, 0, format!("d1:md6:ut_pexi{id}eee").as_bytes());
+}
+
 pub(super) fn offer(stream: &mut TcpStream, message: u8, next: SocketAddr) {
     let mut frame = b"d5:added".to_vec();
     match next {

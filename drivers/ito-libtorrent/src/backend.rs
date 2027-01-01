@@ -43,7 +43,7 @@ pub use transfer::{Observation, OwnerTurns, PieceState, TransferSnapshot, Transf
 type Job<W> = Box<dyn FnOnce(&mut Owner<W>) + Send>;
 type Result<T> = std::result::Result<T, DriverError>;
 
-pub use discovery::DiscoveryConfig;
+pub use discovery::{DhtStatus, DiscoveryConfig};
 pub use error::DriverError;
 use error::failure;
 
@@ -88,7 +88,7 @@ pub struct Libtorrent<W: ManagedWrite> {
     mode: delivery::Mode,
     content_id: Option<ContentId>,
     discovery: Option<Arc<DiscoveryConfig>>,
-    listener: Option<ListenerConfig>,
+    listener: listener::ListenerSlot,
     proxy: Option<ito_ports::network::ProxyEndpoint>,
     shutdown: Arc<shutdown::Fence>,
     sender: Option<Arc<SyncSender<Job<W>>>>,
@@ -158,7 +158,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             mode,
             content_id,
             discovery: None,
-            listener: None,
+            listener: listener::ListenerSlot::default(),
             proxy: None,
             shutdown,
             sender: Some(sender),

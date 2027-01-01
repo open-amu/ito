@@ -8,7 +8,7 @@ mod shares;
 
 use super::*;
 use ito_domain::{
-    NetworkCapability::{HttpTracker, HttpsTracker, UdpTracker},
+    NetworkCapability::{HttpTracker, HttpsTracker, Ipv6, UdpTracker},
     SelectionKey,
 };
 use ito_ports::network::{TrackerDriver, TrackerError, TrackerProtocol};
@@ -65,12 +65,41 @@ fn settings() -> NetworkSettings {
 }
 
 #[test]
-fn tracker_registration_refuses_private_or_v2_only_even_if_host_consent_is_public() {
+fn a_bound_writer_cannot_reenter_the_registration_builders() {
+    use ito_libtorrent::{DiscoveryConfig, ListenerConfig};
+    use ito_ports::network::ProxyEndpoint;
+    let listener = ListenerConfig::new(Ipv4Addr::new(11, 0, 0, 1), std::num::NonZeroU32::MIN, 3099)
+        .expect("local");
+    let proxy = ProxyEndpoint::new(3022).expect("endpoint");
+    assert!(matches!(
+        tracked(pieces::metadata()).driver.with_listener(listener),
+        Err(DriverError::Unauthorized)
+    ));
+    assert!(matches!(
+        tracked(pieces::metadata()).driver.with_proxy(proxy),
+        Err(DriverError::Unauthorized)
+    ));
+    assert!(matches!(
+        tracked(pieces::metadata())
+            .driver
+            .with_discovery(DiscoveryConfig::peer_exchange()),
+        Err(DriverError::Unauthorized)
+    ));
+}
+
+#[test]
+fn tracker_registration_refuses_private_torrents_even_if_host_consent_is_public() {
     let t = Trial::new(pieces::metadata(), 64);
     let mut private = pieces::metadata();
     private.truncate(private.len() - 2);
     private.extend_from_slice(b"7:privatei1eee");
-    for denied in [private, formats::metadata(formats::Format::V2)] {
+    let pure = formats::metadata(formats::Format::V2);
+    let mut private_v2 = pure
+        .strip_suffix(b"e12:piece layersdee")
+        .expect("info")
+        .to_vec();
+    private_v2.extend_from_slice(b"7:privatei1ee12:piece layersdee");
+    for denied in [private, private_v2] {
         assert!(matches!(
             register(&t.host, &t.snapshot(), &denied),
             Err(DriverError::Invalid)
@@ -84,12 +113,39 @@ fn inherited_choice_and_two_observed_stages_are_required_before_disclosing_track
     for metadata in [
         pieces::metadata(),
         formats::metadata(formats::Format::Hybrid),
+        formats::metadata(formats::Format::V2),
     ] {
+        use ito_ports::sources::ContentId;
+        let (parsed, _) = ito_libtorrent::sources::Metainfo::extract(&metadata).expect("identity");
+        let topic: [u8; 20] = match parsed.metainfo_bytes().content_id() {
+            ContentId::V1(hash) | ContentId::Hybrid { v1: hash, .. } => hash,
+            ContentId::V2(hash) => hash[..20].try_into().expect("wire prefix"),
+        };
         let t = tracked(metadata);
         let policy = configure(&t.host, settings());
+        let ceiling = t.driver.network_capabilities().expect("tracked");
+        use ito_domain::NetworkCapability::{LocalDiscovery, LocalNetwork, PortMapping, Utp};
         assert_eq!(
-            t.driver.network_capabilities(),
-            Some([OutboundTcp, HttpTracker, HttpsTracker, UdpTracker].into())
+            ceiling,
+            [
+                OutboundTcp,
+                HttpTracker,
+                HttpsTracker,
+                UdpTracker,
+                Ipv6,
+                Listen,
+                Utp,
+                PortMapping,
+                LocalNetwork,
+                LocalDiscovery
+            ]
+            .into()
+        );
+        let requested = NetworkSettings::new(ceiling, settings().limits().expect("limits"))
+            .expect("full registration");
+        assert_eq!(
+            ceiling.intersect(t.driver.route_ceiling(requested)),
+            [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Ipv6].into()
         );
         assert!(t.driver.network_hold(t.binding).is_some());
         step(&t, &policy, Deferred(NetworkHold::Selection));
@@ -101,6 +157,9 @@ fn inherited_choice_and_two_observed_stages_are_required_before_disclosing_track
             .driver
             .tracker_identity(&route, key)
             .expect("wire identity");
+        assert_eq!(identity.info_hash, topic);
+        assert_eq!(identity.families, ito_ports::network::PeerFamilies::Ipv4);
+        assert_eq!(identity.port, None);
         assert_eq!(&identity.peer_id[..8], b"-IT0100-");
         assert_eq!((identity.uploaded, identity.downloaded), (0, 0));
         assert!(identity.left > 0);

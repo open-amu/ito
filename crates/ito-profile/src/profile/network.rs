@@ -70,11 +70,21 @@ impl Shared {
             self.check_admission()?;
             return Err(ProfileError::UnsupportedNetwork(missing));
         }
+        let refresh = self.discovery.reserve()?;
         let mut members = self.configuring()?;
         self.check_admission()?;
         let network = Network::new(&*self.store, self.store.history(), &self.scheduler);
         let before = network.policy()?;
-        self.publish_network(&mut members, &before, settings, conditions)
+        let policy = self.publish_network(&mut members, &before, settings, conditions)?;
+        drop(members);
+        // Reprobing follows every explicit confirmation, even an equal
+        // one. A redistribution on its own keeps the current interface.
+        if let Err(error) = refresh.reset() {
+            // This is a failed join after a successful policy publication.
+            // Preserve the committed answer and fence the open profile.
+            self.fail(error);
+        }
+        Ok(policy)
     }
 
     // Only this open's explicit confirmation can start a redistribution.

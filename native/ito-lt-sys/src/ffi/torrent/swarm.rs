@@ -23,6 +23,7 @@ struct Swarm {
     upload_limit: u32,
     plaintext_peers: u32,
     accepted_bytes: u64,
+    pex_peers: u32,
 }
 
 // SAFETY: Signatures and layout match ito_lt.h. No exceptions cross the ABI.
@@ -93,6 +94,7 @@ fn decode(raw: Swarm) -> Result<SwarmStatus, NativeError> {
         .checked_add(raw.plaintext_peers)
         .ok_or(NativeError::Protocol)?;
     if raw.incoming_peers > connected
+        || raw.pex_peers > connected - raw.incoming_peers
         || (raw.encrypted_peers > 0 && raw.plaintext_peers > 0)
         || raw.upload_pending > 32
         || !(1..=crate::Transport::MAX_RATE).contains(&raw.download_limit)
@@ -106,6 +108,7 @@ fn decode(raw: Swarm) -> Result<SwarmStatus, NativeError> {
         listen_port: u16::try_from(raw.listen_port).map_err(|_| NativeError::Protocol)?,
         encrypted_peers: raw.encrypted_peers,
         incoming_peers: raw.incoming_peers,
+        pex_peers: raw.pex_peers,
         plaintext_peers: raw.plaintext_peers,
         accepted_bytes: raw.accepted_bytes,
         upload_enabled: flag(raw.upload_enabled)?,

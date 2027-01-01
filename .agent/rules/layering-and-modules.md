@@ -16,6 +16,7 @@
 - **A1 must** Internal dependencies stay within
   [architecture.json](../../tools/architecture/architecture.json). A policy change
   explains itself in the same PR and adds a negative test. [tool]
+  Only `ito-profile` may read the [local network survey](../decisions/interface-observation.md).
   `ito-credentials` may depend on `ito-tracker` so that a decrypted endpoint goes
   straight to the restricted client. Never hand plaintext to the runtime, the
   store or a driver through a generic callback.

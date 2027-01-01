@@ -515,6 +515,7 @@ dependencies = [
  "ito-winfs-sys",
  "rusqlite",
  "security-framework",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -587,6 +588,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ito-network-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ito-ports"
 version = "0.1.0"
 dependencies = [
@@ -611,6 +620,7 @@ dependencies = [
  "ito-engine",
  "ito-fs",
  "ito-libtorrent",
+ "ito-network-sys",
  "ito-ports",
  "ito-runtime",
  "ito-sqlite",

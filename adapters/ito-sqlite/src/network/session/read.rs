@@ -31,7 +31,12 @@ fn rebuild(row: &Row<'_>, history: History, slot: &str) -> Result<NetworkRecord>
         },
     };
     let sequence = NetworkSequence::new(row.get("sequence")?).ok_or(StoreError::Corrupt)?;
-    let (stage, physical) = stage::decode(row, sequence)?;
+    let policy = record::decode(row)?;
+    let context = codec::context(row)?;
+    let target: u32 = row.get("target_mask")?;
+    let current = policy.evaluate(context);
+    let changed = target != current.settings().capabilities().bits();
+    let (stage, physical) = stage::decode(row, sequence, changed)?;
     let action = NetworkAction {
         history: History {
             epoch: StoreEpoch::new(row.get("store_epoch")?).ok_or(StoreError::Corrupt)?,
@@ -43,8 +48,8 @@ fn rebuild(row: &Row<'_>, history: History, slot: &str) -> Result<NetworkRecord>
         revision: Revision::new(row.get("task_revision")?).ok_or(StoreError::Corrupt)?,
         control_version: ControlVersion::new(row.get("control_version")?)
             .ok_or(StoreError::Corrupt)?,
-        policy: record::decode(row)?,
-        context: codec::context(row)?,
+        policy,
+        context,
     };
     let phase = match row.get::<_, String>("phase")?.as_str() {
         "pending" => NetworkPhase::Pending,
@@ -61,14 +66,20 @@ fn rebuild(row: &Row<'_>, history: History, slot: &str) -> Result<NetworkRecord>
             "overlap_upload",
         ],
     )?;
-    let effective = action.effective();
+    let effective = match stage {
+        NetworkStage::Prepare(_) | NetworkStage::Activate(_) => current,
+        NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
+            action.effective()
+        }
+    };
+    let settings = effective.settings();
     if action.history.epoch.get() > history.epoch.get()
         || action.control_version.get() > action.revision.get()
         || action.control_version.get() > row.get("current_control")?
         || action.revision.get() > row.get("current_revision")?
-        || row.get::<_, u32>("target_mask")? != effective.settings().capabilities().bits()
+        || target != settings.capabilities().bits()
         || record::flag(row, "explicit_peers")? != effective.explicit_peer_denial().is_none()
-        || !stage::valid(&action, phase, physical, overlap)
+        || !stage::valid(&action, phase, settings, physical, overlap)
         || !matches!(row.get_ref("decision")?, rusqlite::types::ValueRef::Blob(bytes)
             if bytes == codec::decision(&effective))
     {
@@ -90,8 +101,11 @@ fn next(rows: &mut Rows<'_>, history: History) -> Result<Option<Pair>> {
     let first = rebuild(rows.next()?.ok_or(StoreError::Corrupt)?, history, "origin")?;
     let origin = first.action;
     let action = &latest.action;
-    if origin.stage != NetworkStage::Prepare(NetworkSettings::CLOSED)
-        || first.phase != NetworkPhase::Pending
+    if !matches!(
+        origin.stage,
+        NetworkStage::Prepare(NetworkSettings::CLOSED)
+            | NetworkStage::HistoricalPreparation(NetworkSettings::CLOSED)
+    ) || first.phase != NetworkPhase::Pending
         || first.overlap != NetworkSettings::CLOSED
         || origin.history != action.history
         || origin.binding != action.binding
@@ -99,6 +113,7 @@ fn next(rows: &mut Rows<'_>, history: History) -> Result<Option<Pair>> {
         || matches!(action.stage, NetworkStage::Activate(prepared)
             | NetworkStage::HistoricalActivation(prepared, _) if prepared < origin.sequence
             || (prepared == origin.sequence && (action.context != origin.context
+                || action.effective() != origin.effective()
                 || action.policy != origin.policy || action.control_version != origin.control_version
                 || latest.overlap != NetworkSettings::CLOSED)))
         || (origin.context.privacy == SourcePrivacy::Private
@@ -145,10 +160,13 @@ pub(super) fn validate(
     published: Option<NetworkSequence>,
 ) -> Result<()> {
     stage::validate_predecessors(db)?;
+    let mut ipv6 = stage::Ipv6History::default();
     let mut query = db.prepare("SELECT * FROM network_history ORDER BY binding_id,slot")?;
     let mut rows = query.query([])?;
     while let Some(pair) = next(&mut rows, history)? {
         let action = &pair.latest.action;
+        ipv6.include(&pair.origin, NetworkSettings::CLOSED);
+        ipv6.include(action, pair.latest.overlap);
         if action.history != history {
             continue;
         }
@@ -166,5 +184,5 @@ pub(super) fn validate(
             return Err(StoreError::Corrupt);
         }
     }
-    Ok(())
+    ipv6.check(db)
 }

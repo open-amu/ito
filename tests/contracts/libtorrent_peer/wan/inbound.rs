@@ -3,6 +3,8 @@
 
 #[path = "inbound/pending.rs"]
 mod pending;
+#[path = "inbound/replacement.rs"]
+mod replacement;
 
 use super::*;
 use ito_domain::NetworkCapability::{Ipv6, Listen, LocalDiscovery, LocalNetwork, OutboundTcp, Utp};
@@ -94,20 +96,24 @@ impl Seed {
         seed
     }
 
-    fn transfer(mut self, trial: &Trial<()>) {
+    fn deliver(mut self, trial: &Trial<()>, label: &str) {
         self.0
             .stdin
             .take()
             .expect("gate")
             .write_all(b"S")
             .expect("start");
-        poll("sixteen block requests", || {
+        poll(label, || {
             trial.driver.pump(trial.binding).expect("drive transfer");
             self.0
                 .try_wait()
                 .expect("seed status")
                 .map(|status| assert!(status.success()))
         });
+    }
+
+    fn transfer(self, trial: &Trial<()>) {
+        self.deliver(trial, "sixteen block requests");
         transfer::wait_for_pieces(trial, 0..16);
         assert_eq!(
             std::fs::read(&layout::payloads(&trial.directory, 1)[0]).expect("payload"),
@@ -135,9 +141,9 @@ fn inspect(trial: &Trial<()>, listening: bool, expected: NetworkConnections) {
 
 fn permissions(mode: &str) -> NetworkCapabilities {
     match mode {
-        "tcp4" => [OutboundTcp, Listen, LocalNetwork].into(),
+        "tcp4" | "prefix4" => [OutboundTcp, Listen, LocalNetwork].into(),
         "tcp6" => [OutboundTcp, Listen, LocalNetwork, Ipv6].into(),
-        "private6" => [OutboundTcp, Listen, Ipv6].into(),
+        "private6" | "tail6" => [OutboundTcp, Listen, Ipv6].into(),
         "utp4" => [OutboundTcp, Listen, LocalNetwork, Utp].into(),
         "utp6" => [OutboundTcp, Listen, LocalNetwork, Utp, Ipv6].into(),
         "local" => [OutboundTcp, Listen, LocalNetwork, LocalDiscovery].into(),
@@ -149,7 +155,7 @@ fn permissions(mode: &str) -> NetworkCapabilities {
 fn listener(port: u16, mode: &str) -> ListenerConfig {
     let index = std::fs::read_to_string("/sys/class/net/lo/ifindex").expect("isolated link");
     let interface = index.trim().parse::<NonZeroU32>().expect("interface index");
-    if mode == "private6" {
+    if matches!(mode, "private6" | "tail6") {
         return ListenerConfig::new_ipv6(LOCAL6, interface, port).expect("private listener");
     }
     let mut config = ListenerConfig::new(LOCAL, interface, port)

@@ -37,6 +37,7 @@ struct State {
 
 enum Role {
     Supply(usize),
+    Topic([u8; 20], SyncSender<()>, Receiver<()>),
     Resume(Option<(SyncSender<usize>, Receiver<()>)>),
     Site(usize),
     Receive,
@@ -74,6 +75,15 @@ impl Peer {
 
     pub(super) fn seed() -> Self {
         Self::spawn(NEAR, Role::Supply(layout::COUNT), None)
+    }
+
+    // One topic and one socket. Confirm an actual request before testing
+    // whether the established connection outlives a discovery outage.
+    pub(super) fn topic_seed(topic: [u8; 20]) -> (SyncSender<()>, Receiver<()>, Self) {
+        let (publish, requested) = mpsc::sync_channel(1);
+        let (release, gate) = mpsc::sync_channel(1);
+        let seed = Self::spawn(NEAR, Role::Topic(topic, publish, gate), None);
+        (release, requested, seed)
     }
 
     pub(super) fn site() -> Self {

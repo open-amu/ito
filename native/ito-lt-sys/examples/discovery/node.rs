@@ -1,5 +1,8 @@
 //! Answer only this fixture's transaction. Return one valid endpoint,
 //! a duplicate, a private address and a privileged port.
+#[path = "node/revocation.rs"]
+pub(super) mod revocation;
+
 use super::{LOCAL, LOCAL6, TOPIC, wait};
 use ito_lt_sys::{Bencode, DiscoverySession};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};

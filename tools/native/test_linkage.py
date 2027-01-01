@@ -136,7 +136,7 @@ class LinkageTests(unittest.TestCase):
                 "poll", "complete", "post_stats", "paused", "reset", "recheck",
                 "request_read", "poll_read", "cancel_read", "collect", "configure_transport",
                 "inspect_transport", "open_trackers", "tracker_route", "inspect_route",
-                "tracker_identity", "connect_peers")]
+                "tracker_identity", "connect_peers", "discard_candidates")]
             image = symbols + "".join(exports)
             check_linkage(platform, libraries, image, managed=True)
             for export in exports:
@@ -176,6 +176,7 @@ class LinkageTests(unittest.TestCase):
                                 capacity + "                 U _SecTrustSetPolicies\n",
                                 capacity.replace("_SecTrustEvaluateWithError", "_Other"),
                                 capacity.replace("torrent_capture", ""),
+                                capacity.replace("torrent_discard_candidates", ""),
                                 capacity.replace("torrent_inspect_metainfo", ""),
                                 capacity.replace("torrent_open_swarm", "")):
                     with self.assertRaises(ValueError):
@@ -415,7 +416,8 @@ class WindowsLinkageTests(unittest.TestCase):
         self.check(self.symbols() + tracker)
         with self.assertRaisesRegex(ValueError, "owner"):
             self.check(self.symbols() + tracker.replace(":api.", ":abi."))
-        for operation, owner in (("open", "api"), ("poll_read", "io_api"), ("poll_pex", "pex_api"),
+        for operation, owner in (("open", "api"), ("discard_candidates", "api"),
+                                 ("poll_read", "io_api"), ("poll_pex", "pex_api"),
                                  ("inspect_metainfo", "metainfo"), ("verify_piece", "metainfo")):
             entry = (" 0001:00000008       ito_lt_torrent_" + operation
                      + " 0000000140001008 f   ito_lt:" + owner + ".cpp.obj\n")

@@ -7,7 +7,7 @@
 namespace ito::native::torrent {
 enum class Entry {
     load, magnet, inspect, paused, capture, select, pause, start, reset, piece,
-    restart_ready, set_upload, configure_transport, connect_peers, poll_pex,
+    restart_ready, set_upload, configure_transport, connect_peers, discard_candidates, poll_pex,
     collect, request_read, cancel_read, poll_read, have, disk_stats, post_stats,
     poll, complete, inspect_route, inspect_transport, tracker_identity, swarm
 };
@@ -28,7 +28,8 @@ inline bool preserves_readback(Entry entry)
     case Entry::paused: case Entry::capture: case Entry::select:
     case Entry::pause: case Entry::start: case Entry::reset: case Entry::piece:
     case Entry::restart_ready: case Entry::set_upload:
-    case Entry::configure_transport: case Entry::connect_peers: case Entry::poll_pex:
+    case Entry::configure_transport: case Entry::connect_peers: case Entry::discard_candidates:
+    case Entry::poll_pex:
         return false;
     }
     return false;

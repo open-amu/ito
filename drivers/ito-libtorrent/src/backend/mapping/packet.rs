@@ -5,6 +5,15 @@ use super::MappingGrant;
 
 pub(super) const LIFETIME: u32 = 7200;
 
+// RFC 6886 §3.2. Only the response status proves protocol support.
+// The reported address is neither a peer nor authority to change routes.
+pub(super) const ADDRESS_QUERY: [u8; 2] = [0, 0];
+
+pub(super) fn address_reply(bytes: &[u8]) -> Option<bool> {
+    let packet: &[u8; 12] = bytes.try_into().ok()?;
+    (packet[..2] == [0, 128]).then_some(packet[2..4] == [0, 0])
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Protocol {
     Tcp = 2,
