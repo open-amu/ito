@@ -9,7 +9,8 @@ from changes import affects_native, affects_platform, affects_windows, changed
 
 class SelectionTests(unittest.TestCase):
     def test_every_native_build_input_triggers_the_matrix(self):
-        for path in ("native/ito-lt-sys/vendor/libtorrent", "tools/native/check.py", "tools/ci/remount.sh",
+        for path in ("tools/network/platforms.py", "tools/network/store_ios.py",
+                     "native/ito-lt-sys/vendor/libtorrent", "tools/native/check.py", "tools/ci/remount.sh",
                      "tools/ci/loop_detach.py",
                      "drivers/ito-libtorrent/src/lib.rs", "tools/check.sh", "tools/check.py",
                      "crates/ito-domain/src/task.rs", "adapters/ito-fs/src/lib.rs",

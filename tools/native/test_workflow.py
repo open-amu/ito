@@ -340,7 +340,9 @@ class PlanTests(unittest.TestCase):
         for path, native, platform, windows in (
                 ("tools/network/smoke.py", "false", "false", "false"),
                 ("native/ito-lt-sys/cpp/abi.cpp", "true", "false", "true"),
-                ("tools/network/platforms.py", "false", "true", "true"),
+                ("tools/network/platforms.py", "true", "true", "true"),
+                ("tools/network/store_ios.py", "true", "true", "true"),
+                ("tools/network/store_android.py", "false", "true", "true"),
                 ("adapters/ito-credentials/src/lib.rs", "true", "true", "true"),
                 ("adapters/ito-winfs-sys/src/open.rs", "true", "false", "true"),
                 ("tools/windows/msvc.ps1", "false", "false", "true"),

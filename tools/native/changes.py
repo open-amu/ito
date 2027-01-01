@@ -21,6 +21,8 @@ def affects_native(path: str) -> bool:
             or source.name in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
                                ".gitmodules", ".gitattributes"}
             or path.startswith("tools/native/") or path in CHECK_ENTRIES
+            # The mobile engine reuses the NDK selection and disposable simulator.
+            or path in {"tools/network/platforms.py", "tools/network/store_ios.py"}
             or path in {"tools/ci/remount.sh", "tools/ci/loop_detach.py"})
 
 
