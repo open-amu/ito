@@ -23,6 +23,23 @@ allowed a same-length change to the stored ciphertext. The
 passed when [settings validation](../../adapters/ito-sqlite/src/projection/settings/validate.rs)
 checked the receipt inventory and the current attachment on open.
 
+## Registration during an edit
+
+On Windows release, [53158917743](https://github.com/open-amu/ito/actions/runs/53158917743)
+timed out waiting for a key request. On macOS arm64, 150 unforced
+runs passed. Holding the real registration read across the next
+[proposal](../../crates/ito-profile/src/client/trackers/tests.rs) reproduced
+an early `Storage(Busy)` at the same control version. The test helper had
+bypassed the managed admission wait. Its sender was still in the key
+provider, so the receiver could only time out.
+
+The regression holds the registration budget until it sees the refusal.
+It first failed waiting for that signal. Waiting for admission alone
+passed all 13 tracker tests and 24 repeated runs of the forced overlap.
+Revocation, stale control, late key errors and shutdown still inspect
+the first result after admission. Production already waits in
+[`configure_task`](../../crates/ito-profile/src/client/edit/submit.rs).
+
 ## Results
 
 The following command passed 13 tests in 6.37 seconds including the

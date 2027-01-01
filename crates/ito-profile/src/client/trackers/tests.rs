@@ -98,7 +98,11 @@ fn propose(
     task: &Task,
     edit: TrackerEdit<'_>,
 ) -> Result<Option<SealedSources>, ProfileError> {
-    let _admission = app.shared.scheduler.admit_metainfo()?;
+    // Only wait for entry. A refusal after the provider answers must
+    // reach the test without reusing its stale task or authorization.
+    let _admission = app
+        .shared
+        .call(|| Ok(app.shared.scheduler.admit_metainfo()?))?;
     app.prepare_trackers(task, edit, &mut None)
 }
 
@@ -282,8 +286,20 @@ fn a_blocked_proposal_cannot_outlive_its_grant_version_or_profile() {
         let task = client.task(id).expect("visible");
         let (send, requests) = mpsc::channel();
         *keys.gate.lock().expect("gate") = Some(send);
+        // A resumed writer reserves this same workspace to reload its
+        // registration. Force the overlap before waiting for the key.
+        let registration = client
+            .shared
+            .call(|| Ok(client.shared.scheduler.admit_metainfo()?))
+            .expect("registration");
+        let (refused, retry) = mpsc::channel();
+        *client.shared.before_retry.lock().expect("retry gate") = Some(Box::new(move || {
+            refused.send(()).expect("waiter");
+        }));
         let reader = client.clone();
         let worker = std::thread::spawn(move || propose(&reader, &task, Add(OTHER)));
+        retry.recv_timeout(LIMIT).expect("workspace contended");
+        drop(registration);
         let reply = requests.recv_timeout(LIMIT).expect("reading");
         (worker, reply)
     };
