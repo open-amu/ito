@@ -1,9 +1,10 @@
-//! One bounded sample for interface selection. No socket to a peer,
-//! listener, DNS request, packet, callback or background work is involved.
-//! Native memory belongs to this call and is released before it returns.
+//! Bounded interface and descriptor samples release native memory before
+//! returning. No peer socket, listener, DNS request, packet, callback
+//! or background work is involved.
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod darwin;
+mod handles;
 #[cfg(any(target_os = "linux", target_os = "android", test))]
 mod linux;
 #[cfg(test)]
@@ -12,6 +13,8 @@ mod tests;
 mod unix;
 #[cfg(any(windows, test))]
 mod windows;
+
+pub use handles::free_handles;
 
 use std::{fmt, io, net::IpAddr, num::NonZeroU32};
 

@@ -80,6 +80,7 @@ pub(crate) struct Shared {
     pub(crate) tracker: ito_tracker::Client,
     resolver: Option<Arc<crate::resolver::Cache>>,
     first_port: Option<u16>,
+    pub(crate) free_handles: Option<u32>,
     pub(crate) configuration: Mutex<NetworkShares>,
     pub(crate) network: Mutex<Option<NetworkSnapshot>>,
     pub(crate) database: std::path::PathBuf,
@@ -152,6 +153,9 @@ impl Shared {
             database: options.database,
             roots: Mutex::new(Some(Arc::new(roots))),
             keys,
+            // Sample after opening the database, locks and roots. A failed
+            // survey must never act like an unbounded platform.
+            free_handles: ito_network_sys::free_handles(u32::MAX).unwrap_or(Some(0)),
             configuration: Mutex::default(),
             network: Mutex::new(None),
             parking: Parking::default(),

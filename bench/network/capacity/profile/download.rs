@@ -82,12 +82,14 @@ pub(crate) fn run(mode: &str) {
     assert!(port >= 1024);
     let grant = if mode == "connections" {
         let peers: u32 = input().parse().expect("peer count");
-        assert!(matches!(peers, 16 | 32 | 64 | 100));
-        assert!(
-            peers <= NetworkLimits::MAX_SESSION_CONNECTIONS,
-            "use the isolated trial build"
-        );
-        Some(peers)
+        assert!(matches!(peers, 16 | 100));
+        assert_eq!(NetworkLimits::MAX_SESSION_CONNECTIONS, 200);
+        let playback = match input().as_str() {
+            "download" => false,
+            "playback" => true,
+            _ => panic!("unknown connection workload"),
+        };
+        Some((peers, playback))
     } else {
         None
     };
@@ -101,7 +103,14 @@ pub(crate) fn run(mode: &str) {
     assert_eq!(info.metainfo_bytes(), plain.metainfo_bytes());
     assert_eq!(sources.entries().len(), 1);
     let torrent = Torrent::parse(&input).expect("managed input");
-    let download_mib = if mode == "limited" { 8 } else { 512 };
+    let limits = match grant {
+        Some((limit, _)) => NetworkLimits::new(Some(limit), None, None),
+        None => {
+            let download_mib = if mode == "limited" { 8 } else { 512 };
+            NetworkLimits::new(Some(16), Some(download_mib << 20), Some(8 << 20))
+        }
+    }
+    .expect("profile ceiling");
     let workload = Workload {
         root: tempfile::tempdir().expect("managed root").keep(),
         torrent,
@@ -109,12 +118,7 @@ pub(crate) fn run(mode: &str) {
         sources,
         keys: Arc::new(Keys::default()),
         key_version: KeyVersion::new(1).expect("key"),
-        settings: NetworkSettings::new(
-            [HttpTracker, OutboundTcp].into(),
-            NetworkLimits::new(grant.unwrap_or(16), download_mib << 20, 8 << 20)
-                .expect("profile ceiling"),
-        )
-        .expect("policy"),
+        settings: NetworkSettings::new([HttpTracker, OutboundTcp].into(), limits).expect("policy"),
     };
     match mode {
         "manual" | "connections" => manual::run(workload, grant),

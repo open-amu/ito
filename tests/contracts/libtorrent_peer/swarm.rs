@@ -64,7 +64,10 @@ impl Source {
             poll("encrypted seed connections", || {
                 let status = trial.driver.swarm(trial.binding).expect("controlled swarm");
                 assert_ne!(status.listen_port, 0);
-                assert_eq!((status.download_limit, status.upload_limit), (LIMIT, LIMIT));
+                assert_eq!(
+                    (status.download_limit, status.upload_limit),
+                    (Some(LIMIT), Some(LIMIT))
+                );
                 assert_eq!(status.incoming_peers, 0);
                 assert!(!status.upload_enabled && !status.upload_fault);
                 assert_eq!(status.uploaded_bytes, 0);

@@ -138,6 +138,13 @@ impl OutputRoot {
 pub(crate) struct OutputRoots(Vec<OutputRoot>);
 
 impl OutputRoots {
+    pub(crate) fn take_payload_pressure(&self) -> u32 {
+        self.0.iter().fold(0, |count, entry| {
+            let pins = u32::try_from(entry.root.take_payload_pressure()).unwrap_or(u32::MAX);
+            count.saturating_add(pins)
+        })
+    }
+
     pub(crate) fn select(&self, path: Option<&Path>) -> Result<&OutputRoot, StoreFailure> {
         self.0
             .iter()

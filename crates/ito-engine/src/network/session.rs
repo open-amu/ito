@@ -70,7 +70,7 @@ pub fn progress(
         // A previous confirmation does not tell us what a restarted driver
         // is doing now. An outstanding send can only preserve its overlap.
         return Some(NetworkProgress::Pending(match record.phase {
-            NetworkPhase::Pending => record.overlap,
+            NetworkPhase::Pending => status.published_settings(),
             NetworkPhase::Confirmed | NetworkPhase::Unverified => NetworkSettings::CLOSED,
         }));
     };

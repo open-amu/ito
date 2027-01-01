@@ -55,7 +55,7 @@ fn a_stuck_system_lookup_never_holds_other_tasks_removal_shutdown_or_reopen() {
     let stalled = add("stalled");
     let settings = NetworkSettings::new(
         [HttpTracker, OutboundTcp].into(),
-        NetworkLimits::new(16, 65536, 8192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65536), Some(8192)).expect("budget"),
     )
     .expect("allow tracker");
     assert!(requests.try_recv().is_err());

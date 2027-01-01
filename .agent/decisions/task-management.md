@@ -50,8 +50,9 @@ admission so scans of different pages cannot mix different orders.
 
 ## Transport and the picker
 
-A task can give up part of its share. A missing ceiling inherits the
-share, and zero would accidentally remove a native rate limit. Changing
+A task can give up part of its share. Missing rates inherit the
+share. A missing count uses the [task default](session-connections.md).
+Reject explicit zero in every field. Changing
 an effective ceiling may require disconnecting peers with outstanding
 quota. Keep the writer and selection. A local edit may preserve a
 published physical installation only through consecutive compatible

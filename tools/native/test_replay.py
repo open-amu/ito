@@ -1,5 +1,6 @@
 """Replay every mounted suite once. A failed sibling still has to finish before unmount."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -15,10 +16,10 @@ COMMON = ["--locked", "--offline", "--target", "example-host", "--no-default-fea
 
 
 class ReplayTests(unittest.TestCase):
-    def exercise(self, *, platform="linux", mounted=True, failure=None, ignored=None):
+    def exercise(self, *, platform="linux", mounted=True, sanitizer="", failure=None, ignored=None):
         suites = rust_suites(COMMON, mounted)
         profile, contracts = suites[2:]
-        concurrent = platform == "linux" and mounted
+        concurrent = platform == "linux" and (mounted or sanitizer == "address")
         both = threading.Barrier(2, timeout=5)
         finished = []
         audited = []
@@ -44,7 +45,8 @@ class ReplayTests(unittest.TestCase):
             audited.append(suite)
             return "forbidden: test\n" if suite == ignored else ""
 
-        with patch("check.sys.platform", platform), patch("check.run", side_effect=run), \
+        with patch.dict(os.environ, ITO_LT_SANITIZER=sanitizer), \
+                patch("check.sys.platform", platform), patch("check.run", side_effect=run), \
                 patch("check.capture", side_effect=capture), \
                 patch("check.suite_environment", side_effect=lambda suite: {"suite": suite}):
             if failure:
@@ -79,11 +81,21 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual([call.args for call in run.call_args_list],
                          [("cargo", "test", *suite, "--no-run") for suite in rust_suites(COMMON, True)])
 
-    def test_only_mounted_linux_overlaps_profile_and_contracts_after_the_driver(self):
+    def test_ordinary_builds_overlap_only_on_linux_replay(self):
         self.exercise()
         for platform in ("linux", "darwin", "win32"):
             self.exercise(platform=platform, mounted=False)
         self.exercise(platform="darwin")
+
+    def test_linux_address_joins_both_full_suites_and_audits_before_teardown(self):
+        self.exercise(mounted=False, sanitizer="address")
+        for suite in rust_suites(COMMON, False)[2:]:
+            with self.subTest(suite=suite):
+                self.exercise(mounted=False, sanitizer="address", failure=suite)
+                self.exercise(mounted=False, sanitizer="address", ignored=suite)
+        for platform in ("darwin", "win32"):
+            self.exercise(platform=platform, mounted=False, sanitizer="address")
+        self.exercise(mounted=False, sanitizer="undefined")
 
     def test_either_failure_or_ignored_case_fails_after_both_groups_finish(self):
         for suite in rust_suites(COMMON, True)[2:]:

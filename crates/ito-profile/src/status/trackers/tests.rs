@@ -82,7 +82,7 @@ fn a_public_announcement_and_its_status_observe_the_same_failure_and_backoff() {
     let task_id = add(&app);
     let settings = NetworkSettings::new(
         [HttpTracker, OutboundTcp].into(),
-        NetworkLimits::new(16, 65536, 8192).expect("limits"),
+        NetworkLimits::new(Some(16), Some(65536), Some(8192)).expect("limits"),
     )
     .expect("allow tracker");
     host.configure_network(settings, Default::default())

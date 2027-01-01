@@ -15,7 +15,7 @@ const TOPIC: [u8; 20] = [42; 20];
 fn settings<const N: usize>(caps: [NetworkCapability; N]) -> NetworkSettings {
     NetworkSettings::new(
         caps.into(),
-        NetworkLimits::new(3, 8192, 8192).expect("limits"),
+        NetworkLimits::new(Some(3), Some(8192), Some(8192)).expect("limits"),
     )
     .expect("policy")
 }

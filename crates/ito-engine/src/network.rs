@@ -46,10 +46,13 @@ pub fn budget_shares(
     let Some(limits) = settings.limits() else {
         return NonZeroU8::MIN;
     };
-    let max = limits
-        .connections()
-        .min(limits.download())
-        .min(limits.upload());
+    let max = [limits.download(), limits.upload()]
+        .into_iter()
+        .flatten()
+        .fold(limits.connections(), u32::min);
+    if max == 0 {
+        return NonZeroU8::MIN;
+    }
     let count = participants
         .into_iter()
         .filter(|caps| caps.supports_route(settings.capabilities()))
@@ -148,4 +151,30 @@ pub fn assess(
         revision: task.revision(),
         effective: policy.evaluate(context).limited_by(facts.transfer.limits),
     })
+}
+
+/// Convert a bounded sample of unused slots into the peer allowance for
+/// this open. The database and locks are already open. Keep 32 more slots
+/// for the host and storage work, plus 16 per possible writer for native
+/// wakeups, listeners, discovery and temporary files. The selected files
+/// can be pinned by old and new writers and a reader at the same time.
+/// Reserve all observed pins and space for at least one such triple per
+/// writer. Leave two of every three remaining slots for growth up to
+/// three full selections per writer.
+pub fn connection_capacity(free: u32, pinned: u32) -> u32 {
+    const HOST: u32 = 32;
+    const WRITER: u32 = 16;
+    const GROUPS: u32 = 3;
+    let writers = u32::from(ito_domain::Session::MAX_DOWNLOADS.get());
+    let after_base = free.saturating_sub(HOST + writers * WRITER);
+    let minimum = pinned.max(writers).saturating_add(writers * (GROUPS - 1));
+    let full = u32::try_from(ito_ports::files::MAX_TARGETS)
+        .unwrap_or(u32::MAX)
+        .saturating_mul(writers * GROUPS);
+    let spare = after_base.saturating_sub(minimum) / 3;
+    // Once every writer can reach its maximum, keep all three potential
+    // groups in reserve before reporting any additional capacity.
+    spare
+        .min(writers * ito_domain::NetworkLimits::MAX_SESSION_CONNECTIONS)
+        .max(after_base.saturating_sub(full.max(pinned)))
 }

@@ -11,6 +11,8 @@ use ito_ports::network::{
 };
 use ito_runtime::NetworkProgress::{Pending, Ready};
 
+const TASK: u32 = ito_domain::TaskLimits::DEFAULT_CONNECTIONS;
+
 #[test]
 fn lost_readbacks_consume_one_send_and_publication_requires_the_clamped_connection_limit() {
     let db = Database::temporary();
@@ -19,7 +21,7 @@ fn lost_readbacks_consume_one_send_and_publication_requires_the_clamped_connecti
     let totals = db.totals();
     let driver = Driver::new(&host);
     let worker = host.network().with_drivers(&driver);
-    let requested = configure(&host, tcp(17));
+    let requested = configure(&host, tcp(TASK + 1));
     let public = context(SourcePrivacy::Public);
     driver.respond(|_| NetworkInspection::Pending);
     for _ in 0..2 {
@@ -31,8 +33,8 @@ fn lost_readbacks_consume_one_send_and_publication_requires_the_clamped_connecti
     let sent = driver.actions();
     assert_eq!(sent.len(), 1);
     let action = &sent[0];
-    assert_eq!(action.policy.settings(), tcp(17));
-    assert_eq!(action.effective().settings(), tcp(16));
+    assert_eq!(action.policy.settings(), tcp(TASK + 1));
+    assert_eq!(action.effective().settings(), tcp(TASK));
     assert_eq!(action.settings(), NetworkSettings::CLOSED);
     driver.respond(|action| NetworkInspection::Observed(observed(action)));
     assert_eq!(driver.inspections(), [action.clone(), action.clone()]);
@@ -41,25 +43,25 @@ fn lost_readbacks_consume_one_send_and_publication_requires_the_clamped_connecti
         driver::connected(
             action,
             NetworkConnections {
-                tcp_out: 16,
-                ipv4: 16,
-                direct: 16,
+                tcp_out: TASK,
+                ipv4: TASK,
+                direct: TASK,
                 ..Default::default()
             },
         )
     });
     assert_eq!(
         driver::sample(&worker, &requested, binding, public),
-        Ok(Ready(tcp(16)))
+        Ok(Ready(tcp(TASK)))
     );
     assert_eq!(
         driver::sample(&worker, &requested, binding, public),
-        Ok(Ready(tcp(16)))
+        Ok(Ready(tcp(TASK)))
     );
     assert_eq!(driver.actions().len(), 2);
     let activated = &driver.actions()[1];
     assert_eq!(activated.stage, NetworkStage::Activate(action.sequence));
-    assert_eq!(activated.settings(), tcp(16));
+    assert_eq!(activated.settings(), tcp(TASK));
     let inspections = driver.inspections();
     assert_eq!(inspections[..4], vec![action.clone(); 4]);
     assert_eq!(inspections[4..], vec![activated.clone(); 2]);
@@ -94,13 +96,13 @@ fn a_mismatched_readback_or_fence_can_neither_confirm_nor_replace_an_outstanding
         },
         |action| {
             let mut reply = observed(action);
-            reply.actual = tcp(17);
+            reply.actual = tcp(TASK + 1);
             NetworkInspection::Observed(reply)
         },
         |action| {
             // The eventual ceiling is still a violation during preparation.
             let mut reply = observed(action);
-            reply.actual = tcp(16);
+            reply.actual = tcp(TASK);
             NetworkInspection::Observed(reply)
         },
         |action| {
@@ -113,7 +115,7 @@ fn a_mismatched_readback_or_fence_can_neither_confirm_nor_replace_an_outstanding
         let db = Database::temporary();
         let host = db.create();
         let binding = bind(&host);
-        let requested = configure(&host, tcp(17));
+        let requested = configure(&host, tcp(TASK + 1));
         let driver = Driver::new(&host);
         driver.respond(response);
         let worker = host.network().with_drivers(&driver);

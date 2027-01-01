@@ -1,7 +1,7 @@
 //! Cross-check source counts and live resources before exposing
 //! any part of a native route observation.
 
-use super::{MAX, NativeError, Route, TrackerPolicy, TrackerRoute, Transport};
+use super::{MAX_BATCH, NativeError, Route, TrackerPolicy, TrackerRoute, Transport};
 
 const OUTBOUND_IPV6: u32 = 128;
 
@@ -38,7 +38,7 @@ impl Route {
             || (self.https > 0 && !policy.https)
             || (self.dht > 0 && !policy.dht)
             || (self.pex > 0 && !policy.pex)
-            || self.candidates > MAX as u32
+            || self.candidates > Transport::MAX_SESSION_CONNECTIONS.max(MAX_BATCH as u32)
             || self
                 .http
                 .checked_add(self.udp)

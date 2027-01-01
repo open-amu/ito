@@ -51,7 +51,7 @@ fn isolated_wan_managed_dht_advertises_only_the_verified_listener_on_its_own_add
     assert!(TcpListener::bind((peer::LOCAL6, PORT)).is_ok());
     let settings = NetworkSettings::new(
         [Listen, Ipv6, Dht].into(),
-        NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+        NetworkLimits::new(Some(16), Some(2_000_000), Some(1_000_000)).expect("rates"),
     )
     .expect("no outbound peer transport or tracker");
     host.configure_network(settings, Default::default())

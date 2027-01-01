@@ -2,6 +2,9 @@
 #include "ito_lt.h"
 #include <stddef.h>
 
+_Static_assert(ITO_LT_UNLIMITED_RATE == UINT32_C(0x80000000)
+               && ITO_LT_UNLIMITED_RATE > INT32_MAX, "unlimited rate encoding");
+
 _Static_assert(sizeof(ito_lt_connected_peer) == 104
                && offsetof(ito_lt_connected_peer, progress_ppm) == 24
                && offsetof(ito_lt_connected_peer, client) == 40, "connected peer layout");

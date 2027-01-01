@@ -33,7 +33,7 @@ python3 -B tools/native/fetch.py
 | 命令 | 用途 |
 |---|---|
 | `./tools/check.sh native --release` | 发布版 |
-| `./tools/check.sh native --sanitizer address` | Linux 内存错误检查。Windows 使用 `python -X utf8 -B tools/check.py native --release --sanitizer address` |
+| `./tools/check.sh native --sanitizer address` | Linux 内存错误检查。受管配置和契约测试并行执行，两者都要通过。Windows 使用 `python -X utf8 -B tools/check.py native --release --sanitizer address` |
 | `./tools/check.sh native --sanitizer undefined` | 检查未定义行为，只支持 Linux |
 | `python3 -B tools/native/verify.py` | 只核对来源，不改动任何东西 |
 
@@ -77,6 +77,8 @@ Linux 持续集成用 [remount.sh](../../tools/ci/remount.sh) 在 XFS、ext4 和
 ## 持续集成
 
 GitHub 上必须通过的结果只有 `CI result`。计划内的检查必须成功，范围外的作业必须明确跳过。草稿 PR 跳过 macOS，仍按改动范围运行 [Windows 原生检查](../platforms/windows.md#持续集成)。
+
+可审核的 PR 用一个 macOS 作业检查 Apple 目标。手动运行和推送到 `main` 时，如果需要检查原生代码，另一个 macOS 作业并行验证 Release。汇总时要同时核对作业结果和 Release 步骤的结果。
 
 ## 常见问题
 

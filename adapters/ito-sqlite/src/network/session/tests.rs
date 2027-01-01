@@ -3,6 +3,7 @@
 
 mod activation;
 mod budget;
+mod connections;
 mod eligibility;
 mod history;
 mod inspection;
@@ -11,6 +12,7 @@ mod outcome;
 mod permissions;
 mod publication;
 mod rates;
+mod unlimited;
 mod validation;
 
 use crate::{
@@ -33,6 +35,17 @@ use ito_ports::{
     store::CommitPlan,
 };
 use std::{num::NonZeroU32, path::Path};
+
+// Synthetic historical samples created on the current format need the
+// same frontier that the upgrade captured for the pinned v16 fixture.
+fn mark_prior_sends(db: &rusqlite::Connection) -> crate::Result<()> {
+    crate::network::tests::validation::inject(
+        db,
+        "retain_network_cutover",
+        "DELETE FROM network_cutover",
+    )?;
+    crate::network::initialize(db)
+}
 
 fn bind(store: &SqliteStore, number: u64) -> Binding {
     let scope = store
@@ -102,7 +115,7 @@ fn configure(store: &SqliteStore, connections: u32) -> NetworkPolicy {
     let current = store.network_policy(store.history).expect("policy");
     let requested = NetworkSettings::new(
         [OutboundTcp, Dht, Pex].into(),
-        NetworkLimits::new(connections, 2048, 1024).expect("limits"),
+        NetworkLimits::new(Some(connections), Some(2048), Some(1024)).expect("limits"),
     )
     .expect("absolute settings");
     let plan = NetworkPlan::configure(

@@ -11,7 +11,7 @@ const TEST: &str =
 fn saved() -> NetworkSettings {
     NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(150, 2048, 4096).expect("limits"),
+        NetworkLimits::new(Some(150), Some(2048), Some(4096)).expect("limits"),
     )
     .expect("transport")
 }
@@ -19,7 +19,7 @@ fn saved() -> NetworkSettings {
 fn refuse(host: &ManagedProfile) {
     let request = NetworkSettings::new(
         [OutboundTcp, HttpTracker, Dht, Pex, Proxy, LocalDiscovery].into(),
-        NetworkLimits::new(1, 1, 1).expect("limits"),
+        NetworkLimits::new(Some(1), Some(1), Some(1)).expect("limits"),
     )
     .expect("unsupported");
     assert_eq!(
@@ -28,6 +28,23 @@ fn refuse(host: &ManagedProfile) {
             [Proxy, LocalDiscovery].into()
         ))
     );
+}
+
+fn totals(cut: usize) -> (NetworkSettings, Option<NetworkSettings>) {
+    let open = |down, up| {
+        let limits = NetworkLimits::new(Some(12), down, up).expect("rates");
+        NetworkSettings::new(saved().capabilities(), limits).expect("outbound")
+    };
+    let unlimited = open(None, None);
+    match cut {
+        0 | 1 => (saved(), None),
+        2 => (saved(), Some(unlimited)),
+        3 => (unlimited, None),
+        4 => (unlimited, Some(open(None, Some(4096)))),
+        5 => (unlimited, Some(open(Some(2048), None))),
+        6 => (unlimited, Some(saved())),
+        _ => unreachable!(),
+    }
 }
 
 fn change(database: &Path, root: &Path) -> ! {
@@ -41,10 +58,17 @@ fn change(database: &Path, root: &Path) -> ! {
         )
         .expect("task")
         .task;
-    let accepted = host
-        .configure_network(saved(), Default::default())
+    let cut = env::var(CASE).expect("cut").parse().expect("index");
+    let (before, after) = totals(cut);
+    let mut accepted = host
+        .configure_network(before, Default::default())
         .expect("confirm");
-    if env::var(CASE).expect("cut") == "1" {
+    if let Some(settings) = after {
+        accepted = host
+            .configure_network(settings, Default::default())
+            .expect("replace rates");
+    }
+    if cut == 1 {
         refuse(&host);
     }
     println!(
@@ -63,19 +87,30 @@ fn a_kill_preserves_the_totals_without_granting_access_on_reopen() {
         let root = env::var_os(ROOT).expect("root");
         change(Path::new(&database), Path::new(&root));
     }
-    for cut in 0..=1 {
+    for cut in 0..=6 {
+        let (before, after) = totals(cut);
+        let expected = after.unwrap_or(before);
+        let version = if after.is_some() { 3 } else { 2 };
         let db = Database::temporary();
         let root = ManagedDir::new().expect("root");
         let frame = owner::kill_frame(&db.path(), root.path(), TEST, cut);
         let (raw, network_version) = frame.split_once(' ').expect("cut");
         let task = TaskId::new(raw.parse().expect("number")).expect("task");
-        assert_eq!(network_version, "2");
+        assert_eq!(network_version, version.to_string());
         for _ in 0..2 {
             let host = reopen(&db.path(), root.path());
             let app = client(&host);
-            assert_eq!(host.network_settings(), Ok(saved()));
+            assert_eq!(
+                host.network_policy()
+                    .map(|snapshot| snapshot.policy().settings()),
+                Ok(expected)
+            );
             refuse(&host);
-            assert_eq!(host.network_settings(), Ok(saved()));
+            assert_eq!(
+                host.network_policy()
+                    .map(|snapshot| snapshot.policy().settings()),
+                Ok(expected)
+            );
             app.resume(task, None).expect("start");
             eventually(|| {
                 let view = app.task_view(task).expect("view");
@@ -83,11 +118,11 @@ fn a_kill_preserves_the_totals_without_granting_access_on_reopen() {
                     && view.status.activity == Activity::Blocked(TaskBlocker::NetworkConfirmation)
             });
             let same = host
-                .configure_network(saved(), Default::default())
+                .configure_network(expected, Default::default())
                 .expect("confirm");
-            assert_eq!(same.policy().network_version().get(), 2);
+            assert_eq!(same.policy().network_version().get(), version);
             assert_eq!(
-                host.configure_network(saved(), Default::default()),
+                host.configure_network(expected, Default::default()),
                 Ok(same)
             );
             assert_eq!(
@@ -128,7 +163,7 @@ fn a_kill_during_dht_bootstrap_requires_confirmation_on_every_reopen() {
 
     let settings = NetworkSettings::new(
         [OutboundTcp, Dht, Pex].into(),
-        NetworkLimits::new(16, 65536, 8192).expect("limits"),
+        NetworkLimits::new(Some(16), Some(65536), Some(8192)).expect("limits"),
     )
     .expect("DHT and PEX");
     let cache = Arc::new(Cache(AtomicBool::new(false)));
@@ -171,7 +206,11 @@ fn a_kill_during_dht_bootstrap_requires_confirmation_on_every_reopen() {
         cache.0.store(false, Ordering::Release);
         let host = ManagedProfile::open(options(&db.path(), root.path())).expect("handoff");
         let app = client(&host);
-        assert_eq!(host.network_settings(), Ok(settings));
+        assert_eq!(
+            host.network_policy()
+                .map(|snapshot| snapshot.policy().settings()),
+            Ok(settings)
+        );
         eventually(|| {
             let view = app.task_view(task).expect("view");
             assert_eq!(view.status.discovery, Discovery::Off);

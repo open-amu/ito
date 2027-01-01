@@ -20,10 +20,14 @@ fn a_managed_listener_requires_an_explicit_switch_and_enables_only_its_own_trans
     let (_sessions, _temp, host, _) = profile();
     let policy = NetworkSettings::new(
         [Listen, Utp, OutboundTcp, PortMapping].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("limits"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("limits"),
     )
     .expect("direct listener");
-    assert_eq!(host.network_settings(), Ok(NetworkSettings::CLOSED));
+    assert_eq!(
+        host.network_policy()
+            .map(|snapshot| snapshot.policy().settings()),
+        Ok(NetworkSettings::CLOSED)
+    );
     assert_eq!(
         host.configure_network(policy, Default::default())
             .expect("managed listening")
@@ -51,7 +55,7 @@ fn concurrent_confirmations_keep_the_profile_open_and_publish_the_last_policy() 
     let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
     let settings = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("budget"),
     )
     .expect("transport");
     let start = Barrier::new(2);
@@ -83,7 +87,14 @@ fn concurrent_confirmations_keep_the_profile_open_and_publish_the_last_policy() 
         // publish them. Do not wait for the publication lock in the query.
         let (report, readback) = std::sync::mpsc::channel();
         let read = &host;
-        scope.spawn(move || report.send(read.network_settings()).expect("reader"));
+        scope.spawn(move || {
+            report
+                .send(
+                    read.network_policy()
+                        .map(|snapshot| snapshot.policy().settings()),
+                )
+                .expect("reader")
+        });
         let totals = readback.recv_timeout(Duration::from_secs(10));
         let serialized = matches!(
             shared.configuration.try_lock(),
@@ -137,7 +148,7 @@ fn one_running_writer_gets_the_whole_profile_budget_up_to_its_native_ceiling() {
                 NetworkCapability::HttpTracker,
             ]
             .into(),
-            NetworkLimits::new(connections, rate, 8192).expect("limits"),
+            NetworkLimits::new(Some(connections), Some(rate), Some(8192)).expect("limits"),
         )
         .expect("transport");
         let confirmation = host
@@ -168,11 +179,11 @@ fn one_running_writer_gets_the_whole_profile_budget_up_to_its_native_ceiling() {
     assert_eq!(
         actual,
         [
-            NetworkLimits::new(8, 65536, 8192).expect("one share"),
+            NetworkLimits::new(Some(8), Some(65536), Some(8192)).expect("one share"),
             NetworkLimits::new(
-                NetworkLimits::MAX_SESSION_CONNECTIONS,
-                NetworkLimits::MAX_SESSION_RATE,
-                8192
+                Some(crate::TaskLimits::DEFAULT_CONNECTIONS),
+                Some(NetworkLimits::MAX_SESSION_RATE),
+                Some(8192)
             )
             .expect("clamped"),
         ]
@@ -258,7 +269,7 @@ fn tracked() -> NetworkSettings {
             NetworkCapability::HttpTracker,
         ]
         .into(),
-        NetworkLimits::new(16, 8192, 8192).expect("limits"),
+        NetworkLimits::new(Some(16), Some(8192), Some(8192)).expect("limits"),
     )
     .expect("route")
 }
@@ -282,6 +293,17 @@ fn a_single_version_covers_a_burst_but_never_overwrites_a_host_restriction() {
             .expect("writer")
     };
     register(0, at);
+    // The coordinator must release configuration if publication is busy.
+    // Another confirmation needs that mutex before it can commit.
+    thread::scope(|scope| {
+        let cache = shared.network.lock().expect("hold publication");
+        let (tx, rx) = std::sync::mpsc::channel();
+        scope.spawn(move || tx.send(shared.redistribute(due)).expect("report"));
+        let answer = rx.recv_timeout(Duration::from_secs(1));
+        drop(cache);
+        assert_eq!(answer, Ok(Err(StoreFailure::Busy.into())));
+        drop(shared.configuring().expect("released configuration"));
+    });
     shared.redistribute(due).expect("no host confirmation");
     assert_eq!(observed(), before);
     assert!(shared.network.lock().expect("cache").is_none());
@@ -392,7 +414,7 @@ fn only_the_exact_committed_version_can_settle_a_missing_answer() {
 fn an_unsupported_request_cannot_replace_the_last_accepted_network_or_confirm_a_new_open() {
     use NetworkCapability::*;
     let (_sessions, _temp, host, _caller) = profile();
-    let limits = NetworkLimits::new(16, 65_536, 8192).expect("bounded");
+    let limits = NetworkLimits::new(Some(16), Some(65_536), Some(8192)).expect("bounded");
     let valid = NetworkSettings::new([OutboundTcp, HttpTracker].into(), limits).expect("valid");
     let unsupported = NetworkSettings::new(
         [
@@ -439,7 +461,11 @@ fn an_unsupported_request_cannot_replace_the_last_accepted_network_or_confirm_a_
                 [LocalDiscovery, Proxy].into()
             ))
         );
-        assert_eq!(host.network_settings(), Ok(before.policy().settings()));
+        assert_eq!(
+            host.network_policy()
+                .map(|snapshot| snapshot.policy().settings()),
+            Ok(before.policy().settings())
+        );
         assert_eq!(read(), before);
         assert_eq!(cached(), confirmed.then_some(before));
     }

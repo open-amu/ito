@@ -37,14 +37,14 @@ CONTRACTS = frozenset({"dht_download", "shared_dht", "managed_dht", "v2_discover
                        "mapping_stop", "mapping_renew", "mapping_close",
                        "mapping_pause", "mapping_flush", "listener_backoff",
                        "managed_profile", "managed_announce", "managed_reconnect", "managed_upload",
-                       "task_limits", "local_edits"})
+                       "task_limits", "local_edits", "managed_capacity"})
 LINK = re.compile(PROGRESS + rb"ITO_LINK ([a-z0-9_]{1,24})=passed")
 
 
 # Panic messages can contain credentials. Keep only known source locations.
 LOCATION = re.compile(rb"panicked at (?:[a-zA-Z0-9_./-]+/)?"
                       rb"(wan|crash|switch|gateway|profile|managed|upload|reconnect|peer|discovery|shared|v2|tracker|inbound|"
-                      rb"listening|slots|mapping|replacement|sockets|ipv6_only|announcement|outbound|limits|local_edits|"
+                      rb"listening|slots|mapping|replacement|sockets|ipv6_only|announcement|outbound|limits|local_edits|capacity|"
                       rb"pending|tracker_ipv6|tls|proxy|pex|wire|resume|transfer|interruption|unconfirmed)"
                       rb"\.rs:([1-9][0-9]{0,4}):[0-9]{1,4}:$")
 

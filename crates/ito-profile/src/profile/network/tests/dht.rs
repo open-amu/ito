@@ -55,7 +55,7 @@ impl Resolver for Bootstrap {
 }
 
 fn settings() -> NetworkSettings {
-    let limits = NetworkLimits::new(8, 65_536, 8_192).expect("bounded");
+    let limits = NetworkLimits::new(Some(8), Some(65_536), Some(8_192)).expect("bounded");
     NetworkSettings::new([OutboundTcp, Dht].into(), limits).expect("DHT only")
 }
 
@@ -201,7 +201,11 @@ fn shutdown_finishes_with_dns_pending_and_a_reopen_needs_fresh_confirmation() {
     let app = host
         .client(PrincipalId::new(1).expect("principal"))
         .expect("authorize");
-    assert_eq!(host.network_settings(), Ok(settings()));
+    assert_eq!(
+        host.network_policy()
+            .map(|snapshot| snapshot.policy().settings()),
+        Ok(settings())
+    );
     unconfirmed(&app, row);
     assert_eq!(cache.delivered.load(Ordering::Acquire), 0);
     let confirmed = host

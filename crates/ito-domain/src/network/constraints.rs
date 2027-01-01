@@ -41,6 +41,8 @@ pub enum NetworkDenial {
     RequiresLocalNetwork,
     /// No eligible transport can establish a peer connection.
     RequiresPeerTransport,
+    /// No free descriptor remains for a peer after the host and file reserve.
+    Handles,
 }
 
 impl NetworkConditions {

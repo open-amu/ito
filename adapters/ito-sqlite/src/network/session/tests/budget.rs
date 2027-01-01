@@ -19,18 +19,29 @@ fn an_individually_valid_activation_must_not_duplicate_a_profile_allocation() ->
         [OutboundTcp, ito_domain::NetworkCapability::Dht].into(),
         [OutboundTcp, ito_domain::NetworkCapability::Pex].into(),
     ] {
-        verify_allocation(trackers)?;
+        verify_allocation(trackers, Some(2048), Some(1024))?;
     }
     Ok(())
 }
 
-fn verify_allocation(trackers: ito_domain::NetworkCapabilities) -> Result<()> {
+#[test]
+fn either_finite_rate_still_refuses_a_second_full_reservation() -> Result<()> {
+    let route = [OutboundTcp, HttpTracker].into();
+    verify_allocation(route, Some(2048), None)?;
+    verify_allocation(route, None, Some(1024))
+}
+
+fn verify_allocation(
+    trackers: NetworkCapabilities,
+    down: Option<u32>,
+    up: Option<u32>,
+) -> Result<()> {
     let dir = crate::fixture::tempdir()?;
     let store = SqliteStore::open(&dir.path().join("tracker.db"), create(), FixedClock)?;
     let current = store.network_policy(store.history).expect("policy");
     let requested = NetworkSettings::new(
         trackers,
-        NetworkLimits::new(64, 2048, 1024).expect("profile limits"),
+        NetworkLimits::new(Some(500), down, up).expect("profile limits"),
     )
     .expect("settings");
     let plan = NetworkPlan::configure(
@@ -51,9 +62,11 @@ fn verify_allocation(trackers: ito_domain::NetworkCapabilities) -> Result<()> {
             .expect("prepare");
         action
     });
-    // Connections still fit (two clamped sessions). Both byte rates
-    // already belong to the first allocation.
-    activate(&store, &prepared[0]);
+    // Connections still fit. The first allocation already reserves each
+    // of the finite rates in this policy.
+    let first = activate(&store, &prepared[0]);
+    let allocation = first.settings().limits().expect("live");
+    assert!(allocation.connections() * 2 <= requested.limits().expect("profile").connections());
     let next = activation(&store, &prepared[1]);
     assert_eq!(
         store.commit_session(&next),

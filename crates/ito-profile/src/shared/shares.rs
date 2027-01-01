@@ -18,6 +18,9 @@ use std::{
 pub(crate) struct NetworkShares {
     members: Vec<(Binding, NetworkCapabilities)>,
     changed: Option<Instant>,
+    // A refused selection can drop all temporary handles between
+    // membership samples. Retain its peak through the whole batch.
+    payloads: u32,
     ports: ports::ListenerPorts,
 }
 
@@ -102,6 +105,15 @@ impl NetworkShares {
         budget_shares(policy.settings(), candidates) <= policy.budget_shares()
     }
 
+    pub(crate) fn account_payloads(&mut self, count: u32) -> u32 {
+        self.payloads = self.payloads.max(count);
+        self.payloads
+    }
+
+    pub(crate) fn changed(&mut self, now: Instant) {
+        self.changed.get_or_insert(now);
+    }
+
     pub(crate) fn wait(&self, now: Instant) -> Option<Duration> {
         self.changed
             .map(|at| Duration::from_secs(1).saturating_sub(now.saturating_duration_since(at)))
@@ -109,5 +121,6 @@ impl NetworkShares {
 
     pub(crate) fn published(&mut self) {
         self.changed = None;
+        self.payloads = 0;
     }
 }

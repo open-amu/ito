@@ -47,7 +47,10 @@ impl<'a> Transfer<'a> {
         }
         let peers = this.status();
         assert_eq!(peers.encrypted_peers, 1);
-        assert_eq!((peers.download_limit, peers.upload_limit), (DOWN, UP));
+        assert_eq!(
+            (peers.download_limit, peers.upload_limit),
+            (Some(DOWN), Some(UP))
+        );
         signal("listen", peers.listen_port.into());
         this
     }

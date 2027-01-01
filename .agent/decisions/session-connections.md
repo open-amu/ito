@@ -1,10 +1,44 @@
-# Keep the per-session ceiling independent of disk credits
+# Default connections and physical capacity
 
-**Decision.** Keep [16](../../limits/bt_session_connections.inc) as the ceiling
-under each [network share](network-budget-shares.md). Apply the [selection rule](../../docs/plans/sessions-and-seeding/queueing.md#单个任务的连接数)
-to a balanced [comparison](../evidence/session-connections.md) on one build.
-Measure one active session with the independent host so existing native
-queue diagnostics stay out of the application interface.
+**Decision.** The maintainer set [desktop defaults](../../docs/plans/sessions-and-seeding/queueing.md#单个任务的连接数)
+of [100 per download](../../crates/ito-domain/src/network/settings/task.rs) and
+[500 per profile](../../crates/ito-domain/src/network/settings.rs).
+Limit an explicit task request to the [shared maximum](../../limits/bt_session_connections.inc)
+of 200. Disable networking until confirmation. Keep both counts editable on
+existing writers without a recheck. Use the lesser of the task ceiling and
+its [share](network-budget-shares.md). Spare capacity stays unassigned.
+Require fresh readback of every contraction before expanding any grant.
+
+## Opening and recovery
+
+Sample free process descriptors after the database and locks are open.
+Neither change the soft limit nor assume all slots are available to Ito.
+Keep 32 extra for host and storage operations and 16 per possible writer
+for native resources, above the [observed baseline](../evidence/managed-profile-status.md).
+Allow for old and new pins plus a reader per writer. Reserve at least
+one such triple per writer. Count live pins across roots, including
+pending groups, before using a third of remaining space for connections.
+Above eight full connection grants keep three full selections per writer.
+[File pressure](../map/network-budgets.md#connections) changes the same
+versioned divisor and totals through the existing membership batch.
+Keep the peak demand of a refused group through that batch. Releasing
+partial pins between retries must not hide the need to withdraw peers.
+The sample examines at
+most 8,192 slots. Leave the request intact and report the smaller total.
+A failed sample or no headroom closes the route. Windows lacks a corresponding
+soft descriptor ceiling. This is an allowance, not a reservation by the OS.
+
+Use the last issued sequence at [upgrade](../../adapters/ito-sqlite/src/network/cutover.rs)
+to distinguish even a closed preparation made under the old ceiling.
+Keep old activations at their physical limit for inspection only. No
+new binding can spend their share until the old one has withdrawn.
+A larger request after restart needs fresh confirmation and a new send.
+
+## Buffers and measurements
+
+One bounded list covers up to 200 live peers. Preserve discovery input
+pages of 128 and replay public candidates in checked batches. A failed
+second batch cannot turn a partial reply into a completed retry.
 
 Pause the peer before reading more and before parsing the next message
 once 64 writes and hashes are outstanding. Count through callback delivery.
@@ -12,17 +46,13 @@ Leave unread bytes in place. Resume only surviving weak waiters after the
 last callback, preserving any previous disk notification. Retain the
 hard check before picker mutation and the same fixed disk credits.
 
-**Why.** [Short v2 tails](../evidence/receive-pressure.md) invalidate the
-old estimate of writes per buffer even at the original ceiling. One
-connection can expose many short messages. The only grant within the
-required speed band exceeded the memory allowance.
+**Why.** [Short v2 tails](../evidence/receive-pressure.md) invalidate estimates
+of writes per buffer. One connection can expose many short messages.
+Increasing disk credits with peer count would spend more memory without
+fixing this. Disconnecting at the watermark would lose a usable peer.
 
-**Rejected.** Increasing the disk budget per connection would spend more
-memory without fixing short pieces. Disconnecting at the watermark loses
-a usable peer. Averaging memory with playback latency would hide a failed
-gate. No experimental database is reused with another build.
-
-**Open again when** representative measurements justify a different
-ceiling or the pinned peer decoder changes. Before raising the ceiling,
-reconcile the old capped activation through the existing historical
-inspection path. Never enlarge a persisted grant on reopen.
+[Compare](../evidence/session-connections.md) download alone and playback
+at 16 and 100 on one optimized build. Investigate excess above 5% on the
+100-connection download before merging. The previous memory and speed
+selection rule is superseded. Mobile test builds use the same fallback.
+Mobile defaults await physical devices.

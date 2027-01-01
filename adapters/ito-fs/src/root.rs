@@ -3,20 +3,19 @@
 mod deletion;
 mod inventory;
 pub(super) mod owner;
+mod pins;
 #[cfg(all(test, unix))]
 mod tests;
 
 use std::{fs::File, path::Path, sync::Arc};
 
 use ito_ports::{
-    files::{FileId, FileIdentity, FileRoot, Manifest, Payload, PayloadRoot, Target},
+    files::{FileIdentity, FileRoot, Manifest, Target},
     store::{ProfileId, StoreFailure},
 };
 
 use crate::{
-    Drain, PayloadGuard, PayloadHandle, ReadGroup, Reader, Result, WriteHandle,
-    container::Container,
-    manifest,
+    Drain, Reader, Result, WriteHandle, manifest,
     object::Object,
     os::{self, Lineage, check_identity, check_private, identity},
     stamp,
@@ -140,6 +139,8 @@ pub(super) struct Anchor {
     internal: Option<(File, Object)>,
     sealed: Object,
     token: FileIdentity,
+    pinned: std::sync::atomic::AtomicUsize,
+    refused: std::sync::atomic::AtomicUsize,
 }
 
 impl Anchor {
@@ -162,6 +163,8 @@ impl Anchor {
             None
         };
         Ok(Arc::new(Self {
+            pinned: Default::default(),
+            refused: Default::default(),
             payload_bytes: lineage.payload_bytes(),
             root: object,
             internal,
@@ -262,39 +265,5 @@ impl FileRoot for Root {
 
     fn drain(&self, manifest: &Manifest) -> Result<Drain> {
         Drain::open(Arc::clone(&self.anchor), manifest)
-    }
-}
-
-impl PayloadRoot for Root {
-    type PayloadGuard = PayloadGuard;
-    type PayloadHandle = PayloadHandle;
-    type ReadGroup = ReadGroup;
-
-    fn read_group(&self, base: &Manifest, payloads: &[Payload]) -> Result<ReadGroup> {
-        ReadGroup::open(Arc::clone(&self.anchor), base, payloads)
-    }
-
-    fn guard_payloads(&self, base: &Manifest) -> Result<PayloadGuard> {
-        PayloadGuard::open(Arc::clone(&self.anchor), base)
-    }
-
-    fn prepare_payloads(
-        &self,
-        base: &Manifest,
-        missing: &[FileId],
-        names: Option<&ito_ports::files::PayloadNames>,
-    ) -> Result<Vec<Payload>> {
-        Container::prepare_payloads(Arc::clone(&self.anchor), base, missing, names)
-    }
-
-    fn locate(&self, base: &Manifest, payloads: &[Payload]) -> Result<Vec<Option<String>>> {
-        if payloads.len() > ito_ports::files::MAX_SLOTS {
-            return Err(StoreFailure::OutOfRange);
-        }
-        Container::locations(Arc::clone(&self.anchor), base, payloads)
-    }
-
-    fn pin_payloads(&self, base: &Manifest, payloads: &[Payload]) -> Result<PayloadHandle> {
-        PayloadHandle::open(Arc::clone(&self.anchor), base, payloads)
     }
 }

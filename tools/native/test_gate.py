@@ -35,6 +35,8 @@ def planned(scope: dict[str, bool], trigger=PR) -> dict:
     for job, names in WINDOWS.items():
         if jobs[job]:
             needs[job]["outputs"] = dict.fromkeys(names, "success")
+    if jobs["macos_release"]:
+        needs["macos_release"]["outputs"] = {"release": "success"}
     if scope["macos"]:
         needs["macos"]["outputs"] = {
             section: "success" if sections[section] else "skipped" for section in MACOS_SECTIONS}
@@ -170,13 +172,39 @@ class GateTests(unittest.TestCase):
         needs["extra"] = {"result": "success", "outputs": {}}
         self.assertNotEqual(problems(needs, *PR), [])
 
+    def test_macos_release_has_an_independent_result_and_cannot_drop_out_of_a_full_run(self):
+        for (trigger, full), native in product(TRIGGERS, (False, True)):
+            with self.subTest(trigger=trigger, native=native):
+                scope = dict.fromkeys(SCOPES, True)
+                scope.update(native=native, macos_release=full)
+                needs = planned(scope, trigger)
+                self.assertIn("macos_release", needs)
+                self.assertNotIn("release", needs["macos"]["outputs"])
+                report = needs["macos_release"]
+                expected = "success" if native and full else "skipped"
+                self.assertEqual(report["result"], expected)
+                self.assertEqual(problems(needs, *trigger), [])
+                # A stale plan cannot omit the extra check on a manual run,
+                # nor can it add a second Mac to a pull request.
+                needs["plan"]["outputs"]["macos_release"] = str(not full).lower()
+                report["result"] = "skipped" if expected == "success" else "success"
+                self.assertNotEqual(problems(needs, *trigger), [])
+                report["result"] = expected
+                if native and full:
+                    self.assertEqual(report["outputs"], {"release": "success"})
+                    for outcome in OUTCOMES[1:]:
+                        report["outputs"]["release"] = outcome
+                        self.assertNotEqual(problems(needs, *trigger), [])
+                    del report["outputs"]
+                    self.assertNotEqual(problems(needs, *trigger), [])
+
     def test_macos_release_is_required_only_with_native_changes(self):
         scope = dict(native=False, platform=False, windows=True, macos=True, macos_release=True)
-        _, sections = requirements(scope, *MAIN)
-        self.assertFalse(sections["release"])
-        _, sections = requirements(dict(scope, native=True, macos_release=False), *PR)
+        jobs, _ = requirements(scope, *MAIN)
+        self.assertFalse(jobs["macos_release"])
+        jobs, sections = requirements(dict(scope, native=True, macos_release=False), *PR)
         self.assertTrue(sections["debug"])
-        self.assertFalse(sections["release"])
+        self.assertFalse(jobs["macos_release"])
 
     def test_cli_uses_the_github_event_and_ref_even_when_plan_outputs_claim_otherwise(self):
         scope = dict.fromkeys(SCOPES, True)

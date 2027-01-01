@@ -48,7 +48,7 @@ fn the_origin_retains_independent_ceilings_and_unclamped_host_limits() -> Result
             .limits()
             .expect("per session")
             .connections(),
-        NetworkLimits::MAX_SESSION_CONNECTIONS
+        ito_domain::TaskLimits::DEFAULT_CONNECTIONS
     );
     assert_eq!(origin.effective().denial(Dht), Some(NetworkDenial::Driver));
     assert_eq!(origin.effective().denial(Pex), Some(NetworkDenial::Probe));
@@ -59,7 +59,7 @@ fn the_origin_retains_independent_ceilings_and_unclamped_host_limits() -> Result
     let latest = send(&store, binding, SourcePrivacy::Private);
     assert_eq!(
         latest.settings().limits().expect("physical").connections(),
-        NetworkLimits::MAX_SESSION_CONNECTIONS
+        ito_domain::TaskLimits::DEFAULT_CONNECTIONS
     );
     assert_ne!(origin.effective(), latest.effective());
     store.close()?;
@@ -78,7 +78,7 @@ fn the_origin_retains_independent_ceilings_and_unclamped_host_limits() -> Result
         db.execute_batch("SAVEPOINT damage")?;
         inject(
             &db,
-            "advance_network_session",
+            "advance_session_grant",
             &format!(
                 "UPDATE network_sessions SET session_connections={} WHERE slot='{slot}'",
                 NetworkLimits::MAX_SESSION_CONNECTIONS + 1
@@ -129,7 +129,7 @@ fn even_closed_records_cannot_discard_a_private_origin() -> Result<()> {
     // capability masks alone cannot catch a privacy downgrade.
     inject(
         &db,
-        "advance_network_session",
+        "advance_session_grant",
         "UPDATE network_sessions SET privacy='public' WHERE slot='latest'",
     )?;
     assert!(matches!(network::validate(&db), Err(StoreError::Corrupt)));

@@ -9,13 +9,16 @@ fn pending_changes_keep_the_lowest_limit_in_each_direction() {
     let left = settings([OutboundTcp, HttpTracker].into());
     let right = NetworkSettings::new(
         [OutboundTcp, HttpsTracker].into(),
-        NetworkLimits::new(9, 50, 1000).expect("bounded"),
+        NetworkLimits::new(Some(9), Some(50), Some(1000)).expect("bounded"),
     )
     .expect("active");
     let common = left.intersect(right);
     assert_eq!(common, right.intersect(left));
     assert_eq!(common.capabilities(), [OutboundTcp].into());
-    assert_eq!(common.limits(), NetworkLimits::new(8, 50, 500));
+    assert_eq!(
+        common.limits(),
+        NetworkLimits::new(Some(8), Some(50), Some(500))
+    );
     for incompatible in [
         NetworkSettings::CLOSED,
         settings([HttpsTracker].into()),

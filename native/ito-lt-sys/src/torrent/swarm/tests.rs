@@ -14,7 +14,13 @@ fn invalid_seed_sets_and_nonlimits_never_allocate_workers() {
     invalid(&[], 1, 1);
     invalid(&ports, 1, 1);
     invalid(&[ports[0], ports[1], ports[0]], 1, 1);
-    for rate in [0, crate::Transport::MAX_RATE + 1, i32::MAX as u32, u32::MAX] {
+    for rate in [
+        0,
+        crate::Transport::MAX_RATE + 1,
+        i32::MAX as u32,
+        0x8000_0000,
+        u32::MAX,
+    ] {
         invalid(&ports[..8], rate, 1);
         invalid(&ports[..8], 1, rate);
     }
@@ -30,7 +36,10 @@ fn admitting_a_hash_alone_keeps_upload_closed() {
     let counters = session.disk_stats().expect("enable queue diagnostics");
     assert_eq!(session.disk_stats(), Ok(counters));
     let status = session.swarm().expect("observe limits");
-    assert_eq!((status.download_limit, status.upload_limit), (12345, 1234));
+    assert_eq!(
+        (status.download_limit, status.upload_limit),
+        (Some(12345), Some(1234))
+    );
     assert!(!status.upload_enabled && !status.eligible);
     assert_eq!(session.connected_peers(), Err(NativeError::Busy));
     assert_eq!(session.set_upload(true), Err(NativeError::Busy));

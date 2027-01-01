@@ -56,10 +56,8 @@ impl ReadGroup {
             };
             files.push(pin);
         }
-        let mut selected = Vec::with_capacity(payloads.len());
-        for file in payloads {
-            selected.push(Pin::payload(&container, file, Access::Read)?);
-        }
+        let mut container = container;
+        let selected = container.pin_payloads(payloads, Access::Read)?;
         let group = Self {
             base: files,
             payloads: selected,

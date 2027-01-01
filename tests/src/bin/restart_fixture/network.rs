@@ -20,7 +20,7 @@ pub(super) fn run(path: &Path) {
     let initial = worker.policy().expect("load profile");
     let settings = NetworkSettings::new(
         [OutboundTcp].into(),
-        NetworkLimits::new(8, 65536, 8192).expect("limits"),
+        NetworkLimits::new(Some(8), Some(65536), Some(8192)).expect("limits"),
     )
     .expect("settings");
     let restricted = NetworkConditions {
@@ -119,7 +119,7 @@ pub(super) fn apply(path: &Path, hold: Hold) {
     let initial = worker.policy().expect("initial");
     let settings = NetworkSettings::new(
         [OutboundTcp, HttpsTracker, Dht].into(),
-        NetworkLimits::new(8, 65536, 8192).expect("limits"),
+        NetworkLimits::new(Some(8), Some(65536), Some(8192)).expect("limits"),
     )
     .expect("policy");
     let policy = if hold == Hold::SharedActivation {

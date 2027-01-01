@@ -60,8 +60,8 @@ inline void reject_physical_drift()
                       static_cast<uint32_t>(bytes.size())) == ITO_LT_OK, "failed drift fixture");
     auto const& handle = source.handle();
     Transport transport;
-    auto const reject = [&](auto alter) {
-        verify(transport.configure(backend, handle, {4, 128, 64}) == ITO_LT_OK, "failed drift setup");
+    auto const reject = [&](auto alter, ito_lt_transport request = {4, 128, 64}) {
+        verify(transport.configure(backend, handle, request) == ITO_LT_OK, "failed drift setup");
         alter();
         ito_lt_transport actual{19, 23, 29};
         for (unsigned repeat = 0; repeat < 2; ++repeat)
@@ -107,6 +107,20 @@ inline void reject_physical_drift()
         });
     }
 
+    for (auto key : {sp::download_rate_limit, sp::upload_rate_limit}) {
+        reject([&] {
+            sp drift;
+            drift.set_int(key, 0);
+            backend.apply_settings(drift);
+        });
+        reject([&] {
+            auto const global = lt::session::global_peer_class_id;
+            auto limits = backend.get_peer_class(global);
+            (key == sp::download_rate_limit ? limits.download_limit : limits.upload_limit) = 37;
+            backend.set_peer_class(global, limits);
+            verify(!backend.get_settings().get_int(key), "failed to isolate unlimited channel drift");
+        }, {4, ITO_LT_UNLIMITED_RATE, ITO_LT_UNLIMITED_RATE});
+    }
     reject([&] { backend.set_peer_class_filter({}); });
     reject([&] {
         auto const global = lt::session::global_peer_class_id;

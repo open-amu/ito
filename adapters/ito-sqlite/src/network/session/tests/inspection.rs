@@ -141,7 +141,7 @@ fn losing_physical_proof_must_never_preserve_an_overlap_or_edit_the_action() -> 
     );
     inject(
         &db,
-        "advance_network_session",
+        "advance_session_grant",
         "UPDATE network_sessions SET phase='unverified' WHERE slot='latest'",
     )?;
     assert!(matches!(network::validate(&db), Err(StoreError::Corrupt)));

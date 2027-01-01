@@ -25,7 +25,7 @@ fn with_routes(
     use NetworkCapability::*;
     let settings = NetworkSettings::new(
         capabilities,
-        NetworkLimits::new(limit, 100, 100).expect("budget"),
+        NetworkLimits::new(Some(limit), Some(100), Some(100)).expect("budget"),
     )
     .expect("capabilities");
     let policy = plan_configure(history(), &policy(), settings, NetworkConditions::default())

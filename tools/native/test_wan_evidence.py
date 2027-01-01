@@ -44,7 +44,7 @@ CONTRACTS = [b"ITO_LINK dht_download=passed", b"ITO_LINK shared_dht=passed",
              b"ITO_LINK listener_backoff=passed", b"ITO_LINK managed_profile=passed",
              b"ITO_LINK managed_announce=passed", b"ITO_LINK managed_reconnect=passed",
              b"ITO_LINK managed_upload=passed", b"ITO_LINK task_limits=passed",
-             b"ITO_LINK local_edits=passed"]
+             b"ITO_LINK local_edits=passed", b"ITO_LINK managed_capacity=passed"]
 
 
 LIMIT = b"ITO_WAN phase=task_limit bytes=196608 elapsed_us=8000000"
@@ -161,6 +161,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(evidence.locations(b"panicked at managed/upload.rs:23:1:"), " at upload.rs:23")
         self.assertEqual(evidence.locations(b"panicked at managed/limits.rs:87:1:"), " at limits.rs:87")
         self.assertEqual(evidence.locations(b"panicked at managed/local_edits.rs:80:9:"), " at local_edits.rs:80")
+        self.assertEqual(evidence.locations(b"panicked at listening/capacity.rs:42:3:"), " at capacity.rs:42")
         self.assertEqual(evidence.locations(b"panicked at wan/discovery/shared.rs:30:1:"), " at shared.rs:30")
         self.assertEqual(evidence.locations(b"panicked at wan/discovery/announcement.rs:80:1:"),
                          " at announcement.rs:80")

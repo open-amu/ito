@@ -116,7 +116,7 @@ fn pending_activation(t: &Trial<()>) {
     let worker = t.host.network().with_drivers(&t.driver);
     let settings = NetworkSettings::new(
         permissions("prefix4"),
-        NetworkLimits::new(4, 2_000_000, 1_000_000).expect("limits"),
+        NetworkLimits::new(Some(4), Some(2_000_000), Some(1_000_000)).expect("limits"),
     )
     .expect("policy");
     let policy = worker

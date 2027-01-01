@@ -1,7 +1,8 @@
 name: CI
 
 # One workflow and one required check, `CI result`. Linux runs the full
-# native matrix, and a single macOS allocation covers every Apple target.
+# native matrix. Ready pull requests use one Mac for every Apple target.
+# Full runs verify the Release build independently of Debug and the simulator.
 on:
   push:
     branches: [main]
@@ -13,7 +14,7 @@ permissions:
   contents: read
 
 # A newer push to the same pull request cancels its older run, including
-# the macOS allocation. A shared group would also drop pending runs, so
+# Apple builds. A shared group would also drop pending runs, so
 # each push to main and each manual run gets its own group.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
@@ -385,7 +386,6 @@ jobs:
       sim_engine: ${{ steps.sim_engine.outcome }}
       core: ${{ steps.core.outcome }}
       debug: ${{ steps.debug.outcome }}
-      release: ${{ steps.release.outcome }}
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned Rust tools and Apple standard libraries
@@ -414,15 +414,11 @@ jobs:
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
         with:
           family: plain
-          lane: ${{ needs.plan.outputs.macos_release == 'true' && 'full' || 'debug' }}
+          lane: debug
       - name: Verify native Debug
         id: debug
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
         run: ./tools/check.sh native
-      - name: Verify native Release
-        id: release
-        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' && needs.plan.outputs.macos_release == 'true' }}
-        run: ./tools/check.sh native --release
       - name: Link and inspect the iOS engine
         id: device_engine
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
@@ -435,9 +431,33 @@ jobs:
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
         run: ccache --show-stats
 
+  # The combined Debug, core and iOS checks alone used 81 of 90 minutes.
+  # Release has its own target tree. Run it even when a sibling fails.
+  macos_release:
+    name: Native (macOS, release)
+    needs: plan
+    if: needs.plan.outputs.native == 'true' && needs.plan.outputs.macos_release == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    outputs:
+      release: ${{ steps.release.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-native
+      - uses: ./.github/actions/native-cache
+        with:
+          family: plain
+          lane: release
+      - name: Verify native Release
+        id: release
+        run: ./tools/check.sh native --release
+      - name: Report native object reuse
+        if: ${{ !cancelled() }}
+        run: ccache --show-stats
+
   result:
     name: CI result
-    needs: [plan, core, core_replay, windows_core, native, native_replay, network, platforms, android, windows_release, windows_address, macos]
+    needs: [plan, core, core_replay, windows_core, native, native_replay, network, platforms, android, windows_release, windows_address, macos, macos_release]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -126,7 +126,7 @@ fn setup_with(t: &Trial, privacy: SourcePrivacy, caps: NetworkCapabilities) -> N
         t,
         privacy,
         caps,
-        NetworkLimits::new(4, 65536, 8192).expect("limits"),
+        NetworkLimits::new(Some(4), Some(65536), Some(8192)).expect("limits"),
     )
 }
 
@@ -255,7 +255,7 @@ fn withdrawal_after_a_reply_discards_the_batch_without_an_early_announcement() {
         &t,
         SourcePrivacy::Public,
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(5, 65536, 8192).expect("updated limit"),
+        NetworkLimits::new(Some(5), Some(65536), Some(8192)).expect("updated limit"),
     );
     assert_eq!(
         worker.announce(&changed, target(&t), &client, &Clock(4), false),

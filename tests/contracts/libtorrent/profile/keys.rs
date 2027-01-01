@@ -152,7 +152,7 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
     let plain = create(&app, false);
     let network = NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("rates"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("rates"),
     )
     .expect("tracker only");
     let confirm = |profile: &ManagedProfile, app: &ProfileClient| {
@@ -268,7 +268,7 @@ fn changing_conditions_withdraw_and_restore_both_routes_without_editing_either_t
     });
     let settings = NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("budget"),
     )
     .expect("network");
     for switching in [false, true, false] {

@@ -165,13 +165,18 @@ fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() 
     let history = original.scope().history();
     let saved = ito_profile::NetworkSettings::new(
         [ito_profile::NetworkCapability::OutboundTcp].into(),
-        ito_profile::NetworkLimits::new(16, 16384, 8192).expect("limits"),
+        ito_profile::NetworkLimits::new(Some(16), Some(16384), Some(8192)).expect("limits"),
     )
     .expect("tcp");
     profile
         .configure_network(saved, Default::default())
         .expect("confirm");
-    assert_eq!(profile.network_settings(), Ok(saved));
+    assert_eq!(
+        profile
+            .network_policy()
+            .map(|snapshot| snapshot.policy().settings()),
+        Ok(saved)
+    );
     profile.backup(&backup).expect("backup");
     assert_eq!(
         profile.shutdown(Duration::from_secs(15)),
@@ -181,7 +186,9 @@ fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() 
     std::fs::write(path.with_extension("db-wal"), b"old WAL").expect("journal");
     let restored = ManagedProfile::restore(opts, &backup).expect("restore over damage");
     assert_eq!(
-        restored.network_settings(),
+        restored
+            .network_policy()
+            .map(|snapshot| snapshot.policy().settings()),
         Ok(ito_profile::NetworkSettings::CLOSED)
     );
     let current = client(&restored).scope().history();

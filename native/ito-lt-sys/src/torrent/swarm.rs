@@ -56,10 +56,10 @@ pub struct SwarmStatus {
     pub upload_rejected: u64,
     /// An upload read or verification failed. Recheck before reauthorizing.
     pub upload_fault: bool,
-    /// Effective download ceiling in bytes per second.
-    pub download_limit: u32,
-    /// Effective upload ceiling in bytes per second.
-    pub upload_limit: u32,
+    /// Physical download ceiling in bytes per second, or None when unlimited.
+    pub download_limit: Option<u32>,
+    /// Physical upload ceiling in bytes per second, or None when unlimited.
+    pub upload_limit: Option<u32>,
 }
 
 impl TorrentSlot {

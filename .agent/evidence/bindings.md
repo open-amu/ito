@@ -31,6 +31,13 @@ root integration. Swift measured 719,648 bytes and Kotlin 327,042 bytes.
 The iOS simulator also passed shutdown, forced exit and two reopens.
 The generated input can hold a sensitive address. Never log it.
 
+The [network receipt](../../crates/ito-profile/src/bindings/network.rs)
+on the 2027-01-01 local build based on `2034f30d` carries the request
+and any handle reduction. The audit first expected the removed getter.
+Both languages now check `networkPolicy` among 19 methods. Ten Rust
+tests passed. Swift measured 724,288 bytes and Kotlin 327,783 bytes with
+six redundant nullable markers. All eleven simulator phases passed.
+
 ## Cross builds
 
 With the standard libraries installed, run `./tools/check.sh mobile TARGET`
@@ -87,3 +94,18 @@ lock. The new tests passed under the ordinary umask and 0002 after giving
 the temporary fixture an explicitly private parent. The adapter keeps
 [volume identity and exit checks](../decisions/mobile-storage.md) in force.
 No mobile storage qualification follows from a successful build.
+
+## Apple CI
+
+On 2027-01-01 the [Apple job](https://github.com/open-amu/ito/actions/runs/53166064462/job/164637489777)
+at `2034f30d` took 81:24 of 90 minutes. Core took 30:43, native Debug
+26:23, the device link 5:14 and simulator recovery 10:24. This pull request
+did not run native Release. Appending it would leave 8:36.
+
+Keep one allocation for a ready pull request. On manual runs and pushes
+to main, run native Release independently if native inputs changed or
+the plan requires all checks. Both jobs retain the 90-minute ceiling.
+Release has its own target tree and cache lane. The [gate](../../tools/native/gate.py)
+requires both the job and the actual step, including on dispatch to a branch.
+The first [tests](../../tools/native/test_gate.py) failed on the missing
+independent result. All 37 gate and workflow cases passed locally.

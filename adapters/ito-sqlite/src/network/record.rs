@@ -10,6 +10,31 @@ use ito_ports::store::StoreEpoch;
 use rusqlite::{Connection, Row, params};
 use std::num::NonZeroU8;
 
+// NULL belongs exclusively to a closed setting. The unbounded tag sorts
+// above every finite value, including every rate stored by older versions.
+const UNBOUNDED: u32 = u32::MAX;
+
+pub(super) fn rate(
+    limits: Option<NetworkLimits>,
+    direction: fn(NetworkLimits) -> Option<u32>,
+) -> Option<u32> {
+    limits.map(|value| direction(value).unwrap_or(UNBOUNDED))
+}
+
+pub(super) fn validate_rates(db: &Connection) -> Result<()> {
+    // Preflight precedes the rewrite. A damaged earlier profile must not
+    // turn an out-of-range integer into a valid unbounded grant.
+    let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version < 17 && db.prepare(
+        "SELECT 1 FROM network_policy WHERE ?1 IN (download_limit,upload_limit)
+         UNION ALL SELECT 1 FROM network_sessions WHERE ?1 IN
+         (download_limit,upload_limit,session_download,session_upload,overlap_download,overlap_upload)",
+    )?.exists([UNBOUNDED])? {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
 pub(super) fn flag(row: &Row<'_>, column: &str) -> Result<bool> {
     match row.get::<_, u8>(column)? {
         0 => Ok(false),
@@ -21,14 +46,32 @@ pub(super) fn flag(row: &Row<'_>, column: &str) -> Result<bool> {
 pub(super) fn settings(row: &Row<'_>, columns: [&str; 4]) -> Result<NetworkSettings> {
     let features =
         NetworkCapabilities::from_bits(row.get(columns[0])?).ok_or(StoreError::Corrupt)?;
-    match (
-        row.get(columns[1])?,
-        row.get(columns[2])?,
-        row.get(columns[3])?,
-    ) {
-        (None, None, None) if features == NetworkCapabilities::NONE => Ok(NetworkSettings::CLOSED),
-        (Some(connections), Some(download), Some(upload)) => {
-            NetworkLimits::new(connections, download, upload)
+    let number = |name: &str| -> Result<Option<u32>> {
+        row.get::<_, Option<i64>>(name)?
+            .map(|value| u32::try_from(value).map_err(|_| StoreError::Corrupt))
+            .transpose()
+    };
+    let bound = |value| (value != UNBOUNDED).then_some(value);
+    let effective = number(columns[1])?;
+    let request = if columns[1] == "connection_limit" {
+        // Only formats before v17 lack this column. A NULL on an open
+        // policy is corrupt even if the effective count is positive.
+        match number("requested_connections") {
+            Err(StoreError::Database(rusqlite::Error::InvalidColumnName(_))) => effective,
+            value => value?,
+        }
+    } else {
+        effective
+    };
+    match (request, effective, number(columns[2])?, number(columns[3])?) {
+        (None, None, None, None) if features == NetworkCapabilities::NONE => {
+            Ok(NetworkSettings::CLOSED)
+        }
+        (Some(connections), Some(actual), Some(download), Some(upload))
+            if actual <= connections =>
+        {
+            NetworkLimits::new(Some(connections), bound(download), bound(upload))
+                .map(|limits| limits.with_handle_limit(actual))
                 .and_then(|limits| NetworkSettings::new(features, limits))
                 .ok_or(StoreError::Corrupt)
         }
@@ -96,21 +139,22 @@ pub(super) fn replace(
     let changed = db.execute(
         "UPDATE network_policy SET store_epoch=?1, network_version=?2, capabilities=?3,
             connection_limit=?4, download_limit=?5, upload_limit=?6,
-            metered=?7, low_battery=?8, paused=?9, switching=?10, budget_shares=?12
+            metered=?7, low_battery=?8, paused=?9, switching=?10, budget_shares=?12, requested_connections=?13
          WHERE singleton=1 AND store_epoch=?11",
         params![
             active.get(),
             policy.network_version().get(),
             settings.capabilities().bits(),
             limits.map(NetworkLimits::connections),
-            limits.map(NetworkLimits::download),
-            limits.map(NetworkLimits::upload),
+            rate(limits, NetworkLimits::download),
+            rate(limits, NetworkLimits::upload),
             conditions.metered,
             conditions.low_battery,
             conditions.paused,
             conditions.switching,
             previous.get(),
             policy.budget_shares().get(),
+            limits.map(NetworkLimits::requested_connections),
         ],
     )?;
     if changed != 1 || &load(db)? != policy {

@@ -153,7 +153,7 @@ fn a_second_writer_cannot_expand_until_the_original_full_grant_is_visibly_smalle
 fn a_switch_discards_an_unconfirmed_activation_and_reopens_with_bounded_shares() {
     let maximum = i32::MAX as u32;
     let rate = NetworkLimits::MAX_SESSION_RATE;
-    let cap = NetworkLimits::MAX_SESSION_CONNECTIONS;
+    let cap = ito_domain::TaskLimits::DEFAULT_CONNECTIONS;
     let mut pair = Pair::new(
         routes(2 * cap - 1, maximum, maximum),
         routes(cap, rate, rate),

@@ -3,6 +3,8 @@
 
 #[path = "listening/slots.rs"]
 mod block;
+#[path = "listening/capacity.rs"]
+mod capacity;
 #[path = "listening/mapping.rs"]
 mod mapping;
 #[path = "listening/wire.rs"]
@@ -61,7 +63,7 @@ fn settings(route: Route) -> NetworkSettings {
     };
     NetworkSettings::new(
         capabilities,
-        NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+        NetworkLimits::new(Some(16), Some(2_000_000), Some(1_000_000)).expect("rates"),
     )
     .expect("listening policy")
 }

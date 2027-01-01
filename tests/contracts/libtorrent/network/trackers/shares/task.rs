@@ -154,3 +154,24 @@ fn a_live_task_limit_is_bounded_by_each_new_share_without_replacing_the_writer()
     assert_eq!(pair.aggregate(), (limits(half), limits(half)));
     pair.finish();
 }
+
+#[test]
+fn the_maximum_task_grant_uses_an_inspected_withdrawal_and_rejects_a_late_receipt() {
+    let total = routes(500, 65_536, 8192);
+    let mut pair = Pair::new(total, routes(100, 65_536, 8192));
+    let ordinary = routes(100, 32_768, 4096);
+    pair.turn(0, Ready(ordinary));
+    pair.turn(1, Ready(ordinary));
+    let ceiling = TaskLimits::new(Some(200), None, None).expect("physical ceiling");
+    let (edit, receipt) = pair.edit(12, ceiling);
+    pair.install(routes(200, 32_768, 4096));
+    pair.turn(1, Ready(ordinary));
+    let used = [300, 65_536, 8192];
+    assert_eq!(pair.aggregate(), (used, used));
+    pair.edit(14, TaskLimits::default());
+    assert_eq!(pair.t.host.service.submit(edit), Ok(receipt));
+    pair.install(ordinary);
+    let used = [200, 65_536, 8192];
+    assert_eq!(pair.aggregate(), (used, used));
+    pair.finish();
+}

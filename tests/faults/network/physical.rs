@@ -37,13 +37,12 @@ fn inspect(driver: &Driver, sent: &NetworkAction, wire: &str) {
     assert_eq!(wire, format!("{actual:?}"));
 }
 
-fn interrupt(activate: bool) {
+fn interrupt(activate: bool, limits: NetworkSettings) {
     let mut trial = Trial::new(pieces::metadata(), 64);
     let binding = trial.binding;
     let driver = &trial.driver;
     let task = trial.snapshot();
     let sibling = (!activate).then(|| group::sibling(&trial));
-    let limits = tcp(8, 65536, 8192);
     let policy = configure(&trial.host, limits);
     let totals = trial.db.totals();
     let template = NetworkAction {
@@ -124,10 +123,28 @@ fn interrupt(activate: bool) {
 
 #[test]
 fn a_lost_preparation_keeps_the_native_route_closed_until_its_sibling_is_ready() {
-    interrupt(false);
+    interrupt(false, tcp(8, 65536, 8192));
 }
 
 #[test]
 fn a_lost_activation_is_recovered_from_the_installed_limits_without_a_second_send() {
-    interrupt(true);
+    interrupt(true, tcp(8, 65536, 8192));
+}
+
+#[test]
+fn a_killed_issuer_cannot_duplicate_an_unlimited_native_grant() {
+    for rates in [(None, None), (Some(65536), None), (None, Some(8192))] {
+        let budget = NetworkLimits::new(Some(8), rates.0, rates.1).expect("rates");
+        let limits = NetworkSettings::new([OutboundTcp].into(), budget).expect("outbound");
+        interrupt(false, limits);
+        interrupt(true, limits);
+    }
+}
+
+#[test]
+fn a_killed_issuer_cannot_repeat_a_hundred_connection_delivery() {
+    let desktop = NetworkLimits::new(Some(100), None, None).expect("task ceiling");
+    let request = NetworkSettings::new([OutboundTcp].into(), desktop).expect("outbound");
+    interrupt(false, request);
+    interrupt(true, request);
 }

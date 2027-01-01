@@ -185,7 +185,30 @@ fn only_the_last_proven_stop_can_release_a_stale_network_obligation() -> Result<
     assert_eq!(status(&reopened, b), active);
     let next = send(&reopened, b, SourcePrivacy::Private);
     assert_eq!(next.sequence.get(), retired.get() + 1);
-    Ok(())
+    reopened.close()?;
+    let db = crate::open::writer(&path, existing(original()))?;
+    mark_prior_sends(&db)?;
+    drop(db);
+    let upgraded = SqliteStore::open(&path, existing(original()), FixedClock)?;
+    assert_eq!(
+        upgraded.session_snapshot(original(), a),
+        Err(StoreFailure::StalePlan)
+    );
+    let old = upgraded
+        .network_origin(original(), a)
+        .expect("retired")
+        .expect("origin");
+    assert_eq!(old.sequence, retired);
+    assert_eq!(
+        old.stage,
+        ito_ports::network::NetworkStage::HistoricalPreparation(NetworkSettings::CLOSED)
+    );
+    assert!(!observed(&old).matches(&old));
+    assert_eq!(
+        status(&upgraded, b).other_bindings,
+        OtherBindings::Confirmed
+    );
+    upgraded.close()
 }
 
 #[test]

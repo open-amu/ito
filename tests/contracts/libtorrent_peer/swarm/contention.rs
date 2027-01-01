@@ -201,7 +201,10 @@ fn removing_a_sender_during_playback_keeps_its_claim_while_another_task_finishes
         [first_status(), other_status()]
             .iter()
             .all(|now| {
-                assert_eq!((now.download_limit, now.upload_limit), (LIMIT, LIMIT));
+                assert_eq!(
+                    (now.download_limit, now.upload_limit),
+                    (Some(LIMIT), Some(LIMIT))
+                );
                 assert!(!now.upload_fault);
                 now.incoming_peers > 0 && now.uploaded_bytes == 2 * PIECE as u64
             })

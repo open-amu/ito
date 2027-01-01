@@ -3,6 +3,7 @@
 #pragma once
 
 #include "loopback.hpp"
+#include "../../../cpp/torrent/connected_peers.hpp"
 #include "../../../cpp/torrent/registry.hpp"
 #include "../../../cpp/torrent/selection.hpp"
 #include <array>
@@ -19,12 +20,45 @@ static_assert(sizeof(ito_lt_swarm) == 72 && offsetof(ito_lt_swarm, eligible) == 
               && offsetof(ito_lt_swarm, accepted_bytes) == 56
               && offsetof(ito_lt_swarm, pex_peers) == 64);
 
+inline void an_overfull_handshake_sample_never_yields_a_prefix()
+{
+    struct Peer {
+        bool retiring;
+        bool is_disconnecting() const { return retiring; }
+    };
+    ito::native::torrent::ConnectedPeers sample;
+    ito_lt_connected_peers page{};
+    lt::peer_info info{};
+    for (unsigned i = 0; i < ITO_LT_MAX_CONNECTED_PEERS; ++i) {
+        info.ip = {lt::address_v4::loopback(), uint16_t(4000 + i)};
+        sample.record(Peer{false}, info);
+    }
+    sample.record(Peer{true}, info);
+    verify(sample.publish(page, ITO_LT_MAX_CONNECTED_PEERS) == ITO_LT_OK
+           && page.count == ITO_LT_MAX_CONNECTED_PEERS
+           && page.rows[page.count - 1].address.port == 3999 + page.count,
+           "a retiring peer displaced a completed handshake");
+    page.count = UINT32_MAX;
+    verify(sample.publish(page, ITO_LT_MAX_CONNECTED_PEERS - 1) == ITO_LT_BUSY
+           && page.count == UINT32_MAX, "a smaller grant exposed an old sample");
+    info.ip.port(5000);
+    sample.record(Peer{false}, info);
+    sample.record(Peer{true}, info);
+    for (int repeat = 0; repeat < 2; ++repeat)
+        verify(sample.publish(page, ITO_LT_MAX_CONNECTED_PEERS) == ITO_LT_BUSY
+               && page.count == UINT32_MAX, "overfull sample leaked a partial page");
+}
+
 inline void controlled_peers_cannot_expand_the_network()
 {
     using sp = lt::settings_pack;
     ito::native::ManagedDisk disk;
     ito::native::torrent::PeerTransport network({1, 65535}, 2345, 6789);
     auto settings = network.settings(disk, 64);
+    int const handles = lt::max_open_files();
+    int const ceiling = std::min(ITO_LT_SESSION_CONNECTIONS, std::max(5, (handles - 20) * 8 / 10));
+    verify(settings.settings.get_int(sp::connections_limit) == ceiling,
+           "incorrect requested connection ceiling");
     verify_closed_settings(settings.settings, settings.ip_filter);
     lt::session backend(std::move(settings));
     verify_closed_settings(backend.get_settings(), backend.get_ip_filter());
@@ -70,7 +104,7 @@ inline void controlled_peers_cannot_expand_the_network()
            && policy.get_str(sp::outgoing_interfaces) == "127.0.0.1"
            && policy.get_bool(sp::enable_incoming_tcp) && policy.get_bool(sp::enable_outgoing_tcp)
            && policy.get_bool(sp::allow_multiple_connections_per_ip)
-           && policy.get_int(sp::connections_limit) == ITO_LT_SESSION_CONNECTIONS
+           && policy.get_int(sp::connections_limit) == ceiling
            && policy.get_int(sp::connections_slack) == 0
            && policy.get_int(sp::max_peer_recv_buffer_size) == 512 * 1024
            && policy.get_int(sp::max_allowed_in_request_queue) == ITO_LT_UPLOAD_JOBS

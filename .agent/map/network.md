@@ -32,17 +32,7 @@ or publish a superseded relaxation after a restriction. Take `Shared.network` on
 replace the cached snapshot. [Sessions](../../crates/ito-profile/src/session/network.rs)
 can still read the cache during the transaction and must validate the version before use.
 
-[NetworkShares](../../crates/ito-profile/src/shared/shares.rs) tracks up to eight
-bindings under the same mutex. [Workers](../../crates/ito-profile/src/session/network/budget.rs)
-report demand before confirmation or a live review. Remove it on confirmed
-closure or after the [original registration](../../crates/ito-profile/src/session/registration.rs)
-joins and retires. A different epoch or a skipped restart proves nothing.
-[The coordinator](../../crates/ito-profile/src/coordinator.rs) wakes at the
-batch deadline. It can only redistribute a freshly confirmed policy.
-The [planner](../../crates/ito-engine/src/network.rs) counts compatible peer
-routes. [Preparation](../../crates/ito-ports/src/network/barrier.rs) discards
-bare transport before peer activation. Explicit transport alone has no
-peer reservation. Keep installed grants within the funded prefix.
+Follow [network budgets](network-budgets.md) through membership, policy changes, storage and physical verification.
 
 [Outbound IPv6](../decisions/outbound-ipv6.md) has a separate bit in
 the native roster. The [tracker planner](../../crates/ito-engine/src/network/tracker.rs)
@@ -105,11 +95,11 @@ preparation with the safe overlap, then an activation after every participant co
   fences the previous action and requires a fresh route. No DHT, PEX or local discovery.
 - One address registry classifies destinations for every path, and it is checked again on use. A candidate is never permission to connect.
 - `NetworkHold` is advice for the next sample, never durable authority.
-- Limits live in [`limits/`](../../limits): 16 connections per session and 1,431,655,764 bytes per second, two thirds of what libtorrent can represent. Rust and C++ include the same files.
+- Limits live in [`limits/`](../../limits): 200 connections per session and 1,431,655,764 bytes per second, two thirds of what libtorrent can represent. Rust and C++ include the same files.
 - [Receive pressure](../decisions/session-connections.md) is independent of the connection grant.
   Projected peers check the managed disk before reading and between messages. Keep the
   unread bytes on the same peer until its [queue drains](../evidence/receive-pressure.md).
-  Changing the ceiling also requires checking persisted activation history.
+  [Handle capacity and old grants](network-budgets.md#connections) constrain allocation before dispatch.
 
 ## Not open
 
@@ -121,10 +111,6 @@ per-platform state is in [platforms](../evidence/platforms.md).
 
 - [Concurrent confirmations](../../crates/ito-profile/src/profile/network/tests.rs) hold back
   publication after the first commit and compare the final cache with the stored policy.
-- [Membership](../../crates/ito-profile/src/session/network/tests/membership.rs),
-  [upload restart](../../crates/ito-profile/src/session/network/tests/sharing.rs),
-  [physical totals](../../tests/contracts/libtorrent/network/trackers/shares.rs),
-  [kills](../../tests/faults/network/shares.rs) and [measurements](../evidence/network-shares.md)
 - [network.rs](../../tests/contracts/network.rs) and `tests/contracts/network/`, [libtorrent/network.rs](../../tests/contracts/libtorrent/network.rs)
 - [Competing allocations](../../tests/contracts/network/budget.rs) and
   [recovery during activation](../../tests/faults/network/inspection.rs)
@@ -135,6 +121,9 @@ per-platform state is in [platforms](../evidence/platforms.md).
   [Reconnection](../../tests/contracts/libtorrent_peer/wan/managed/reconnect.rs) replaces the
   peer after pause, a network switch and a limit change. At a long station minimum
   reuse a reachable public peer, wait for a lost peer and exclude private peers.
+  The eight public cases run in two groups of four with a profile and a native slot per case.
+  Bind all tracker and peer endpoints in a group before any withdrawal. Keep private cases
+  serial, as they share a TLS fixture. [Timing evidence](../evidence/linux-replays.md#isolated-reconnection).
   Join the [peer](../../tests/contracts/libtorrent_peer/wan/peer.rs) before checking byte totals.
   Never request the verified prefix. Only concurrent playback may repeat a cancelled block.
   [Namespace counters and sockets](../../tests/contracts/libtorrent_peer/wan/managed/tracker.rs)

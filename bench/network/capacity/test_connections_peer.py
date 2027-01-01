@@ -233,6 +233,26 @@ class Connections(unittest.TestCase):
         self.assertEqual(report["send_count"], BLOCKS + 1)
         self.assertEqual(report["request_count"], BLOCKS + 2)
         self.assertEqual(report["senders"], 32)
+        self.assertEqual(report["cancelled_queued"], 1)
+        self.assertEqual(report["late_replies"], 1)
+        self.assertEqual(report["cancels_after_send"], 1)
+        self.assertEqual(report["duplicate_after_cancel"], 0)
+        self.assertEqual(report["duplicate_sends"], 1)
+        self.assertEqual(report["duplicate_blocks"], 1)
+        self.assertEqual(report["max_copies"], 2)
+        self.assertEqual(report["duplicate_by_progress"], [1, 0, 0, 0, 0])
+        self.assertEqual(report["requests_after_reply"], 0)
+        self.assertEqual(report["duplicates_requested_after_reply"], 0)
+
+    def test_a_repeated_request_after_a_reply_counts_as_extra_traffic_only_if_it_is_sent(self):
+        wire = Wire()
+        wire.first_haves = frame(1) + frame(2) + frame(3) + frame(2, 8) + HAVES
+        report = wire.run()
+        self.assertEqual(report["requests_after_reply"], 3)
+        self.assertEqual(report["cancelled_queued"], 1)
+        self.assertEqual(report["duplicates_requested_after_reply"], 2)
+        self.assertEqual(report["duplicate_sends"], 2)
+        self.assertEqual(report["payload_bytes"], LENGTH + 2 * BLOCK)
 
     def test_sender_windows_include_late_copies_without_moving_the_verification_clock(self):
         wire = Wire()
@@ -243,6 +263,30 @@ class Connections(unittest.TestCase):
         self.assertEqual(report["payload_bytes"], LENGTH + 14 * BLOCK)
         self.assertEqual(len(report["senders_per_250ms"]), 130)
         self.assertEqual(report["senders_per_250ms"][-1], 1)
+        self.assertEqual(report["requests_after_reply"], 14)
+        self.assertEqual(report["duplicate_after_cancel"], 1)
+        # Sender zero has been idle. Its first queued block leaves after the
+        # final distinct block, but before sender 15 receives its last HAVE.
+        copies = wire.clients[0].sends[-14:]
+        final_have = report["start_ns"] + report["have_ns"]
+        self.assertLess(copies[0][1], final_have)
+        self.assertGreater(copies[1][1], final_have)
+        self.assertEqual(report["duplicate_by_progress"], [0, 0, 0, 1, 13])
+        self.assertGreater(report["last_send_ns"], report["have_ns"])
+
+    def test_a_cancelled_commit_and_its_cancelled_reissue_have_different_outcomes(self):
+        wire = Wire()
+        # One late reply wins the race for the file. Cancelling the new
+        # queued copy of that block cannot turn it into a second send.
+        wire.clients[0].parts.append((0, frame(0, 8) + frame(0) + frame(0, 8)))
+        report = wire.run()
+        self.assertEqual(report["cancelled_queued"], 1)
+        self.assertEqual(report["late_replies"], 1)
+        self.assertEqual(report["cancels_after_send"], 0)
+        self.assertEqual(report["duplicate_sends"], 0)
+        self.assertEqual(report["duplicate_after_cancel"], 0)
+        self.assertEqual(report["max_copies"], 1)
+        self.assertEqual(report["payload_bytes"], LENGTH)
 
     def test_duplicate_unmatched_oversize_or_unaligned_requests_abort_before_start(self):
         for extra in (frame(0), frame(0, 8) * 2, frame(1, 8), frame(BLOCKS), HAVES[:9],

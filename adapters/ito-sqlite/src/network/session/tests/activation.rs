@@ -152,7 +152,7 @@ fn sql_uses_the_current_frontier_and_the_exact_preparation_for_activation() -> R
     network::validate(&db)?;
     inject(
         &db,
-        "advance_network_session",
+        "advance_session_grant",
         "UPDATE network_sessions SET prepared_sequence=2 WHERE stage='activate'",
     )?;
     assert!(matches!(network::validate(&db), Err(StoreError::Corrupt)));

@@ -51,7 +51,7 @@ fn a_live_replacement_has_its_own_failure_and_a_duplicate_keeps_the_backoff() {
     let running = app.resume(id, Some(added)).expect("start");
     let network = NetworkSettings::new(
         [HttpTracker, OutboundTcp].into(),
-        NetworkLimits::new(16, 65536, 8192).expect("limits"),
+        NetworkLimits::new(Some(16), Some(65536), Some(8192)).expect("limits"),
     )
     .expect("HTTP trackers");
     host.configure_network(network, Default::default())

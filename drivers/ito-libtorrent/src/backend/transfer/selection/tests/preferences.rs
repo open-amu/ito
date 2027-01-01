@@ -28,7 +28,7 @@ fn prepare(
     let all = NetworkCapabilities::ALL;
     let open = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(4, 128, 64).expect("limits"),
+        NetworkLimits::new(Some(4), Some(128), Some(64)).expect("limits"),
     )
     .expect("outbound TCP");
     NetworkAction {

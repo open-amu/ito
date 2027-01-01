@@ -1,6 +1,8 @@
 //! A registered writer owns no bandwidth until this open permits a route.
 //! All torrents here have a tracker-capable driver but no tracker addresses.
 
+mod rates;
+
 use crate::{
     Activity, Binding, ManagedProfile, NetworkCapability, NetworkLimits, NetworkSettings,
     PrincipalId, ProfileClient, ProfileOptions, ShutdownState, StoreFailure, TaskBlocker, TaskId,
@@ -31,7 +33,8 @@ fn share(count: u32) -> NetworkSettings {
             NetworkCapability::HttpTracker,
         ]
         .into(),
-        NetworkLimits::new(12 / count, 98_304 / count, 24_576 / count).expect("slice"),
+        NetworkLimits::new(Some(12 / count), Some(98_304 / count), Some(24_576 / count))
+            .expect("slice"),
     )
     .expect("tracked download")
 }
@@ -169,7 +172,7 @@ fn a_private_registration_excludes_public_protocols_without_confusing_a_missing_
     let binding = running(&app, task);
     let settings = NetworkSettings::new(
         [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Ipv6].into(),
-        NetworkLimits::new(12, 65536, 8192).expect("limits"),
+        NetworkLimits::new(Some(12), Some(65536), Some(8192)).expect("limits"),
     )
     .expect("policy");
     host.configure_network(settings, Default::default())
@@ -261,8 +264,8 @@ fn settled(app: &ProfileClient, active: &[Binding], closed: &[Binding]) -> Netwo
                 assert_eq!(actual, share(u32::from(count)));
                 let limits = actual.limits().expect("active budget");
                 total[0] += limits.connections();
-                total[1] += limits.download();
-                total[2] += limits.upload();
+                total[1] += limits.download().expect("finite download");
+                total[2] += limits.upload().expect("finite upload");
             } else {
                 assert_eq!(actual, NetworkSettings::CLOSED);
             }
@@ -466,7 +469,7 @@ fn an_explicit_transport_only_policy_divides_limits_and_never_assigns_a_second_m
     let tcp = |connections, rate| {
         NetworkSettings::new(
             [NetworkCapability::OutboundTcp].into(),
-            NetworkLimits::new(connections, rate, rate).expect("bounds"),
+            NetworkLimits::new(Some(connections), Some(rate), Some(rate)).expect("bounds"),
         )
         .expect("transport")
     };

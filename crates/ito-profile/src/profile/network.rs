@@ -18,13 +18,14 @@ use std::{
 
 #[cfg_attr(feature = "bindings", uniffi::export)]
 impl ManagedProfile {
-    /// Read the last committed profile totals. Reading them never confirms
+    /// Read the last committed policy, including its version, requested
+    /// totals and current handle reduction. Reading it never confirms
     /// the environment for this open or grants a session network access.
-    pub fn network_settings(&self) -> Result<NetworkSettings, ProfileError> {
+    pub fn network_policy(&self) -> Result<NetworkSnapshot, ProfileError> {
         let shared = &self.shared;
         shared.call(|| {
             let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
-            Ok(network.policy()?.policy().settings())
+            Ok(network.policy()?)
         })
     }
 
@@ -37,6 +38,8 @@ impl ManagedProfile {
     /// Pass profile totals. This open redistributes them as eligible
     /// sessions change, issuing a new policy version if the divisor changes.
     /// The returned snapshot can therefore become stale without another call.
+    /// Inspect the confirmed limits for the requested count, usable count
+    /// and any reduction due to process handles at open.
     pub fn configure_network(
         &self,
         settings: NetworkSettings,
@@ -47,12 +50,16 @@ impl ManagedProfile {
     }
 }
 
+fn contention<T>(cause: TryLockError<T>) -> ProfileError {
+    match cause {
+        TryLockError::WouldBlock => StoreFailure::Busy.into(),
+        TryLockError::Poisoned(_) => ProfileError::Thread,
+    }
+}
+
 impl Shared {
     pub(crate) fn configuring(&self) -> Result<MutexGuard<'_, NetworkShares>, ProfileError> {
-        self.configuration.try_lock().map_err(|cause| match cause {
-            TryLockError::WouldBlock => StoreFailure::Busy.into(),
-            TryLockError::Poisoned(_) => ProfileError::Thread,
-        })
+        self.configuration.try_lock().map_err(contention)
     }
 
     fn confirm_network(
@@ -75,6 +82,7 @@ impl Shared {
         self.check_admission()?;
         let network = Network::new(&*self.store, self.store.history(), &self.scheduler);
         let before = network.policy()?;
+        let settings = self.account_files(&mut members, settings)?;
         let policy = self.publish_network(&mut members, &before, settings, conditions)?;
         drop(members);
         // Reprobing follows every explicit confirmation, even an equal
@@ -87,33 +95,56 @@ impl Shared {
         Ok(policy)
     }
 
+    // Pins outlive pauses. Count every root, including simultaneous old
+    // and new groups, independently of membership in peer allocation.
+    fn account_files(
+        &self,
+        members: &mut NetworkShares,
+        settings: NetworkSettings,
+    ) -> Result<NetworkSettings, ProfileError> {
+        let Some(request) = settings.limits() else {
+            return Ok(NetworkSettings::CLOSED);
+        };
+        let capacity = match self.free_handles {
+            Some(free) => {
+                let pins = members.account_payloads(self.roots()?.take_payload_pressure());
+                ito_engine::network::connection_capacity(free, pins)
+            }
+            None => u32::MAX,
+        };
+        Ok(
+            NetworkSettings::new(settings.capabilities(), request.with_handle_limit(capacity))
+                .unwrap_or(NetworkSettings::CLOSED),
+        )
+    }
+
     // Only this open's explicit confirmation can start a redistribution.
     // Keep the same serialization through publication so a concurrent
     // restriction cannot be overwritten by a stale relaxation.
     pub(crate) fn redistribute(&self, now: Instant) -> Result<Duration, ProfileError> {
         let idle = Duration::from_secs(1);
         let mut members = self.configuring()?;
-        let Some(wait) = members.wait(now) else {
-            return Ok(idle);
-        };
-        if !wait.is_zero() {
-            return Ok(wait);
-        }
-        self.check_admission()?;
-        let policy = self
-            .network
-            .lock()
-            .map_err(|_| ProfileError::Thread)?
-            .clone();
+        // No commit yet. Give back the configuration mutex instead of
+        // blocking an explicit confirmation behind a busy reader.
+        let policy = self.network.try_lock().map_err(contention)?.clone();
         if let Some(before) = policy {
             let current = before.policy();
-            if current.budget_shares() != members.divisor(current.settings()) {
-                self.publish_network(
-                    &mut members,
-                    &before,
-                    current.settings(),
-                    current.conditions(),
-                )?;
+            let settings = self.account_files(&mut members, current.settings())?;
+            if settings != current.settings() {
+                members.changed(now);
+            }
+            let Some(wait) = members.wait(now) else {
+                members.published();
+                return Ok(idle);
+            };
+            if !wait.is_zero() {
+                return Ok(wait);
+            }
+            self.check_admission()?;
+            if settings != current.settings()
+                || current.budget_shares() != members.divisor(settings)
+            {
+                self.publish_network(&mut members, &before, settings, current.conditions())?;
                 return Ok(idle);
             }
         }

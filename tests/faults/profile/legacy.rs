@@ -162,7 +162,7 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     assert!(sources.entries().is_empty());
     let policy = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(8, 65_536, 8_192).expect("bounded TCP"),
+        NetworkLimits::new(Some(8), Some(65_536), Some(8_192)).expect("bounded TCP"),
     )
     .expect("outbound");
     profile

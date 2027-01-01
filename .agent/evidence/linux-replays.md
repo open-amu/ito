@@ -100,3 +100,46 @@ the absent job and missing `prepare_replay` function.
 native builds and replay. [Tool tests](../../tools/native/test_replay.py)
 compare the exact four target lists and reject mixed preparation and execution.
 Keep 45 minutes per job and retain all three full mounted checks.
+
+## Address sanitizer
+
+On Linux x64 at `db778acf`, the [45-minute job](https://github.com/open-amu/ito/actions/runs/53181929237/job/164687446316)
+ended after 188 of 288 contract cases. No assertion or sanitizer failure
+preceded cancellation. Compare [the previous run](https://github.com/open-amu/ito/actions/runs/53166064462/job/164637489865)
+at `2034f30d` on 2027-01-01.
+
+| Work | Earlier | Later |
+|---|---:|---:|
+| Compiler cache hits of 441 calls | 433 | 168 |
+| Job start to profile test start | 4:21 | 15:49 |
+| Profile unit tests | 802.45 s | 823.48 s |
+| Contract binary alone | 1,227.76 s | cancelled after 930 s |
+
+The [first test](../../tools/native/test_replay.py) failed at the start
+barrier. Both processes now start before either must finish. Failed and
+ignored cases in either group still fail the run. All 45 overlap, gate,
+descriptor and workflow cases passed on macOS and isolated Linux arm64.
+
+## Isolated reconnection
+
+Both native Linux jobs at [`e346964b`](https://github.com/open-amu/ito/actions/runs/53190317010)
+hit the 180 s limit on the plain suite. All eight transfer samples were present.
+Timeout reports retain no final link results, so they cannot identify one missing case.
+The address sanitizer suite passed in 25:58 on that revision.
+
+Time the Debug peer binary on isolated Linux arm64 with `isolated_wan --test-threads=1 --nocapture`.
+Capture elapsed time on the test result line. Compare the interval from the first
+[reconnection](../../tests/contracts/libtorrent_peer/wan/managed/reconnect.rs) output line to
+`managed_reconnect=passed`. This interval excludes setup and is a lower bound.
+
+| Public cases | Output to confirmation | All 37 cases |
+|---|---:|---:|
+| Serial | 36.62 s | 149.28 s |
+| Two groups of four | 10.33 s | 123.50 s |
+
+The start barrier failed on the serial loop with `four independent cases: Timeout`.
+The first parallel trial blocked on an empty replacement socket. Set nonblocking
+mode before checking the queue. Prebind every endpoint in each group to avoid
+reusing a withdrawn address. The private cases and namespace checks stay serial.
+Both Debug and Release passed `./tools/check.sh network wan --unshaped` with
+the original deadline. Hosted delay, loss and gateway checks run separately.

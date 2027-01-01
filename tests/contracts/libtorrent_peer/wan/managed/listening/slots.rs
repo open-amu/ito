@@ -106,7 +106,7 @@ fn confirm(
     let caps = [Listen, Utp].into();
     let settings = NetworkSettings::new(
         caps,
-        NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+        NetworkLimits::new(Some(16), Some(2_000_000), Some(1_000_000)).expect("rates"),
     )
     .expect("incoming only");
     host.configure_network(settings, Default::default())

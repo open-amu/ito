@@ -73,8 +73,10 @@ class _Source:
         self.buffer, self.header = bytearray(), bytearray()
         self.haves, self.active = set(), set()
         self.committed = None
+        self.cancelled = False
         self.pending = OrderedDict()
         self.requests = self.cancels = self.late = self.sent = 0
+        self.late_replies = self.cancels_after_send = 0
         self.last = self.minimum = self.due = None
 
     def read(self, topic, peer, group):
@@ -103,6 +105,7 @@ class _Source:
             require(index not in self.haves and group.coverage[index] == PIECE, "early or repeated have")
             self.haves.add(index)
             group.verified = time.monotonic_ns()
+            group.remaining_haves -= 1
             return
         require(begin < PIECE and begin % BLOCK == 0 and size == BLOCK, "invalid block")
         offset = index * PIECE + begin
@@ -114,20 +117,29 @@ class _Source:
                 del self.pending[offset]
             else:
                 self.late += 1
+                if self.committed is not None and self.committed[0] == offset:
+                    require(not self.cancelled, "already cancelled")
+                    self.cancelled = True
+                else:
+                    self.cancels_after_send += 1
             return
         require(index not in self.haves and offset not in self.active, "repeated or verified request")
         require(len(self.pending) + (self.committed is not None) < PENDING
                 and group.requests < MAX_REQUESTS, "request budget")
         self.requests += 1
         group.requests += 1
+        # Another sender may win during the queue wait. Record what had
+        # already crossed the sender boundary when we read this request.
+        after_reply = offset in group.covered
+        group.requests_after_reply += int(after_reply)
         self.active.add(offset)
         if self.committed is None:
-            self.committed = offset
+            self.committed = (offset, after_reply)
         else:
-            self.pending[offset] = None
+            self.pending[offset] = after_reply
 
     def send(self, group):
-        offset = self.committed
+        offset, after_reply = self.committed
         index, begin = divmod(offset, PIECE)
         self.client.sendall(struct.pack("!IBII", 9 + BLOCK, 7, index, begin) + paced._block(offset))
         now = time.monotonic_ns()
@@ -136,24 +148,41 @@ class _Source:
             gap = now - self.last
             self.minimum = gap if self.minimum is None else min(self.minimum, gap)
         self.sent += 1
+        self.late_replies += int(self.cancelled)
         self.last, self.due = now, now + self.gap
-        self.committed = self.pending.popitem(last=False)[0] if self.pending else None
+        self.committed = self.pending.popitem(last=False) if self.pending else None
+        group.copies[offset // BLOCK] += 1
         if offset not in group.covered:
             group.covered.add(offset)
             group.coverage[index] += BLOCK
+        else:
+            # Progress counts unique blocks supplied on the wire. The final
+            # HAVE from every connection is a distinct, later boundary.
+            group.duplicate_after_cancel += int(self.cancelled)
+            group.duplicates_requested_after_reply += int(after_reply)
+            progress = len(group.covered) * 100
+            bucket = (int(progress >= BLOCKS * 90) + int(progress >= BLOCKS * 99)
+                      + int(progress == BLOCKS * 100) + int(group.remaining_haves == 0))
+            group.duplicate_by_progress[bucket] += 1
+        self.cancelled = False
         bucket = (now - group.start) // WINDOW
         group.windows.setdefault(bucket, set()).add(self.index)
 
 
 class _Group:
-    def __init__(self):
+    def __init__(self, senders):
         self.start = self.verified = None
         self.covered, self.coverage = set(), [0] * PIECES
+        self.remaining_haves = senders * PIECES
+        self.copies, self.duplicate_by_progress = [0] * BLOCKS, [0] * 5
+        self.requests_after_reply = self.duplicate_after_cancel = 0
+        self.duplicates_requested_after_reply = 0
         self.requests = 0
         self.windows = {}
 
     def report(self, sources):
-        require(len(self.covered) == BLOCKS, "incomplete coverage")
+        require(len(self.covered) == BLOCKS and not self.remaining_haves and min(self.copies) >= 1,
+                "incomplete coverage")
         # The last HAVE measures verification. Already committed copies may
         # still cross the wire later and must remain in the sender series.
         last = max((self.verified - self.start) // WINDOW, max(self.windows))
@@ -162,13 +191,27 @@ class _Group:
         require(senders == len(sources) and max(counts) == senders, "insufficient concurrent senders")
         for s in sources:
             require(s.requests == s.sent + s.cancels - s.late, "missing reply")
+            require(s.late == s.late_replies + s.cancels_after_send, "missing cancellation")
+            require(s.minimum is None or s.minimum >= s.gap, "unpaced reply")
         sent = sum(s.sent for s in sources)
+        require(sum(self.copies) == sent and sum(self.duplicate_by_progress) == sent - BLOCKS,
+                "unaccounted duplicate payload")
+        require(sum(s.requests for s in sources) == self.requests, "missing request")
         return dict(start_ns=self.start, have_ns=self.verified - self.start, payload_bytes=sent * BLOCK,
+                    last_send_ns=max(s.last for s in sources) - self.start,
+                    duplicate_sends=sent - BLOCKS, duplicate_blocks=sum(c > 1 for c in self.copies),
+                    max_copies=max(self.copies), duplicate_after_cancel=self.duplicate_after_cancel,
+                    duplicate_by_progress=self.duplicate_by_progress, requests_after_reply=self.requests_after_reply,
+                    duplicates_requested_after_reply=self.duplicates_requested_after_reply,
+                    cancelled_queued=sum(s.cancels - s.late for s in sources),
+                    late_replies=sum(s.late_replies for s in sources),
+                    cancels_after_send=sum(s.cancels_after_send for s in sources),
                     senders=senders, peak_senders=max(counts), senders_per_250ms=counts,
                     request_count=self.requests, repeat_requests=self.requests - BLOCKS, send_count=sent,
                     cancel_count=sum(s.cancels for s in sources), late_cancels=sum(s.late for s in sources),
                     sources=[dict(index=s.index, rate=s.rate, sends=s.sent, requests=s.requests,
-                                  cancels=s.cancels, late=s.late, min_gap_ns=s.minimum) for s in sources])
+                                  cancels=s.cancels, late=s.late, late_replies=s.late_replies,
+                                  cancels_after_send=s.cancels_after_send, min_gap_ns=s.minimum) for s in sources])
 
 
 @contextmanager
@@ -176,7 +219,7 @@ def supply(seeds, topic, peer, start):
     """Open the gate once all sockets request data. Hold them across the yield."""
     _ports(seeds)
     sources, listeners = {}, {seed: i for i, seed in enumerate(seeds)}
-    group = _Group()
+    group = _Group(len(seeds))
     deadline = time.monotonic_ns() + 45_000_000_000
     with ExitStack() as stack:
         while True:

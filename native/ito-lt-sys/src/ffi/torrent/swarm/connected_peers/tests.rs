@@ -20,6 +20,17 @@ fn sample() -> Page {
 }
 
 #[test]
+fn every_connection_has_a_row_at_the_desktop_ceiling() {
+    let mut page = sample();
+    assert!(Transport::outbound_tcp(200, None, None).is_some());
+    assert!(Transport::outbound_tcp(201, None, None).is_none());
+    page.count = 200;
+    assert_eq!(page.decode().expect("full peer list").len(), 200);
+    page.count = 201;
+    assert_eq!(page.decode(), Err(NativeError::Protocol));
+}
+
+#[test]
 fn a_bad_last_row_or_overfull_page_never_delivers_a_prefix() {
     let mut page = sample();
     let rows = page.decode().expect("maximum snapshot");

@@ -69,7 +69,8 @@ enum ChoiceProbe {
         step = #line
         let receipt = try add(client, second)
         try check(receipt.controlVersion == 1)
-        try check(profile.networkSettings() == .closed)
+        let network = try profile.networkPolicy()
+        try check(network.settings == .closed && network.handleLimit == nil)
         if let previous {
             try check(record(profile, receipt) == previous)
         } else {

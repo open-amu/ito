@@ -17,7 +17,7 @@ use std::num::NonZeroU8;
 fn routes(connections: u32, download: u32, upload: u32) -> NetworkSettings {
     NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(connections, download, upload).expect("finite limits"),
+        NetworkLimits::new(Some(connections), Some(download), Some(upload)).expect("finite limits"),
     )
     .expect("tracker budget")
 }
@@ -66,7 +66,12 @@ fn sibling(t: &Trial) -> (Driver, Binding) {
 
 fn limits(settings: NetworkSettings) -> [u64; 3] {
     settings.limits().map_or([0; 3], |v| {
-        [v.connections(), v.download(), v.upload()].map(u64::from)
+        [
+            v.connections(),
+            v.download().expect("finite download"),
+            v.upload().expect("finite upload"),
+        ]
+        .map(u64::from)
     })
 }
 

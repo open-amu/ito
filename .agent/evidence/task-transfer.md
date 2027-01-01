@@ -50,9 +50,9 @@ library passed 233 tests with local loopback enabled.
 
 The [ABI check](../../native/ito-lt-sys/src/abi/tests.rs) first accepted 24
 instead of returning `Err(Bridge)`. The [session test](../../native/ito-lt-sys/src/torrent/swarm/tests.rs)
-then failed with E0599 for `connected_peers`. ABI 25 fixes the page layout
+then failed with E0599 for `connected_peers`. ABI 25 fixed the page layout
 in the [C header](../../native/ito-lt-sys/include/ito_lt.h). A four-byte count
-precedes up to [16 rows](../../limits/bt_session_connections.inc) of 104 bytes.
+preceded up to 16 rows of 104 bytes. [ABI 27](network-shares.md#desktop-connections-and-recovery) retains that row layout with a larger page.
 Each row holds a numeric endpoint, advertised piece fraction in millionths,
 payload rates and up to 64 client bytes. The [decoder tests](../../native/ito-lt-sys/src/ffi/torrent/swarm/connected_peers/tests.rs)
 cover zero, capacity, overflow and a bad final row. Invalid counters,

@@ -32,7 +32,7 @@ fn only_outgoing_connections_can_supply_pex() {
 }
 
 #[test]
-fn impossible_or_unbounded_observations_are_protocol_errors() {
+fn impossible_or_ambiguous_observations_are_protocol_errors() {
     let accepted = || Swarm {
         encrypted_peers: 1,
         incoming_peers: 1,
@@ -46,6 +46,16 @@ fn impossible_or_unbounded_observations_are_protocol_errors() {
     };
     let status = decode(accepted()).expect("valid bounded observation");
     assert!(status.eligible && status.upload_enabled);
+    let unlimited = decode(Swarm {
+        download_limit: 0x8000_0000,
+        upload_limit: 0x8000_0000,
+        ..accepted()
+    })
+    .expect("explicit unlimited directions");
+    assert_eq!(
+        (unlimited.download_limit, unlimited.upload_limit),
+        (None, None)
+    );
     let plaintext = Swarm {
         plaintext_peers: 1,
         encrypted_peers: 0,
@@ -96,6 +106,16 @@ fn impossible_or_unbounded_observations_are_protocol_errors() {
         },
         Swarm {
             upload_limit: crate::Transport::MAX_RATE + 1,
+            ..accepted()
+        },
+        Swarm {
+            download_limit: 0x8000_0000,
+            upload_limit: 0,
+            ..accepted()
+        },
+        Swarm {
+            download_limit: u32::MAX,
+            upload_limit: 0x8000_0000,
             ..accepted()
         },
     ] {

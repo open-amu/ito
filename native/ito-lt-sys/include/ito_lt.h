@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* Compare the linked bridge with this header before any other entry point. */
-enum { ITO_LT_ABI_VERSION = 25 };
+enum { ITO_LT_ABI_VERSION = 27 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */
@@ -163,12 +163,13 @@ typedef struct ito_lt_snapshot {
  * except for the slot counts of inspect and select. */
 uint32_t ito_lt_torrent_open(uint32_t queue_limit, uint64_t* session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_load(uint64_t session, uint8_t const* meta, uint32_t length) ITO_LT_NOEXCEPT;
-/* Loaded, non-loopback owners only. TCP may be enabled with a finite
- * envelope, but this interface never admits an address, port or peer.
- * All zeroes revoke transport. Otherwise use the build ceilings from limits/:
- * 1..ITO_LT_SESSION_CONNECTIONS connections and 1..ITO_LT_SESSION_RATE bytes/s
- * per direction. Readback checks the applied limits and the absence of
- * resources. Errors leave actual intact. */
+/* Loaded, non-loopback owners only. This setting never admits an address,
+ * port or peer. All zeroes revoke transport. Otherwise connections must be
+ * 1..ITO_LT_SESSION_CONNECTIONS. Specify 1..ITO_LT_SESSION_RATE bytes/s or
+ * ITO_LT_UNLIMITED_RATE independently per direction. Zero and UINT32_MAX
+ * cannot open a channel. Readback uses the same encoding, checks the
+ * applied limits and leaves actual intact on error. */
+#define ITO_LT_UNLIMITED_RATE UINT32_C(0x80000000)
 typedef struct ito_lt_transport {
     uint32_t connections;
     uint32_t download;
@@ -259,6 +260,7 @@ typedef struct ito_lt_swarm {
     uint32_t eligible;
     uint32_t upload_pending;
     uint32_t upload_fault;
+    /* Physical ceilings, including ITO_LT_UNLIMITED_RATE on managed routes. */
     uint32_t download_limit;
     uint32_t upload_limit;
     uint32_t plaintext_peers;

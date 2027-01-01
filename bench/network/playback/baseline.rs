@@ -30,7 +30,10 @@ fn grant(trial: &Trial, task: &Task) {
     trial.driver.start_transfer(task).expect("transfer");
     let status = trial.driver.swarm(trial.binding).expect("encrypted swarm");
     assert_eq!(status.encrypted_peers, 1);
-    assert_eq!((status.download_limit, status.upload_limit), (DOWN, UP));
+    assert_eq!(
+        (status.download_limit, status.upload_limit),
+        (Some(DOWN), Some(UP))
+    );
     assert!(!status.upload_enabled);
 }
 

@@ -183,7 +183,7 @@ fn replacing_a_private_route_refreshes_only_its_active_site() {
         &t,
         SourcePrivacy::Private,
         caps,
-        NetworkLimits::new(5, 65536, 8192).expect("updated limit"),
+        NetworkLimits::new(Some(5), Some(65536), Some(8192)).expect("updated limit"),
     );
     assert_eq!(
         send(&changed, 2, 5),
@@ -271,7 +271,7 @@ fn an_older_route_timeout_cannot_confirm_a_failure_on_the_new_grant() {
         &t,
         SourcePrivacy::Private,
         caps,
-        NetworkLimits::new(5, 65536, 8192).expect("updated limit"),
+        NetworkLimits::new(Some(5), Some(65536), Some(8192)).expect("updated limit"),
     );
     assert_eq!(timeout(&changed, 60), first);
     assert_eq!(t.driver.failed_site.take(), None);

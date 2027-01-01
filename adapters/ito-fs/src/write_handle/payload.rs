@@ -42,11 +42,8 @@ pub struct PayloadHandle {
 
 impl PayloadHandle {
     pub(crate) fn open(anchor: Arc<Anchor>, base: &Manifest, payloads: &[Payload]) -> Result<Self> {
-        let container = Container::extension(anchor, base, payloads)?;
-        let mut files = Vec::with_capacity(payloads.len());
-        for payload in payloads {
-            files.push(Pin::payload(&container, payload, Access::Write)?);
-        }
+        let mut container = Container::extension(anchor, base, payloads)?;
+        let files = container.pin_payloads(payloads, Access::Write)?;
         container.check()?;
         Ok(Self { files, container })
     }

@@ -15,7 +15,7 @@ use ito_ports::store::{History, ProfileId, StoreEpoch};
 fn open() -> NetworkSettings {
     NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(4, 128, 64).expect("limits"),
+        NetworkLimits::new(Some(4), Some(128), Some(64)).expect("limits"),
     )
     .expect("outbound TCP")
 }

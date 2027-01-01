@@ -82,7 +82,7 @@ fn transfer(pex: bool, listener: Option<ListenerPolicy>) -> TorrentSession {
     };
     owner
         .configure_trackers(
-            Transport::outbound_tcp(4, 1 << 20, 1 << 20).expect("limits"),
+            Transport::outbound_tcp(4, Some(1 << 20), Some(1 << 20)).expect("limits"),
             policy,
         )
         .expect("grant");

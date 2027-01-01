@@ -72,7 +72,10 @@ fn add_download(
     copies: &Path,
 ) -> Result<(), Box<dyn Error>> {
     // Set shared limits at each open. Keep this example offline.
-    assert_eq!(profile.network_settings()?, NetworkSettings::CLOSED);
+    assert_eq!(
+        profile.network_policy()?.policy().settings(),
+        NetworkSettings::CLOSED
+    );
     use NetworkCapability::{Dht, HttpTracker, Ipv6, OutboundTcp, Pex};
     // Public torrents use the default DHT contacts. PEX needs an existing connection.
     // IPv6 DHT and outbound TCP work without a listener. Add Listen to advertise
@@ -80,11 +83,11 @@ fn add_download(
     // With Listen, opt into PortMapping for NAT-PMP. Listening::Active
     // reports the local port and a separate Mapping result.
     let features = [OutboundTcp, Ipv6, HttpTracker, Dht, Pex];
-    let budget = NetworkSettings::new(
-        features.into(),
-        NetworkLimits::new(12, 8 << 20, 1 << 20).ok_or("invalid limits")?,
-    )
-    .ok_or("empty capabilities")?;
+    // Desktop defaults. Mobile budgets still need device measurements.
+    // No rate limits. An explicit cap can be
+    // independent, for example NetworkLimits::new(None, None, Some(1 << 20)).
+    let budget = NetworkSettings::new(features.into(), NetworkLimits::default())
+        .ok_or("empty capabilities")?;
     let policy = profile.configure_network(
         budget,
         NetworkConditions {
@@ -92,8 +95,17 @@ fn add_download(
             ..Default::default()
         },
     )?;
-    assert_eq!(policy.policy().settings(), budget);
-    assert_eq!(profile.network_settings()?, budget);
+    let confirmed = policy.policy().settings();
+    let limits = confirmed.limits().ok_or("missing limits")?;
+    assert_eq!(
+        limits.requested_connections(),
+        NetworkLimits::DEFAULT_CONNECTIONS
+    );
+    if let Some(available) = limits.handle_limit() {
+        assert_eq!(limits.connections(), available);
+        assert!(available < limits.requested_connections());
+    }
+    assert_eq!(profile.network_policy()?.policy().settings(), confirmed);
     assert_eq!(policy.policy().budget_shares().get(), 1);
     let principal = PrincipalId::new(1).ok_or("invalid principal")?;
     // The limit can precede the first grant. A paused task still holds files.

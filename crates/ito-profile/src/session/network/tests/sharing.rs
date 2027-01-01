@@ -118,7 +118,7 @@ fn a_retained_seed_goal_reopens_the_route_before_the_new_upload_grant() {
             NetworkCapability::HttpTracker,
         ]
         .into(),
-        NetworkLimits::new(8, 65_536, 8192).expect("limits"),
+        NetworkLimits::new(Some(8), Some(65_536), Some(8192)).expect("limits"),
     )
     .expect("transport");
     let policy = host

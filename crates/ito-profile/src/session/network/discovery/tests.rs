@@ -62,7 +62,7 @@ fn check_late_delivery(stopping: bool) {
     };
     let requested = NetworkSettings::new(
         [OutboundTcp, HttpTracker, Listen, Utp].into(),
-        NetworkLimits::new(16, 65_536, 8192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8192)).expect("budget"),
     )
     .expect("policy");
     let version = (confirm(requested), task.control_version());
@@ -112,7 +112,7 @@ fn check_late_delivery(stopping: bool) {
         let fact = route.fact(shared, &task, &mut sample);
         assert_eq!(
             sample.network.expect("review").settings().limits(),
-            NetworkLimits::new(1, 1024, 512),
+            NetworkLimits::new(Some(1), Some(1024), Some(512)),
         );
         let live = Report::Live(Hold::default(), fact, sample.clone());
         recent.publish(&task, live, now);

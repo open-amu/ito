@@ -52,7 +52,11 @@ pub(super) fn create(
         .dht_bootstrap(&[&router.bootstrap.to_string()])
         .expect("one isolated numeric router");
     let host = ManagedProfile::create(configuration).expect("profile");
-    assert_eq!(host.network_settings(), Ok(NetworkSettings::CLOSED));
+    assert_eq!(
+        host.network_policy()
+            .map(|snapshot| snapshot.policy().settings()),
+        Ok(NetworkSettings::CLOSED)
+    );
     host
 }
 
@@ -67,7 +71,7 @@ fn private(router: &Router) {
     ready(&app, added);
     let settings = NetworkSettings::new(
         [OutboundTcp, Dht, Pex].into(),
-        NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+        NetworkLimits::new(Some(16), Some(2_000_000), Some(1_000_000)).expect("rates"),
     )
     .expect("discovery");
     let grant = host
@@ -105,7 +109,7 @@ fn public(router: &Router) {
     assert_eq!(outbound(), before);
     let settings = NetworkSettings::new(
         [OutboundTcp, Dht].into(),
-        NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+        NetworkLimits::new(Some(16), Some(2_000_000), Some(1_000_000)).expect("rates"),
     )
     .expect("DHT only");
     let confirm = |seed: &Peer| {

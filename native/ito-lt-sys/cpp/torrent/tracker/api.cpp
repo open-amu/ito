@@ -83,7 +83,7 @@ extern "C" uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t orig
 try {
     auto const valid = [&] {
         if (!ito::native::aligned(peers) || !tracker::valid_origin(origin)
-            || !count || count > tracker::maximum) return false;
+            || !count || count > tracker::batch_limit) return false;
         for (uint32_t i = 0; i < count; ++i)
             if (!tracker::eligible_from(origin, peers[i])) return false;
         return true;

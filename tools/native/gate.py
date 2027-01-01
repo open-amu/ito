@@ -14,13 +14,16 @@ WINDOWS_SECTIONS = {
     "windows_release": ("native", "local", "admin"),
     "windows_address": ("native",),
 }
-JOBS = ("core", "core_replay", "windows_core", "native", "native_replay", "network", "platforms", "android", *WINDOWS_SECTIONS, "macos")
-MACOS_SECTIONS = ("darwin", "ios", "simulator", "device_engine", "sim_engine", "core", "debug", "release")
+REQUIRED_SECTIONS = {**WINDOWS_SECTIONS, "macos_release": ("release",)}
+JOBS = ("core", "core_replay", "windows_core", "native", "native_replay", "network", "platforms", "android", *REQUIRED_SECTIONS, "macos")
+MACOS_SECTIONS = ("darwin", "ios", "simulator", "device_engine", "sim_engine", "core", "debug")
 
 
 def requirements(scope: dict[str, bool], event: str, ref: str) -> tuple[dict[str, bool], dict[str, bool]]:
     """Which jobs and macOS sections must succeed for this plan and GitHub event."""
-    address = event == "workflow_dispatch" or (event == "push" and ref == "refs/heads/main")
+    # Independently check the Release job guard. A stale plan must not
+    # turn a skipped Release into a successful manual run.
+    full = event == "workflow_dispatch" or (event == "push" and ref == "refs/heads/main")
     jobs = {
         "core": True,
         "core_replay": True,
@@ -31,8 +34,9 @@ def requirements(scope: dict[str, bool], event: str, ref: str) -> tuple[dict[str
         "platforms": scope["platform"],
         "android": scope["native"],
         "windows_release": scope["windows"],
-        "windows_address": scope["windows"] and address,
+        "windows_address": scope["windows"] and full,
         "macos": scope["macos"],
+        "macos_release": scope["native"] and full,
     }
     sections = {
         "darwin": scope["platform"],
@@ -42,7 +46,6 @@ def requirements(scope: dict[str, bool], event: str, ref: str) -> tuple[dict[str
         "debug": scope["native"],
         "device_engine": scope["native"],
         "sim_engine": scope["native"],
-        "release": scope["native"] and scope["macos_release"],
     }
     return jobs, sections
 
@@ -77,9 +80,9 @@ def problems(needs: dict, event: str, ref: str) -> list[str]:
     for job in JOBS:
         report = needs.get(job) or {}
         expect(job, report.get("result"), jobs[job])
-        if jobs[job] and job in WINDOWS_SECTIONS:
+        if jobs[job] and job in REQUIRED_SECTIONS:
             steps = report.get("outputs") or {}
-            for section in WINDOWS_SECTIONS[job]:
+            for section in REQUIRED_SECTIONS[job]:
                 expect(f"{job}.{section}", steps.get(section), True)
     if scope["macos"]:
         steps = (needs.get("macos") or {}).get("outputs") or {}

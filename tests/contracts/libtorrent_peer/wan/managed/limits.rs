@@ -23,7 +23,7 @@ pub(super) fn owner(db: &ManagedDir, expected: NetworkLimits) -> [u64; 5] {
             |row| {
                 assert_eq!(row.get::<_, u32>(8)?, 1);
                 assert_eq!(
-                    NetworkLimits::new(row.get(5)?, row.get(6)?, row.get(7)?),
+                    NetworkLimits::new(Some(row.get(5)?), Some(row.get(6)?), Some(row.get(7)?)),
                     Some(expected)
                 );
                 Ok([
@@ -80,7 +80,7 @@ fn isolated_wan_managed_task_limits_restrict_the_same_session_during_transfer() 
     assert_eq!(partial.finish(), PARTIAL);
     // Check the retained prefix before admitting the replacement peer.
     // Do not let the receiver accrue credit during database reads.
-    let expected = NetworkLimits::new(3, RATE, 65536).expect("intersected rates");
+    let expected = NetworkLimits::new(Some(3), Some(RATE), Some(65536)).expect("intersected rates");
     poll("accepted limits and retained prefix", || {
         let view = app.task_view(task).expect("active task");
         assert_eq!(view.record.control_version, version);

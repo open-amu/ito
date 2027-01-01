@@ -3,6 +3,7 @@
 mod commit;
 mod encoding;
 mod history;
+mod interruption;
 pub(super) mod validation;
 
 use crate::OpenMode;
@@ -44,7 +45,8 @@ pub(super) fn existing(history: History) -> OpenMode {
 }
 
 fn settings() -> NetworkSettings {
-    let limits = NetworkLimits::new(1, i32::MAX as u32, 123).expect("finite limits");
+    let limits =
+        NetworkLimits::new(Some(1), Some(i32::MAX as u32), Some(123)).expect("finite limits");
     NetworkSettings::new(NetworkCapabilities::ALL, limits).expect("explicit settings")
 }
 

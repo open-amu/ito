@@ -8,7 +8,9 @@
 #include <vector>
 
 namespace ito::native::torrent::tracker {
-constexpr uint32_t maximum = 128;
+constexpr uint32_t batch_limit = 128;
+constexpr uint32_t maximum = ITO_LT_SESSION_CONNECTIONS > batch_limit
+    ? ITO_LT_SESSION_CONNECTIONS : batch_limit;
 
 constexpr bool valid_origin(uint32_t source)
 {
@@ -30,8 +32,8 @@ class Roster {
     };
     ito_lt_listener listener_{};
     bool outbound_ipv6_ = false;
-    // One grant owns at most 128 entries, in admission order. Withdrawal
-    // clears even dormant retries. Repeat offers cannot move an entry ahead.
+    // One grant can retain several pages. Withdrawal clears even dormant
+    // retries. A repeat offer cannot move an entry ahead of older peers.
     std::vector<Entry> entries_;
     lt::ip_filter addresses() const;
     lt::port_filter ports() const;

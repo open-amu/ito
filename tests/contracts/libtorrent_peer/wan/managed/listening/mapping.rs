@@ -89,7 +89,7 @@ fn mapping(case: Case) {
     site.quiet();
     let grant = NetworkSettings::new(
         [Listen, Utp, HttpTracker, OutboundTcp, PortMapping].into(),
-        NetworkLimits::new(16, 2_000_000, 1_000_000).expect("limits"),
+        NetworkLimits::new(Some(16), Some(2_000_000), Some(1_000_000)).expect("limits"),
     )
     .expect("mapping policy");
     let start = Instant::now();
@@ -171,7 +171,8 @@ fn mapping(case: Case) {
             poll("new mapping", || active(Mapping::Active));
             let reduced = NetworkSettings::new(
                 grant.capabilities(),
-                NetworkLimits::new(16, 1_000_000, 1_000_000).expect("reduced limits"),
+                NetworkLimits::new(Some(16), Some(1_000_000), Some(1_000_000))
+                    .expect("reduced limits"),
             )
             .expect("reduced grant");
             host.configure_network(reduced, Default::default())
