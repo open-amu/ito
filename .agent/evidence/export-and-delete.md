@@ -132,9 +132,21 @@ After they close, reopen and check both terminal records, the empty stamped
 container, the original payload and any moved files. All 21 profile
 deletion contracts passed. No timeout or production delay changed.
 
+## Exact spelling across a kill
+
+On `3178f845` the Windows Release profile test returned
+`Storage(RequestConflict)` at the first expected publication. The parent
+joined two components and the child joined a string with a forward slash.
+The [destination digest](../../adapters/ito-fs/src/export.rs) covers the raw
+spelling, while the slot is shared by equivalent names. A doubled separator
+on APFS reproduced the same failure at the same assertion. Passing the
+parent's exact OS string to the child passed three rounds. Before each
+recovery the fixture now also checks that the alias is refused. Neither
+the stamp nor the original recovery assertions changed.
+
 ## Limits
 
-Windows received MSVC cross-compilation checks only. These results do not
+Local Windows checks used MSVC cross-compilation only. These results do not
 establish runtime behaviour on Windows, support for a particular
 Linux volume, durability after power loss or disk removal, or mobile device
 behaviour. They do not cover HTTP publication.

@@ -154,6 +154,7 @@ fn cancellation_after_rename_returns_uncertainty_and_the_same_target_settles_it(
 }
 
 const ROOT: &str = "ITO_EXPORT_TEST_ROOT";
+const DESTINATION: &str = "ITO_EXPORT_TEST_DESTINATION";
 const NUMBER: &str = "ITO_EXPORT_TEST_TASK";
 const CUT: &str = "ITO_EXPORT_TEST_CUT";
 const TEST: &str =
@@ -169,7 +170,8 @@ fn child(path: &Path) -> ! {
         "renamed" => Cut::Renamed,
         _ => panic!("invalid point"),
     };
-    let copy = gated(&app, task, &path.join("exports/copy"), cut, || {
+    let destination = env::var_os(DESTINATION).expect("exact spelling");
+    let copy = gated(&app, task, Path::new(&destination), cut, || {
         crate::fixture::interruption::hold()
     });
     panic!("missed barrier: {:?}", copy.run());
@@ -190,12 +192,24 @@ fn a_kill_on_either_side_of_rename_never_grants_another_send() {
             Command::new(env::current_exe().expect("test"))
                 .args(["--exact", TEST, "--nocapture"])
                 .env(ROOT, temp.path())
+                .env(DESTINATION, &path)
                 .env(NUMBER, task.get().to_string())
                 .env(CUT, cut),
         );
         assert_eq!(path.exists(), cut == "renamed");
         for _ in 0..2 {
             let (host, app) = reopen(temp.path());
+            // An equivalent spelling names the same occupied slot but
+            // cannot recover this request or issue a second publication.
+            #[cfg(windows)]
+            let alias = temp.path().join("exports/copy");
+            #[cfg(unix)]
+            let alias = temp.path().join("exports//copy");
+            assert_ne!(path.as_os_str(), alias.as_os_str());
+            assert_eq!(
+                app.export(task, file, &alias).expect("alias").run(),
+                Err(ProfileError::Storage(StoreFailure::RequestConflict)),
+            );
             let copy = app.export(task, file, &path).expect("resume");
             if cut == "issued" {
                 assert_eq!(copy.run(), Ok(ExportStatus::Conflict));
