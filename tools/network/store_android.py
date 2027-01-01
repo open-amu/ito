@@ -11,7 +11,7 @@ import zipfile
 
 SOURCE = Path(__file__).resolve().parents[2] / "adapters/ito-credentials/android"
 APP = "io.github.openamu.ito.storeprobe"
-ACTIVITY = APP + "/io.github.openamu.ito.StoreProbe"
+PROBE = APP + "/io.github.openamu.ito.StoreProbe"
 IMAGE = "system-images;android-35;google_apis;x86_64"
 
 
@@ -57,8 +57,7 @@ def await_boot(adb):
     raise RuntimeError("disposable emulator failed to boot")
 
 
-def await_receipt(adb, role, marker):
-    deadline = time.monotonic() + 30
+def await_receipt(adb, role, marker, deadline):
     while (remaining := deadline - time.monotonic()) > 0:
         probe = subprocess.run([*adb, "shell", "run-as", APP, "cat", "files/" + marker],
                                timeout=min(10, remaining), capture_output=True)
@@ -76,11 +75,17 @@ def exercise(adb, apk, name):
     avd = run(*adb, "emu", "avd", "name", capture_output=True, text=True)
     if avd.stdout.partition("\n")[0].strip() != name:
         raise RuntimeError("refusing an unrelated emulator")
-    run(*adb, "install", apk)
+    run(*adb, "install", "--no-incremental", apk)
     for role, marker in (("provision", "ready"), ("verify", "verified")):
         try:
-            run(*adb, "shell", "am", "start", "-W", "-n", ACTIVITY, "--es", "role", role)
-            await_receipt(adb, role, marker)
+            # A successful Activity launch can return UNKNOWN without ever
+            # running the worker. Await the actual process result once.
+            deadline = time.monotonic() + 30
+            result = subprocess.run([*adb, "shell", "am", "instrument", "-w", "-r",
+                                     "-e", "role", role, PROBE], timeout=30, capture_output=True)
+            if result.returncode or result.stdout.strip() != b"INSTRUMENTATION_CODE: -1":
+                raise RuntimeError("Android fixture execution failed at " + role)
+            await_receipt(adb, role, marker, deadline)
         finally:
             run(*adb, "shell", "am", "force-stop", APP)
         print("PASS: Android Keystore " + role, flush=True)

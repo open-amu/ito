@@ -9,6 +9,7 @@ from style.check_ignored import ignored_tests
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = {
+    "file-reopen": ("-m", "bench.file_io.reopen"),
     "baseline": ("-m", "bench.baseline.run"),
     "native": ("tools/native/check.py",),
     "network": ("tools/native/network.py",),

@@ -20,6 +20,7 @@
   or the [backup destination](../../adapters/ito-sqlite/src/open/backup/windows.rs).
   [Routine audits](../evidence/windows-directory-checks.md) still check each component for reparse points.
 - [New Windows artifacts](../../adapters/ito-fs/src/os/windows.rs) use [sparse creation](../../adapters/ito-winfs-sys/src/open/sparse.rs) for payloads and boundaries, before the stamp. The [synchronous call](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-deviceiocontrol) borrows only the newly created file. Refusal stops preparation. Never convert existing files on open.
+- [Renewal cost](../evidence/file-reopen.md) compares the second positioned write with and without invalidation. [Reopen](../../bench/file_io/reopen.rs) verifies the full payload again after detach.
 - [Path audits](../../adapters/ito-fs/src/pin.rs) retain the original data pin. Only the temporary Windows member [reopen](../../adapters/ito-fs/src/container.rs) uses [metadata access](../evidence/windows-audit-open.md). The stamp still needs its own data read. Keep initial opens and lock files on their original rights.
 - Before [retained reads](selection.md), discard the cached path check
   on the affected payload or boundary pin through [ManagedWrite](../../crates/ito-ports/src/files/managed.rs).

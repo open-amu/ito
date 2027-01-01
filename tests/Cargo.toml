@@ -32,6 +32,9 @@ tempfile = "3"
 [target.'cfg(windows)'.dependencies]
 ito-winfs-sys = { path = "../adapters/ito-winfs-sys" }
 
+[dev-dependencies]
+sha2 = { version = "0.10.9", default-features = false }
+
 [target.'cfg(windows)'.dev-dependencies]
 ito-credentials = { path = "../adapters/ito-credentials", features = ["system-store"] }
 

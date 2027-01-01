@@ -22,6 +22,7 @@
 | Download plus upload or playback | `./tools/check.sh network mixed {duplex,playback} {owner,pump,wait}` |
 | Read-only seeding with 100 receivers | `./tools/check.sh network seed-session isolation` then `paired` on macOS. [Trial design](../../docs/guides/profile-measurements.md#只读做种实验) |
 | Foreground reads against uploads | `./tools/check.sh network contention` |
+| [Renewing identity on small files](../evidence/file-reopen.md) | `./tools/check.sh file-reopen --run` on macOS or Linux, `python -X utf8 -B tools/check.py file-reopen --run` on local Windows NTFS. Charge 1,410 MiB per series |
 | Windows buffered file I/O, diagnostic | `python -X utf8 -B tools/check.py windows-io` |
 | Windows running checkpoint and playback waits | `python -X utf8 -B tools/check.py network throughput --checkpoints` |
 | Windows early flush strategies outside the engine | [Two 70 s rounds per condition](../../docs/guides/performance-testing.md#windows-提前刷盘对照), up to 84,000 MiB, `python -X utf8 -B tools/check.py windows-writeback --run` |

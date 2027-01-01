@@ -5,6 +5,7 @@ decided, why, and what would justify opening it again.
 
 | Page | In one line |
 |---|---|
+| [file-reopen](file-reopen.md) | Measure renewed identity and fresh pins separately before changing member custody |
 | [linux-replays](linux-replays.md) | Give each core replay its own runner and overlap independent native suites within a mount |
 | [exit-needs-independent-proof](exit-needs-independent-proof.md) | Only a qualified process-lifetime lock can replace the independent process survey for an in-process writer |
 | [recorded-completion](recorded-completion.md) | Record the last seal for the effective choice and carry it only across a valid handoff |
