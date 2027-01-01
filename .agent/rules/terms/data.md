@@ -25,6 +25,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 磁盘序号 | `diskseq` | Linux sequence assigned to a disk attachment, shared by its partitions | Comparable only within a boot |
 | 磁盘标识 | `DiskIdentity` | Complete ordered set of filesystem device numbers and their disks' sequence numbers | A Btrfs subvolume's synthetic device number cannot identify its disks |
 | 创建私有目录 | `create_private_directory` | Create one empty directory for application state or a future managed root | No owner seal or registration |
+| 保存目录组、默认保存目录 | `OutputRoots`, `OutputRoot`, `RootInspection`, `InspectedRoot`, `ProfileOptions::additional_roots`, `AddOptions::output` | One default and optional private download directories. Bind a new task to one accepted root | Never route an existing task by current order or by a path alone |
+| 清单头、占用的根 | `ManifestHeader`, `manifest_header`, `check_claimed_roots` | Root token and target count for routing and admission. Every live claim needs its original registered root | No permission to read or write |
 | 受管根、对象令牌 | `FileRoot`, `FileIdentity` | A directory the host may manage, and the durable object token | Verify a token with volume, object and ownership stamp |
 | 容器、清单、目标、产物 | `Container`, `Manifest`, `Target`, `Artifact` | The private directory and every file one execution may touch | |
 | 文件占用、写租约 | `Files`, `WriteLease` | Reserve the group per execution and hold handles while authorized | |

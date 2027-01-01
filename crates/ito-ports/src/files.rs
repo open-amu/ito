@@ -29,7 +29,7 @@ pub use saved::{PayloadNames, SavedFile};
 pub use selection::{
     MAX_SLOTS, SelectionAdmission, SelectionInput, SelectionOrigin, SelectionStore,
 };
-pub use store::{FileStore, ManagedDriver};
+pub use store::{FileStore, ManagedDriver, ManifestHeader};
 
 use crate::store::{ProfileId, StoreFailure};
 pub use manifest::{

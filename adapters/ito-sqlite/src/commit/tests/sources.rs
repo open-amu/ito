@@ -4,6 +4,7 @@
 mod keys;
 mod metainfo;
 mod replay;
+mod roots;
 mod seal;
 
 use super::*;

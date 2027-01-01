@@ -31,6 +31,16 @@ pub trait ManagedDriver<W>: CreateDriver {
     ) -> CreateEvidence;
 }
 
+/// Routing and admission facts only. A header survives release and cannot
+/// establish a claim or authorize access to any file.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ManifestHeader {
+    /// Original registration token, independent of the host's root order.
+    pub root: FileIdentity,
+    /// Size of the immutable base group, excluding selected payloads.
+    pub target_count: usize,
+}
+
 /// Trusted host access. Ordinary acceptance and delivery must reject a
 /// mismatched replay or a managed dispatch missing its lease.
 pub trait FileStore: AcceptanceStore + DeliveryStore + MetainfoStore {
@@ -51,8 +61,13 @@ pub trait FileStore: AcceptanceStore + DeliveryStore + MetainfoStore {
         manifest: Manifest,
         metainfo: Option<MetainfoBytes>,
     ) -> Result<Receipt, StoreFailure>;
-    /// Read the immutable group size before charging for a bounded copy.
-    fn target_count(&self, history: History, task: TaskId) -> Result<usize, StoreFailure>;
+    /// Read the active execution's root and group size together, including
+    /// after release. Obtain a fresh manifest before acquiring custody.
+    fn manifest_header(
+        &self,
+        history: History,
+        task: TaskId,
+    ) -> Result<ManifestHeader, StoreFailure>;
     /// Obtain the complete group for a currently held output.
     fn manifest(&self, history: History, task: TaskId) -> Result<Manifest, StoreFailure>;
     /// Persist the dispatch only while every file is pinned.
