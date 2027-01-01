@@ -3,6 +3,8 @@
 mod host;
 pub use host::HostTaskId;
 mod request;
+mod settings;
+pub use settings::{QueueMove, TaskSetting};
 mod store;
 
 pub use crate::identity::{Authorization, OperationId, PrincipalId};

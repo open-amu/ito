@@ -15,6 +15,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 配置客户端 | `ProfileClient` | One principal's entry to an open managed profile | The tracker client serves a different role |
 | 引擎信息 | `EngineInfo`, `info` | Version, included backends and capabilities of this managed build | No current permission to use a capability |
 | 配置错误的处理 | `ErrorAction`, `ProfileError::action` | Next step for a failed call, preserving an unknown outcome | A task obstacle has a separate TaskAction |
+| 修改任务设置 | `ConfigureTask`, `TaskEdit`, `TaskSetting`, `configure_task` | One accepted change to a task option, with an exact receipt and original operands | Changes no selection or desired state |
+| 调整顺序 | `QueueMove`, `QueueRank` | Move to the front, back or before a visible task. Only normal waiting downloads use this order | Cannot displace a running writer |
 | 每位用户的任务上限 | `set_task_limit` | Limit output claims per principal, including draining removals | Independent of identity reservation limits |
 | 受管配置选项、配置错误 | `ProfileOptions`, `ProfileError` | Host directories, key provider, resolver and the outcome of one blocking call | No session or epoch allocation by the application |
 | 等待预算 | `wait_budget`, `call_until` | One deadline across all retries of a definite refusal. An explicit timeout replaces the default | No deadline authorizes a second uncertain write |
