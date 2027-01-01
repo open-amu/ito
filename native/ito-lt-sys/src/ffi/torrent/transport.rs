@@ -4,6 +4,24 @@
 use super::{NativeError, Torrent, status};
 use crate::Transport;
 
+// Neither a zero field nor an unwritten u32::MAX can lift a ceiling.
+const UNLIMITED: u32 = 0x8000_0000;
+
+pub(super) fn encode(transport: Transport) -> (u32, u32, u32) {
+    match transport.limits() {
+        Some((count, down, up)) => (count, down.unwrap_or(UNLIMITED), up.unwrap_or(UNLIMITED)),
+        None => (0, 0, 0),
+    }
+}
+
+pub(super) fn decode_rate(raw: u32) -> Result<Option<u32>, NativeError> {
+    match raw {
+        UNLIMITED => Ok(None),
+        1..=Transport::MAX_RATE => Ok(Some(raw)),
+        _ => Err(NativeError::Protocol),
+    }
+}
+
 #[repr(C)]
 #[derive(Default)]
 pub(super) struct Actual {
@@ -17,8 +35,12 @@ impl Actual {
         if (self.connections, self.download, self.upload) == (0, 0, 0) {
             return Ok(Transport::CLOSED);
         }
-        Transport::outbound_tcp(self.connections, self.download, self.upload)
-            .ok_or(NativeError::Protocol)
+        Transport::outbound_tcp(
+            self.connections,
+            decode_rate(self.download)?,
+            decode_rate(self.upload)?,
+        )
+        .ok_or(NativeError::Protocol)
     }
 }
 
@@ -36,7 +58,7 @@ unsafe extern "C" {
 
 impl Torrent {
     pub(crate) fn configure_transport(&mut self, transport: Transport) -> Result<(), NativeError> {
-        let (connections, download, upload) = transport.limits().unwrap_or_default();
+        let (connections, download, upload) = encode(transport);
         // SAFETY: All inputs are passed by value and checked again by the bridge.
         status(unsafe {
             ito_lt_torrent_configure_transport(self.0.get(), connections, download, upload)

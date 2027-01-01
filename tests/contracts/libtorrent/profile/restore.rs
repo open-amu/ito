@@ -165,7 +165,7 @@ fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() 
     let history = original.scope().history();
     let saved = ito_profile::NetworkSettings::new(
         [ito_profile::NetworkCapability::OutboundTcp].into(),
-        ito_profile::NetworkLimits::new(16, 16384, 8192).expect("limits"),
+        ito_profile::NetworkLimits::new(Some(16), Some(16384), Some(8192)).expect("limits"),
     )
     .expect("tcp");
     profile

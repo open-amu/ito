@@ -21,9 +21,11 @@ fn a_mapping_report_must_agree_with_the_request_and_the_verified_route() {
     let plain = NetworkCapabilities::from([OutboundTcp, HttpTracker, Listen, Utp]);
     let mapped = NetworkCapabilities::from([OutboundTcp, HttpTracker, Listen, Utp, PortMapping]);
     let confirm = |caps| {
-        let settings =
-            NetworkSettings::new(caps, NetworkLimits::new(16, 65_536, 8192).expect("budget"))
-                .expect("settings");
+        let settings = NetworkSettings::new(
+            caps,
+            NetworkLimits::new(Some(16), Some(65_536), Some(8192)).expect("budget"),
+        )
+        .expect("settings");
         let next = network
             .configure_shared(
                 &network.policy().expect("prior"),

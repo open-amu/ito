@@ -81,7 +81,7 @@ fn sample(switching: bool) -> Samples {
     let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
     let settings = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("budget"),
     )
     .expect("transport");
     let conditions = crate::NetworkConditions {

@@ -76,7 +76,7 @@ fn reauthorization_during_a_lookup_discards_the_warning_and_retries_under_the_ne
         .task;
     let settings = NetworkSettings::new(
         [HttpTracker, OutboundTcp].into(),
-        NetworkLimits::new(16, 65536, 8192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65536), Some(8192)).expect("budget"),
     )
     .expect("allow tracker");
     let (send, requests) = mpsc::channel();

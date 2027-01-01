@@ -35,7 +35,7 @@ fn context() -> NetworkContext {
 fn policy() -> NetworkPolicy {
     let request = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(1, 1000, 2000).expect("limits"),
+        NetworkLimits::new(Some(1), Some(1000), Some(2000)).expect("limits"),
     )
     .expect("settings");
     let initial = NetworkPolicy::initial();
@@ -169,15 +169,22 @@ fn budget_shares_count_only_routes_with_peers_and_stop_at_the_smallest_limit() {
     let listener = NetworkCapabilities::from([Listen]);
     let count = |caps, limits, inputs: &[NetworkCapabilities]| {
         let [peers, down, up] = limits;
-        let settings =
-            NetworkSettings::new(caps, NetworkLimits::new(peers, down, up).expect("limits"))
-                .expect("host");
+        let settings = NetworkSettings::new(
+            caps,
+            NetworkLimits::new(Some(peers), Some(down), Some(up)).expect("limits"),
+        )
+        .expect("host");
         budget_shares(settings, inputs.iter().copied()).get()
     };
     assert_eq!(
         budget_shares(NetworkSettings::CLOSED, [supported; 8]).get(),
         1
     );
+    for (download, upload, expected) in [(None, None, 8), (None, Some(3), 3), (Some(2), None, 2)] {
+        let limits = NetworkLimits::new(Some(9), download, upload).expect("connection budget");
+        let open = NetworkSettings::new(supported, limits).expect("policy");
+        assert_eq!(budget_shares(open, [supported; 8]).get(), expected);
+    }
     assert_eq!(count(supported, [8; 3], &[]), 1);
     assert_eq!(count(bare, [8; 3], &[bare, site, listener]), 2);
     assert!(!bare.supports_route(supported));

@@ -134,7 +134,7 @@ fn a_store_closed_after_admission_is_visible_as_shutdown_across_the_managed_api(
             "unsupported_network" => {
                 let settings = crate::NetworkSettings::new(
                     crate::NetworkCapabilities::ALL,
-                    crate::NetworkLimits::new(1, 1, 1).expect("limits"),
+                    crate::NetworkLimits::new(Some(1), Some(1), Some(1)).expect("limits"),
                 )
                 .expect("settings");
                 host.configure_network(settings, Default::default()).err()

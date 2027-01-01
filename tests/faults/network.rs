@@ -66,7 +66,10 @@ fn a_kill_after_commit_preserves_both_the_request_and_the_condition_that_blocks_
     assert_eq!(loaded.history(), host.history);
     assert_eq!(policy.network_version().get(), 2);
     assert_eq!(settings.capabilities(), [OutboundTcp].into());
-    assert_eq!(settings.limits(), NetworkLimits::new(8, 65536, 8192));
+    assert_eq!(
+        settings.limits(),
+        NetworkLimits::new(Some(8), Some(65536), Some(8192))
+    );
     assert_eq!(
         policy.conditions(),
         NetworkConditions {

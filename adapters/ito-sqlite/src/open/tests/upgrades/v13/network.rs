@@ -8,6 +8,22 @@ use rusqlite::{Connection, OpenFlags};
 const NETWORK: &str = include_str!("../../fixtures/v13_network.sql");
 
 #[test]
+fn an_invalid_legacy_rate_cannot_become_an_unlimited_permission_on_upgrade() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("invalid.db");
+    let db = fixtures::v13_released_create(&path)?;
+    db.execute_batch("PRAGMA ignore_check_constraints=ON")?;
+    db.execute_batch(&NETWORK.replace("65536", "4294967295"))?;
+    drop(db);
+    assert!(matches!(
+        writer(&path, existing_mode()),
+        Err(StoreError::Corrupt)
+    ));
+    assert!(!path.with_file_name("invalid.db.before-v13.bak").exists());
+    Ok(())
+}
+
+#[test]
 fn old_ipv6_decisions_survive_upgrade_but_a_direct_grant_in_the_old_format_is_corrupt() -> Result<()>
 {
     let dir = crate::fixture::tempdir()?;

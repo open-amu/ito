@@ -118,7 +118,7 @@ fn managed() {
     assert_eq!(outbound(), before);
     let settings = NetworkSettings::new(
         [OutboundTcp, Ipv6, HttpTracker].into(),
-        NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+        NetworkLimits::new(Some(16), Some(2_000_000), Some(1_000_000)).expect("rates"),
     )
     .expect("no listener");
     let grant = host

@@ -92,7 +92,7 @@ impl Torrent {
         transport: Transport,
         policy: TrackerPolicy,
     ) -> Result<(), NativeError> {
-        let (count, download, upload) = transport.limits().unwrap_or_default();
+        let (count, download, upload) = super::transport::encode(transport);
         let bits = u32::from(policy.http)
             | (u32::from(policy.udp) << 1)
             | (u32::from(policy.https) << 2)

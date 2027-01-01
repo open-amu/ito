@@ -49,7 +49,8 @@ fn context() -> NetworkContext {
 fn tcp(connections: u32, download: u32, upload: u32) -> NetworkSettings {
     NetworkSettings::new(
         [OutboundTcp].into(),
-        NetworkLimits::new(connections, download, upload).expect("positive limits"),
+        NetworkLimits::new(Some(connections), Some(download), Some(upload))
+            .expect("positive limits"),
     )
     .expect("tcp allocation")
 }
@@ -124,7 +125,8 @@ fn the_driver_applies_only_approved_tcp_limits_and_withdraws_without_acquiring_a
     let cap = NetworkLimits::MAX_SESSION_CONNECTIONS;
     let requested = NetworkSettings::new(
         [OutboundTcp, Dht, Listen, WebSeed].into(),
-        NetworkLimits::new(cap + 1, 65536, 8192).expect("wider than the native receiver"),
+        NetworkLimits::new(Some(cap + 1), Some(65536), Some(8192))
+            .expect("wider than the native receiver"),
     )
     .expect("requested policy");
     let policy = configure(&t.host, requested);
@@ -159,6 +161,45 @@ fn bandwidth_limits_report_the_native_clamp_instead_of_the_requested_integer_max
     let floor = tcp(1, 1, 1);
     let narrow = configure(&t.host, floor);
     verify(&t.host, &t.driver, t.binding, &narrow, Ready(floor));
+    assert_eq!(t.settle().network_bytes, 0);
+    t.driver.close().expect("close");
+}
+
+#[test]
+fn changing_one_unlimited_direction_at_a_time_keeps_the_same_writer_and_safe_overlap() {
+    let t = Trial::new(pieces::metadata(), 64);
+    let task = t.snapshot();
+    let route = |down, up| {
+        let limits = NetworkLimits::new(Some(8), down, up).expect("individual rates");
+        NetworkSettings::new([OutboundTcp].into(), limits).expect("outbound")
+    };
+    let unbounded = route(None, None);
+    let up = route(None, Some(8192));
+    let down = route(Some(65536), None);
+    let both = tcp(8, 65536, 8192);
+    let policy = configure(&t.host, unbounded);
+    let mut prior = open(&t, &policy, unbounded);
+    for (requested, overlap) in [(up, up), (down, both), (both, both), (unbounded, both)] {
+        let next = configure(&t.host, requested);
+        assert_eq!(configure(&t.host, requested), next);
+        let expected = if requested == overlap {
+            Ready(overlap)
+        } else {
+            Prepared(overlap)
+        };
+        let first = verify(&t.host, &t.driver, t.binding, &next, expected);
+        assert_eq!(first.stage, NetworkStage::Prepare(overlap));
+        assert!(first.sequence > prior.sequence);
+        prior = verify(&t.host, &t.driver, t.binding, &next, Ready(requested));
+        if requested == overlap {
+            assert_eq!(prior, first);
+        } else {
+            assert_eq!(prior.stage, NetworkStage::Activate(first.sequence));
+        }
+        assert_eq!(t.snapshot(), task);
+    }
+    let closed = configure(&t.host, CLOSED);
+    verify(&t.host, &t.driver, t.binding, &closed, Ready(CLOSED));
     assert_eq!(t.settle().network_bytes, 0);
     t.driver.close().expect("close");
 }

@@ -46,10 +46,10 @@ pub fn budget_shares(
     let Some(limits) = settings.limits() else {
         return NonZeroU8::MIN;
     };
-    let max = limits
-        .connections()
-        .min(limits.download())
-        .min(limits.upload());
+    let max = [limits.download(), limits.upload()]
+        .into_iter()
+        .flatten()
+        .fold(limits.connections(), u32::min);
     let count = participants
         .into_iter()
         .filter(|caps| caps.supports_route(settings.capabilities()))

@@ -41,7 +41,7 @@ pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
     assert_eq!(dns.0.load(Ordering::Relaxed), 0);
     let policy = NetworkSettings::new(
         [OutboundTcp, HttpsTracker].into(),
-        NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+        NetworkLimits::new(Some(16), Some(2_000_000), Some(1_000_000)).expect("rates"),
     )
     .expect("private HTTPS");
     profile

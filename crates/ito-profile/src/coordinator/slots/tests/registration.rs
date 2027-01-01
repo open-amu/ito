@@ -98,7 +98,7 @@ fn change_before_restart(
             crate::NetworkCapability::HttpTracker,
         ]
         .into(),
-        crate::NetworkLimits::new(16, 8192, 8192).expect("limits"),
+        crate::NetworkLimits::new(Some(16), Some(8192), Some(8192)).expect("limits"),
     )
     .expect("policy");
     let mut sibling = binding;

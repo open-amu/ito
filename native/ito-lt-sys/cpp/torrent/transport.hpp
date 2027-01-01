@@ -43,6 +43,8 @@ public:
     tracker::Roster& roster() { return roster_; }
     bool observe(lt::session& backend, lt::torrent_handle const& handle, ito_lt_route& result) const;
     bool identify(lt::session& backend, ito_lt_identity& actual) const;
+    // Sample the managed channel ceilings without walking the peer roster.
+    ito_lt_transport physical(lt::session& backend) const;
     static constexpr bool valid_rate(uint32_t rate)
     {
         // Immediate grants require a second of reserve after charging the block.

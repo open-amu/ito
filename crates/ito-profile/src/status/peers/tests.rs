@@ -26,7 +26,7 @@ fn enable(host: &ManagedProfile, app: &ProfileClient, id: TaskId) {
             NetworkCapability::HttpTracker,
         ]
         .into(),
-        NetworkLimits::new(1, 65_536, 8_192).expect("one connection"),
+        NetworkLimits::new(Some(1), Some(65_536), Some(8_192)).expect("one connection"),
     )
     .expect("tracked session");
     host.configure_network(settings, Default::default())

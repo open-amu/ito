@@ -22,16 +22,16 @@ struct NetworkConditions {
 pub enum NetworkInputs {
     /// No traffic or budget.
     Closed,
-    /// Finite totals across the profile.
-    Limited {
+    /// One connection budget and independent optional payload limits.
+    Open {
         /// Requested features, validated against known capability bits.
         capabilities: NetworkCapabilities,
-        /// Maximum simultaneous connections.
-        connections: u32,
-        /// Maximum incoming bytes per second.
-        download: u32,
-        /// Maximum outgoing bytes per second.
-        upload: u32,
+        /// Maximum simultaneous connections. Omit for the profile default.
+        connections: Option<u32>,
+        /// Maximum incoming bytes per second. Omit for unlimited.
+        download: Option<u32>,
+        /// Maximum outgoing bytes per second. Omit for unlimited.
+        upload: Option<u32>,
     },
 }
 
@@ -39,16 +39,16 @@ uniffi::custom_type!(NetworkSettings, NetworkInputs, {
     remote,
     lower: |settings| match settings.limits() {
         None => NetworkInputs::Closed,
-        Some(limits) => NetworkInputs::Limited {
+        Some(limits) => NetworkInputs::Open {
             capabilities: settings.capabilities(),
-            connections: limits.connections(),
+            connections: Some(limits.connections()),
             download: limits.download(),
             upload: limits.upload(),
         },
     },
     try_lift: |input| match input {
         NetworkInputs::Closed => Ok(NetworkSettings::CLOSED),
-        NetworkInputs::Limited { capabilities, connections, download, upload } =>
+        NetworkInputs::Open { capabilities, connections, download, upload } =>
             NetworkLimits::new(connections, download, upload)
                 .and_then(|limits| NetworkSettings::new(capabilities, limits))
                 .ok_or_else(|| invalid().into()),

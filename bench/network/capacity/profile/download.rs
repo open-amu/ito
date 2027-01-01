@@ -111,8 +111,12 @@ pub(crate) fn run(mode: &str) {
         key_version: KeyVersion::new(1).expect("key"),
         settings: NetworkSettings::new(
             [HttpTracker, OutboundTcp].into(),
-            NetworkLimits::new(grant.unwrap_or(16), download_mib << 20, 8 << 20)
-                .expect("profile ceiling"),
+            NetworkLimits::new(
+                Some(grant.unwrap_or(16)),
+                Some(download_mib << 20),
+                Some(8 << 20),
+            )
+            .expect("profile ceiling"),
         )
         .expect("policy"),
     };

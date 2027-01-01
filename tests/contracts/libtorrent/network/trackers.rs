@@ -59,7 +59,7 @@ fn step(t: &Trial, policy: &NetworkSnapshot, expected: NetworkProgress) -> Netwo
 fn settings() -> NetworkSettings {
     NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(4, 100000, 200000).expect("limits"),
+        NetworkLimits::new(Some(4), Some(100000), Some(200000)).expect("limits"),
     )
     .expect("requested tracker")
 }

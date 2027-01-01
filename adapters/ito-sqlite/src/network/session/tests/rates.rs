@@ -18,7 +18,7 @@ fn reopening_preserves_the_previous_maximum_without_renewing_its_activation() ->
     let maximum = i32::MAX as u32;
     let requested = NetworkSettings::new(
         [OutboundTcp].into(),
-        NetworkLimits::new(1, maximum, 8192).expect("profile budget"),
+        NetworkLimits::new(Some(1), Some(maximum), Some(8192)).expect("profile budget"),
     )
     .expect("TCP");
     let plan = NetworkPlan::configure(
@@ -39,7 +39,7 @@ fn reopening_preserves_the_previous_maximum_without_renewing_its_activation() ->
     let rate = NetworkLimits::MAX_SESSION_RATE;
     assert_eq!(
         active.settings().limits(),
-        NetworkLimits::new(1, rate, 8192)
+        NetworkLimits::new(Some(1), Some(rate), Some(8192))
     );
     store.close()?;
 
@@ -47,7 +47,7 @@ fn reopening_preserves_the_previous_maximum_without_renewing_its_activation() ->
     let replace = |download: u32| {
         inject(
             &db,
-            "advance_network_session",
+            "advance_session_grant",
             &format!("UPDATE network_sessions SET session_download={download} WHERE slot='latest'"),
         )
     };
@@ -60,7 +60,10 @@ fn reopening_preserves_the_previous_maximum_without_renewing_its_activation() ->
     let store = SqliteStore::open(&path, existing(original()), FixedClock)?;
     let prior = status(&store, binding).latest.expect("prior activation");
     let physical = prior.action.settings();
-    assert_eq!(physical.limits(), NetworkLimits::new(1, maximum - 1, 8192));
+    assert_eq!(
+        physical.limits(),
+        NetworkLimits::new(Some(1), Some(maximum - 1), Some(8192))
+    );
     assert_eq!(prior.action.policy.settings(), requested);
     assert_eq!(prior.action.sequence, active.sequence);
     assert_eq!(

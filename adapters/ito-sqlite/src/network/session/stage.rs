@@ -46,8 +46,10 @@ pub(super) fn decode(
 
 fn exceeds_ceiling(physical: NetworkSettings) -> bool {
     physical.limits().is_some_and(|limits| {
-        limits.download() > NetworkLimits::MAX_SESSION_RATE
-            || limits.upload() > NetworkLimits::MAX_SESSION_RATE
+        [limits.download(), limits.upload()]
+            .into_iter()
+            .flatten()
+            .any(|value| value > NetworkLimits::MAX_SESSION_RATE)
     })
 }
 
@@ -62,9 +64,9 @@ fn historical_target(action: &NetworkAction, target: NetworkSettings) -> Option<
     NetworkSettings::new(
         target.capabilities(),
         NetworkLimits::new(
-            target.limits()?.connections(),
-            requested.download().min(old),
-            requested.upload().min(old),
+            Some(target.limits()?.connections()),
+            Some(requested.download()?.min(old)),
+            Some(requested.upload()?.min(old)),
         )?,
     )
 }
@@ -78,6 +80,14 @@ pub(super) fn valid(
 ) -> bool {
     if physical.intersect(overlap) != overlap
         || (phase == NetworkPhase::Unverified && overlap != NetworkSettings::CLOSED)
+        || (matches!(
+            action.stage,
+            NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..)
+        ) && action
+            .policy
+            .settings()
+            .limits()
+            .is_some_and(|limits| limits.download().is_none() || limits.upload().is_none()))
     {
         return false;
     }

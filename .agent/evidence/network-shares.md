@@ -73,3 +73,30 @@ Across [ten connections](../../tests/contracts/libtorrent_peer/wan/managed.rs)
 each requested and received all twelve remaining blocks once, never the four
 already verified. The third reopen included four cancels. No repeat requests
 or replacement replies in this run. No injected latency or loss shaping.
+
+## Optional rates
+
+2027-01-01, macOS arm64, debug changes from `2034f30d`. The original domain
+test failed with E0599 for the default and E0308 for independent rates.
+[Storage](../../adapters/ito-sqlite/src/network/tests/encoding.rs) rejected
+the new rate encoding with CHECK 275. An old native library still passed
+the ABI check. The native contract reported a rate change failure.
+
+- 26 domain and 23 engine network tests passed. The smallest **finite**
+  bound limits the divisor. In either direction a finite task request
+  still fits the verified session range on an unlimited route.
+- 50 network contracts and five restart tests passed. [Policy kills](../../adapters/ito-sqlite/src/network/tests/interruption.rs)
+  on either side of the transaction leave the original finite pair or
+  the new divisor and the one finite direction together. Open twice.
+  [Prior stores](../../adapters/ito-sqlite/src/open/tests/upgrades/v13/network.rs)
+  cannot turn an invalid number into a new unlimited grant.
+- The [managed test](../../crates/ito-profile/src/session/network/tests/membership/rates.rs)
+  verified both physical grants at each change, including one capped
+  task and one uncapped task. Nine conversion tests passed in that build.
+  These tasks had no tracker addresses. The checks observe budgets,
+  writer identity and agreement with the driver, without timing a download.
+- Six [native](../../tests/contracts/libtorrent/network.rs) and [restart cases](../../tests/faults/network/physical.rs)
+  passed. Kill the issuer after physical preparation and activation with
+  either or both directions unlimited. A surviving driver must receive
+  one inspection and no repeat send. Seven [managed cuts](../../tests/faults/profile/network.rs)
+  each require explicit confirmation on two subsequent opens.

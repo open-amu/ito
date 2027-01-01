@@ -31,7 +31,7 @@ fn create() -> OpenMode {
 
 fn tcp(connections: u32) -> NetworkSettings {
     let caps = NetworkCapabilities::from([NetworkCapability::OutboundTcp]);
-    let limits = NetworkLimits::new(connections, 10, 10).expect("limits");
+    let limits = NetworkLimits::new(Some(connections), Some(10), Some(10)).expect("limits");
     NetworkSettings::new(caps, limits).expect("request")
 }
 

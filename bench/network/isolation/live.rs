@@ -72,7 +72,7 @@ impl Live {
             .remove(3, selected.execution().task, selected.control_version());
         let peers = trial.driver.swarm(trial.binding).expect("swarm");
         assert_eq!(peers.encrypted_peers, 1);
-        assert_eq!(peers.download_limit, 4 * MIB);
+        assert_eq!(peers.download_limit, Some(4 * MIB));
         assert!(!peers.upload_enabled);
         trial.driver.start_transfer(&selected).expect("payload");
         let mut active = Self {

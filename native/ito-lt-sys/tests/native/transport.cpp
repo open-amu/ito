@@ -1,4 +1,4 @@
-// The transport ABI controls a switch and two finite budgets only. Every
+// The transport ABI controls a switch and two independent budgets. Every
 // route stays blocked before load, during activation and after withdrawal.
 #include "torrent/fixture.hpp"
 #include "transport/drift.hpp"
@@ -38,11 +38,14 @@ void invalid_grants(uint64_t owner)
     for (auto count : {0u, ITO_LT_SESSION_CONNECTIONS + 1u, UINT32_MAX})
         verify(ito_lt_torrent_configure_transport(owner, count, 7, 11) == ITO_LT_INVALID,
                "invalid connection count");
-    for (auto rate : {0u, ITO_LT_SESSION_RATE + 1u, uint32_t(INT32_MAX), UINT32_MAX})
+    for (auto rate : {0u, ITO_LT_SESSION_RATE + 1u, uint32_t(INT32_MAX), 0x80000001u, UINT32_MAX})
         verify(ito_lt_torrent_configure_transport(owner, 1, rate, 1) == ITO_LT_INVALID
                && ito_lt_torrent_configure_transport(owner, 1, 1, rate) == ITO_LT_INVALID,
                "invalid rate accepted");
-    verify(ito_lt_torrent_configure_transport(owner, 1, 0, 0) == ITO_LT_INVALID
+    verify(ito_lt_torrent_configure_transport(owner, 0, ITO_LT_UNLIMITED_RATE, ITO_LT_UNLIMITED_RATE) == ITO_LT_INVALID
+           && ito_lt_torrent_configure_transport(owner, 1, 0, ITO_LT_UNLIMITED_RATE) == ITO_LT_INVALID
+           && ito_lt_torrent_configure_transport(owner, 1, ITO_LT_UNLIMITED_RATE, 0) == ITO_LT_INVALID
+           && ito_lt_torrent_configure_transport(owner, 1, 0, 0) == ITO_LT_INVALID
            && ito_lt_torrent_configure_transport(owner, 0, 1, 0) == ITO_LT_INVALID
            && ito_lt_torrent_configure_transport(owner, 0, 0, 1) == ITO_LT_INVALID,
            "invalid closure accepted");
@@ -72,8 +75,14 @@ void exact_transport()
     verify(load(owner, metadata()) == ITO_LT_OK, "transport load failed");
     observed(owner, {});
     constexpr uint32_t max = ITO_LT_SESSION_RATE;
+    constexpr uint32_t unlimited = ITO_LT_UNLIMITED_RATE;
     for (auto request : {ito_lt_transport{1, 1, 1},
                           ito_lt_transport{ITO_LT_SESSION_CONNECTIONS, max, max},
+                          ito_lt_transport{4, unlimited, max},
+                          ito_lt_transport{4, 1, unlimited},
+                          ito_lt_transport{4, unlimited, unlimited},
+                          ito_lt_transport{4, unlimited, unlimited},
+                          ito_lt_transport{},
                           ito_lt_transport{4, 2048, 1024}, ito_lt_transport{}}) {
         verify(ito_lt_torrent_configure_transport(owner, request.connections, request.download,
             request.upload) == ITO_LT_OK, "valid assignment failed");
@@ -83,7 +92,8 @@ void exact_transport()
     verify(ito_lt_torrent_close(owner) == ITO_LT_OK, "transport close failed");
     verify(ito_lt_torrent_inspect_transport(owner, &actual) == ITO_LT_STALE
            && actual.connections == 91 && actual.download == 92 && actual.upload == 93
-           && ito_lt_torrent_configure_transport(owner, 0, 0, 0) == ITO_LT_STALE,
+           && ito_lt_torrent_configure_transport(owner, 0, 0, 0) == ITO_LT_STALE
+           && ito_lt_torrent_configure_transport(owner, 1, ITO_LT_UNLIMITED_RATE, 1) == ITO_LT_STALE,
            "retired transport remained reachable");
 }
 
@@ -121,7 +131,9 @@ try {
     contract::torrent::startup::only_the_swarm_class_gets_one_initial_credit_before_connecting();
     contract::torrent::startup::low_rates_and_uncapped_metadata_keep_the_original_scheduler();
     contract::torrent::startup::reapplying_or_reopening_a_grant_cannot_mint_more_bandwidth();
-    contract::torrent::startup::withdrawal_settles_disconnected_requests_before_reopening();
+    contract::torrent::startup::a_free_direction_preserves_the_other_allowance();
+    for (bool unlimited_upload : {false, true})
+        contract::torrent::startup::withdrawal_settles_disconnected_requests_before_reopening(unlimited_upload);
     contract::torrent::only_swarm_and_tracker_routes_can_support_upload_without_granting_it();
     contract::torrent::exact_transport();
     contract::torrent::failure_preserves_withdrawal();

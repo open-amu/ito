@@ -114,6 +114,11 @@ fn a_failed_source_key_upgrade_keeps_the_whole_old_catalog_and_backup() -> Resul
     failed_upgrade("guard_source_keys", "source_keys")
 }
 
+#[test]
+fn a_failed_rate_upgrade_restores_the_old_tables_and_both_copies() -> Result<()> {
+    failed_upgrade("issue_session_budget", "task_edits")
+}
+
 fn failed_upgrade(trigger: &str, table: &str) -> Result<()> {
     let dir = crate::fixture::tempdir()?;
     let path = file::local_path(&dir.path().join("host.db"))?;

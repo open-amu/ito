@@ -18,7 +18,7 @@ use std::time::Instant;
 
 fn review<const N: usize>(id: u64, features: [NetworkCapability; N]) -> crate::EffectiveNetwork {
     let caps = NetworkCapabilities::ALL;
-    let limits = NetworkLimits::new(16, 65_536, 8_192).expect("limits");
+    let limits = NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("limits");
     NetworkPolicy::rebuild(
         NetworkVersion::new(id).expect("version"),
         NetworkSettings::new(features.into(), limits).expect("settings"),

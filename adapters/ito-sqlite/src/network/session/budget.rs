@@ -49,14 +49,16 @@ pub(super) fn check(db: &Connection, next: &NetworkRecord) -> Result<()> {
 }
 
 fn fits(profile: NetworkLimits, requested: NetworkLimits, used: [u64; 3]) -> bool {
-    let limits = |v: NetworkLimits| [v.connections(), v.download(), v.upload()];
+    let limits = |v: NetworkLimits| [Some(v.connections()), v.download(), v.upload()];
     used.into_iter()
         .zip(limits(requested))
         .zip(limits(profile))
-        .all(|((allocated, add), max)| {
-            allocated
+        .all(|((allocated, add), max)| match (max, add) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(max), Some(add)) => allocated
                 .checked_add(u64::from(add))
-                .is_some_and(|sum| sum <= u64::from(max))
+                .is_some_and(|sum| sum <= u64::from(max)),
         })
 }
 
@@ -65,9 +67,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unlimited_rates_do_not_consume_each_other_or_remove_connection_limits() {
+        let both = NetworkLimits::new(Some(8), None, None).expect("unlimited");
+        let finite = NetworkLimits::new(Some(8), None, Some(5)).expect("finite upload");
+        assert!(fits(both, both, [0, u64::MAX, u64::MAX]));
+        assert!(!fits(both, both, [1, 0, 0]));
+        assert!(!fits(finite, both, [0, 0, 0]));
+        assert!(fits(finite, finite, [0, u64::MAX, 0]));
+        assert!(!fits(finite, finite, [0, 0, 1]));
+    }
+
+    #[test]
     fn an_exact_fit_is_allowed_but_one_more_connection_or_byte_in_either_direction_is_not() {
-        let profile = NetworkLimits::new(8, 16384, 4096).expect("profile");
-        let request = NetworkLimits::new(3, 12384, 3096).expect("slice");
+        let profile = NetworkLimits::new(Some(8), Some(16384), Some(4096)).expect("profile");
+        let request = NetworkLimits::new(Some(3), Some(12384), Some(3096)).expect("slice");
         let remaining = [5, 4000, 1000];
         assert!(fits(profile, request, remaining));
         for index in 0..3 {

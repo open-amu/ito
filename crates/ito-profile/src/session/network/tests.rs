@@ -126,7 +126,7 @@ fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
                 NetworkCapability::HttpTracker,
             ]
             .into(),
-            NetworkLimits::new(connections, 65_536, 8_192).expect("budget"),
+            NetworkLimits::new(Some(connections), Some(65_536), Some(8_192)).expect("budget"),
         )
         .expect("transport");
         let policy = host
@@ -189,7 +189,7 @@ fn check_reopened_network(move_root: bool) {
     let timeout = Duration::from_secs(15);
     let settings = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("budget"),
     )
     .expect("transport");
     for switching in [true, false] {

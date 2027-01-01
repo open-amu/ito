@@ -17,7 +17,7 @@ fn closing_the_host_policy_forgets_a_refused_gateway_even_when_no_listener_is_se
     let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
     let requested = NetworkSettings::new(
         [Listen, PortMapping].into(),
-        NetworkLimits::new(16, 65_536, 8192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8192)).expect("budget"),
     )
     .expect("mapped listener");
     let publish = |settings, shares, switching| {
@@ -84,7 +84,7 @@ fn unverified_protocols_do_not_prove_missing_sources_or_active_discovery() {
             &network.policy().expect("prior"),
             NetworkSettings::new(
                 [OutboundTcp, HttpTracker].into(),
-                NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+                NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("budget"),
             )
             .expect("transport"),
             Default::default(),
@@ -132,7 +132,7 @@ fn a_changed_policy_expires_an_old_network_observation_on_queries_and_both_list_
     let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
     let settings = NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("budget"),
     )
     .expect("transport");
     let publish = |switching| {

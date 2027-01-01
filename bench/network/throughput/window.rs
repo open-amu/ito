@@ -71,7 +71,11 @@ fn drive<W: ManagedWrite<Payload = PayloadHandle>>(
     let ready = poll("handshakes", || {
         let status = trial.driver.swarm(trial.binding).expect("policy");
         assert_eq!(status.encrypted_peers, 0);
-        assert_eq!((status.download_limit, status.upload_limit), mode.limits());
+        let (download, upload) = mode.limits();
+        assert_eq!(
+            (status.download_limit, status.upload_limit),
+            (Some(download), Some(upload))
+        );
         assert!(!status.upload_enabled && status.accepted_bytes == 0);
         (status.plaintext_peers as usize == peers).then_some(status)
     });
@@ -104,7 +108,11 @@ fn drive<W: ManagedWrite<Payload = PayloadHandle>>(
         let command = next(&commands, &trial, pump, deadline);
         match command.as_str() {
             "limits" if !active && (pressure || matches!(mode, Mode::Seed)) => {
-                println!("limits {} {}", ready.download_limit, ready.upload_limit);
+                println!(
+                    "limits {} {}",
+                    ready.download_limit.expect("finite download"),
+                    ready.upload_limit.expect("finite upload")
+                );
             }
             "snapshot" if pressure => snapshot(&trial),
             "sample" if !pressure => sample(&trial),

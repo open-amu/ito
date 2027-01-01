@@ -1,7 +1,7 @@
 //! A task can decline part of its allocation. Unspecified ceilings inherit
 //! the positive share, even when the host changes the session count.
 
-use super::NetworkLimits;
+use super::{NetworkLimits, valid};
 use core::num::NonZeroU32;
 
 /// Optional ceilings on one download. Rates are payload bytes per second.
@@ -31,14 +31,6 @@ impl TaskLimits {
         download: Option<u32>,
         upload: Option<u32>,
     ) -> Option<Self> {
-        fn valid(value: Option<u32>) -> Option<Option<NonZeroU32>> {
-            match value {
-                None => Some(None),
-                Some(n) => Some(Some(
-                    NonZeroU32::new(n).filter(|v| v.get() <= i32::MAX as u32)?,
-                )),
-            }
-        }
         Some(Self {
             connections: valid(connections)?,
             download: valid(download)?,
@@ -62,10 +54,13 @@ impl TaskLimits {
     }
 
     pub(in crate::network) fn constrain(self, share: NetworkLimits) -> NetworkLimits {
+        let bounded = |rate: NonZeroU32| {
+            rate.min(NonZeroU32::new(NetworkLimits::MAX_SESSION_RATE).unwrap_or(NonZeroU32::MIN))
+        };
         share.intersect(NetworkLimits {
             connections: self.connections().unwrap_or(share.connections),
-            download: self.download().unwrap_or(share.download),
-            upload: self.upload().unwrap_or(share.upload),
+            download: self.download.map(bounded),
+            upload: self.upload.map(bounded),
         })
     }
 }

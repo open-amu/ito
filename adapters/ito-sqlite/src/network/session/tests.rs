@@ -11,6 +11,7 @@ mod outcome;
 mod permissions;
 mod publication;
 mod rates;
+mod unlimited;
 mod validation;
 
 use crate::{
@@ -102,7 +103,7 @@ fn configure(store: &SqliteStore, connections: u32) -> NetworkPolicy {
     let current = store.network_policy(store.history).expect("policy");
     let requested = NetworkSettings::new(
         [OutboundTcp, Dht, Pex].into(),
-        NetworkLimits::new(connections, 2048, 1024).expect("limits"),
+        NetworkLimits::new(Some(connections), Some(2048), Some(1024)).expect("limits"),
     )
     .expect("absolute settings");
     let plan = NetworkPlan::configure(

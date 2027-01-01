@@ -222,7 +222,7 @@ fn a_completed_writers_active_upload_cannot_survive_a_new_network_version() {
         ito_runtime::Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
     let settings = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("budget"),
     )
     .expect("transport");
     let open = network

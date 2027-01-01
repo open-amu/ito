@@ -7,7 +7,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 网络策略、网络策略版本 | `NetworkPolicy`, `NetworkVersion` | Profile-wide policy within one store epoch, closed at first. The version also covers changed conditions | Leaves task intent and revisions alone |
-| 网络设置、网络预算、网络条件 | `NetworkSettings`, `NetworkLimits`, `NetworkConditions` | Allowed capabilities, finite limits, and conditions that can only narrow them | Zero never means unlimited |
+| 网络设置、网络预算、网络条件 | `NetworkSettings`, `NetworkLimits`, `NetworkConditions` | Allowed capabilities, a finite connection total and an optional positive rate per direction. Conditions can only narrow them | Zero never means unlimited |
+| 不限速 | `NetworkLimits::download`, `NetworkLimits::upload` | An absent profile rate leaves that direction unlimited. Task ceilings still apply | A closed network has no budget |
 | 网络预算份数 | `budget_shares`, `configure_shared` | Versioned divisor of the connection and transfer limits before applying each session ceiling | Physical authority still requires confirmation |
 | 会话网络份额 | `NetworkShares`, `budget_shares` | One candidate per eligible binding, combined before changing the managed divisor | A pending withdrawal remains charged |
 | 单个任务的上限 | `TaskLimits` | Optional positive ceilings on connections and on payload bytes per second in each direction. Absent fields inherit the assigned share | Cannot enlarge or enable the profile budget |
@@ -69,7 +70,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
-| 已保存的联网设置 | `network_settings` | Read requested capabilities and finite totals in storage | Does not confirm the connection for this open |
+| 已保存的联网设置 | `network_settings` | Read saved capabilities, connection count and optional rates | Does not confirm the connection for this open |
 | 受管配置不支持的联网能力 | `ProfileError::UnsupportedNetwork` | Complete set of requested capabilities missing from this managed build | Neither a denial for one session nor an outage |
 | 系统域名解析 | `Resolver`, system DNS | Resolve absolute names away from announcement workers. Check every answer before use | A system miss never proves a private site failed |
 | 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, `pex_peers`, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |

@@ -24,7 +24,7 @@ fn open(app: &ProfileClient, worker: &mut SessionWorker<'_>, binding: Binding) {
                     NetworkCapability::HttpTracker,
                 ]
                 .into(),
-                NetworkLimits::new(8, 65_536, 8192).expect("budget"),
+                NetworkLimits::new(Some(8), Some(65_536), Some(8192)).expect("budget"),
             )
             .expect("transport"),
             Default::default(),

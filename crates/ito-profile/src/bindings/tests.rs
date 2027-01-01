@@ -114,7 +114,7 @@ fn uncertain_storage_is_never_a_short_refusal_in_a_foreign_exception() {
 fn network_inputs_never_turn_zero_or_unknown_budgets_into_active_grants() {
     use crate::{NetworkInputs, NetworkLimits, NetworkSettings, NetworkVersion};
     assert_eq!(convert(NetworkSettings::CLOSED), NetworkSettings::CLOSED);
-    let limits = NetworkLimits::new(1, 2, 3).expect("limits");
+    let limits = NetworkLimits::new(Some(1), Some(2), Some(3)).expect("limits");
     let settings = NetworkSettings::new(NetworkCapabilities::ALL, limits).expect("settings");
     assert_eq!(convert(settings), settings);
     for (capabilities, connections, download, upload) in [
@@ -124,14 +124,26 @@ fn network_inputs_never_turn_zero_or_unknown_budgets_into_active_grants() {
         (NetworkCapabilities::ALL, 1, 1, 0),
         (NetworkCapabilities::ALL, 1, u32::MAX, 1),
     ] {
-        let bad = NetworkInputs::Limited {
+        let bad = NetworkInputs::Open {
             capabilities,
-            connections,
-            download,
-            upload,
+            connections: Some(connections),
+            download: Some(download),
+            upload: Some(upload),
         };
         let bytes = <NetworkInputs as Lower<UniFfiTag>>::lower(bad);
         assert!(<NetworkSettings as Lift<UniFfiTag>>::try_lift(bytes).is_err());
+    }
+    for (download, upload) in [(None, None), (None, Some(1)), (Some(2), None)] {
+        let input = NetworkInputs::Open {
+            capabilities: NetworkCapabilities::ALL,
+            connections: None,
+            download,
+            upload,
+        };
+        let bytes = <NetworkInputs as Lower<UniFfiTag>>::lower(input);
+        let value = <NetworkSettings as Lift<UniFfiTag>>::try_lift(bytes).expect("settings");
+        assert_eq!(value.limits(), NetworkLimits::new(None, download, upload));
+        assert_eq!(convert(value), value);
     }
     assert!(<NetworkVersion as Lift<UniFfiTag>>::try_lift(u64::MAX).is_err());
 }
@@ -202,7 +214,7 @@ fn a_foreign_root_list_cannot_redirect_a_task_through_an_empty_path() {
         .expect("roots");
     let lowered = <ProfileOptions as Lower<UniFfiTag>>::lower(options);
     let mut inputs = <OpenInputs as Lift<UniFfiTag>>::try_lift(lowered).expect("input");
-    assert_eq!(inputs.additional, [second.clone()]);
+    assert_eq!(inputs.additional.as_slice(), std::slice::from_ref(&second));
     let add = AddOptions::default().output(second.clone());
     assert_eq!(convert(add.clone()), add);
     inputs.additional.push(second);

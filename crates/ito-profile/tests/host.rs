@@ -74,7 +74,7 @@ fn build_information_matches_acceptance_of_every_network_capability() {
     .expect("create");
     let mut saved = NetworkSettings::CLOSED;
     assert_eq!(host.network_settings(), Ok(saved));
-    let limits = NetworkLimits::new(150, 65536, 32768).expect("totals");
+    let limits = NetworkLimits::new(Some(150), Some(65536), Some(32768)).expect("totals");
     for feature in NetworkCapability::ALL {
         let proposed =
             NetworkSettings::new([OutboundTcp, feature].into(), limits).expect("proposed");
@@ -153,7 +153,7 @@ fn the_host_can_name_provider_errors_without_a_restore_provider() {
 
 #[test]
 fn the_host_can_request_finite_limits_and_reject_an_invalid_tracker() {
-    let limits = NetworkLimits::new(8, 65_536, 4_096).expect("positive limits");
+    let limits = NetworkLimits::new(Some(8), Some(65_536), Some(4_096)).expect("positive limits");
     let capabilities = NetworkCapabilities::from([
         NetworkCapability::OutboundTcp,
         NetworkCapability::HttpsTracker,

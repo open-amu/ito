@@ -94,7 +94,7 @@ fn configure<D>(
     let settings = if open {
         NetworkSettings::new(
             caps,
-            NetworkLimits::new(4, 2_000_000, 1_000_000).expect("limits"),
+            NetworkLimits::new(Some(4), Some(2_000_000), Some(1_000_000)).expect("limits"),
         )
         .expect("policy")
     } else {

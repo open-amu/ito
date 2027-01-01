@@ -44,7 +44,7 @@ fn only_the_site_can_introduce_private_peers_and_revocation_hides_identity() {
         privacy: SourcePrivacy::Private,
         ..context()
     };
-    let limits = NetworkLimits::new(4, 100000, 200000).expect("limits");
+    let limits = NetworkLimits::new(Some(4), Some(100000), Some(200000)).expect("limits");
     let settings = NetworkSettings::new([OutboundTcp, HttpsTracker].into(), limits).expect("site");
     let wider = NetworkSettings::new(
         [OutboundTcp, HttpsTracker, HttpTracker, UdpTracker, Dht].into(),

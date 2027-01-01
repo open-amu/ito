@@ -64,7 +64,7 @@ fn missing_system_roots_block_only_the_task_that_needs_https() {
     }
     let policy = NetworkSettings::new(
         [OutboundTcp, HttpsTracker].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("rates"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("rates"),
     )
     .expect("HTTPS");
     profile

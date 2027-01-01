@@ -68,7 +68,7 @@ fn reconnect(change: Change, candidate: Candidate) {
         );
         let policy = NetworkSettings::new(
             [OutboundTcp, HttpsTracker].into(),
-            NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+            NetworkLimits::new(Some(16), Some(2_000_000), Some(1_000_000)).expect("rates"),
         )
         .expect("private HTTPS");
         (select_from(&app, &peer::private(), &endpoint), policy)
@@ -151,9 +151,9 @@ fn reconnect(change: Change, candidate: Candidate) {
         }
         Change::Limits | Change::Rates => {
             let limits = if matches!(change, Change::Rates) {
-                NetworkLimits::new(16, 1_000_000, 500_000)
+                NetworkLimits::new(Some(16), Some(1_000_000), Some(500_000))
             } else {
-                NetworkLimits::new(8, 2_000_000, 1_000_000)
+                NetworkLimits::new(Some(8), Some(2_000_000), Some(1_000_000))
             }
             .expect("lower limit");
             let settings = NetworkSettings::new(policy.capabilities(), limits).expect("limits");

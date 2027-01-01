@@ -33,7 +33,8 @@ const CLOSED: NetworkSettings = NetworkSettings::CLOSED;
 fn limits(parts: u32) -> NetworkSettings {
     NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(8 / parts, 65_536 / parts, 8192 / parts).expect("finite"),
+        NetworkLimits::new(Some(8 / parts), Some(65_536 / parts), Some(8192 / parts))
+            .expect("finite"),
     )
     .expect("tracker")
 }

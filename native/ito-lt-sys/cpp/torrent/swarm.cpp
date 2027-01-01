@@ -139,10 +139,15 @@ uint32_t Owner::swarm(ito_lt_swarm& observation)
     // Count only completed handshakes. A plain transport has neither RC4
     // payloads nor the obfuscated handshake of plaintext_encrypted.
     if (network_.swarm() && (network_.plaintext() ? encrypted : plaintext)) return ITO_LT_FAILED;
-    auto const limits = backend_->get_peer_class(lt::session::global_peer_class_id);
-    int const down = network_.tracked_transfer() ? limits.download_limit : handle.download_limit();
-    int const up = network_.tracked_transfer() ? limits.upload_limit : handle.upload_limit();
-    if (down <= 0 || up <= 0) return ITO_LT_FAILED;
+    ito_lt_transport limits{};
+    if (network_.tracked_transfer()) {
+        limits = transport_.physical(*backend_);
+    } else {
+        limits.download = static_cast<uint32_t>(handle.download_limit());
+        limits.upload = static_cast<uint32_t>(handle.upload_limit());
+        if (!Transport::valid_rate(limits.download) || !Transport::valid_rate(limits.upload))
+            return ITO_LT_FAILED;
+    }
     auto const grant = disk_.upload().status();
     bool eligible = false;
     if (grant.permission) {
@@ -163,7 +168,7 @@ uint32_t Owner::swarm(ito_lt_swarm& observation)
     }
     observation = {network_.uploaded(), grant.rejected, backend_->listen_port(), encrypted,
                    incoming, grant.enabled, eligible, grant.pending, grant.suspect >= 0,
-                   static_cast<uint32_t>(down), static_cast<uint32_t>(up), plaintext, accepted, pex};
+                   limits.download, limits.upload, plaintext, accepted, pex};
     return ITO_LT_OK;
 }
 }

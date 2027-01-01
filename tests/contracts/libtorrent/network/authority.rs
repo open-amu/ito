@@ -81,7 +81,7 @@ fn a_false_host_capability_report_cannot_activate_an_unsupported_native_feature(
     let t = Trial::new(pieces::metadata(), 64);
     let requested = NetworkSettings::new(
         [OutboundTcp, Dht].into(),
-        NetworkLimits::new(8, 65536, 8192).expect("finite limits"),
+        NetworkLimits::new(Some(8), Some(65536), Some(8192)).expect("finite limits"),
     )
     .expect("unsupported discovery");
     let policy = configure(&t.host, requested);

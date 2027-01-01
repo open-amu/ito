@@ -164,11 +164,12 @@ fn check_interrupted_send(role: &str) {
     assert_eq!(u32::from(original.policy.budget_shares().get()), shares);
     assert_eq!(
         original.policy.settings().limits(),
-        NetworkLimits::new(8, 65536, 8192)
+        NetworkLimits::new(Some(8), Some(65536), Some(8192))
     );
     let observed = NetworkSettings::new(
         [OutboundTcp, HttpsTracker].into(),
-        NetworkLimits::new(8 / shares, 65536 / shares, 8192 / shares).expect("limits"),
+        NetworkLimits::new(Some(8 / shares), Some(65536 / shares), Some(8192 / shares))
+            .expect("limits"),
     )
     .expect("site only");
     assert_eq!(original.effective().settings(), observed);

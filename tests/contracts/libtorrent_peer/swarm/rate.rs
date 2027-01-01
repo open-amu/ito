@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 fn maximum() -> NetworkLimits {
     let rate = i32::MAX as u32;
-    let limits = NetworkLimits::new(1, rate, rate).expect("host budget");
+    let limits = NetworkLimits::new(Some(1), Some(rate), Some(rate)).expect("host budget");
     let tcp = NetworkCapability::OutboundTcp;
     let settings = NetworkSettings::new([tcp].into(), limits).expect("outbound");
     let policy = NetworkPolicy::initial()
@@ -46,8 +46,12 @@ fn maximum() -> NetworkLimits {
 fn the_largest_session_budget_allows_a_complete_download_and_upload_without_per_block_stalls() {
     let limits = maximum();
     let (mut seed, port, magnet) = Seed::launch(Format::V1, Availability::SecureFull);
-    let swarm =
-        LoopbackSwarm::new(&[port], limits.download(), limits.upload()).expect("session rates");
+    let swarm = LoopbackSwarm::new(
+        &[port],
+        limits.download().expect("finite download"),
+        limits.upload().expect("finite upload"),
+    )
+    .expect("session rates");
     let trial = Trial::attach(|session, history, download, manifest| {
         Libtorrent::from_swarm(session, history, download, manifest, magnet, swarm, 256)
             .expect("encrypted swarm")

@@ -55,7 +55,7 @@ impl Resolver for Bootstrap {
 }
 
 fn settings() -> NetworkSettings {
-    let limits = NetworkLimits::new(8, 65_536, 8_192).expect("bounded");
+    let limits = NetworkLimits::new(Some(8), Some(65_536), Some(8_192)).expect("bounded");
     NetworkSettings::new([OutboundTcp, Dht].into(), limits).expect("DHT only")
 }
 

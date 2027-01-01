@@ -80,11 +80,10 @@ fn add_download(
     // With Listen, opt into PortMapping for NAT-PMP. Listening::Active
     // reports the local port and a separate Mapping result.
     let features = [OutboundTcp, Ipv6, HttpTracker, Dht, Pex];
-    let budget = NetworkSettings::new(
-        features.into(),
-        NetworkLimits::new(12, 8 << 20, 1 << 20).ok_or("invalid limits")?,
-    )
-    .ok_or("empty capabilities")?;
+    // Connection defaults and no rate limits. An explicit cap can be
+    // independent, for example NetworkLimits::new(None, None, Some(1 << 20)).
+    let budget = NetworkSettings::new(features.into(), NetworkLimits::default())
+        .ok_or("empty capabilities")?;
     let policy = profile.configure_network(
         budget,
         NetworkConditions {

@@ -1,7 +1,7 @@
 //! Issue in one transaction with the original snapshot. Only an exact
 //! readback may change the phase, and never the inputs of that send.
 
-use super::codec;
+use super::{codec, record::rate};
 use crate::{Result, StoreError};
 use ito_domain::NetworkLimits;
 use ito_ports::network::{NetworkPhase, NetworkRecord, NetworkStage};
@@ -58,8 +58,8 @@ fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Resu
             action.policy.network_version().get(),
             settings.capabilities().bits(),
             limits.map(NetworkLimits::connections),
-            limits.map(NetworkLimits::download),
-            limits.map(NetworkLimits::upload),
+            rate(limits, NetworkLimits::download),
+            rate(limits, NetworkLimits::upload),
             conditions.metered,
             conditions.low_battery,
             conditions.paused,
@@ -74,14 +74,14 @@ fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Resu
             codec::decision(&effective),
             record.overlap.capabilities().bits(),
             overlap.map(NetworkLimits::connections),
-            overlap.map(NetworkLimits::download),
-            overlap.map(NetworkLimits::upload),
+            rate(overlap, NetworkLimits::download),
+            rate(overlap, NetworkLimits::upload),
             stage,
             prepared,
             physical.capabilities().bits(),
             budgets.map(NetworkLimits::connections),
-            budgets.map(NetworkLimits::download),
-            budgets.map(NetworkLimits::upload),
+            rate(budgets, NetworkLimits::download),
+            rate(budgets, NetworkLimits::upload),
             effective.settings().capabilities().bits(),
             effective.explicit_peer_denial().is_none(),
             action.policy.budget_shares().get(),

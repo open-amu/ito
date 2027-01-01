@@ -137,7 +137,7 @@ fn a_withdrawal_without_metadata_cannot_reopen_a_private_listener() {
     let view = facts(live_tasks()[3].clone());
     let settings = NetworkSettings::new(
         [NetworkCapability::Listen].into(),
-        NetworkLimits::new(2, 1024, 1024).expect("limits"),
+        NetworkLimits::new(Some(2), Some(1024), Some(1024)).expect("limits"),
     )
     .expect("listener");
     let policy = plan_configure(history(), &policy(), settings, NetworkConditions::default())
@@ -191,7 +191,7 @@ fn a_writer_cannot_accept_the_uncapped_or_old_preference_echo() {
     let original = issue(&view, &empty());
     view.transfer.limits = TaskLimits::new(None, Some(111), Some(222)).expect("rates");
     let plan = issue(&view, &empty());
-    let bound = NetworkLimits::new(1, 111, 222);
+    let bound = NetworkLimits::new(Some(1), Some(111), Some(222));
     let inspect = assess(history(), &policy(), &view, binding(), context()).expect("authorized");
     assert_eq!(inspect.effective().settings().limits(), bound);
     let action = &plan.next().action;

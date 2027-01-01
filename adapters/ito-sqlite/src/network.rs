@@ -16,6 +16,7 @@ use rusqlite::Connection;
 
 pub(crate) fn validate(db: &Connection) -> Result<()> {
     crate::sources::validate(db)?;
+    record::validate_rates(db)?;
     session::validate(db, &record::load(db)?)
 }
 

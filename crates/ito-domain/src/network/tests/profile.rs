@@ -9,7 +9,7 @@ fn each_share_is_positive_rounded_down_and_bound_by_the_native_session_ceiling()
     let maximum = i32::MAX as u32;
     let full = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(256, maximum, 7).expect("full budget"),
+        NetworkLimits::new(Some(256), Some(maximum), Some(7)).expect("full budget"),
     )
     .expect("request");
     let shares = NonZeroU8::new(2).expect("two shares");
@@ -20,7 +20,11 @@ fn each_share_is_positive_rounded_down_and_bound_by_the_native_session_ceiling()
     assert_eq!(split.settings(), full);
     assert_eq!(
         split.evaluate(context()).settings().limits(),
-        NetworkLimits::new(NetworkLimits::MAX_SESSION_CONNECTIONS, maximum / 2, 3)
+        NetworkLimits::new(
+            Some(NetworkLimits::MAX_SESSION_CONNECTIONS),
+            Some(maximum / 2),
+            Some(3)
+        )
     );
     assert_eq!(
         split.configure_shared(full, split.conditions(), shares),
@@ -33,7 +37,7 @@ fn each_share_is_positive_rounded_down_and_bound_by_the_native_session_ceiling()
     assert_eq!(tiny.network_version().get(), 3);
     assert_eq!(
         tiny.evaluate(context()).settings().limits(),
-        NetworkLimits::new(1, maximum / 255, 1)
+        NetworkLimits::new(Some(1), Some(maximum / 255), Some(1))
     );
     let closed = tiny
         .configure_shared(initial.settings(), initial.conditions(), shares)
@@ -151,18 +155,19 @@ fn the_last_representable_transition_allows_only_an_exact_replay() {
 }
 
 #[test]
-fn every_finite_limit_accepts_the_signed_maximum_and_rejects_unlimited_or_larger_values() {
+fn every_finite_limit_accepts_the_signed_maximum_and_rejects_zero_or_larger_values() {
     let upper = i32::MAX as u32;
     for bad in [0, upper + 1, u32::MAX] {
-        assert_eq!(NetworkLimits::new(bad, 1, 1), None);
-        assert_eq!(NetworkLimits::new(1, bad, 1), None);
-        assert_eq!(NetworkLimits::new(1, 1, bad), None);
+        assert_eq!(NetworkLimits::new(Some(bad), Some(1), Some(1)), None);
+        assert_eq!(NetworkLimits::new(Some(1), Some(bad), Some(1)), None);
+        assert_eq!(NetworkLimits::new(Some(1), Some(1), Some(bad)), None);
     }
     for value in [1, upper] {
-        let limits = NetworkLimits::new(value, value, value).expect("within range");
+        let limits =
+            NetworkLimits::new(Some(value), Some(value), Some(value)).expect("within range");
         assert_eq!(
             (limits.connections(), limits.download(), limits.upload()),
-            (value, value, value)
+            (value, Some(value), Some(value))
         );
         assert_eq!(
             NetworkSettings::new(NetworkCapabilities::NONE, limits),
@@ -220,7 +225,8 @@ fn the_persistent_encoding_is_independent_of_insertion_order_and_rejects_future_
 #[test]
 fn a_profile_can_budget_many_sessions_but_each_execution_fits_its_receive_window() {
     for (requested, expected) in [(1, 1), (16, 16), (17, 16), (i32::MAX as u32, 16)] {
-        let limits = NetworkLimits::new(requested, 65536, 2048).expect("profile budget");
+        let limits =
+            NetworkLimits::new(Some(requested), Some(65536), Some(2048)).expect("profile budget");
         let settings = NetworkSettings::new([NetworkCapability::OutboundTcp].into(), limits)
             .expect("TCP request");
         let policy = NetworkPolicy::initial()
@@ -231,7 +237,7 @@ fn a_profile_can_budget_many_sessions_but_each_execution_fits_its_receive_window
         let effective = policy.evaluate(context());
         assert_eq!(
             effective.settings().limits(),
-            NetworkLimits::new(expected, 65536, 2048)
+            NetworkLimits::new(Some(expected), Some(65536), Some(2048))
         );
     }
 }
@@ -242,7 +248,8 @@ fn session_rates_match_the_native_bandwidth_classes_in_each_direction() {
     assert_eq!(NetworkLimits::MAX_SESSION_RATE, maximum);
     for download in [1, maximum, maximum + 1, i32::MAX as u32] {
         for upload in [1, maximum, maximum + 1, i32::MAX as u32] {
-            let requested = NetworkLimits::new(1, download, upload).expect("profile bounds");
+            let requested =
+                NetworkLimits::new(Some(1), Some(download), Some(upload)).expect("profile bounds");
             let settings = NetworkSettings::new([NetworkCapability::OutboundTcp].into(), requested)
                 .expect("TCP");
             let policy = NetworkPolicy::initial()
@@ -252,7 +259,11 @@ fn session_rates_match_the_native_bandwidth_classes_in_each_direction() {
             assert_eq!(policy.settings().limits(), Some(requested));
             assert_eq!(
                 policy.evaluate(context()).settings().limits(),
-                NetworkLimits::new(1, download.min(maximum), upload.min(maximum))
+                NetworkLimits::new(
+                    Some(1),
+                    Some(download.min(maximum)),
+                    Some(upload.min(maximum))
+                )
             );
         }
     }
@@ -273,12 +284,12 @@ fn task_caps_only_narrow_the_share_and_cannot_open_a_denied_route() {
     let caps = TaskLimits::new(Some(2), Some(125), Some(300)).expect("finite");
     assert_eq!(
         share.limited_by(caps).settings().limits(),
-        NetworkLimits::new(2, 125, 250)
+        NetworkLimits::new(Some(2), Some(125), Some(250))
     );
     let upload = TaskLimits::new(None, None, Some(10)).expect("only upload");
     assert_eq!(
         share.limited_by(upload).settings().limits(),
-        NetworkLimits::new(4, 500, 10)
+        NetworkLimits::new(Some(4), Some(500), Some(10))
     );
     assert_eq!(share.limited_by(TaskLimits::default()), share);
     let mut denied = context();

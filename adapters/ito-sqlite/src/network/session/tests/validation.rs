@@ -109,7 +109,7 @@ fn a_well_formed_schema_does_not_make_contradictory_session_facts_valid() -> Res
         db.execute_batch("SAVEPOINT damage")?;
         inject(
             &db,
-            "advance_network_session",
+            "advance_session_grant",
             &format!("UPDATE network_sessions SET {change} WHERE slot='latest'"),
         )?;
         assert!(
@@ -141,15 +141,15 @@ fn a_well_formed_schema_does_not_make_contradictory_session_facts_valid() -> Res
             "DELETE FROM network_sessions WHERE slot='origin'",
         ),
         (
-            "advance_network_session",
+            "advance_session_grant",
             "UPDATE network_sessions SET decision=zeroblob(15)",
         ),
         (
-            "advance_network_session",
+            "advance_session_grant",
             "UPDATE network_sessions SET network_version=3",
         ),
         (
-            "advance_network_session",
+            "advance_session_grant",
             "UPDATE network_sessions SET connection_limit=5",
         ),
     ] {
@@ -185,7 +185,7 @@ fn the_last_sequence_is_valid_but_no_wider_or_recycled_assignment_is_possible() 
     let db = writer(&path, existing(original()))?;
     inject(
         &db,
-        "advance_network_session",
+        "advance_session_grant",
         "UPDATE network_sessions SET sequence=9223372036854775807 WHERE slot='latest'",
     )?;
     drop(db);

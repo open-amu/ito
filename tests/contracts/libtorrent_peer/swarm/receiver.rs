@@ -145,7 +145,7 @@ pub(super) fn request<D>(trial: &Trial<D>, kind: Request, expected: u64) {
                 layout::check_receiver(worker.directory.path());
                 // Even with an initial one-second quota, the full payload
                 // cannot arrive in less than the remaining rate interval.
-                let limit = u64::from(before.upload_limit);
+                let limit = u64::from(before.upload_limit.expect("finite upload"));
                 assert!(expected <= limit * (start.elapsed().as_secs() + 2));
             }
         }

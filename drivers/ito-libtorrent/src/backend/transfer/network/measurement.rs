@@ -92,7 +92,7 @@ fn translate(
     .collect();
     let settings = NetworkSettings::new(
         capabilities,
-        NetworkLimits::new(connections, download, upload)?,
+        NetworkLimits::new(Some(connections), download, upload)?,
     )?;
     let counts = actual.counts;
     let outgoing = actual

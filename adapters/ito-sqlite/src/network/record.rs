@@ -10,6 +10,31 @@ use ito_ports::store::StoreEpoch;
 use rusqlite::{Connection, Row, params};
 use std::num::NonZeroU8;
 
+// NULL belongs exclusively to a closed setting. The unbounded tag sorts
+// above every finite value, including every rate stored by older versions.
+const UNBOUNDED: u32 = u32::MAX;
+
+pub(super) fn rate(
+    limits: Option<NetworkLimits>,
+    direction: fn(NetworkLimits) -> Option<u32>,
+) -> Option<u32> {
+    limits.map(|value| direction(value).unwrap_or(UNBOUNDED))
+}
+
+pub(super) fn validate_rates(db: &Connection) -> Result<()> {
+    // Preflight precedes the rewrite. A damaged earlier profile must not
+    // turn an out-of-range integer into a valid unbounded grant.
+    let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version < 17 && db.prepare(
+        "SELECT 1 FROM network_policy WHERE ?1 IN (download_limit,upload_limit)
+         UNION ALL SELECT 1 FROM network_sessions WHERE ?1 IN
+         (download_limit,upload_limit,session_download,session_upload,overlap_download,overlap_upload)",
+    )?.exists([UNBOUNDED])? {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(())
+}
+
 pub(super) fn flag(row: &Row<'_>, column: &str) -> Result<bool> {
     match row.get::<_, u8>(column)? {
         0 => Ok(false),
@@ -21,14 +46,20 @@ pub(super) fn flag(row: &Row<'_>, column: &str) -> Result<bool> {
 pub(super) fn settings(row: &Row<'_>, columns: [&str; 4]) -> Result<NetworkSettings> {
     let features =
         NetworkCapabilities::from_bits(row.get(columns[0])?).ok_or(StoreError::Corrupt)?;
+    let number = |name: &str| -> Result<Option<u32>> {
+        row.get::<_, Option<i64>>(name)?
+            .map(|value| u32::try_from(value).map_err(|_| StoreError::Corrupt))
+            .transpose()
+    };
+    let bound = |value| (value != UNBOUNDED).then_some(value);
     match (
-        row.get(columns[1])?,
-        row.get(columns[2])?,
-        row.get(columns[3])?,
+        number(columns[1])?,
+        number(columns[2])?,
+        number(columns[3])?,
     ) {
         (None, None, None) if features == NetworkCapabilities::NONE => Ok(NetworkSettings::CLOSED),
         (Some(connections), Some(download), Some(upload)) => {
-            NetworkLimits::new(connections, download, upload)
+            NetworkLimits::new(Some(connections), bound(download), bound(upload))
                 .and_then(|limits| NetworkSettings::new(features, limits))
                 .ok_or(StoreError::Corrupt)
         }
@@ -103,8 +134,8 @@ pub(super) fn replace(
             policy.network_version().get(),
             settings.capabilities().bits(),
             limits.map(NetworkLimits::connections),
-            limits.map(NetworkLimits::download),
-            limits.map(NetworkLimits::upload),
+            rate(limits, NetworkLimits::download),
+            rate(limits, NetworkLimits::upload),
             conditions.metered,
             conditions.low_battery,
             conditions.paused,

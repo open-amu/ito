@@ -15,7 +15,7 @@ fn direct(path: &Path, activate_now: bool) -> Result<Binding> {
     let current = store.network_policy(original()).expect("policy");
     let requested = NetworkSettings::new(
         [OutboundTcp, Ipv6].into(),
-        NetworkLimits::new(1, i32::MAX as u32, 8192).expect("profile budget"),
+        NetworkLimits::new(Some(1), Some(i32::MAX as u32), Some(8192)).expect("profile budget"),
     )
     .expect("TCP");
     let plan = NetworkPlan::configure(
@@ -53,7 +53,7 @@ fn an_old_preparation_keeps_its_higher_physical_rate_but_loses_the_overlap_on_re
     let db = writer(&path, existing(original()))?;
     inject(
         &db,
-        "advance_network_session",
+        "advance_session_grant",
         &format!(
             "{EARLIER}; UPDATE network_sessions SET sequence=3,stage='prepare',
             prepared_sequence=NULL,driver_mask=8193,phase='pending',session_download=2147483646,
@@ -71,7 +71,7 @@ fn an_old_preparation_keeps_its_higher_physical_rate_but_loses_the_overlap_on_re
         db.execute_batch("SAVEPOINT damage")?;
         inject(
             &db,
-            "advance_network_session",
+            "advance_session_grant",
             &format!("UPDATE network_sessions SET {damage} WHERE slot='latest'"),
         )?;
         assert!(
@@ -85,7 +85,7 @@ fn an_old_preparation_keeps_its_higher_physical_rate_but_loses_the_overlap_on_re
     let prior = status(&store, binding).latest.expect("lost reply");
     let physical = NetworkSettings::new(
         [OutboundTcp].into(),
-        NetworkLimits::new(1, i32::MAX as u32 - 1, 8192).expect("original rates"),
+        NetworkLimits::new(Some(1), Some(i32::MAX as u32 - 1), Some(8192)).expect("original rates"),
     )
     .expect("historical TCP");
     assert_eq!(
@@ -110,11 +110,11 @@ fn prior_ipv6_denials_require_a_fence_before_a_new_direct_activation() -> Result
         let path = dir.path().join(case);
         let binding = direct(&path, activate_now)?;
         let db = writer(&path, existing(original()))?;
-        inject(&db, "advance_network_session", EARLIER)?;
+        inject(&db, "advance_session_grant", EARLIER)?;
         if let Some(rate) = rate {
             inject(
                 &db,
-                "advance_network_session",
+                "advance_session_grant",
                 &format!("UPDATE network_sessions SET session_download={rate} WHERE slot='latest'"),
             )?;
         }
@@ -151,7 +151,11 @@ fn prior_ipv6_denials_require_a_fence_before_a_new_direct_activation() -> Result
             assert_eq!(action.settings().capabilities(), [OutboundTcp].into());
             assert_eq!(
                 action.settings().limits(),
-                NetworkLimits::new(1, rate.unwrap_or(NetworkLimits::MAX_SESSION_RATE), 8192)
+                NetworkLimits::new(
+                    Some(1),
+                    Some(rate.unwrap_or(NetworkLimits::MAX_SESSION_RATE)),
+                    Some(8192)
+                )
             );
             assert_eq!(
                 action.stage,
@@ -240,7 +244,7 @@ fn an_old_ipv6_denial_cannot_be_mixed_with_a_new_target_or_an_unearned_budget() 
         "UPDATE network_sessions SET session_download=2147483646 WHERE slot='latest'".to_owned(),
     ] {
         db.execute_batch("SAVEPOINT damage")?;
-        inject(&db, "advance_network_session", &damage)?;
+        inject(&db, "advance_session_grant", &damage)?;
         assert!(
             matches!(network::validate(&db), Err(StoreError::Corrupt)),
             "{damage}"
@@ -263,7 +267,7 @@ fn a_different_binding_cannot_issue_an_old_denial_after_the_first_direct_grant()
     let db = writer(&path, existing(original()))?;
     inject(
         &db,
-        "advance_network_session",
+        "advance_session_grant",
         &format!("{EARLIER} WHERE binding_id=2"),
     )?;
     assert!(matches!(network::validate(&db), Err(StoreError::Corrupt)));

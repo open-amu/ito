@@ -3,6 +3,7 @@
 
 mod connected_peers;
 
+use super::transport::decode_rate;
 use super::{MAX_QUEUE, NativeError, NonZeroU64, Torrent, check_abi, flag, limit, status};
 use crate::SwarmStatus;
 use core::num::NonZeroU16;
@@ -99,8 +100,6 @@ fn decode(raw: Swarm) -> Result<SwarmStatus, NativeError> {
         || raw.pex_peers > connected - raw.incoming_peers
         || (raw.encrypted_peers > 0 && raw.plaintext_peers > 0)
         || raw.upload_pending > 32
-        || !(1..=crate::Transport::MAX_RATE).contains(&raw.download_limit)
-        || !(1..=crate::Transport::MAX_RATE).contains(&raw.upload_limit)
         || raw.eligible > raw.upload_enabled
         || (raw.upload_enabled != 0 && raw.upload_fault != 0)
     {
@@ -119,8 +118,8 @@ fn decode(raw: Swarm) -> Result<SwarmStatus, NativeError> {
         upload_pending: raw.upload_pending,
         upload_rejected: raw.upload_rejected,
         upload_fault: flag(raw.upload_fault)?,
-        download_limit: raw.download_limit,
-        upload_limit: raw.upload_limit,
+        download_limit: decode_rate(raw.download_limit)?,
+        upload_limit: decode_rate(raw.upload_limit)?,
     })
 }
 
