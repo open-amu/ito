@@ -100,3 +100,22 @@ the absent job and missing `prepare_replay` function.
 native builds and replay. [Tool tests](../../tools/native/test_replay.py)
 compare the exact four target lists and reject mixed preparation and execution.
 Keep 45 minutes per job and retain all three full mounted checks.
+
+## Address sanitizer
+
+On Linux x64 at `db778acf`, the [45-minute job](https://github.com/open-amu/ito/actions/runs/53181929237/job/164687446316)
+ended after 188 of 288 contract cases. No assertion or sanitizer failure
+preceded cancellation. Compare [the previous run](https://github.com/open-amu/ito/actions/runs/53166064462/job/164637489865)
+at `2034f30d` on 2027-01-01.
+
+| Work | Earlier | Later |
+|---|---:|---:|
+| Compiler cache hits of 441 calls | 433 | 168 |
+| Job start to profile test start | 4:21 | 15:49 |
+| Profile unit tests | 802.45 s | 823.48 s |
+| Contract binary alone | 1,227.76 s | cancelled after 930 s |
+
+The [first test](../../tools/native/test_replay.py) failed at the start
+barrier. Both processes now start before either must finish. Failed and
+ignored cases in either group still fail the run. All 45 overlap, gate,
+descriptor and workflow cases passed on macOS and isolated Linux arm64.

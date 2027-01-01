@@ -136,14 +136,16 @@ def run_suite(suite: list[str]) -> None:
 
 def run_rust_suites(common, mounted_data):
     suites = rust_suites(common, mounted_data)
-    if sys.platform != "linux" or not mounted_data:
+    overlap = mounted_data or os.environ["ITO_LT_SANITIZER"] == "address"
+    if sys.platform != "linux" or not overlap:
         for suite in suites:
             run_suite(suite)
         return
 
     # Separate binaries own separate native tables and temporary profiles.
-    # Overlap the two long replays within one mount. Join both before the
-    # driver-free fixture can be removed or the mount returned, even on error.
+    # Both Linux replay and the ASan run can overlap the two long suites.
+    # The latter still runs doctests. Join both before returning a mount
+    # or removing the driver-free fixture, including on error.
     bridge, driver, profile, contracts = suites
     run_suite(bridge)
     run_suite(driver)

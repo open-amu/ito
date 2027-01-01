@@ -17,6 +17,13 @@ its own temporary data and native session table. Both must finish before
 the driver-free fixture and mount can be released, including on error.
 Each suite still requires its own successful test and ignored-case check.
 
+Use that same pair of independent processes for the ordinary Linux
+address sanitizer run. Keep the full [arguments and audit](../../tools/native/test_replay.py),
+including doctests outside the mounted runs. A [cold build](../evidence/linux-replays.md#address-sanitizer)
+can leave less time than the serial suites need even on a single volume.
+Keep the same 45 minutes and one audited build. No change to ordinary
+debug, release or undefined behavior checks.
+
 **Why.** Two sets of serial [replays](../evidence/linux-replays.md)
 exhausted the job budgets. Core setup on a fresh runner costs an extra
 build per volume but avoids races between loop device reservations.

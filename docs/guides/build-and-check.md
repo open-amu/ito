@@ -33,7 +33,7 @@ python3 -B tools/native/fetch.py
 | 命令 | 用途 |
 |---|---|
 | `./tools/check.sh native --release` | 发布版 |
-| `./tools/check.sh native --sanitizer address` | Linux 内存错误检查。Windows 使用 `python -X utf8 -B tools/check.py native --release --sanitizer address` |
+| `./tools/check.sh native --sanitizer address` | Linux 内存错误检查。受管配置和契约测试并行执行，两者都要通过。Windows 使用 `python -X utf8 -B tools/check.py native --release --sanitizer address` |
 | `./tools/check.sh native --sanitizer undefined` | 检查未定义行为，只支持 Linux |
 | `python3 -B tools/native/verify.py` | 只核对来源，不改动任何东西 |
 

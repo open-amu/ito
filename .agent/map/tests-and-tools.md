@@ -103,6 +103,8 @@ workspaces before changing the temporary directory to the noexec volume.
 When native is selected, require a separate Linux replay job. Prebuild its
 four suites once with `native --prepare-replay`, then run all three mounted passes.
 The ordinary debug job still runs WAN verification on the same build as its checks.
+Linux ASan uses the [same two-suite overlap](../../tools/native/check.py)
+as the mounted checks. It retains doctests and both ignored-test scans.
 The native plan also requires an Android engine link and, on a ready Apple job,
 both the device link and simulator recovery [exercise](bindings.md).
 Ready pull requests use one Mac. On manual runs and pushes to main,
