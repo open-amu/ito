@@ -130,7 +130,11 @@ fn the_driver_applies_only_approved_tcp_limits_and_withdraws_without_acquiring_a
     )
     .expect("requested policy");
     let policy = configure(&t.host, requested);
-    let active = open(&t, &policy, tcp(cap, 65536, 8192));
+    let active = open(
+        &t,
+        &policy,
+        tcp(ito_domain::TaskLimits::DEFAULT_CONNECTIONS, 65536, 8192),
+    );
     for capability in [Dht, Listen, WebSeed] {
         assert_eq!(
             active.effective().denial(capability),

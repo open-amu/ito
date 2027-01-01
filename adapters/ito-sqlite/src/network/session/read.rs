@@ -2,7 +2,11 @@
 //! subsequent policy change and cannot be mistaken for a new send right.
 
 use super::{codec, stage};
-use crate::{Result, StoreError, network::record, projection};
+use crate::{
+    Result, StoreError,
+    network::{cutover::Cutover, record},
+    projection,
+};
 use ito_domain::{
     Attempt, Binding, BindingId, ControlVersion, CreateAttempt, NetworkPolicy, NetworkSettings,
     Revision, SourcePrivacy,
@@ -19,7 +23,13 @@ pub(super) struct Pair {
     active: bool,
 }
 
-fn rebuild(db: &Connection, row: &Row<'_>, history: History, slot: &str) -> Result<NetworkRecord> {
+fn rebuild(
+    db: &Connection,
+    row: &Row<'_>,
+    history: History,
+    cutover: Cutover,
+    slot: &str,
+) -> Result<NetworkRecord> {
     if row.get::<_, String>("slot")? != slot {
         return Err(StoreError::Corrupt);
     }
@@ -33,7 +43,6 @@ fn rebuild(db: &Connection, row: &Row<'_>, history: History, slot: &str) -> Resu
     let sequence = NetworkSequence::new(row.get("sequence")?).ok_or(StoreError::Corrupt)?;
     let policy = record::decode(row)?;
     let context = codec::context(row)?;
-    let target: u32 = row.get("target_mask")?;
     let control_version =
         ControlVersion::new(row.get("control_version")?).ok_or(StoreError::Corrupt)?;
     // Preflight can read an older schema before the task edit table exists.
@@ -42,12 +51,17 @@ fn rebuild(db: &Connection, row: &Row<'_>, history: History, slot: &str) -> Resu
     } else {
         Default::default()
     };
-    let current = policy.evaluate(context).limited_by(transfer.limits);
-    let changed = target != current.settings().capabilities().bits();
-    let (stage, physical) = stage::decode(row, sequence, changed)?;
+    let store_epoch: u64 = row.get("store_epoch")?;
+    let historical = cutover.prior(store_epoch, sequence.get());
+    let (stage, physical) = stage::decode(row, sequence, historical)?;
+    if matches!(stage, NetworkStage::Activate(prepared) if cutover.prior(store_epoch, prepared.get()))
+        || (historical && transfer != Default::default())
+    {
+        return Err(StoreError::Corrupt);
+    }
     let action = NetworkAction {
         history: History {
-            epoch: StoreEpoch::new(row.get("store_epoch")?).ok_or(StoreError::Corrupt)?,
+            epoch: StoreEpoch::new(store_epoch).ok_or(StoreError::Corrupt)?,
             ..history
         },
         binding,
@@ -59,33 +73,14 @@ fn rebuild(db: &Connection, row: &Row<'_>, history: History, slot: &str) -> Resu
         policy,
         context,
     };
-    let phase = match row.get::<_, String>("phase")?.as_str() {
-        "pending" => NetworkPhase::Pending,
-        "confirmed" => NetworkPhase::Confirmed,
-        "unverified" => NetworkPhase::Unverified,
-        _ => return Err(StoreError::Corrupt),
-    };
-    let overlap = record::settings(
-        row,
-        [
-            "overlap_mask",
-            "overlap_connections",
-            "overlap_download",
-            "overlap_upload",
-        ],
-    )?;
-    let effective = match stage {
-        NetworkStage::Prepare(_) | NetworkStage::Activate(_) => current,
-        NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
-            action.effective()
-        }
-    };
+    let (phase, overlap) = codec::observation(row)?;
+    let effective = action.effective();
     let settings = effective.settings();
     if action.history.epoch.get() > history.epoch.get()
         || action.control_version.get() > action.revision.get()
         || action.control_version.get() > row.get("current_control")?
         || action.revision.get() > row.get("current_revision")?
-        || target != settings.capabilities().bits()
+        || row.get::<_, u32>("target_mask")? != settings.capabilities().bits()
         || record::flag(row, "explicit_peers")? != effective.explicit_peer_denial().is_none()
         || !stage::valid(&action, phase, settings, physical, overlap)
         || !matches!(row.get_ref("decision")?, rusqlite::types::ValueRef::Blob(bytes)
@@ -100,16 +95,22 @@ fn rebuild(db: &Connection, row: &Row<'_>, history: History, slot: &str) -> Resu
     })
 }
 
-fn next(db: &Connection, rows: &mut Rows<'_>, history: History) -> Result<Option<Pair>> {
+fn next(
+    db: &Connection,
+    rows: &mut Rows<'_>,
+    history: History,
+    cutover: Cutover,
+) -> Result<Option<Pair>> {
     let Some(row) = rows.next()? else {
         return Ok(None);
     };
     let active = record::flag(row, "active")?;
-    let latest = rebuild(db, row, history, "latest")?;
+    let latest = rebuild(db, row, history, cutover, "latest")?;
     let first = rebuild(
         db,
         rows.next()?.ok_or(StoreError::Corrupt)?,
         history,
+        cutover,
         "origin",
     )?;
     let origin = first.action;
@@ -153,7 +154,7 @@ pub(super) fn pair(db: &Connection, history: History, binding: Binding) -> Resul
         "SELECT * FROM network_history WHERE binding_id=?1 AND store_epoch=?2 ORDER BY slot",
     )?;
     let mut rows = query.query(params![binding.id.get(), history.epoch.get()])?;
-    let pair = next(db, &mut rows, history)?;
+    let pair = next(db, &mut rows, history, Cutover::load(db)?)?;
     if rows.next()?.is_some() {
         return Err(StoreError::Corrupt);
     }
@@ -173,13 +174,11 @@ pub(super) fn validate(
     published: Option<NetworkSequence>,
 ) -> Result<()> {
     stage::validate_predecessors(db)?;
-    let mut ipv6 = stage::Ipv6History::default();
+    let cutover = Cutover::load(db)?;
     let mut query = db.prepare("SELECT * FROM network_history ORDER BY binding_id,slot")?;
     let mut rows = query.query([])?;
-    while let Some(pair) = next(db, &mut rows, history)? {
+    while let Some(pair) = next(db, &mut rows, history, cutover)? {
         let action = &pair.latest.action;
-        ipv6.include(&pair.origin, NetworkSettings::CLOSED);
-        ipv6.include(action, pair.latest.overlap);
         if action.history != history {
             continue;
         }
@@ -197,5 +196,5 @@ pub(super) fn validate(
             return Err(StoreError::Corrupt);
         }
     }
-    ipv6.check(db)
+    Ok(())
 }

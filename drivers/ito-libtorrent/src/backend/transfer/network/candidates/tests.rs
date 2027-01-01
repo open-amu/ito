@@ -47,19 +47,64 @@ fn keeping_the_roster_does_not_repeat_accepted_dials_or_consume_pending_peers() 
 }
 
 #[test]
-fn newest_128_distinct_candidates_survive_and_are_offered_once_per_grant() {
+fn one_origin_crosses_pages_without_replaying_a_successful_prefix() {
     let mut list = PublicCandidates::default();
     list.install(PUBLIC, None);
-    let peers: Vec<_> = (1024..1153).map(peer).collect();
-    list.remember(sequence(1), PeerOrigin::Http, &peers[..128]);
-    list.remember(sequence(1), PeerOrigin::Http, &[peers[0], peers[128]]);
+    let peers: Vec<_> = (1024..1224).map(peer).collect();
+    for page in peers.chunks(128) {
+        list.remember(sequence(1), PeerOrigin::Pex, page);
+        list.remember(sequence(1), PeerOrigin::Dht, page);
+    }
+    let mut accepted = Vec::new();
+    let latest: Vec<_> = peers.iter().copied().rev().collect();
+    let result = list.offer(
+        sequence(2),
+        NetworkCapabilities::ALL,
+        PeerFamilies::Ipv4,
+        |source, page| {
+            assert!(matches!(source, PeerOrigin::Pex));
+            if accepted.is_empty() {
+                assert_eq!(page, &latest[..128]);
+                accepted.extend_from_slice(page);
+                Ok(PeerAdmission::Accepted)
+            } else {
+                assert_eq!(page, &latest[128..]);
+                Err(DriverError::Pending)
+            }
+        },
+    );
+    assert_eq!(result, Err(DriverError::Pending));
+    list.retain_offers(sequence(2), sequence(3));
+    list.discard_candidates(PeerOrigin::Dht);
+    accepted.extend(offered(
+        &mut list,
+        3,
+        NetworkCapabilities::ALL,
+        PeerFamilies::Ipv4,
+    ));
+    assert_eq!(accepted, latest);
+    assert!(offered(&mut list, 3, NetworkCapabilities::ALL, PeerFamilies::Ipv4).is_empty());
+    list.discard_candidates(PeerOrigin::Pex);
+    assert!(offered(&mut list, 4, NetworkCapabilities::ALL, PeerFamilies::Ipv4).is_empty());
+}
+
+#[test]
+fn newest_distinct_candidates_survive_and_are_offered_once_per_grant() {
+    let mut list = PublicCandidates::default();
+    list.install(PUBLIC, None);
+    let cap = NetworkLimits::MAX_SESSION_CONNECTIONS as usize;
+    let peers: Vec<_> = (1024..).take(cap + 1).map(peer).collect();
+    for page in peers[..cap].chunks(MAX_TRACKER_PEERS) {
+        list.remember(sequence(1), PeerOrigin::Http, page);
+    }
+    list.remember(sequence(1), PeerOrigin::Http, &[peers[0], peers[cap]]);
     let grant = |list: &mut PublicCandidates, number| {
         offered(list, number, NetworkCapabilities::ALL, PeerFamilies::Ipv4)
     };
     assert!(grant(&mut list, 1).is_empty());
     let actual = grant(&mut list, 2);
-    assert_eq!(actual.len(), 128);
-    assert_eq!(actual[..2], [peers[128], peers[0]]);
+    assert_eq!(actual.len(), cap);
+    assert_eq!(actual[..2], [peers[cap], peers[0]]);
     assert!(!actual.contains(&peers[1]));
     assert!(grant(&mut list, 2).is_empty());
     assert_eq!(grant(&mut list, 3), actual);

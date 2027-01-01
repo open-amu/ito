@@ -1,6 +1,8 @@
 //! The first writerless read must not be invented while upgrading an old
 //! retirement. Failed DDL leaves the same retirement in a reusable backup.
 
+mod network;
+
 use super::{CURRENT, Connection, Result, StoreError, existing_mode, fixtures, writer};
 use crate::open::{file, schema};
 
@@ -112,6 +114,12 @@ fn a_collision_on_the_rebuilt_event_guard_keeps_the_original_tables_and_backup()
 #[test]
 fn a_failed_source_key_upgrade_keeps_the_whole_old_catalog_and_backup() -> Result<()> {
     failed_upgrade("guard_source_keys", "source_keys")
+}
+
+#[test]
+fn a_failed_cutover_restores_the_original_network_format_and_retains_the_v16_backup() -> Result<()>
+{
+    failed_upgrade("guard_network_cutover", "network_cutover")
 }
 
 #[test]

@@ -52,9 +52,17 @@ fn reopening_preserves_the_previous_maximum_without_renewing_its_activation() ->
         )
     };
     replace(rate + 1)?;
+    mark_prior_sends(&db)?;
     assert!(matches!(network::validate(&db), Err(StoreError::Corrupt)));
     replace(maximum - 1)?;
     network::validate(&db)?;
+    let before_restart = network::session::frontier::load(&db, original(), binding)?;
+    let retained = before_restart.latest.as_ref().expect("stored confirmation");
+    assert_eq!(retained.phase, NetworkPhase::Confirmed);
+    assert_eq!(before_restart.published, Some(retained.action.sequence));
+    assert_ne!(retained.action.settings(), NetworkSettings::CLOSED);
+    assert_eq!(before_restart.published_settings(), NetworkSettings::CLOSED);
+    assert!(!before_restart.covers(&retained.action));
     drop(db);
 
     let store = SqliteStore::open(&path, existing(original()), FixedClock)?;

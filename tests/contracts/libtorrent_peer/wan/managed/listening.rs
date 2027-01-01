@@ -3,6 +3,8 @@
 
 #[path = "listening/slots.rs"]
 mod block;
+#[path = "listening/capacity.rs"]
+mod capacity;
 #[path = "listening/mapping.rs"]
 mod mapping;
 #[path = "listening/wire.rs"]

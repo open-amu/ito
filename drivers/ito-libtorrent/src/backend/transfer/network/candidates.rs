@@ -3,7 +3,7 @@
 
 use super::{Live, ManagedWrite, Mode, NetworkCapabilities, NetworkCapability, Result};
 use crate::DriverError;
-use ito_domain::{AddressScope, SourcePrivacy};
+use ito_domain::{AddressScope, NetworkLimits, SourcePrivacy};
 use ito_lt_sys::{PeerAdmission, PeerOrigin};
 use ito_ports::network::{MAX_TRACKER_PEERS, NetworkSequence, PeerFamilies, ProxyEndpoint};
 use std::{collections::VecDeque, net::SocketAddr, time::Instant};
@@ -11,7 +11,7 @@ use std::{collections::VecDeque, net::SocketAddr, time::Instant};
 #[cfg(test)]
 mod tests;
 
-/// The live writer drops all 128 entries on retirement or a change of exit.
+/// The live writer drops every entry on retirement or a change of exit.
 /// Closing a route alone retains the previous exit for that comparison.
 #[derive(Default)]
 pub(in crate::backend::transfer) struct PublicCandidates(Option<Remembered>);
@@ -81,7 +81,8 @@ impl PublicCandidates {
                 .position(|entry| entry.peer == peer)
                 .and_then(|index| list.peers.remove(index))
                 .map_or(NetworkCapabilities::NONE, |entry| entry.origins);
-            if list.peers.len() == MAX_TRACKER_PEERS {
+            let capacity = MAX_TRACKER_PEERS.max(NetworkLimits::MAX_SESSION_CONNECTIONS as usize);
+            if list.peers.len() == capacity {
                 list.peers.pop_front();
             }
             list.peers.push_back(Candidate {
@@ -149,15 +150,14 @@ impl PublicCandidates {
                 })
                 .map(|entry| entry.peer)
                 .collect();
-            if peers.is_empty() {
-                continue;
-            }
-            match connect(source, &peers)? {
-                PeerAdmission::Accepted | PeerAdmission::Full => {
-                    // A busy later batch must not repeat this one.
-                    for entry in &mut list.peers {
-                        if peers.contains(&entry.peer) {
-                            entry.offered = sequence;
+            for page in peers.chunks(MAX_TRACKER_PEERS) {
+                match connect(source, page)? {
+                    PeerAdmission::Accepted | PeerAdmission::Full => {
+                        // A busy later page must not repeat this one.
+                        for entry in &mut list.peers {
+                            if page.contains(&entry.peer) {
+                                entry.offered = sequence;
+                            }
                         }
                     }
                 }

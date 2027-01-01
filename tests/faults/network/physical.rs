@@ -140,3 +140,11 @@ fn a_killed_issuer_cannot_duplicate_an_unlimited_native_grant() {
         interrupt(true, limits);
     }
 }
+
+#[test]
+fn a_killed_issuer_cannot_repeat_a_hundred_connection_delivery() {
+    let desktop = NetworkLimits::new(Some(100), None, None).expect("task ceiling");
+    let request = NetworkSettings::new([OutboundTcp].into(), desktop).expect("outbound");
+    interrupt(false, request);
+    interrupt(true, request);
+}

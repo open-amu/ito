@@ -6,7 +6,7 @@ use super::*;
 fn outbound_ipv6_requires_direct_tcp_and_an_independent_source_for_each_peer() {
     const IPV6: u32 = 128;
     let open = || Route {
-        transport: Actual::open_for_test(),
+        transport: Actual::open_for_test(4),
         protocols: IPV6,
         ..Route::default()
     };
@@ -77,9 +77,36 @@ fn outbound_ipv6_requires_direct_tcp_and_an_independent_source_for_each_peer() {
 }
 
 #[test]
+fn a_roster_can_hold_more_than_one_full_batch() {
+    assert_eq!(MAX_BATCH, 128);
+    for candidates in [128, 129, 199, 200, 201] {
+        let route = Route {
+            protocols: 1,
+            candidates,
+            http: 4,
+            transport: Actual::open_for_test(4),
+            ..Route::default()
+        };
+        assert_eq!(route.decode().is_ok(), candidates <= 200, "{candidates}");
+    }
+    for connections in [199, 200, 201] {
+        let route = Route {
+            protocols: 1 | 8 | 16,
+            candidates: 200,
+            http: 128,
+            dht: 36,
+            pex: 36,
+            transport: Actual::open_for_test(connections),
+            ..Route::default()
+        };
+        assert_eq!(route.decode().is_ok(), connections == 200, "{connections}");
+    }
+}
+
+#[test]
 fn only_connections_backed_by_a_protocol_and_bounded_roster_count() {
     for protocols in [0, 1, 2, 3, 4, 7, 8, 16, 31, 32, u32::MAX] {
-        for candidates in [0, 1, 4, 128, 129, u32::MAX] {
+        for candidates in [0, 1, 4, 128, 129, 200, 201, u32::MAX] {
             for (http, udp) in [(0, 0), (1, 0), (0, 1), (2, 2), (3, 2), (u32::MAX, 1)] {
                 let mut route = Route {
                     protocols,
@@ -89,10 +116,10 @@ fn only_connections_backed_by_a_protocol_and_bounded_roster_count() {
                     ..Route::default()
                 };
                 if protocols != 0 {
-                    route.transport = Actual::open_for_test();
+                    route.transport = Actual::open_for_test(4);
                 }
                 let valid = protocols <= 31
-                    && candidates <= 128
+                    && candidates <= 200
                     && (protocols != 0 || candidates == 0)
                     && (http == 0 || protocols & 1 != 0)
                     && (udp == 0 || protocols & 2 != 0)
@@ -113,7 +140,7 @@ fn only_connections_backed_by_a_protocol_and_bounded_roster_count() {
 
 fn listening() -> Route {
     Route {
-        transport: Actual::open_for_test(),
+        transport: Actual::open_for_test(4),
         protocols: 64 | 32,
         listener: Listener::encode(crate::ListenerPolicy {
             endpoint: "192.168.253.1:1024".parse().expect("address"),

@@ -105,7 +105,7 @@ fn bind(
     (driver, binding)
 }
 
-pub(super) fn run(work: Workload, grant: Option<u32>) {
+pub(super) fn run(work: Workload, grant: Option<(u32, bool)>) {
     let db = Database::temporary();
     let host = db.create();
     let root = Root::register(&work.root, host.history.profile).expect("managed root");
@@ -136,7 +136,17 @@ pub(super) fn run(work: Workload, grant: Option<u32>) {
     };
     let renew = || {
         let target = network.prepare(&policy, binding).expect("target");
-        matches!(network.drive(&target, context).expect("publish"), NetworkProgress::Ready(s) if s != NetworkSettings::CLOSED)
+        let NetworkProgress::Ready(actual) = network.drive(&target, context).expect("publish")
+        else {
+            return false;
+        };
+        if actual == NetworkSettings::CLOSED {
+            return false;
+        }
+        if grant.is_some() {
+            assert_eq!(actual, work.settings);
+        }
+        true
     };
     let deadline = Instant::now() + WAIT;
     while !renew() {
@@ -156,11 +166,11 @@ pub(super) fn run(work: Workload, grant: Option<u32>) {
     let sent = network
         .announce(&policy, target, &vault.trackers(&client), &clock, false)
         .expect("announce");
-    if let Some(limit) = grant {
+    if let Some((limit, playback)) = grant {
         assert!(
             matches!(sent, AnnounceProgress::Sent { offered, .. } if offered == limit as usize)
         );
-        connections::measure(&host, &root, &owner, &driver, binding);
+        connections::measure(&host, &root, &owner, &driver, binding, playback);
         assert!(renew());
     } else {
         assert!(matches!(sent, AnnounceProgress::Sent { offered: 1, .. }));

@@ -1,5 +1,60 @@
 # One download with mixed-speed sources
 
+## Defaults on desktop
+
+2027-01-01, Linux arm64 on isolated Btrfs, Python 3.11, Rust 1.99.1.
+[One optimized build](../../docs/guides/profile-measurements.md#一个下载任务的连接数)
+with the production ceiling of 200. Download and upload had no rate limit.
+The initial tests rejected the missing mode and cancellation accounting.
+Four balanced rounds completed all 16 fresh 128 MiB transfers. Every sender
+was active in one 250 ms window. Verification covered all bytes on disk,
+all peer replies and zero sockets after shutdown.
+
+| Workload | Peers | MiB/s | Peak RSS KiB, median / max | Wait p50 / p95 ms | Extra bytes over four files | Excess |
+|---|---:|---:|---:|---:|---:|---:|
+| Download | 16 | 7.44 | 19,932 / 19,968 | No reader | 37,912,576 | 7.06% |
+| Download | 100 | 42.16 | 22,448 / 22,468 | No reader | 116,883,456 | 21.77% |
+| Playback | 16 | 7.23 | 20,756 / 20,836 | 384.14 / 1,096.94 | 53,657,600 | 9.99% |
+| Playback | 100 | 35.29 | 23,056 / 23,232 | 6.60 / 350.36 | 192,282,624 | 35.82% |
+
+Speed uses verified file length through the last HAVE, median of four.
+Wait pools 96 reads per playback arm. Excess includes the tail after
+verification, relative to 512 MiB. This is a mixed-speed synthetic
+comparison. Do not use it to estimate a public swarm or a mobile budget.
+
+### Download-only excess
+
+All four 100-peer runs exceeded 5%. Of 7,134 duplicate 16 KiB replies,
+6,176 requests for those copies were already visible to the sender before
+the first reply to that block. At send time 370 duplicates occurred before
+90% coverage, 1,444 from 90% to 99%, 869 before full coverage, 281 between
+coverage and the final HAVE and 4,170 afterwards. These are two views
+of the same blocks. Queues drained 2.078 to 2.121 seconds after the last
+HAVE. No download-only CANCEL reached the senders. The playback path
+used explicit cancellations, including 96,651 queued copies removed
+at 100 connections. The receiver counted exactly the [wire payload](../../bench/network/capacity/connections_peer.py).
+
+In libtorrent 2.0.16, `request_blocks.cpp` allows idle peers to race
+already requested blocks during endgame. More simultaneous queues leave
+more requests in flight. In `peer_connection.cpp` the first success calls
+`mark_as_writing` before `cancel_block`. The picker has cleared the peer
+count and moved from requested to writing. `torrent::cancel_block` visits
+the other connections but `cancel_request` returns at `!is_requested`
+before writing a CANCEL. Slower peers drain their queued copies.
+
+A separate disposable build moved just `if (multi) t->cancel_block(block_finished)`
+from after to immediately before `picker.mark_as_writing` in the generated
+peer source. No vendor edits. The same 16-trial protocol completed. At
+100 peers without playback, all 8,077 repeated requests saw cancellations.
+5,567 left the queue, 1,778 were already committed to send and 732 had
+been sent. That accounts for all 2,510 duplicate replies, 41,123,840
+bytes or 7.66%. Only 172 arrived at the sender's output after the last
+HAVE. At 16 peers excess fell to 1.42%. Earlier cancellation reduced
+avoidable queue drain but cannot recall a committed reply. The control
+is diagnostic only. The scheduler decision remains with the maintainer.
+
+## Original comparison before the desktop decision
+
 2026-12-30, isolated Linux arm64 virtual machine on Btrfs. Python 3.11.16,
 Rust 1.99.1, optimized static build. [Procedure](../../docs/guides/profile-measurements.md#一个下载任务的连接数)
 with `./tools/check.sh network capacity --profile connections`. A disposable
@@ -72,6 +127,5 @@ blocked time sums intervals with at least one suspension. The 64-job
 watermark concerns outstanding download writes and hashes only.
 
 Only 100 exceeded 95% of the fastest rate. Its resident peak rose 13.43%,
-beyond the independent 10% limit. The [decision](../decisions/session-connections.md)
-keeps 16. This is a local selection diagnostic. It cannot qualify B01,
+beyond the independent 10% limit. The previous rule kept 16. The [desktop decision](../decisions/session-connections.md) supersedes it. This is a local selection diagnostic. It cannot qualify B01,
 a public swarm, a phone, sustained throughput or eight simultaneous downloads.

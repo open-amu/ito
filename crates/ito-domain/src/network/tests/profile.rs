@@ -9,7 +9,12 @@ fn each_share_is_positive_rounded_down_and_bound_by_the_native_session_ceiling()
     let maximum = i32::MAX as u32;
     let full = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(Some(256), Some(maximum), Some(7)).expect("full budget"),
+        NetworkLimits::new(
+            Some(2 * NetworkLimits::MAX_SESSION_CONNECTIONS + 1),
+            Some(maximum),
+            Some(7),
+        )
+        .expect("full budget"),
     )
     .expect("request");
     let shares = NonZeroU8::new(2).expect("two shares");
@@ -224,7 +229,14 @@ fn the_persistent_encoding_is_independent_of_insertion_order_and_rejects_future_
 
 #[test]
 fn a_profile_can_budget_many_sessions_but_each_execution_fits_its_receive_window() {
-    for (requested, expected) in [(1, 1), (16, 16), (17, 16), (i32::MAX as u32, 16)] {
+    for (requested, expected) in [
+        (1, 1),
+        (16, 16),
+        (17, 17),
+        (200, 200),
+        (201, 200),
+        (i32::MAX as u32, 200),
+    ] {
         let limits =
             NetworkLimits::new(Some(requested), Some(65536), Some(2048)).expect("profile budget");
         let settings = NetworkSettings::new([NetworkCapability::OutboundTcp].into(), limits)

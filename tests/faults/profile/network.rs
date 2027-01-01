@@ -100,9 +100,17 @@ fn a_kill_preserves_the_totals_without_granting_access_on_reopen() {
         for _ in 0..2 {
             let host = reopen(&db.path(), root.path());
             let app = client(&host);
-            assert_eq!(host.network_settings(), Ok(expected));
+            assert_eq!(
+                host.network_policy()
+                    .map(|snapshot| snapshot.policy().settings()),
+                Ok(expected)
+            );
             refuse(&host);
-            assert_eq!(host.network_settings(), Ok(expected));
+            assert_eq!(
+                host.network_policy()
+                    .map(|snapshot| snapshot.policy().settings()),
+                Ok(expected)
+            );
             app.resume(task, None).expect("start");
             eventually(|| {
                 let view = app.task_view(task).expect("view");
@@ -198,7 +206,11 @@ fn a_kill_during_dht_bootstrap_requires_confirmation_on_every_reopen() {
         cache.0.store(false, Ordering::Release);
         let host = ManagedProfile::open(options(&db.path(), root.path())).expect("handoff");
         let app = client(&host);
-        assert_eq!(host.network_settings(), Ok(settings));
+        assert_eq!(
+            host.network_policy()
+                .map(|snapshot| snapshot.policy().settings()),
+            Ok(settings)
+        );
         eventually(|| {
             let view = app.task_view(task).expect("view");
             assert_eq!(view.status.discovery, Discovery::Off);

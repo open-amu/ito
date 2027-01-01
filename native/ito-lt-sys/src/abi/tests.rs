@@ -3,6 +3,12 @@
 use super::*;
 
 #[test]
+fn a_bridge_with_the_smaller_connected_peer_page_is_rejected() {
+    assert_eq!(verify(26, || LIBRARY_VERSION), Err(VersionError::Bridge));
+    assert_eq!(ffi::abi_version(), ABI_VERSION);
+}
+
+#[test]
 fn a_bridge_without_independent_unlimited_rates_is_rejected() {
     assert_eq!(verify(25, || LIBRARY_VERSION), Err(VersionError::Bridge));
     assert_eq!(ffi::abi_version(), ABI_VERSION);

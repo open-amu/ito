@@ -117,6 +117,9 @@ fn network_inputs_never_turn_zero_or_unknown_budgets_into_active_grants() {
     let limits = NetworkLimits::new(Some(1), Some(2), Some(3)).expect("limits");
     let settings = NetworkSettings::new(NetworkCapabilities::ALL, limits).expect("settings");
     assert_eq!(convert(settings), settings);
+    let reduced = NetworkSettings::new(NetworkCapabilities::ALL, limits.with_handle_limit(0))
+        .expect("blocked");
+    assert_eq!(convert(reduced), settings);
     for (capabilities, connections, download, upload) in [
         (NetworkCapabilities::NONE, 1, 1, 1),
         (NetworkCapabilities::ALL, 0, 1, 1),
@@ -159,6 +162,7 @@ fn a_foreign_policy_receipt_never_becomes_a_trusted_snapshot() {
         store_epoch: StoreEpoch::new(1).expect("epoch"),
         network_version: NetworkVersion::new(1).expect("version"),
         settings: NetworkSettings::CLOSED,
+        handle_limit: None,
         conditions: NetworkConditions::default(),
         budget_shares: 1,
     };
@@ -171,6 +175,11 @@ fn a_foreign_edit_still_checks_each_ceiling_and_nonzero_slot() {
     use crate::{LimitInputs, QueueMove, TaskEdit, TaskLimits, TrackerSlot};
     use std::num::NonZeroU16;
     for values in [
+        LimitInputs {
+            connections: Some(201),
+            download: None,
+            upload: None,
+        },
         LimitInputs {
             connections: Some(0),
             download: None,
@@ -223,4 +232,39 @@ fn a_foreign_root_list_cannot_redirect_a_task_through_an_empty_path() {
     let invalid = AddOptions::default().output(PathBuf::new());
     let bytes = <AddOptions as Lower<UniFfiTag>>::lower(invalid);
     assert!(<AddOptions as Lift<UniFfiTag>>::try_lift(bytes).is_err());
+}
+
+#[test]
+fn policy_queries_and_confirmation_report_the_same_request_and_handle_reduction() {
+    use crate::{
+        NetworkCapability, NetworkLimits, NetworkReceipt, NetworkSettings, NetworkSnapshot,
+    };
+    let (_sessions, _temp, host, _app) = crate::fixture::profile();
+    let request = NetworkSettings::new(
+        [NetworkCapability::OutboundTcp].into(),
+        NetworkLimits::new(Some(i32::MAX as u32), None, None).expect("large request"),
+    )
+    .expect("outbound");
+    let confirmed = host
+        .configure_network(request, Default::default())
+        .expect("confirm");
+    let read = host
+        .network_policy()
+        .expect("read the stored policy without reconfirming");
+    assert_eq!(read, confirmed);
+    let limits = read.policy().settings().limits().expect("requested");
+    let bytes = <NetworkSnapshot as Lower<UniFfiTag>>::lower(read);
+    let receipt = <NetworkReceipt as Lift<UniFfiTag>>::try_lift(bytes).expect("report");
+    assert_eq!(receipt.settings, request);
+    assert_eq!(receipt.handle_limit, limits.handle_limit());
+    assert_eq!(
+        receipt.handle_limit.unwrap_or(i32::MAX as u32),
+        limits.connections()
+    );
+    #[cfg(unix)]
+    assert!(receipt.handle_limit.is_some());
+    assert_eq!(
+        host.shutdown(Duration::from_secs(15)),
+        Ok(crate::ShutdownState::Clean)
+    );
 }

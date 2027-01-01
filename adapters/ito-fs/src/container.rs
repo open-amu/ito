@@ -32,8 +32,10 @@ pub(super) struct Container {
     stamp: Stamp,
     total: usize,
     guard: Guard,
+    selected: usize,
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Access {
     Read,
     Write,
@@ -101,6 +103,7 @@ impl Container {
             name,
             stamp,
             total: manifest.artifacts.len(),
+            selected: 0,
             guard,
         })
     }

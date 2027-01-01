@@ -4,8 +4,9 @@
 use crate::{Result, StoreError, network::record};
 use ito_domain::{
     EffectiveNetwork, NetworkCapabilities, NetworkCapability, NetworkContext, NetworkDenial,
-    SourcePrivacy,
+    NetworkSettings, SourcePrivacy,
 };
+use ito_ports::network::NetworkPhase;
 use rusqlite::Row;
 
 pub(super) fn privacy(source: SourcePrivacy) -> &'static str {
@@ -58,5 +59,25 @@ pub(super) fn decision(effective: &EffectiveNetwork) -> [u8; NetworkCapability::
         Some(RequiresListen) => 15,
         Some(RequiresLocalNetwork) => 16,
         Some(RequiresPeerTransport) => 17,
+        Some(Handles) => 18,
     })
+}
+
+pub(super) fn observation(row: &Row<'_>) -> Result<(NetworkPhase, NetworkSettings)> {
+    let phase = match row.get::<_, String>("phase")?.as_str() {
+        "pending" => NetworkPhase::Pending,
+        "confirmed" => NetworkPhase::Confirmed,
+        "unverified" => NetworkPhase::Unverified,
+        _ => return Err(StoreError::Corrupt),
+    };
+    let overlap = record::settings(
+        row,
+        [
+            "overlap_mask",
+            "overlap_connections",
+            "overlap_download",
+            "overlap_upload",
+        ],
+    )?;
+    Ok((phase, overlap))
 }

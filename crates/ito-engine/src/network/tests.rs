@@ -199,3 +199,37 @@ fn budget_shares_count_only_routes_with_peers_and_stop_at_the_smallest_limit() {
     }
     assert_eq!(count(supported, [999; 3], &[supported; 256]), u8::MAX);
 }
+
+#[test]
+fn descriptor_pressure_leaves_space_for_all_writers_and_cannot_increase_the_request() {
+    let host = 32;
+    let writers = 8;
+    let minimum = host + writers * (16 + 3);
+    for free in 0..=8192 {
+        let budget = connection_capacity(free, 0);
+        assert!(budget <= free.saturating_sub(minimum));
+        if free > 0 {
+            assert!(budget >= connection_capacity(free - 1, 0));
+        }
+    }
+    assert_eq!(connection_capacity(minimum, 0), 0);
+    assert!(connection_capacity(230, 0) >= writers);
+    assert!(connection_capacity(8192, 0) >= writers * NetworkLimits::MAX_SESSION_CONNECTIONS);
+    assert_eq!(
+        connection_capacity(u32::MAX, 0),
+        u32::MAX - host - writers * (16 + 3 * 256)
+    );
+}
+
+#[test]
+fn selection_headroom_tracks_all_pins_without_charging_an_empty_group_twice() {
+    assert_eq!(connection_capacity(500, 0), 105);
+    assert_eq!(connection_capacity(500, 8), 105);
+    assert_eq!(connection_capacity(500, 210), 38);
+    assert_eq!(connection_capacity(500, 419), 0);
+    assert_eq!(connection_capacity(500, u32::MAX), 0);
+    assert_eq!(
+        connection_capacity(8192, 6144),
+        connection_capacity(8192, 0)
+    );
+}

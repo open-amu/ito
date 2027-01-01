@@ -48,7 +48,7 @@ fn the_origin_retains_independent_ceilings_and_unclamped_host_limits() -> Result
             .limits()
             .expect("per session")
             .connections(),
-        NetworkLimits::MAX_SESSION_CONNECTIONS
+        ito_domain::TaskLimits::DEFAULT_CONNECTIONS
     );
     assert_eq!(origin.effective().denial(Dht), Some(NetworkDenial::Driver));
     assert_eq!(origin.effective().denial(Pex), Some(NetworkDenial::Probe));
@@ -59,7 +59,7 @@ fn the_origin_retains_independent_ceilings_and_unclamped_host_limits() -> Result
     let latest = send(&store, binding, SourcePrivacy::Private);
     assert_eq!(
         latest.settings().limits().expect("physical").connections(),
-        NetworkLimits::MAX_SESSION_CONNECTIONS
+        ito_domain::TaskLimits::DEFAULT_CONNECTIONS
     );
     assert_ne!(origin.effective(), latest.effective());
     store.close()?;

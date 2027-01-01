@@ -114,3 +114,35 @@ fn a_proven_fence_on_an_active_session_requires_fresh_preparation() {
     );
     assert!(restart.next().action.needs_activation());
 }
+
+#[test]
+fn a_historical_send_has_no_publishable_range_even_with_an_old_confirmation() {
+    let view = facts(live_tasks()[3].clone());
+    let (_, reply) = pending(&view);
+    let previous = published(reply.action.clone());
+    let activation = SessionPlan::activate(&view, &previous, &reply).expect("original");
+    let active = &activation.next().action;
+    let physical = active.settings();
+    assert_ne!(physical, NetworkSettings::CLOSED);
+    for stage in [
+        NetworkStage::HistoricalPreparation(physical),
+        NetworkStage::HistoricalActivation(reply.action.sequence, physical),
+    ] {
+        let old = NetworkAction {
+            stage,
+            ..active.clone()
+        };
+        let mut status = published(old.clone());
+        assert_eq!(old.settings(), physical);
+        assert!(!status.covers(&old));
+        assert_eq!(status.published_settings(), NetworkSettings::CLOSED);
+        let record = status.latest.as_mut().expect("latest");
+        record.phase = NetworkPhase::Pending;
+        record.overlap = physical;
+        assert_eq!(status.published_settings(), NetworkSettings::CLOSED);
+        assert_eq!(
+            progress(&old, &status, None),
+            Some(NetworkProgress::Pending(NetworkSettings::CLOSED))
+        );
+    }
+}

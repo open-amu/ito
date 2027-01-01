@@ -84,13 +84,14 @@ discards both. See [receive checks](../evidence/receive-pressure.md).
 - [Slots](../../native/ito-lt-sys/cpp/session/slots.hpp) derives the index width from the
   [download limit](../../limits/bt_session_slots.inc). Decode before checking the role's
   capacity, generation and admission phase. See [session roles](../decisions/session-slots.md).
-- ABI 26 changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
+- ABI 27 changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
 - [Preference calls](../../native/ito-lt-sys/src/torrent/preferences.rs) accept one flag per
   slot. The [picker](../../native/ito-lt-sys/cpp/torrent/preferences.hpp) takes the highest
   selected rank on shared pieces, preserves playback deadlines and verifies missing pieces
   on the network thread. Restore the session's original picker settings when cleared.
 - [Peer samples](../../native/ito-lt-sys/src/torrent/swarm.rs) include only completed
   [handshakes](../../native/ito-lt-sys/cpp/torrent/swarm.cpp) on the live transport.
+  The [peer page](../../native/ito-lt-sys/cpp/torrent/connected_peers.hpp) rejects overflow before copying. The [roster](../../native/ito-lt-sys/cpp/torrent/tracker/roster.hpp) spans more than one candidate batch.
   See [transfer checks](../evidence/task-transfer.md) for limits and shutdown.
 - The [fixed tables](../../native/ito-lt-sys/cpp/session/process.hpp) stay in
   process storage. No static destructor may join a session behind the

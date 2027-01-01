@@ -61,7 +61,9 @@ fn the_managed_writer_audits_both_groups_without_releasing_any_pin_during_flush(
     assert!(!writer.has_boundary(1));
     assert!(!writer.has_boundary(usize::MAX));
     assert!(!ManagedWrite::has_payloads(&writer));
+    assert_eq!(root.pinned_payloads(), 0);
     let pins = root.pin_payloads(&group, &files).expect("pins");
+    assert_eq!(root.pinned_payloads(), selected.len());
     assert!(pins.matches(&selected));
     assert!(!pins.matches(&selected[..1]));
     assert!(!pins.matches(&[selected[1], selected[0]]));
@@ -94,7 +96,9 @@ fn the_managed_writer_audits_both_groups_without_releasing_any_pin_during_flush(
     ManagedWrite::close(writer).expect("close base");
     let pending = root.pin_payloads(&group, &files).expect("pending");
     assert_eq!(root.drain(&group).err(), Some(Busy));
+    assert_eq!(root.pinned_payloads(), selected.len());
     ManagedPayload::close(pending).expect("cancel transfer");
+    assert_eq!(root.pinned_payloads(), 0);
     root.drain(&group).expect("all released").close();
 }
 
@@ -134,14 +138,16 @@ fn reselection_keeps_the_original_guard_and_reuses_only_requested_objects() {
         .prepare_payloads(&group, &[other], None)
         .expect("one new file");
     next.push(files[1].clone());
-    writer
-        .install_payloads(root.pin_payloads(&group, &next).expect("repin"))
-        .expect("replace");
+    let replacement = root.pin_payloads(&group, &next).expect("repin");
+    assert_eq!(root.pinned_payloads(), files.len() + next.len());
+    writer.install_payloads(replacement).expect("replace");
+    assert_eq!(root.pinned_payloads(), next.len());
     assert_eq!(writer.write_payload(first, b"bad"), Err(Unauthorized));
     writer.write_payload(other, b"other").expect("new file");
     writer.write_payload(last, b"+again").expect("same object");
     writer.write_all(0, b"edge").expect("base survives");
     writer.close().expect("flush both groups");
+    assert_eq!(root.pinned_payloads(), 0);
     assert_eq!(
         fs::read(path(&temp, &group, &files[0])).expect("retained"),
         b"first"

@@ -19,7 +19,7 @@ fn an_open_policy_can_leave_one_rate_unbounded_without_losing_the_other() -> Res
     let db = crate::open::writer(&path, create())?;
     db.execute(
         "UPDATE network_policy SET network_version=2, capabilities=1,
-            connection_limit=5, download_limit=4294967295, upload_limit=2147483647",
+            connection_limit=5, requested_connections=5, download_limit=4294967295, upload_limit=2147483647",
         [],
     )?;
     crate::network::validate(&db)?;

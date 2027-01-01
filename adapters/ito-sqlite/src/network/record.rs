@@ -52,14 +52,26 @@ pub(super) fn settings(row: &Row<'_>, columns: [&str; 4]) -> Result<NetworkSetti
             .transpose()
     };
     let bound = |value| (value != UNBOUNDED).then_some(value);
-    match (
-        number(columns[1])?,
-        number(columns[2])?,
-        number(columns[3])?,
-    ) {
-        (None, None, None) if features == NetworkCapabilities::NONE => Ok(NetworkSettings::CLOSED),
-        (Some(connections), Some(download), Some(upload)) => {
+    let effective = number(columns[1])?;
+    let request = if columns[1] == "connection_limit" {
+        // Only formats before v17 lack this column. A NULL on an open
+        // policy is corrupt even if the effective count is positive.
+        match number("requested_connections") {
+            Err(StoreError::Database(rusqlite::Error::InvalidColumnName(_))) => effective,
+            value => value?,
+        }
+    } else {
+        effective
+    };
+    match (request, effective, number(columns[2])?, number(columns[3])?) {
+        (None, None, None, None) if features == NetworkCapabilities::NONE => {
+            Ok(NetworkSettings::CLOSED)
+        }
+        (Some(connections), Some(actual), Some(download), Some(upload))
+            if actual <= connections =>
+        {
             NetworkLimits::new(Some(connections), bound(download), bound(upload))
+                .map(|limits| limits.with_handle_limit(actual))
                 .and_then(|limits| NetworkSettings::new(features, limits))
                 .ok_or(StoreError::Corrupt)
         }
@@ -127,7 +139,7 @@ pub(super) fn replace(
     let changed = db.execute(
         "UPDATE network_policy SET store_epoch=?1, network_version=?2, capabilities=?3,
             connection_limit=?4, download_limit=?5, upload_limit=?6,
-            metered=?7, low_battery=?8, paused=?9, switching=?10, budget_shares=?12
+            metered=?7, low_battery=?8, paused=?9, switching=?10, budget_shares=?12, requested_connections=?13
          WHERE singleton=1 AND store_epoch=?11",
         params![
             active.get(),
@@ -142,6 +154,7 @@ pub(super) fn replace(
             conditions.switching,
             previous.get(),
             policy.budget_shares().get(),
+            limits.map(NetworkLimits::requested_connections),
         ],
     )?;
     if changed != 1 || &load(db)? != policy {

@@ -201,7 +201,11 @@ fn shutdown_finishes_with_dns_pending_and_a_reopen_needs_fresh_confirmation() {
     let app = host
         .client(PrincipalId::new(1).expect("principal"))
         .expect("authorize");
-    assert_eq!(host.network_settings(), Ok(settings()));
+    assert_eq!(
+        host.network_policy()
+            .map(|snapshot| snapshot.policy().settings()),
+        Ok(settings())
+    );
     unconfirmed(&app, row);
     assert_eq!(cache.delivered.load(Ordering::Acquire), 0);
     let confirmed = host

@@ -4,7 +4,7 @@
 external endpoints. No schema change.
 
 - [Public caller](../../crates/ito-profile/tests/host.rs) initially lacked
-  `info`, `ErrorAction` and `network_settings`. Checked all 15 capabilities
+  `info`, `ErrorAction` and the saved settings query, now `network_policy`. Checked all 15 capabilities
   individually, twice each, then all together. Four accepted. Eleven listed
   in the combined refusal. Stored settings survived every rejected change.
 - [Confirmation](../../crates/ito-profile/src/profile/network/tests.rs)

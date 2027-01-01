@@ -23,7 +23,11 @@ fn a_managed_listener_requires_an_explicit_switch_and_enables_only_its_own_trans
         NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("limits"),
     )
     .expect("direct listener");
-    assert_eq!(host.network_settings(), Ok(NetworkSettings::CLOSED));
+    assert_eq!(
+        host.network_policy()
+            .map(|snapshot| snapshot.policy().settings()),
+        Ok(NetworkSettings::CLOSED)
+    );
     assert_eq!(
         host.configure_network(policy, Default::default())
             .expect("managed listening")
@@ -83,7 +87,14 @@ fn concurrent_confirmations_keep_the_profile_open_and_publish_the_last_policy() 
         // publish them. Do not wait for the publication lock in the query.
         let (report, readback) = std::sync::mpsc::channel();
         let read = &host;
-        scope.spawn(move || report.send(read.network_settings()).expect("reader"));
+        scope.spawn(move || {
+            report
+                .send(
+                    read.network_policy()
+                        .map(|snapshot| snapshot.policy().settings()),
+                )
+                .expect("reader")
+        });
         let totals = readback.recv_timeout(Duration::from_secs(10));
         let serialized = matches!(
             shared.configuration.try_lock(),
@@ -170,7 +181,7 @@ fn one_running_writer_gets_the_whole_profile_budget_up_to_its_native_ceiling() {
         [
             NetworkLimits::new(Some(8), Some(65536), Some(8192)).expect("one share"),
             NetworkLimits::new(
-                Some(NetworkLimits::MAX_SESSION_CONNECTIONS),
+                Some(crate::TaskLimits::DEFAULT_CONNECTIONS),
                 Some(NetworkLimits::MAX_SESSION_RATE),
                 Some(8192)
             )
@@ -282,6 +293,17 @@ fn a_single_version_covers_a_burst_but_never_overwrites_a_host_restriction() {
             .expect("writer")
     };
     register(0, at);
+    // The coordinator must release configuration if publication is busy.
+    // Another confirmation needs that mutex before it can commit.
+    thread::scope(|scope| {
+        let cache = shared.network.lock().expect("hold publication");
+        let (tx, rx) = std::sync::mpsc::channel();
+        scope.spawn(move || tx.send(shared.redistribute(due)).expect("report"));
+        let answer = rx.recv_timeout(Duration::from_secs(1));
+        drop(cache);
+        assert_eq!(answer, Ok(Err(StoreFailure::Busy.into())));
+        drop(shared.configuring().expect("released configuration"));
+    });
     shared.redistribute(due).expect("no host confirmation");
     assert_eq!(observed(), before);
     assert!(shared.network.lock().expect("cache").is_none());
@@ -439,7 +461,11 @@ fn an_unsupported_request_cannot_replace_the_last_accepted_network_or_confirm_a_
                 [LocalDiscovery, Proxy].into()
             ))
         );
-        assert_eq!(host.network_settings(), Ok(before.policy().settings()));
+        assert_eq!(
+            host.network_policy()
+                .map(|snapshot| snapshot.policy().settings()),
+            Ok(before.policy().settings())
+        );
         assert_eq!(read(), before);
         assert_eq!(cached(), confirmed.then_some(before));
     }

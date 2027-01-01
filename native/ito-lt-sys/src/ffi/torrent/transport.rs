@@ -83,9 +83,9 @@ mod tests;
 
 #[cfg(test)]
 impl Actual {
-    pub(super) fn open_for_test() -> Self {
+    pub(super) fn open_for_test(connections: u32) -> Self {
         Self {
-            connections: 4,
+            connections,
             download: 10000,
             upload: 5000,
         }

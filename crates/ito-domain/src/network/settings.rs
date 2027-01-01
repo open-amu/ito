@@ -16,11 +16,12 @@ use core::num::NonZeroU32;
 /// ```
 /// ```compile_fail
 /// use ito_domain::NetworkLimits;
-/// let _ = NetworkLimits { connections: 0, download: None, upload: None };
+/// let _ = NetworkLimits { connections: 0, handle_limit: None, download: None, upload: None };
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NetworkLimits {
     connections: u32,
+    handle_limit: Option<u32>,
     download: Option<NonZeroU32>,
     upload: Option<NonZeroU32>,
 }
@@ -29,6 +30,7 @@ impl Default for NetworkLimits {
     fn default() -> Self {
         Self {
             connections: Self::DEFAULT_CONNECTIONS,
+            handle_limit: None,
             download: None,
             upload: None,
         }
@@ -37,7 +39,7 @@ impl Default for NetworkLimits {
 
 impl NetworkLimits {
     /// Connection total when the host supplies only the optional rates.
-    pub const DEFAULT_CONNECTIONS: u32 = Self::MAX_SESSION_CONNECTIONS;
+    pub const DEFAULT_CONNECTIONS: u32 = 500;
 
     /// Single BT session ceiling shared with the native transport. The disk
     /// applies its own backpressure before each incoming message.
@@ -57,7 +59,8 @@ impl NetworkLimits {
                 .unwrap_or(NonZeroU32::MIN)
         };
         Self {
-            connections: share(self.connections).min(Self::MAX_SESSION_CONNECTIONS),
+            connections: share(self.connections()).min(Self::MAX_SESSION_CONNECTIONS),
+            handle_limit: None,
             download: self.download.map(rate),
             upload: self.upload.map(rate),
         }
@@ -72,14 +75,36 @@ impl NetworkLimits {
     ) -> Option<Self> {
         Some(Self {
             connections: valid(connections)?.map_or(Self::DEFAULT_CONNECTIONS, NonZeroU32::get),
+            handle_limit: None,
             download: valid(download)?,
             upload: valid(upload)?,
         })
     }
 
-    /// Maximum simultaneous connections.
-    pub const fn connections(self) -> u32 {
+    /// Maximum usable connections. A handle budget of zero blocks all routes.
+    pub fn connections(self) -> u32 {
+        self.handle_limit.unwrap_or(self.connections)
+    }
+
+    /// Requested total before reserving descriptors for files and the host.
+    pub const fn requested_connections(self) -> u32 {
         self.connections
+    }
+
+    /// A reduced total means that the process handle budget is binding.
+    /// This is profile information. Physical grants have no second ceiling.
+    pub const fn handle_limit(self) -> Option<u32> {
+        self.handle_limit
+    }
+
+    /// Recompute from the original request after a fresh handle survey.
+    /// A replacement still requires policy publication and physical readback.
+    #[must_use]
+    pub fn with_handle_limit(self, available: u32) -> Self {
+        Self {
+            handle_limit: (available < self.connections).then_some(available),
+            ..self
+        }
     }
 
     /// Maximum aggregate download bytes per second, if limited.
@@ -99,8 +124,11 @@ impl NetworkLimits {
                 _ => a.or(b),
             }
         }
+        let connections = self.connections.min(other.connections);
+        let usable = self.connections().min(other.connections());
         Self {
-            connections: self.connections.min(other.connections),
+            connections,
+            handle_limit: (usable < connections).then_some(usable),
             download: smaller(self.download, other.download),
             upload: smaller(self.upload, other.upload),
         }

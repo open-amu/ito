@@ -146,6 +146,7 @@ try {
     for (bool site : {false, true})
         contract::torrent::an_outbound_family_is_not_a_source_or_a_listener(site);
     contract::torrent::roster_limits();
+    contract::torrent::an_aggregate_roster_never_expands_a_source_page();
     contract::torrent::invalid_encodings_never_reach_a_retired_owner();
     contract::torrent::both_filters_and_roster_follow_listener_families();
     contract::torrent::rotation::a_new_dht_generation_keeps_only_independent_retry_sources();

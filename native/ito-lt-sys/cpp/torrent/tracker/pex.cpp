@@ -101,7 +101,8 @@ bool Pex::receive(Ticket const& grant, Endpoint const& from, lt::span<char const
         if (now >= it->second) it = cooldown_.erase(it);
         else ++it;
     }
-    if (cooldown_.size() == maximum
+    // More authorized connections do not grant more publishers per minute.
+    if (cooldown_.size() == ITO_PEX_PEERS
         || !cooldown_.emplace(from, now + std::chrono::minutes(1)).second) return false;
     lt::string_view added, added6;
     if (!decode(frame, added, added6)) return false;

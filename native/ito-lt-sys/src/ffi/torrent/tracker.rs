@@ -12,7 +12,7 @@ use crate::{TransferCounts, ffi::endpoint::Endpoint};
 use core::net::SocketAddr;
 use listener::Listener;
 
-const MAX: usize = 128;
+const MAX_BATCH: usize = 128;
 const ROSTER_FULL: u32 = 6;
 
 #[derive(Default)]
@@ -162,8 +162,8 @@ impl Torrent {
         origin: PeerOrigin,
         peers: &[SocketAddr],
     ) -> Result<PeerAdmission, NativeError> {
-        let count = limit(peers.len(), MAX)?;
-        let mut raw = [Endpoint::default(); MAX];
+        let count = limit(peers.len(), MAX_BATCH)?;
+        let mut raw = [Endpoint::default(); MAX_BATCH];
         for (slot, peer) in raw.iter_mut().zip(peers) {
             *slot = Endpoint::new(*peer)?;
         }

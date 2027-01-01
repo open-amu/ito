@@ -1,10 +1,9 @@
 // Only a confirmed selection on an approved peer transport can
 // authorize sharing. No grant survives a pause, loss or failed read.
 #include "owner.hpp"
-#include "../session/endpoint.hpp"
+#include "connected_peers.hpp"
 #include <libtorrent/peer_info.hpp>
 #include <libtorrent/torrent.hpp>
-#include <cstring>
 #include <future>
 
 namespace ito::native::torrent {
@@ -22,25 +21,6 @@ struct Connections {
         else ++plaintext;
         if (!(info.flags & flags::local_connection)) ++incoming;
         else if (tracker::Handshake::supplies_pex(peer)) ++pex;
-    }
-};
-
-struct ConnectedPeers {
-    ito_lt_connected_peers page{};
-
-    void record(lt::peer_connection const& peer, lt::peer_info const& info)
-    {
-        if (page.count == ITO_LT_MAX_CONNECTED_PEERS || peer.is_disconnecting()) return;
-        auto& row = page.rows[page.count++];
-        row.address = network::encode(info.ip.address(), info.ip.port());
-        row.progress_ppm = static_cast<uint32_t>(info.progress_ppm);
-        row.download_bytes_per_second = static_cast<uint32_t>(info.payload_down_speed);
-        row.upload_bytes_per_second = static_cast<uint32_t>(info.payload_up_speed);
-        // Never truncate a remote string into a different client name.
-        if (!info.client.empty() && info.client.size() <= sizeof(row.client)) {
-            row.client_size = static_cast<uint32_t>(info.client.size());
-            std::memcpy(row.client, info.client.data(), info.client.size());
-        }
     }
 };
 
@@ -81,11 +61,10 @@ uint32_t Owner::connected_peers(ito_lt_connected_peers& page)
         // A stale roster or a changed native budget makes this sample
         // unusable. Leave reconciliation to the ordinary network review.
         ito_lt_route actual{};
-        if (inspect_route(actual) != ITO_LT_OK
-            || current.page.count > actual.transport.connections) return ITO_LT_BUSY;
+        if (inspect_route(actual) != ITO_LT_OK) return ITO_LT_BUSY;
+        return current.publish(page, actual.transport.connections);
     }
-    page = current.page;
-    return ITO_LT_OK;
+    return current.publish(page, ITO_LT_MAX_CONNECTED_PEERS);
 }
 
 void Owner::revoke()

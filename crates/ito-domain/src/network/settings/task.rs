@@ -1,11 +1,11 @@
-//! A task can decline part of its allocation. Unspecified ceilings inherit
-//! the positive share, even when the host changes the session count.
+//! Each task inherits the divided rates and can set its own connection
+//! ceiling up to the transport maximum, subject to the same profile share.
 
 use super::{NetworkLimits, valid};
 use core::num::NonZeroU32;
 
 /// Optional ceilings on one download. Rates are payload bytes per second.
-/// An absent field inherits its share. Zero never reaches a native rate setter.
+/// Missing rates inherit the share. A missing count uses the task default.
 ///
 /// ```
 /// use ito_domain::TaskLimits;
@@ -25,12 +25,18 @@ pub struct TaskLimits {
 }
 
 impl TaskLimits {
-    /// Reject zero and integers outside the positive native range.
+    /// Default peer ceiling when this task has no explicit count.
+    pub const DEFAULT_CONNECTIONS: u32 = 100;
+
+    /// Reject zero, more peers than a session can hold and out-of-range rates.
     pub fn new(
         connections: Option<u32>,
         download: Option<u32>,
         upload: Option<u32>,
     ) -> Option<Self> {
+        if connections.is_some_and(|n| n > NetworkLimits::MAX_SESSION_CONNECTIONS) {
+            return None;
+        }
         Some(Self {
             connections: valid(connections)?,
             download: valid(download)?,
@@ -58,7 +64,8 @@ impl TaskLimits {
             rate.min(NonZeroU32::new(NetworkLimits::MAX_SESSION_RATE).unwrap_or(NonZeroU32::MIN))
         };
         share.intersect(NetworkLimits {
-            connections: self.connections().unwrap_or(share.connections),
+            connections: self.connections().unwrap_or(Self::DEFAULT_CONNECTIONS),
+            handle_limit: None,
             download: self.download.map(bounded),
             upload: self.upload.map(bounded),
         })

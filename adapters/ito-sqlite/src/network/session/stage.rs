@@ -9,7 +9,7 @@ use rusqlite::{Connection, Row};
 pub(super) fn decode(
     row: &Row<'_>,
     sequence: NetworkSequence,
-    changed_target: bool,
+    historical: bool,
 ) -> Result<(NetworkStage, NetworkSettings)> {
     let physical = record::settings(
         row,
@@ -20,9 +20,9 @@ pub(super) fn decode(
             "session_upload",
         ],
     )?;
-    // A changed rule can identify a historical send only if the original
-    // evaluation reproduces the entire recorded decision and physical range.
-    let historical = changed_target || exceeds_ceiling(physical);
+    if !historical && exceeds_ceiling(physical) {
+        return Err(StoreError::Corrupt);
+    }
     let stage = match (
         row.get::<_, String>("stage")?.as_str(),
         row.get::<_, Option<u64>>("prepared_sequence")?,
@@ -83,11 +83,11 @@ pub(super) fn valid(
         || (matches!(
             action.stage,
             NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..)
-        ) && action
-            .policy
-            .settings()
-            .limits()
-            .is_some_and(|limits| limits.download().is_none() || limits.upload().is_none()))
+        ) && action.policy.settings().limits().is_some_and(|limits| {
+            limits.handle_limit().is_some()
+                || limits.download().is_none()
+                || limits.upload().is_none()
+        }))
     {
         return false;
     }
@@ -115,44 +115,6 @@ pub(super) fn valid(
 fn direct(settings: NetworkSettings) -> bool {
     let caps = settings.capabilities();
     caps.contains(NetworkCapability::Ipv6) && !caps.contains(NetworkCapability::Listen)
-}
-
-// Old and new rules share a format. Most rows are legal under both.
-// The rows that distinguish them must admit one cut between releases,
-// including across bindings and superseded preparations.
-#[derive(Default)]
-pub(super) struct Ipv6History {
-    last_old: Option<(u64, NetworkSequence)>,
-    first_direct: Option<(u64, NetworkSequence)>,
-}
-
-impl Ipv6History {
-    pub(super) fn include(&mut self, action: &NetworkAction, overlap: NetworkSettings) {
-        let store_epoch = action.history.epoch.get();
-        let (prepared, range) = match action.stage {
-            NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
-                self.last_old = self.last_old.max(Some((store_epoch, action.sequence)));
-                return;
-            }
-            NetworkStage::Prepare(range) => (action.sequence, range),
-            NetworkStage::Activate(parent) => (parent, overlap),
-        };
-        if !direct(range) && !direct(action.effective().settings()) {
-            return;
-        }
-        let first = (store_epoch, prepared);
-        self.first_direct = Some(self.first_direct.map_or(first, |old| old.min(first)));
-    }
-
-    pub(super) fn check(&self, db: &Connection) -> Result<()> {
-        if let Some(first) = self.first_direct {
-            let format: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            if format < 17 || self.last_old.is_some_and(|last| last >= first) {
-                return Err(StoreError::Corrupt);
-            }
-        }
-        Ok(())
-    }
 }
 
 // Intermediate preparations can be superseded. If the serial still exists

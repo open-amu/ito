@@ -3,6 +3,7 @@
 
 mod activation;
 mod budget;
+mod connections;
 mod eligibility;
 mod history;
 mod inspection;
@@ -34,6 +35,17 @@ use ito_ports::{
     store::CommitPlan,
 };
 use std::{num::NonZeroU32, path::Path};
+
+// Synthetic historical samples created on the current format need the
+// same frontier that the upgrade captured for the pinned v16 fixture.
+fn mark_prior_sends(db: &rusqlite::Connection) -> crate::Result<()> {
+    crate::network::tests::validation::inject(
+        db,
+        "retain_network_cutover",
+        "DELETE FROM network_cutover",
+    )?;
+    crate::network::initialize(db)
+}
 
 fn bind(store: &SqliteStore, number: u64) -> Binding {
     let scope = store

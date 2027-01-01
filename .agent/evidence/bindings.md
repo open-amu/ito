@@ -31,6 +31,13 @@ root integration. Swift measured 719,648 bytes and Kotlin 327,042 bytes.
 The iOS simulator also passed shutdown, forced exit and two reopens.
 The generated input can hold a sensitive address. Never log it.
 
+The [network receipt](../../crates/ito-profile/src/bindings/network.rs)
+on the 2027-01-01 local build based on `2034f30d` carries the request
+and any handle reduction. The audit first expected the removed getter.
+Both languages now check `networkPolicy` among 19 methods. Ten Rust
+tests passed. Swift measured 724,288 bytes and Kotlin 327,783 bytes with
+six redundant nullable markers. All eleven simulator phases passed.
+
 ## Cross builds
 
 With the standard libraries installed, run `./tools/check.sh mobile TARGET`

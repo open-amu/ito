@@ -100,3 +100,50 @@ the ABI check. The native contract reported a rate change failure.
   either or both directions unlimited. A surviving driver must receive
   one inspection and no repeat send. Seven [managed cuts](../../tests/faults/profile/network.rs)
   each require explicit confirmation on two subsequent opens.
+
+## Desktop connections and recovery
+
+2027-01-01, macOS arm64 debug with libtorrent 2.0.16. First failures
+included no default, a 200-connection rejection, acceptance of ABI 26,
+a missing reduction field and 16 for the requested total of 500.
+
+- [Two running writers](../../crates/ito-profile/src/session/network/tests/membership/rates.rs)
+  kept registration across a task ceiling of 200, totals of 99 then 500 and clearing the ceiling.
+  The [contract](../../tests/contracts/libtorrent/network/trackers/shares/task.rs) withheld withdrawal proof.
+  Inspection permitted the next grant. A stale receipt could not restore the old one.
+- An isolated [child](../../crates/ito-profile/src/coordinator/tests/root/descriptors/budget.rs)
+  at 256 slots reduced 500 to 16. It held one descriptor per funded peer through
+  opening eight selected files, reading back two connections per writer, pause,
+  removal, shutdown, reopen and a second shutdown. Peer descriptors were simulated.
+  A 32-file selection initially left capacity unchanged. [Pins](../../tests/platform/roots/payloads.rs)
+  now count across roots during reads, pause and replacement until drop or cancellation.
+- A [refused group](../../crates/ito-profile/src/coordinator/tests/root/descriptors/pressure.rs)
+  of 32 files with eight live pins left 16 connections unchanged between samples.
+  At 256 slots macOS and Linux retained writer demand through explicit confirmation
+  and reader demand through the automatic batch. Retries and recovery passed.
+- [Version 16](../../adapters/ito-sqlite/src/open/tests/fixtures/v16_connections.sql)
+  requested 500 with rates 65,536 and 8,192. Its closed preparation was
+  first decoded as current. A damaged last sequence had the same effect
+  on a warm read. The [cutover](../../adapters/ito-sqlite/src/network/cutover.rs)
+  now checks its digest on every lookup. The [upgrade](../../adapters/ito-sqlite/src/open/tests/upgrades/v16/network.rs)
+  retains 16 as evidence only. Both old writers must retire before
+  fresh allocation. Old pending overlap and published rows never grant.
+  [Three WAL and delivery cuts](../../adapters/ito-sqlite/src/network/session/tests/connections/interruption.rs)
+  use simulated replies. [Separate kills](../../tests/faults/network/physical.rs)
+  keep a real driver alive while terminating its issuer.
+- A second page displaced an admitted candidate. Readback of two batches
+  now covers 200 retry entries. An overfull sample also returned a prefix.
+  [ABI 27](../../native/ito-lt-sys/include/ito_lt.h) checks 200 rows,
+  rejecting 201 on either side. Native torrent, transport and C consumer
+  contracts passed under the inherited limit and under 256.
+- On isolated Linux arm64, the [managed listener](../../tests/contracts/libtorrent_peer/wan/managed/listening/capacity.rs)
+  accepted 200 distinct inbound TCP handshakes in one profile. The 201st
+  got no handshake. Both samples matched all 200 endpoints, followed by
+  shutdown and EOF. The debug case took 0.73 s. The WAN report rejects
+  missing or duplicate evidence. In four separate release pairs at 32 MiB
+  per download, an 8 MiB/s ceiling gave 7.03 MiB/s and a high ceiling
+  gave 12.60 MiB/s. [The comparison](session-connections.md) uses 16 and 100.
+- Refresh during publication initially held the configuration lock until
+  another caller returned Busy. The [forced overlap](../../crates/ito-profile/src/profile/network/tests.rs)
+  timed out with the old blocking read. A coordinator that cannot read
+  publication now releases configuration for a retry before any write.

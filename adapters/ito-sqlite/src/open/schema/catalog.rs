@@ -207,10 +207,12 @@ const SCHEMA: &[Migration] = &[
             include_str!("../../../migrations/053_transfer_continuity.sql"),
             include_str!("../../../migrations/054_tracker_edits.sql"),
             include_str!("../../../migrations/055_optional_rates.sql"),
+            include_str!("../../../migrations/056_session_grants.sql"),
         ],
         before: None,
         after: Some(|db, _| {
             crate::keys::initialize(db)?;
+            crate::network::initialize(db)?;
             crate::network::validate(db)?;
             validate_current(db)
         }),

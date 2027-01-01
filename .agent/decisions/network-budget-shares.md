@@ -17,7 +17,7 @@ new membership. Unproven old writers remain in the durable barrier.
 **Why.** A fixed divisor of eight left a lone writer at
 [0.98 MiB/s under an 8 MiB/s limit](../evidence/network-shares.md).
 Changing only the divisor reuses the existing restart and inspection protocol.
-The connection total is always finite. Omit a payload rate to leave just
+[Process capacity](session-connections.md) may reduce the finite connection total, even to zero. A zero allocation closes the route. Omit a payload rate to leave just
 that direction unlimited. A finite task ceiling still applies, including
 the native limit on representable finite rates. A numeric maximum would
 silently change existing finite grants. Explicit zero remains invalid.

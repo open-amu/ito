@@ -41,7 +41,7 @@ fn verify_allocation(
     let current = store.network_policy(store.history).expect("policy");
     let requested = NetworkSettings::new(
         trackers,
-        NetworkLimits::new(Some(64), down, up).expect("profile limits"),
+        NetworkLimits::new(Some(500), down, up).expect("profile limits"),
     )
     .expect("settings");
     let plan = NetworkPlan::configure(
@@ -64,7 +64,9 @@ fn verify_allocation(
     });
     // Connections still fit. The first allocation already reserves each
     // of the finite rates in this policy.
-    activate(&store, &prepared[0]);
+    let first = activate(&store, &prepared[0]);
+    let allocation = first.settings().limits().expect("live");
+    assert!(allocation.connections() * 2 <= requested.limits().expect("profile").connections());
     let next = activation(&store, &prepared[1]);
     assert_eq!(
         store.commit_session(&next),

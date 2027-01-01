@@ -9,9 +9,14 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 网络策略、网络策略版本 | `NetworkPolicy`, `NetworkVersion` | Profile-wide policy within one store epoch, closed at first. The version also covers changed conditions | Leaves task intent and revisions alone |
 | 网络设置、网络预算、网络条件 | `NetworkSettings`, `NetworkLimits`, `NetworkConditions` | Allowed capabilities, a finite connection total and an optional positive rate per direction. Conditions can only narrow them | Zero never means unlimited |
 | 不限速 | `NetworkLimits::download`, `NetworkLimits::upload` | An absent profile rate leaves that direction unlimited. Task ceilings still apply | A closed network has no budget |
+| 空闲句柄 | `free_handles` | Free descriptor slots below the soft limit at open. Count at most demand within the first 8,192 slots | No reservation or equivalent ceiling on Windows |
+| 文件占用、可分配的连接数 | `pinned_payloads`, `connection_capacity` | Count open and pending pins including readers and replacement groups before dividing the remaining headroom | Neither a lease nor an OS reservation |
+| 句柄限额 | `NetworkLimits::handle_limit`, `with_handle_limit` | A smaller usable connection total to preserve file and host headroom | Cannot grant a socket |
+| 请求的连接总数 | `requested_connections` | Host total before the handle ceiling. `connections` returns the usable count | No increase on replay |
+| 默认连接数 | `NetworkLimits::DEFAULT_CONNECTIONS`, `TaskLimits::DEFAULT_CONNECTIONS` | Profile total and ceiling for a task without an explicit count | Separate from the native maximum |
 | 网络预算份数 | `budget_shares`, `configure_shared` | Versioned divisor of the connection and transfer limits before applying each session ceiling | Physical authority still requires confirmation |
 | 会话网络份额 | `NetworkShares`, `budget_shares` | One candidate per eligible binding, combined before changing the managed divisor | A pending withdrawal remains charged |
-| 单个任务的上限 | `TaskLimits` | Optional positive ceilings on connections and on payload bytes per second in each direction. Absent fields inherit the assigned share | Cannot enlarge or enable the profile budget |
+| 单个任务的上限 | `TaskLimits` | Optional positive ceilings on connections and on payload bytes per second in each direction. Missing rates inherit the share and a missing peer count uses the task default | Cannot enlarge or enable the profile budget |
 | 任务传输设置 | `TransferSettings`, `NetworkAction::transfer` | Task ceilings, preferred file positions and the earliest control version eligible for a continuous transfer | Never grants a route or selects another file |
 | 对端预算 | `uses_peer_budget`, `supports_route` | A listener or a transport with a peer source can consume the profile budget | The activation transaction checks the aggregate |
 | 网络能力、网络能力集 | `NetworkCapability`, `NetworkCapabilities` | A behaviour and its canonical set with fixed durable bits | Compiled in is not authorized |
@@ -22,7 +27,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 单会话连接上限 | `NetworkLimits::MAX_SESSION_CONNECTIONS` | Connections one transfer session may use under its measured ceiling | The profile total is separate |
 | 网络下发、网络序号、网络记录 | `NetworkAction`, `NetworkSequence`, `NetworkRecord` | Absolute setting for a binding, sent in order: awaiting readback, verified, or proof lost | Changed sources need a new sequence too |
 | 网络下发阶段 | `NetworkStage` | A preparation installs the safe overlap only. An activation cites a published preparation | Separate from having a readback |
-| 历史网络准备、历史网络激活 | `HistoricalPreparation`, `HistoricalActivation`, `NetworkPolicy::evaluate_historical` | Preserve an earlier listener requirement or physical rate ceiling for inspection | Never confirm or widen a historical send |
+| 历史网络准备、历史网络激活 | `HistoricalPreparation`, `HistoricalActivation`, `NetworkPolicy::evaluate_historical` | Preserve an earlier listener requirement, connection or physical rate ceiling for inspection | Never confirm or widen a historical send |
 | IPv6 下发历史 | `Ipv6History` | All sends requiring the former listener rule precede the first direct IPv6 preparation | Across bindings and restored epochs |
 | 网络回读、网络核实阶段 | `NetworkReadback`, `NetworkPhase` | Links the action, physical resources and the current result | A sent reply does not prove effect |
 | 网络会话端口、网络会话计划 | `NetworkDriver`, `NetworkSessionStore`, `SessionPlan` | The driver applies or inspects. The store checks the binding and send right against the full prior state | Not task control |
@@ -34,7 +39,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 地址范围、地址规则 | `AddressScope`, `AddressRule` | Scope from one registry. Only IPv4-mapped addresses inherit IPv4 rules | A class is not a connection grant |
 | 已连接的对端 | `ConnectedPeer`, `connected_peers` | Bounded on-demand sample of completed handshakes for the current transfer. Endpoint, client name, progress and payload rates | Never stored, logged or sent to a subscriber |
 | 对端来源 | `PeerOrigin` | The one counted origin chosen from a candidate's valid evidence | WebSeed and inbound handshakes are separate |
-| 公网候选对端 | `PublicCandidates`, `reoffer` | Up to 128 addresses and origins remembered by one verified public writer until its proxy changes or it retires | Separate from the native roster of one grant |
+| 公网候选对端 | `PublicCandidates`, `reoffer` | Up to the session ceiling of addresses and origins remembered by one verified public writer until its proxy changes or it retires | Separate from the native roster of one grant |
 | 只连出的 IPv6 | `outbound_ipv6` | Direct TCP grant for IPv6 peers without a bound listener | No incoming socket, proxy permission or new source |
 | 监听端口组 | `ListenerPorts`, `ProfileOptions::listening_port` | Stable base followed by one port per live writer slot | A reservation grants no transport |
 | 监听状态 | `Listening`, `TaskStatus::listening` | The latest matching listener observation, including its bound port | Independent of public reachability |
@@ -70,7 +75,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
-| 已保存的联网设置 | `network_settings` | Read saved capabilities, connection count and optional rates | Does not confirm the connection for this open |
+| 已保存的联网设置 | `network_policy` | Read a committed snapshot with version, requested and usable connection totals and optional rates | Does not confirm the connection for this open |
 | 受管配置不支持的联网能力 | `ProfileError::UnsupportedNetwork` | Complete set of requested capabilities missing from this managed build | Neither a denial for one session nor an outage |
 | 系统域名解析 | `Resolver`, system DNS | Resolve absolute names away from announcement workers. Check every answer before use | A system miss never proves a private site failed |
 | 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, `pex_peers`, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |

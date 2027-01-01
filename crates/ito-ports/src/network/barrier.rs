@@ -74,6 +74,11 @@ impl NetworkStatus {
         let Some(record) = &self.latest else {
             return NetworkSettings::CLOSED;
         };
+        // Historical values survive only as physical evidence for withdrawal.
+        // An old publication watermark cannot make their overlap eligible.
+        if !record.action.within_session_budget() {
+            return NetworkSettings::CLOSED;
+        }
         if record.phase == NetworkPhase::Confirmed && self.published >= Some(record.action.sequence)
         {
             record.action.settings()

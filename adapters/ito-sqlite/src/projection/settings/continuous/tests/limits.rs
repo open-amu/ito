@@ -87,6 +87,36 @@ fn the_last_two_ceilings_cost_the_same_after_another_sixty_four_changes() -> Res
 }
 
 #[test]
+fn the_task_default_and_maximum_are_both_bounded_by_the_usable_total() -> Result<()> {
+    for (setting, total, cap) in [
+        ("limits", 500, 100),
+        ("maximum", 500, 200),
+        ("maximum", 151, 151),
+    ] {
+        let db = writer()?;
+        command(&db, setting)?;
+        db.execute("UPDATE network_policy SET network_version=3,requested_connections=500,connection_limit=?1",[total])?;
+        let close = CLOSE.replace(
+            "session_mask=0",
+            "session_mask=0,network_version=3,requested_connections=500,connection_limit=?1",
+        );
+        assert_eq!(db.execute(&close, [total])?, 1);
+        assert_eq!(db.execute(CONFIRM, [])?, 1);
+        let grant = |value| {
+            ACTIVATE.replace(
+                "session_connections=8",
+                &format!("session_connections={value}"),
+            )
+        };
+        refused(&db, &grant(cap + 1));
+        assert_eq!(db.execute(&grant(cap), [])?, 1);
+        assert_eq!(db.execute(CONFIRM, [])?, 1);
+        crate::network::validate(&db)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn activation_checks_each_task_ceiling_even_when_the_profile_grants_more() -> Result<()> {
     for (kind, dimension, ceiling) in [
         (

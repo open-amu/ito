@@ -19,14 +19,15 @@ cargo run --locked -p ito-profile --no-default-features --features native --exam
 1. 准备数据库和保存目录的绝对路径。数据库要放在保存目录之外。一次可以登记[多个保存目录](../design/task-management.md#保存目录)，添加时用 `AddOptions::output` 选择。只有新建配置时可以让 Ito 创建最后一级目录。打开和还原的要求见[登记目录](../design/file-ownership.md#登记目录)。
 2. 调用 `ProfileOptions::new(database, downloads)`。默认使用[系统解析和密钥库](../design/sources-and-credentials.md#受管配置的默认能力)。macOS 要明确指定钥匙串。用 `keys` 或 `resolver` 可以换成应用自己的实现。换密钥用 `profile.rotate_key()?`，保留所有仍在用的旧版本。启用分布式哈希表（DHT）后，Ito 自动选择本机地址，使用两个默认引导节点。只有要替换节点时才调用 [`options.dht_bootstrap(&nodes)?`](../../crates/ito-profile/src/options.rs)，提供 1 至 16 个不同的公网 IPv4 地址、带方括号的公网 IPv6 地址或域名，每项附上 1024 至 65535 之间的端口。
 3. 新配置调用 `ManagedProfile::create(options)`，日常启动调用 `ManagedProfile::open(options)`。找不到数据库时 `open` 会报错。配置编号和存储世代由数据库保管，也可用 `options.expected(profile_id)` 核对指定的配置编号。
-4. 用 `ito_profile::info()` 查看版本、后端和联网能力，用 `profile.network_settings()?` 读回保存的设置。每次启动或网络变化后，调用 `profile.configure_network(settings, conditions)?` 确认[联网条件](../design/networking.md)。确认前只做本地工作，离线可传 `NetworkSettings::CLOSED`。并发确认以最后成功提交的策略为准。用 `NetworkLimits` 设置总额。公开的 v1、v2 和混合种子可在 `NetworkCapability::OutboundTcp` 基础上按需启用跟踪器、`Dht` 和 `Pex`。同时打开 `Ipv6` 可连接 IPv6 对端。再加上 `Listen` 可以接收入站连接，启用 `Utp` 或 `PortMapping` 都需要同时允许监听。网卡、网关和[端口](../design/networking.md#监听和端口映射)由 Ito 选择。DHT 会在核对监听地址后[登记端口](../design/networking.md#发现别人)，对端交换（PEX）通过已有连接接收候选地址。两项默认关闭，私有种子始终不用，见[发现别人](../design/networking.md#发现别人)。
+4. 用 `ito_profile::info()` 查看版本、后端和联网能力，用 `profile.network_policy()?` 读回保存的设置。每次启动或网络变化后，调用 `profile.configure_network(settings, conditions)?` 确认[联网条件](../design/networking.md)。确认前只做本地工作，离线可传 `NetworkSettings::CLOSED`。并发确认以最后成功提交的策略为准。`NetworkLimits::default()` 在桌面请求合计 500 个连接，下载和上传都不限速。单任务默认 100 个连接。公开的 v1、v2 和混合种子可在 `NetworkCapability::OutboundTcp` 基础上按需启用跟踪器、`Dht` 和 `Pex`。同时打开 `Ipv6` 可连接 IPv6 对端。再加上 `Listen` 可以接收入站连接，启用 `Utp` 或 `PortMapping` 都需要同时允许监听。网卡、网关和[端口](../design/networking.md#监听和端口映射)由 Ito 选择。DHT 会在核对监听地址后[登记端口](../design/networking.md#发现别人)，对端交换（PEX）通过已有连接接收候选地址。两项默认关闭，私有种子始终不用，见[发现别人](../design/networking.md#发现别人)。
 5. 可以先用 `profile.set_task_limit(principal, Some(10))?` 设置[每位用户的任务上限](../reference/errors-and-limits.md#任务与请求)。这不会授权。应用核实用户身份后调用 `profile.client(principal)`。多个线程要共用同一份授权时复制客户端。对同一用户再次调用 `client` 会使旧授权失效，`profile.revoke(principal)` 可撤销授权。
 
 ### 预留文件描述符
 
+打开配置时 Ito 会根据进程句柄余量自动降低总额。确认后读取 `profile.network_policy()?.policy().settings().limits()`，用 `connections()` 查看可用总额，`handle_limit()` 有值表示受进程句柄限制。句柄上限在打开时读取，Ito 会按各目录里仍打开的选中文件重新分配额度。同一进程中的多个配置各自取样。其他配置或宿主稍后仍可能用尽余量。
 写者会为每个选中的文件保持一个打开的句柄。在 macOS 和 Linux 上，每个句柄占用一个文件描述符。暂停后改选时，新旧两组文件会同时打开一段时间。多个任务同时启动时，单是各会话的工作线程就可能用完剩余的描述符。估算峰值时要合计所有会话。以 macOS 为例，每个受管配置还要为数据库和锁预留 9 个描述符。三个连接分别打开主文件和 WAL 日志，共用一个共享内存文件，另有两把锁。备份目标、网络连接、临时核对文件和宿主自己的操作还需另留余量。
 
-macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`RLIMIT_NOFILE`）。如果不够，在硬上限允许的范围内调高软上限，或减少同时打开的文件。描述符用尽时，新的选集可能暂时打不开，已经发出的暂停或移除也可能要等到有空闲描述符才能完成。若任务在启动或下载中因此中断，腾出描述符后，Ito 会[核对原文件，按当前意图决定是否重新派发](../design/running-and-shutdown.md#输出根目录暂时不可用)。
+Ito 不会更改进程的软上限。描述符用尽时，新的选集可能暂时打不开，已经发出的暂停或移除也可能要等到有空闲描述符才能完成。若任务在启动或下载中因此中断，腾出描述符后，Ito 会[核对原文件，按当前意图决定是否重新派发](../design/running-and-shutdown.md#输出根目录暂时不可用)。
 
 ## 提交操作
 

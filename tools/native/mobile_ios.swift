@@ -78,7 +78,8 @@ private func run(_ documents: URL, _ phase: String, _ step: inout Int) throws ->
     let receipt = try add(client)
     try check(record(profile, receipt) == saved)
     step = #line
-    try check(profile.networkSettings() == .closed)
+    let network = try profile.networkPolicy()
+    try check(network.settings == .closed && network.handleLimit == nil)
     if phase == "writer" {
         try check(client.resume(task: receipt.task, expected: receipt.controlVersion) == 2)
         while true {

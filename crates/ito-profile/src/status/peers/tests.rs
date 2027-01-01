@@ -102,6 +102,53 @@ fn a_page_needs_the_same_current_grant_and_must_fit_the_installed_limit() {
 }
 
 #[test]
+fn an_authorized_page_at_the_session_ceiling_rejects_an_extra_row() {
+    use crate::{TaskEdit, TaskLimits};
+    let (_sessions, _temp, host, app) = profile();
+    let id = add(&app, 2).task;
+    let ceiling = TaskLimits::new(Some(200), None, None).expect("task limit");
+    app.configure_task(id, TaskEdit::Limits(ceiling), None)
+        .expect("commit");
+    let settings = NetworkSettings::new(
+        [
+            NetworkCapability::OutboundTcp,
+            NetworkCapability::HttpTracker,
+        ]
+        .into(),
+        NetworkLimits::default(),
+    )
+    .expect("request");
+    let confirmed = host
+        .configure_network(settings, Default::default())
+        .expect("authorize");
+    let limit = confirmed
+        .policy()
+        .settings()
+        .limits()
+        .expect("active")
+        .connections()
+        .min(200) as usize;
+    let read = |count: usize| {
+        super::sample(&app, id, |_, _, action| {
+            assert_eq!(
+                action.settings().limits().expect("grant").connections() as usize,
+                limit
+            );
+            Ok(vec![example(); count])
+        })
+    };
+    eventually(|| read(limit) == Ok(vec![example(); limit]));
+    assert_eq!(
+        read(limit + 1),
+        Err(ProfileError::Driver(DriverError::Native))
+    );
+    assert_eq!(
+        host.shutdown(Duration::from_secs(15)),
+        Ok(ShutdownState::Clean)
+    );
+}
+
+#[test]
 fn a_late_page_is_not_delivered_to_a_replaced_or_closing_caller() {
     for close in [false, true] {
         let (_sessions, _temp, host, app) = profile();

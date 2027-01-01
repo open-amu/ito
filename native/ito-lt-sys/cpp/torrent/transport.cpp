@@ -26,12 +26,12 @@ sp envelope(ito_lt_transport request, uint16_t proxy = 0, ito_lt_listener listen
     // Only an explicit unlimited rate reaches libtorrent as zero.
     // A closed transport retains positive minimum settings.
     auto settings = network::closed_settings();
-    ReceiveLimits::apply(settings);
     tracker::proxy::configure(settings, proxy);
     bool const enabled = request.connections != 0;
+    // Managed limits must match the actual grant, even on low-handle hosts.
+    ReceiveLimits::apply(settings, enabled ? static_cast<int>(request.connections) : 1);
     tracker::binding(listener).configure(settings);
     settings.set_bool(sp::enable_outgoing_tcp, enabled && (!listener.port || (listener.flags & 2)));
-    settings.set_int(sp::connections_limit, enabled ? static_cast<int>(request.connections) : 1);
     settings.set_int(sp::upload_rate_limit, enabled ? rates::throttle(request.upload) : 1);
     settings.set_int(sp::download_rate_limit, enabled ? rates::throttle(request.download) : 1);
     settings.set_int(sp::in_enc_policy, sp::pe_disabled);

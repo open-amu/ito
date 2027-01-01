@@ -44,6 +44,7 @@ keep the accepted operands and [queue order](../../adapters/ito-sqlite/src/proje
 [Tracker edits](../../adapters/ito-sqlite/migrations/054_tracker_edits.sql) store the effective
 [replacement batch](../../adapters/ito-sqlite/src/sources/trackers.rs) separately from the original creation input.
 [Optional rates](../../adapters/ito-sqlite/migrations/055_optional_rates.sql) preserve finite totals and overlaps.
+[Cutover](../../adapters/ito-sqlite/src/network/cutover.rs) freezes the old sequence range in [056](../../adapters/ito-sqlite/migrations/056_session_grants.sql).
 [Decode](../../adapters/ito-sqlite/src/network/record.rs) both slots before [budget checks](../../adapters/ito-sqlite/src/network/session/budget.rs).
 The [copy and cleanup ledgers](export-and-delete.md) use scripts 049 and 050.
 [Migration 048](../../adapters/ito-sqlite/migrations/048_sharing_intents.sql)

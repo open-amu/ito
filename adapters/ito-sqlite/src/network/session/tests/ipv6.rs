@@ -61,7 +61,15 @@ fn an_old_preparation_keeps_its_higher_physical_rate_but_loses_the_overlap_on_re
             WHERE slot='latest'"
         ),
     )?;
+    mark_prior_sends(&db)?;
     network::validate(&db)?;
+    let before_restart = network::session::frontier::load(&db, original(), binding)?;
+    let retained = before_restart.latest.as_ref().expect("pending preparation");
+    assert_eq!(retained.phase, NetworkPhase::Pending);
+    assert_eq!(retained.overlap, retained.action.settings());
+    assert_ne!(retained.overlap, NetworkSettings::CLOSED);
+    assert_eq!(before_restart.published_settings(), NetworkSettings::CLOSED);
+    assert!(!before_restart.covers(&retained.action));
     for damage in [
         "overlap_download=2147483645",
         "overlap_download=2147483647,session_download=2147483647",
@@ -118,6 +126,7 @@ fn prior_ipv6_denials_require_a_fence_before_a_new_direct_activation() -> Result
                 &format!("UPDATE network_sessions SET session_download={rate} WHERE slot='latest'"),
             )?;
         }
+        mark_prior_sends(&db)?;
         network::validate(&db)?;
         drop(db);
 
@@ -245,6 +254,11 @@ fn an_old_ipv6_denial_cannot_be_mixed_with_a_new_target_or_an_unearned_budget() 
     ] {
         db.execute_batch("SAVEPOINT damage")?;
         inject(&db, "advance_session_grant", &damage)?;
+        assert!(
+            matches!(network::validate(&db), Err(StoreError::Corrupt)),
+            "current format {damage}"
+        );
+        mark_prior_sends(&db)?;
         assert!(
             matches!(network::validate(&db), Err(StoreError::Corrupt)),
             "{damage}"

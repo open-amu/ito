@@ -1,6 +1,7 @@
 //! Recreate the profile and a single execution independently. A requested
 //! feature must pass its own gates before the host may attempt to use it.
 
+mod connections;
 mod eligibility;
 mod intersection;
 mod origin;

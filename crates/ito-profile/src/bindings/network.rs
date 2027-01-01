@@ -41,7 +41,7 @@ uniffi::custom_type!(NetworkSettings, NetworkInputs, {
         None => NetworkInputs::Closed,
         Some(limits) => NetworkInputs::Open {
             capabilities: settings.capabilities(),
-            connections: Some(limits.connections()),
+            connections: Some(limits.requested_connections()),
             download: limits.download(),
             upload: limits.upload(),
         },
@@ -66,6 +66,9 @@ pub struct NetworkReceipt {
     pub network_version: NetworkVersion,
     /// Requested profile totals before further restrictions.
     pub settings: NetworkSettings,
+    /// Actual connection total if process handles reduced the request.
+    /// Zero withholds every route. None means no handle reduction.
+    pub handle_limit: Option<u32>,
     /// Simultaneous restrictions reported by the host.
     pub conditions: NetworkConditions,
     /// Divisor in this policy version.
@@ -79,6 +82,7 @@ uniffi::custom_type!(NetworkSnapshot, NetworkReceipt, {
         store_epoch: snapshot.history().epoch,
         network_version: snapshot.policy().network_version(),
         settings: snapshot.policy().settings(),
+        handle_limit: snapshot.policy().settings().limits().and_then(NetworkLimits::handle_limit),
         conditions: snapshot.policy().conditions(),
         budget_shares: snapshot.policy().budget_shares().get(),
     },

@@ -43,7 +43,7 @@ uint32_t Roster::origin(Endpoint const& endpoint) const
 uint32_t Roster::append(uint32_t source, ito_lt_endpoint const* peers, uint32_t count,
                         std::set<Endpoint> const& live)
 {
-    if (!peers || !count || count > maximum || !valid_origin(source))
+    if (!peers || !count || count > batch_limit || !valid_origin(source))
         return ITO_LT_INVALID;
     auto const granted = families();
     std::set<Endpoint> batch;

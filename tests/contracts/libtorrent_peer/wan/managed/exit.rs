@@ -23,7 +23,11 @@ fn process_exit_with_an_offline_writer_preserves_return_and_panic_status() {
         let _ = (db.keep(), root.keep());
         let app = client(&host);
         ready(&app, add(&app, &peer::private()));
-        assert_eq!(host.network_settings(), Ok(NetworkSettings::CLOSED));
+        assert_eq!(
+            host.network_policy()
+                .map(|snapshot| snapshot.policy().settings()),
+            Ok(NetworkSettings::CLOSED)
+        );
         eprintln!("OFFLINE_WRITER_READY");
         if mode == "panic" {
             panic!("intentional panic after offline verification");

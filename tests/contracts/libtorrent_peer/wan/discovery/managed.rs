@@ -52,7 +52,11 @@ pub(super) fn create(
         .dht_bootstrap(&[&router.bootstrap.to_string()])
         .expect("one isolated numeric router");
     let host = ManagedProfile::create(configuration).expect("profile");
-    assert_eq!(host.network_settings(), Ok(NetworkSettings::CLOSED));
+    assert_eq!(
+        host.network_policy()
+            .map(|snapshot| snapshot.policy().settings()),
+        Ok(NetworkSettings::CLOSED)
+    );
     host
 }
 

@@ -26,9 +26,9 @@ at 2,048 slots and refuses new work if none can be evicted.
 **Why.** Withdrawal clears the native roster. A pause, changed conditions or
 even a limit change can leave a live writer waiting hours for another candidate.
 
-**Candidate lifetime.** Keep at most 128 distinct candidates of a
+**Candidate lifetime.** Keep up to the [session ceiling](session-connections.md) of distinct candidates of a
 public torrent in memory across withdrawal. Check each again under the next grant,
-then dial it without contacting the site. Discard them for private torrents and when
+then dial it in batches of at most 128 without contacting the site. Discard them for private torrents and when
 proxy use changes, since dialing the same peers from both exits links them. Never store
 an address on disk. Exclude local discovery and unknown privacy. The schedule above stays. This reverses an earlier rejection: [public runs](../evidence/managed-profile-space-and-routes.md#tracker-renewal)
 left 13 to 16 minutes to wait although peers were known.

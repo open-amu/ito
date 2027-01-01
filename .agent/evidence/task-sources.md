@@ -1,20 +1,16 @@
 # Tracker storage, creation replay and network authority
 
 2027-01-01, macOS arm64, local debug changes based on `3318c3a0`.
-The [SQLite tests](../../adapters/ito-sqlite/src/sources/trackers/tests.rs)
-use fresh profiles with a managed file claim, admitted metainfo and opaque
-test envelopes. The [fixture](../../adapters/ito-sqlite/src/sources/trackers/tests/fixture.rs)
-installs a control receipt inside the writer to exercise the interval
-between accepting a setting and appending its event.
+[SQLite tests](../../adapters/ito-sqlite/src/sources/trackers/tests.rs) use new profiles,
+claimed files, admitted metainfo and opaque envelopes. A [fixture](../../adapters/ito-sqlite/src/sources/trackers/tests/fixture.rs)
+inserts a receipt inside the writer between acceptance and the event.
 
 ## First failures
 
-The original [key check](../../adapters/ito-sqlite/src/keys.rs) returned true
-on a [history](../../adapters/ito-sqlite/src/keys/tests.rs) with no creation or
-metadata sources, one nonempty replacement and a later clear. A delayed key
-publication could still claim a new replay key. The retained nonempty edit
-now disqualifies that history, even after its ciphertext is gone.
-The check also rejects current ciphertext with no retained nonempty edit.
+A delayed [publication](../../adapters/ito-sqlite/src/keys.rs) could claim a new replay key
+after a [replacement followed by a clear](../../adapters/ito-sqlite/src/keys/tests.rs) with no creation or
+metadata sources. The retained nonempty edit now prevents this even after ciphertext removal.
+Current ciphertext without a matching nonempty edit also fails.
 
 The first Rust build failed with E0425 for `sources::edit_trackers`.
 After the reader and writer passed their local checks, reopening still

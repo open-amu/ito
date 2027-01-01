@@ -1,6 +1,9 @@
 //! Descriptor pressure belongs to one process. Keep every other test
 //! outside the limit, including the parent's native workers.
 
+mod budget;
+mod pressure;
+
 use super::*;
 use std::{env, path::PathBuf, process::Command, sync::mpsc};
 

@@ -15,6 +15,11 @@ fn a_read_group_blocks_a_new_writer_until_the_last_reader_closes_or_drops() {
         .expect("file");
     let first = root.read_group(&group, &files).expect("reader");
     let second = root.read_group(&group, &files).expect("shared reader");
+    assert_eq!(root.pinned_payloads(), 2 * files.len());
+    let third = root.read_group(&group, &files).expect("temporary reader");
+    assert_eq!(root.pinned_payloads(), 3 * files.len());
+    drop(third);
+    assert_eq!(root.pinned_payloads(), 2 * files.len());
     assert_eq!(root.write_handle(&group).err(), Some(Busy));
     assert_eq!(root.drain(&group).err(), Some(Busy));
     root.close();

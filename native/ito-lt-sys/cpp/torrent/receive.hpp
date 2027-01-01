@@ -6,7 +6,9 @@
 #include "../disk/pressure.hpp"
 #include <libtorrent/extensions.hpp>
 #include <libtorrent/peer_connection_handle.hpp>
+#include <libtorrent/platform_util.hpp>
 #include <libtorrent/settings_pack.hpp>
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 
@@ -22,16 +24,24 @@ struct ReceiveLimits {
     static_assert(bytes > ITO_LT_MAX_PIECES / 8 + 5);
     static_assert(burst <= disk::JobBudget::writes && burst <= disk::JobBudget::hashes);
 
-    static void apply(sp& settings)
+    static int startup_connections()
     {
-        settings.set_int(sp::connections_limit, connections);
+        // Libtorrent 2.0.16 caps startup connections in session_impl
+        // before any route can open. Its handle count is at most 10^7.
+        int const startup = std::max(5, (lt::max_open_files() - 20) * 8 / 10);
+        return std::min(connections, startup);
+    }
+
+    static void apply(sp& settings, int count = startup_connections())
+    {
+        settings.set_int(sp::connections_limit, count);
         settings.set_int(sp::connections_slack, 0);
         settings.set_int(sp::max_peer_recv_buffer_size, bytes);
     }
 
     static bool matches(sp const& settings)
     {
-        return settings.get_int(sp::connections_limit) == connections
+        return settings.get_int(sp::connections_limit) == startup_connections()
             && settings.get_int(sp::connections_slack) == 0
             && settings.get_int(sp::max_peer_recv_buffer_size) == bytes;
     }

@@ -51,14 +51,14 @@ pub(super) fn writer() -> Result<Connection> {
          INSERT INTO receipts VALUES(1,1,1,1,1,10,1,zeroblob(17),1,1,1,1,1),
            (1,1,2,1,1,10,1,zeroblob(17),2,1,2,4,4);
          UPDATE network_policy SET network_version=2,capabilities=1,
-            connection_limit=8,download_limit=65536,upload_limit=8192;
+            connection_limit=8,requested_connections=8,download_limit=65536,upload_limit=8192;
          INSERT INTO network_sessions(
             binding_id,slot,store_epoch,sequence,phase,task_revision,control_version,
-            network_version,capabilities,connection_limit,download_limit,upload_limit,
+            network_version,capabilities,connection_limit,requested_connections,download_limit,upload_limit,
             metered,low_battery,paused,switching,
             build_mask,driver_mask,probe_mask,source_mask,user_mask,privacy,output_authorized,
             decision,target_mask,explicit_peers,stage,session_mask,overlap_mask)
-         SELECT 7,column1,1,1,'pending',4,2,2,1,8,65536,8192,0,0,0,0,1,1,1,1,1,'public',1,
+         SELECT 7,column1,1,1,'pending',4,2,2,1,8,8,65536,8192,0,0,0,0,1,1,1,1,1,'public',1,
             X'000101010101010101010101010101',1,1,'prepare',0,0 FROM (VALUES('origin'),('latest'));
          UPDATE network_sessions SET phase='confirmed' WHERE slot='latest';
          UPDATE network_sessions SET stage='activate',phase='pending',sequence=2,
@@ -81,6 +81,9 @@ pub(super) fn command(db: &Connection, kind: &str) -> Result<()> {
         "limits" => Some(TaskSetting::Limits(TaskLimits::default())),
         "connections" => Some(TaskSetting::Limits(
             TaskLimits::new(Some(7), None, None).expect("connections"),
+        )),
+        "maximum" => Some(TaskSetting::Limits(
+            TaskLimits::new(Some(200), None, None).expect("maximum"),
         )),
         "download" => Some(TaskSetting::Limits(
             TaskLimits::new(None, Some(65535), None).expect("download"),

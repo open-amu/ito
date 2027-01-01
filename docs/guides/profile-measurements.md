@@ -45,14 +45,14 @@
 
 ## 一个下载任务的连接数
 
-只用上述隔离网络。在干净的一次性副本中，把 [试验上限](../../limits/bt_session_connections.inc) 设为 100，运行 `./tools/check.sh network capacity --profile connections`。只打开测量程序新建的数据库。更改上限会影响对历史联网授权的解释，不能拿已有配置做实验。
+只用上述隔离网络，运行 `./tools/check.sh network capacity --profile connections`。沿用[生产上限](../../limits/bt_session_connections.inc)，只打开测量程序新建的数据库。
 
-- 用同一份优化构建分别授权 16、32、64 和 100 个连接。每档在四轮中各排第一到第四一次。每次从新配置下载相同的 128 MiB 文件，每片 256 KiB，合计写入 2 GiB 载荷。预检和失败的尝试另计。
+- 用同一份优化构建，分别授权 16 和 100 个连接，下载和上传均不限速。每档各测只下载和边下边播。四组在四轮中各排第一到第四一次。每次从新配置下载相同的 128 MiB 文件，每片 256 KiB，合计写入 2 GiB 载荷。预检和失败的尝试另计。
 - [模拟对端](../../bench/network/capacity/connections_peer.py)各有一半限速 256 和 768 KiB/s。每块 16 KiB，发送晚了也不追赶。等所有连接都有请求，宿主首次轮询也进入等待后，再放行计时。至少一个 250 毫秒区间里全部连接都实际发过数据。
-- [独立宿主](../../bench/network/capacity/profile/download/manual/connections.rs)能读取驱动的磁盘统计。它用实际播放器接口读 24 次，从零开始，每次向前跳 5 MiB，读 256 KiB，消费 50 毫秒。等待算到数据可用。核对每次交付、全部发送与接收字节、已核验分片、关停时的套接字和关停后的文件。
+- [独立宿主](../../bench/network/capacity/profile/download/manual/connections.rs)能读取驱动的磁盘统计。只下载时不打开读者。边下边播时用实际播放器接口读 24 次，从零开始，每次向前跳 5 MiB，读 256 KiB，消费 50 毫秒。等待算到数据可用。核对每次交付、全部发送与接收字节、已核验分片、关停时的套接字和关停后的文件。
 - [比较程序](../../bench/network/capacity/connections.py)用文件大小除以全部对端收到最后一片持有通知的用时，取四次的中位数。取下载进程峰值常驻内存的中位数，合并 96 次等待取第 92 个值作为 p95。另报磁盘作业排队峰值、平均等候时间、接收暂停次数和累计时间，以及从放行宿主到确认完成这段时间内每 GiB 的 CPU 秒数和进程写入量。
 
-任一项失败就不能选值。按[计划](../plans/sessions-and-seeding/queueing.md#单个任务的连接数)判断是否提高上限。[结果](../../.agent/evidence/session-connections.md)只适用于这组负载。
+多收字节等于接收载荷总量减去文件大小。重复请求在排队期间被取消就不会产生多收。单独统计已经发出或取消后仍发出的重复块，并按发送进度分段。只下载时 100 个连接的任一轮多收超过 5%，要查清原因再合并。[桌面默认值](../plans/sessions-and-seeding/queueing.md#单个任务的连接数)已经确定。[结果](../../.agent/evidence/session-connections.md)只适用于这组负载。
 
 ## 只读做种实验
 
