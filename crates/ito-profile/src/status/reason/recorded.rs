@@ -28,7 +28,12 @@ impl TaskView {
         let status = TaskStatus {
             activity,
             network: None,
+            listening: Listening::Off,
             discovery: Discovery::Off,
+            authenticating: false,
+            sampled: None,
+            pex: false,
+            families: None,
             verified: record.progress.map(Into::into),
             traffic: None,
             sharing: SharingView::default(),

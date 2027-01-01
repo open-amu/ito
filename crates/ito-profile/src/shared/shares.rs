@@ -1,6 +1,7 @@
 //! Count only real bindings. A membership change proposes a divisor but
 //! cannot replace the durable preparation and activation barrier.
 
+use super::{Shared, ports};
 use crate::{Binding, NetworkCapabilities, NetworkSettings, ProfileError, SESSIONS, StoreFailure};
 use ito_domain::{NetworkPolicy, Session};
 use ito_engine::network::budget_shares;
@@ -17,6 +18,19 @@ use std::{
 pub(crate) struct NetworkShares {
     members: Vec<(Binding, NetworkCapabilities)>,
     changed: Option<Instant>,
+    ports: ports::ListenerPorts,
+}
+
+impl Shared {
+    pub(crate) fn listener_port(&self, session: Session) -> Result<u16, ProfileError> {
+        let first = match self.first_port {
+            Some(first) => first,
+            None => ports::default_first(self.store.history().profile)?,
+        };
+        let mut shares = self.configuring()?;
+        self.check_admission()?;
+        shares.ports.reserve(first, session)
+    }
 }
 
 impl NetworkShares {
@@ -50,6 +64,7 @@ impl NetworkShares {
 
     // A failed join or a different instance epoch gives no proof.
     pub(crate) fn joined(&mut self, session: Session) {
+        self.ports.joined(session);
         if let Some(&(binding, _)) = self
             .members
             .iter()

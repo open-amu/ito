@@ -1,6 +1,9 @@
 //! Only the tracker speaks IPv4. Its sole candidate comes from peers6,
 //! and the application has no IPv4 transfer listener or other discovery.
 
+#[path = "tracker_ipv6/outbound.rs"]
+mod outbound;
+
 use super::*;
 use ito_domain::NetworkCapability::{HttpTracker, Ipv6, Listen, OutboundTcp};
 use ito_libtorrent::ListenerConfig;

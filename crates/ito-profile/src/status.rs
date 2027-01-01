@@ -1,13 +1,17 @@
 //! An obstacle describes the current execution only. It is neither stored
 //! as user intent nor permission to operate on a writer.
 
+mod discovery;
 mod model;
 mod reason;
 mod recent;
 mod sharing;
 #[cfg(test)]
 pub(crate) use TaskBlocker::*;
-pub use model::{Activity, Discovery, DiscoveryIssue, TaskStatus, TaskView, Traffic, WaitReason};
+pub use model::{
+    Activity, Discovery, DiscoveryIssue, Listening, Mapping, TaskStatus, TaskView, Traffic,
+    WaitReason,
+};
 #[cfg(test)]
 pub(crate) use reason::network;
 pub(crate) use recent::{Latest, Recent};
@@ -161,16 +165,21 @@ pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
     let current = shared.network.lock().ok().and_then(|policy| {
         policy
             .as_ref()
+            .filter(|_| !shared.closing.load(std::sync::atomic::Ordering::Acquire))
             .map(|snapshot| snapshot.policy().network_version())
     });
+    let dht = shared.discovery.status();
+    let now = std::time::Instant::now();
     for row in rows {
         let status = &mut row.status;
+        recent::expire(status, now);
         if status
             .network
             .is_some_and(|review| Some(review.network_version()) != current)
         {
             status.network = None;
             status.discovery = Discovery::Off;
+            status.listening = Listening::Off;
             if matches!(
                 status.activity,
                 Activity::Transferring
@@ -179,10 +188,16 @@ pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
             ) {
                 status.activity = Activity::Starting;
             }
-        } else if status.discovery == Discovery::Failed(DiscoveryIssue::Keys) {
-            // Reauthenticate the entire source inventory on unlock.
-            status.network = None;
+        } else {
+            let permitted = status
+                .families
+                .and_then(|families| discovery::health(families, dht));
+            discovery::current(status, permitted);
         }
+        status.authenticating = false;
+        status.sampled = None;
+        status.pex = false;
+        status.families = None;
         row.status.sharing.state = row.upload_state();
     }
 }

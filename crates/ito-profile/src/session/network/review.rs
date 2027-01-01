@@ -27,6 +27,8 @@ impl Review {
         match hold {
             NetworkHold::Selection | NetworkHold::Control => Self::Waiting,
             NetworkHold::Cooldown(_)
+            | NetworkHold::ListenerUnavailable(_)
+            | NetworkHold::MappingUnavailable(_)
             | NetworkHold::ListenerCleanupFailed
             | NetworkHold::Unavailable
             | NetworkHold::Shutdown => Self::Restricted,

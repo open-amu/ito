@@ -35,6 +35,24 @@ inline bool canonical(lt::bdecode_node const& root)
     return !root.has_soft_error(diagnostic) && canonical_integers(root);
 }
 
+// The pinned parser treats length/files as v1, but permits missing
+// piece hashes in v2 dictionaries. Do not load such a partial hybrid.
+inline bool complete_formats(lt::bdecode_node const& info)
+{
+    auto const version = info.dict_find_int_value("meta version", -1);
+    auto const tree = info.dict_find("file tree");
+    if (!tree) return !info.dict_find("meta version") || version == 1;
+    if (version != 2 || tree.type() != lt::bdecode_node::dict_t || !tree.dict_size()) return false;
+
+    auto const files = info.dict_find("files");
+    auto const length = info.dict_find("length");
+    if (files && (length || files.type() != lt::bdecode_node::list_t || !files.list_size())) return false;
+    if (length && length.type() != lt::bdecode_node::int_t) return false;
+    auto const pieces = info.dict_find("pieces");
+    if (files || length) return pieces && pieces.type() == lt::bdecode_node::string_t;
+    return !pieces;
+}
+
 inline bool clean_info(lt::bdecode_node const& info)
 {
     if (!info || info.type() != lt::bdecode_node::dict_t) return false;
@@ -46,7 +64,7 @@ inline bool clean_info(lt::bdecode_node const& info)
         if (raw.size() != 3 || raw[0] != 'i' || (raw[1] != '0' && raw[1] != '1')
             || raw[2] != 'e') return false;
     }
-    return true;
+    return complete_formats(info);
 }
 
 inline bool clean_envelope(lt::bdecode_node const& root)

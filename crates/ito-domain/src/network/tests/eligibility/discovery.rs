@@ -4,6 +4,39 @@
 use super::*;
 
 #[test]
+fn direct_tcp_allows_ipv6_without_opening_a_listener_or_any_udp_service() {
+    let profile = policy([OutboundTcp, Ipv6, Utp, Listen, PortMapping, HttpsTracker].into());
+    for (constraints, reason) in
+        one_ceiling([OutboundTcp, Ipv6, Utp, PortMapping, HttpsTracker].into())
+    {
+        let decision = profile.evaluate(constraints);
+        assert_eq!(decision.denial(Ipv6), None);
+        assert_eq!(decision.denial(Listen), Some(reason));
+        assert_eq!(decision.denial(Utp), Some(RequiresListen));
+        assert_eq!(decision.denial(PortMapping), Some(RequiresListen));
+        assert_eq!(
+            decision.settings(),
+            settings([OutboundTcp, Ipv6, HttpsTracker].into())
+        );
+    }
+    for (constraints, reason) in one_ceiling([Ipv6].into()) {
+        let decision = profile.evaluate(constraints);
+        assert_eq!(decision.denial(OutboundTcp), Some(reason));
+        assert_eq!(decision.denial(Listen), Some(reason));
+        assert_eq!(decision.denial(Ipv6), Some(RequiresListen));
+        assert_eq!(decision.settings(), NetworkSettings::CLOSED);
+    }
+    let direct = settings([OutboundTcp, Ipv6].into());
+    let inbound = settings([Listen, Ipv6].into());
+    assert_eq!(direct.intersect(inbound), NetworkSettings::CLOSED);
+    assert_eq!(direct.intersect(profile.settings()), direct);
+    let proxy = policy([OutboundTcp, Proxy, Ipv6].into()).evaluate(context());
+    assert_eq!(proxy.settings(), settings([OutboundTcp, Proxy].into()));
+    assert_eq!(proxy.denial(Ipv6), Some(RequiresListen));
+    assert_eq!(direct.intersect(proxy.settings()), NetworkSettings::CLOSED);
+}
+
+#[test]
 fn private_inbound_peers_need_site_approval_even_after_metadata_is_verified() {
     let profile = policy([Listen, Ipv6, Utp, PortMapping, HttpsTracker].into());
     let verified = NetworkContext {

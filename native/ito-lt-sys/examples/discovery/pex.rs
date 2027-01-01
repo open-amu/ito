@@ -108,8 +108,11 @@ fn exercise_pair(pex: bool, seed: IpAddr, candidate: IpAddr) {
     let mut owner = transfer(pex, grant);
     assert!(owner.connect_peers(PeerOrigin::Http, &[address]) == Ok(PeerAdmission::Accepted));
     let mut stream = wire::accept(&source);
+    assert_eq!(owner.swarm().expect("before handshake").pex_peers, 0);
     let message = wire::negotiate(&mut stream, address.port());
     assert_eq!(message.is_some(), pex);
+    // The offer fences this duplicate negotiation on the same stream.
+    wire::renegotiate(&mut stream, 9);
     wire::offer(&mut stream, message.unwrap_or(87), next);
     if pex {
         wait(|| {
@@ -121,6 +124,15 @@ fn exercise_pair(pex: bool, seed: IpAddr, candidate: IpAddr) {
             true
         });
         assert!(owner.poll_pex().expect("consumed once").is_empty());
+        assert_eq!(owner.swarm().expect("single source").pex_peers, 1);
+        for (id, expected) in [(0, 0), (17, 1)] {
+            wire::renegotiate(&mut stream, id);
+            wait(|| {
+                let status = owner.swarm().expect("renegotiated");
+                assert_eq!(status.plaintext_peers, 1, "lost the original TCP peer");
+                status.pex_peers == expected
+            });
+        }
         let route = owner.inspect_route().expect("source only");
         assert_eq!((route.http, route.pex), (1, 0));
         assert_eq!(
@@ -136,8 +148,23 @@ fn exercise_pair(pex: bool, seed: IpAddr, candidate: IpAddr) {
             u32::from(seed.is_ipv6()) + u32::from(candidate.is_ipv6())
         );
         assert!(route.policy.listener == grant);
+        owner
+            .discard_candidates(PeerOrigin::Pex)
+            .expect("retire PEX retries");
+        let retained = owner.inspect_route().expect("live peers");
+        assert_eq!((retained.http, retained.pex), (1, 1));
+        assert!(retained.policy == route.policy);
+        if grant.is_none() {
+            drop(stream);
+            wait(|| owner.swarm().expect("disconnected").pex_peers == 0);
+        }
     } else {
+        assert_eq!(owner.swarm().expect("no grant").pex_peers, 0);
         assert_eq!(owner.poll_pex(), Err(NativeError::Invalid));
+        assert_eq!(
+            owner.discard_candidates(PeerOrigin::Pex),
+            Err(NativeError::Invalid)
+        );
         assert_eq!(
             owner.connect_peers(PeerOrigin::Pex, &[next]).err(),
             Some(NativeError::Invalid)
@@ -147,6 +174,7 @@ fn exercise_pair(pex: bool, seed: IpAddr, candidate: IpAddr) {
         .configure_trackers(Transport::CLOSED, TrackerPolicy::default())
         .expect("revoke");
     assert_eq!(owner.poll_pex(), Err(NativeError::Invalid));
+    assert_eq!(owner.swarm().expect("revoked").pex_peers, 0);
     let closed = owner.inspect_route().expect("closed");
     assert_eq!((closed.http, closed.pex), (0, 0));
     assert!(!closed.policy.pex && closed.policy.listener.is_none());

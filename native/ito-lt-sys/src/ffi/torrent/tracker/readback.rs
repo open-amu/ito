@@ -3,6 +3,8 @@
 
 use super::{MAX, NativeError, Route, TrackerPolicy, TrackerRoute, Transport};
 
+const OUTBOUND_IPV6: u32 = 128;
+
 impl Route {
     pub(super) fn decode(self) -> Result<TrackerRoute, NativeError> {
         let transport = self.transport.decode()?;
@@ -14,6 +16,7 @@ impl Route {
             pex: self.protocols & 16 != 0,
             listener: self.listener.decode(self.protocols)?,
             multicast: self.protocols & 32 != 0,
+            outbound_ipv6: self.protocols & OUTBOUND_IPV6 != 0,
             proxy_port: core::num::NonZeroU16::new(
                 u16::try_from(self.proxy_port).map_err(|_| NativeError::Protocol)?,
             ),
@@ -25,9 +28,11 @@ impl Route {
         {
             return Err(NativeError::Protocol);
         }
-        if self.protocols > 127
+        let sources = self.protocols & !OUTBOUND_IPV6;
+        if sources > 127
+            || (policy.listener.is_some() && policy.outbound_ipv6)
             || (self.protocols != 0 && transport == Transport::CLOSED)
-            || (self.protocols == 0 && self.candidates != 0)
+            || (sources == 0 && self.candidates != 0)
             || (self.http > 0 && !policy.http)
             || (self.udp > 0 && !policy.udp)
             || (self.https > 0 && !policy.https)

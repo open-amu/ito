@@ -18,6 +18,7 @@
     "ito-engine",
     "ito-runtime",
     "ito-credentials",
+    "ito-network-sys",
     "ito-tracker",
     "ito-sqlite",
     "ito-fs",
@@ -46,6 +47,7 @@
     "ito-volume-sys",
     "ito-winfs-sys"
   ],
+  "ito-network-sys": [],
   "ito-process-sys": [],
   "ito-volume-sys": [],
   "ito-winfs-sys": [],

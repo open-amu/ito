@@ -136,6 +136,17 @@ impl NetworkPolicy {
         }
         decision
     }
+
+    /// Rebuild the denials on a send that predates outbound-only IPv6.
+    /// Keep stronger restrictions such as a missing source or user grant.
+    pub fn evaluate_historical(&self, context: NetworkContext) -> EffectiveNetwork {
+        use NetworkCapability::{Ipv6, Listen};
+        let mut decision = self.evaluate(context);
+        if decision.denial(Ipv6).is_none() && decision.denial(Listen).is_some() {
+            decision.denials[Ipv6.slot()] = Some(NetworkDenial::RequiresListen);
+        }
+        decision
+    }
 }
 
 impl EffectiveNetwork {

@@ -9,8 +9,8 @@ use std::{
     num::NonZeroU32,
 };
 
-/// One host-verified listener. The host must re-register after an interface
-/// change. The native bindings and each optional service need independent
+/// One host-verified listener. Replacing the interface requires a closed
+/// route. The native bindings and each optional service need independent
 /// authorization and readback before any endpoint can be published.
 ///
 /// ```
@@ -28,7 +28,7 @@ use std::{
 /// assert_eq!(config.endpoint().port(), 6881);
 /// let _ = ListenerConfig { prefix: Some(0), ..config };
 /// ```
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct ListenerConfig {
     endpoint: SocketAddr,
     interface: NonZeroU32,

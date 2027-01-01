@@ -16,6 +16,7 @@
 - HTTPS: [TLS selection](../../adapters/ito-tracker/src/tls.rs), [Windows proxy trust](../../adapters/ito-wintrust-sys/src/lib.rs) and its [checked patch](../../adapters/ito-wintrust-sys/build.rs)
 - Extraction from user input: [magnet.rs](../../drivers/ito-libtorrent/src/sources/magnet.rs), [metainfo.rs](../../drivers/ito-libtorrent/src/sources/metainfo.rs)
 - Discovery: DHT in [backend/discovery.rs](../../drivers/ito-libtorrent/src/backend/discovery.rs), local peers in [backend/local.rs](../../drivers/ito-libtorrent/src/backend/local.rs), NAT-PMP in [backend/mapping.rs](../../drivers/ito-libtorrent/src/backend/mapping.rs)
+- [Probe and leases](../../drivers/ito-libtorrent/src/backend/mapping/exchange.rs) share the authorized socket. [Measurement](../../drivers/ito-libtorrent/src/backend/transfer/network/measurement.rs) withdraws a refused mapping. [Managed fallback](../../crates/ito-profile/src/session/network/listening.rs) requires confirmed closure.
 
 ## Owns
 
@@ -63,14 +64,38 @@ request, the outbound tracker client, and peers found by DHT, PEX or local disco
 - No redirects, cookies, connection reuse, system proxy or decompression. One deadline covers every step.
 - With a proxy, no path falls back to a direct connection. Select the verifier after checking the final proxy
   binding. Only Windows proxy HTTPS uses the cache-only verifier. Do not retry an incomplete chain online.
-- DHT runs in a separate discovery session. Transfer sessions keep it off.
-- A bencoded `info` is never re-encoded. Its original bytes are its identity.
+- [Shared discovery](../decisions/shared-discovery.md) uses a separate
+  [family](../../drivers/ito-libtorrent/src/backend/discovery/service/family.rs).
+  Transfer sessions keep DHT off. Return each permit synchronously.
+  Replacing a family removes its suggestions without withdrawing TCP.
+  Keep the [bootstrap](../../crates/ito-profile/src/shared/discovery.rs)
+  result separate from the caller's authority. Confirm the scope and
+  policy again after DNS and before installation. Explicit confirmation
+  invalidates even a pending probe on an unchanged network version.
+  [Routes](../../drivers/ito-libtorrent/src/backend/discovery/routes.rs)
+  release contact slots before increasing the other family's allocation.
+  [Poll](../../drivers/ito-libtorrent/src/backend/transfer/network/discovery.rs)
+  with the verified listener only after activation. Fence the old port
+  before rebinding, even if the lookup continues. See the
+  [dual-stack checks](../evidence/dht-announcements.md).
+- [Combine sources](../../crates/ito-profile/src/status/discovery.rs)
+  only for a current network review. Expire negotiated PEX with the
+  original swarm sample. Never infer authenticated tracker protocols
+  from another source's success.
+- A bencoded `info` is never re-encoded. Keep the full content ID.
+  The [wire topic](../decisions/wire-topic.md) goes to
+  [DHT](../../drivers/ito-libtorrent/src/backend/transfer/network/discovery.rs)
+  and [announcements](../../native/ito-lt-sys/cpp/torrent/tracker.cpp).
+  The independently selected handshake must agree. See the
+  [three routes](../../tests/contracts/libtorrent_peer/wan/discovery/v2.rs).
 
 Limits: 128 sources of 4 KiB, 128 peers per reply, 4 concurrent announces per client, 45 seconds
 per announce, 8 seconds for the first TCP hop, 64 KiB per body.
 
 ## Tests
 
+- [Shared DHT and PEX](../evidence/shared-discovery.md), [interrupted confirmation](../../tests/faults/profile/network.rs)
+  and [late bootstrap](../../crates/ito-profile/src/profile/network/tests/dht/late.rs)
 - [files/sources.rs](../../tests/contracts/files/sources.rs), [files/credentials.rs](../../tests/contracts/files/credentials.rs), unit tests in both adapters
 - [Concurrent and healthy slots](../../tests/contracts/selection/discovery/private.rs), [socket withdrawal](../../tests/contracts/libtorrent_peer/wan/tls/switch.rs) and [managed failover](../../tests/contracts/libtorrent_peer/wan/managed/private.rs)
 - [Task cancellation and worker failure](../../crates/ito-profile/src/announce/pool/tests.rs), [late tracker response](../../crates/ito-profile/src/announce/current/tests.rs)

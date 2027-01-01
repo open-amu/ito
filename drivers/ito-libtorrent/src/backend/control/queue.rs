@@ -106,6 +106,9 @@ impl<W: ManagedWrite> Owner<W> {
     }
 
     pub(super) fn schedule(&mut self, command: Queued<W::Payload>) -> Outcome {
+        if let Some(live) = self.lifetime.ready() {
+            live.retire_listener_choice();
+        }
         self.control = Control::Waiting(command);
         self.advance().0
     }

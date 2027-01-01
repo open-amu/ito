@@ -11,6 +11,13 @@
 
 namespace ito::native::torrent {
 
+// The initial peer handshake chooses v1 for hybrids. For pure v2 only
+// the wire topic is truncated, never the identity used to verify content.
+inline lt::sha1_hash wire_topic(lt::info_hash_t const& hashes)
+{
+    return hashes.has_v1() ? hashes.v1 : hashes.get(lt::protocol_version::V2);
+}
+
 class Source {
     lt::torrent_handle handle_;
     lt::info_hash_t requested_;
@@ -39,7 +46,7 @@ public:
         } else {
             local = parse(data, length);
             if (!local || (network.tracked_transfer()
-                && !local->info_hashes().has_v1())) return ITO_LT_INVALID;
+                && wire_topic(local->info_hashes()).is_all_zeros())) return ITO_LT_INVALID;
             metadata_ = local;
         }
         auto params = admission(std::move(local));

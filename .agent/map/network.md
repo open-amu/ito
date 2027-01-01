@@ -44,6 +44,36 @@ routes. [Preparation](../../crates/ito-ports/src/network/barrier.rs) discards
 bare transport before peer activation. Explicit transport alone has no
 peer reservation. Keep installed grants within the funded prefix.
 
+[Outbound IPv6](../decisions/outbound-ipv6.md) has a separate bit in
+the native roster. The [tracker planner](../../crates/ito-engine/src/network/tracker.rs)
+checks the observed families before disclosure. Inspect and fence old
+listener-only [decisions](../../adapters/ito-sqlite/src/network/session/read.rs)
+under their original limits. See [isolated checks](../evidence/outbound-ipv6.md).
+
+## Local interfaces
+
+[System observation](../decisions/interface-observation.md) reads assignments
+from [Unix](../../adapters/ito-network-sys/src/unix.rs) or [Windows](../../adapters/ito-network-sys/src/windows.rs).
+The latter checks interface identity on default routes as well.
+[Linux](../../adapters/ito-network-sys/src/linux.rs) and
+[Darwin](../../adapters/ito-network-sys/src/darwin.rs) use separate route tables.
+See [limits and platform checks](../evidence/interface-observation.md).
+
+## Changing the listening address
+
+Keep the [registered capabilities](../../drivers/ito-libtorrent/src/backend/transfer/network/ingress.rs)
+stable. Intersect them with the endpoint's route ceiling. Pass a confirmed
+final closure to [replace_listener](../../drivers/ito-libtorrent/src/backend/transfer/network/replacement.rs).
+A new endpoint still requires a fresh grant. See the [decision](../decisions/listener-replacement.md)
+and [old port and retained piece checks](../evidence/listener-replacement.md).
+
+[Managed selection](../../crates/ito-profile/src/session/network/endpoint.rs) consumes
+one survey. [Change](../../crates/ito-profile/src/session/network/listening.rs)
+after closure, [start](../../crates/ito-profile/src/session/network/activation.rs)
+after another verified grant. See [port ownership](../decisions/managed-listening.md)
+and [isolated checks](../evidence/managed-listening.md).
+[Mapping fallback](../evidence/managed-mapping.md) keeps the same writer and local port after verified closure.
+
 ## Windows listeners
 
 The [native check](../../native/ito-lt-sys/cpp/torrent/tracker/listener/adapters.hpp)
@@ -83,7 +113,7 @@ preparation with the safe overlap, then an activation after every participant co
 
 ## Not open
 
-Port mapping without an explicit gateway, UPnP, WebSeed payload, public bootstrap from a bare
+Guessing a gateway for port mapping, UPnP, WebSeed payload, public bootstrap from a bare
 magnet, forced peer encryption on the public network, and anonymous mode stay closed. The
 per-platform state is in [platforms](../evidence/platforms.md).
 

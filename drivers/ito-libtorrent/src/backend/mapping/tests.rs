@@ -4,6 +4,7 @@
 mod authority;
 mod lifecycle;
 mod loss;
+mod probe;
 
 use super::{MappingGrant, MappingStatus, NatPmp};
 use std::{
@@ -80,7 +81,15 @@ struct Router {
 }
 
 impl Router {
+    // Lease and cleanup tests start after the address check. Probe tests
+    // exercise the complete attachment, including its first wire turn.
     fn new(udp: bool) -> Self {
+        let mut router = Self::start(udp);
+        router.mapping.phase = super::Phase::Granted;
+        router
+    }
+
+    fn start(udp: bool) -> Self {
         let (client, peer) = sockets();
         let mapping = NatPmp::attached(grant(udp), client).expect("private test attachment");
         Self {

@@ -10,6 +10,22 @@ mod waiting;
 use super::{wake::PlaybackWake, *};
 use std::{thread, time::Duration};
 
+// Use the real offline ingress for local pieces, including on reopen.
+// V1 siblings and normal profile fixtures still register tracked drivers.
+fn offline_v2(mut options: crate::ProfileOptions) -> crate::ProfileOptions {
+    options.offline_v2 = true;
+    options
+}
+
+fn offline_profile() -> (
+    std::sync::MutexGuard<'static, ()>,
+    tempfile::TempDir,
+    crate::ManagedProfile,
+    ProfileClient,
+) {
+    crate::fixture::profile_with(offline_v2)
+}
+
 // A predecessor's result is still visible during a replacement scan.
 // A reader or an offline piece requires this writer's own seal and resume.
 fn running(app: &ProfileClient, task: TaskId) -> bool {

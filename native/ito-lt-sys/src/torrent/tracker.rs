@@ -64,6 +64,8 @@ pub struct TrackerPolicy {
     pub pex: bool,
     /// Local peers may be introduced only within the bound private subnet.
     pub multicast: bool,
+    /// Allow direct TCP to IPv6 peers without a listener. A listener fixes its own families.
+    pub outbound_ipv6: bool,
     /// Absent unless a specific listener was granted.
     pub listener: Option<ListenerPolicy>,
     /// Explicit loopback SOCKS5 first hop. None means direct.
@@ -117,7 +119,7 @@ pub struct TrackerIdentity {
     pub uploaded: u64,
     /// Torrent bytes remaining, including unselected files.
     pub left: u64,
-    /// Actual v1 identity, including for hybrid metainfo.
+    /// Wire topic. The v1 hash for v1 and hybrid, the first 20 bytes of the v2 hash otherwise.
     pub info_hash: [u8; 20],
     /// Session fingerprint shared with every peer handshake.
     pub peer_id: [u8; 20],
@@ -143,8 +145,8 @@ pub fn tracker_peer_allowed(address: SocketAddr) -> bool {
 }
 
 impl TorrentSlot {
-    /// Reserve a listener-free worker. Loading accepts only v1 or
-    /// hybrid metainfo. No tracker or peer is contacted on registration.
+    /// Reserve a listener-free worker for v1, hybrid or pure v2 metainfo.
+    /// No tracker or peer is contacted on registration.
     pub fn reserve_trackers(queue: usize) -> Result<Self, NativeError> {
         Torrent::open_trackers(queue).map(|worker| Self(Some(worker)))
     }
@@ -178,5 +180,11 @@ impl TorrentSession {
         peers: &[SocketAddr],
     ) -> Result<PeerAdmission, NativeError> {
         self.handle()?.connect_peers(origin, peers)
+    }
+
+    /// Withdraw retries from one authorized origin. Keep existing connections
+    /// and any address independently confirmed by another current source.
+    pub fn discard_candidates(&mut self, origin: PeerOrigin) -> Result<(), NativeError> {
+        self.handle()?.discard_candidates(origin)
     }
 }

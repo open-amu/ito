@@ -22,10 +22,10 @@ public:
     static constexpr int bytes = 4096;
     static constexpr int changes = 50;
 
-    void configure(bool enabled, ito_lt_listener listener = {});
+    void configure(PeerFamilies families);
     void revoke() noexcept;
     void replace(lt::span<Endpoint const> peers);
-    bool enabled() const;
+    PeerFamilies families() const;
     bool authorized(Endpoint const& peer) const;
     Ticket ticket(Endpoint const& peer) const;
     bool receive(Ticket const& grant, Endpoint const& from, lt::span<char const> frame,

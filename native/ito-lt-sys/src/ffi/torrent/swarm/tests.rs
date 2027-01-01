@@ -5,10 +5,30 @@ use core::mem::{offset_of, size_of};
 
 #[test]
 fn swarm_layout_follows_the_public_c_record() {
-    assert_eq!(size_of::<Swarm>(), 64);
+    assert_eq!(size_of::<Swarm>(), 72);
     assert_eq!(offset_of!(Swarm, eligible), 32);
     assert_eq!(offset_of!(Swarm, upload_limit), 48);
     assert_eq!(offset_of!(Swarm, accepted_bytes), 56);
+    assert_eq!(offset_of!(Swarm, pex_peers), 64);
+}
+
+#[test]
+fn only_outgoing_connections_can_supply_pex() {
+    let sample = |pex_peers| Swarm {
+        plaintext_peers: 3,
+        incoming_peers: 1,
+        pex_peers,
+        download_limit: 1,
+        upload_limit: 1,
+        ..Default::default()
+    };
+    for count in 0..=2 {
+        let status = decode(sample(count)).expect("negotiated subset");
+        assert_eq!(status.pex_peers, count);
+    }
+    for excess in [3, u32::MAX] {
+        assert_eq!(decode(sample(excess)), Err(NativeError::Protocol));
+    }
 }
 
 #[test]

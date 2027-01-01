@@ -39,7 +39,7 @@ pub(super) fn interrupt(cut: &cut::Cut) -> ! {
     poll("first PEX introduction", || {
         trial.driver.pump(trial.binding).expect("connect");
         let live = cut::read(&trial, &grant);
-        assert!(!live.dht_running);
+        assert!(!live.dht_authorized);
         (live.connections.pex == 1 && live.connections.ipv6 == 1).then_some(())
     });
     cut.hold()
@@ -85,6 +85,8 @@ fn isolated_wan_peer_exchange_requires_no_bootstrap_or_public_ipv4_assignment() 
     };
     let grant = action();
     trial.driver.start_transfer(&trial.task()).expect("start");
+    let suppliers = || trial.driver.swarm(trial.binding).expect("swarm").pex_peers;
+    assert_eq!(suppliers(), 0, "a PEX grant alone cannot supply peers");
     assert_eq!(
         cut::read(&trial, &grant).connections,
         NetworkConnections::default()
@@ -99,7 +101,7 @@ fn isolated_wan_peer_exchange_requires_no_bootstrap_or_public_ipv4_assignment() 
             panic!("missing PEX proof")
         };
         assert!(live.matches(&grant));
-        assert!(live.listening && !live.dht_running);
+        assert!(live.listening && !live.dht_authorized);
         if live.connections.pex == 0 {
             assert!(
                 !hint.disconnected(),
@@ -121,6 +123,9 @@ fn isolated_wan_peer_exchange_requires_no_bootstrap_or_public_ipv4_assignment() 
         Some(())
     });
     station.check(&hint);
+    // Only the introducer negotiated ut_pex. The seed learned via PEX
+    // is still waiting at the gate before its first handshake.
+    assert_eq!(suppliers(), 1);
     assert_eq!(seed.bytes(), 0);
     gate.send(()).expect("release seed");
     transfer::wait_for_pieces(&trial, 0..16);
@@ -139,6 +144,7 @@ fn isolated_wan_peer_exchange_requires_no_bootstrap_or_public_ipv4_assignment() 
     assert!(closed.matches(&withdrawn));
     assert_eq!(closed.actual, NetworkSettings::CLOSED);
     assert_eq!(closed.connections, NetworkConnections::default());
+    assert_eq!(suppliers(), 0, "revoked PEX source remained active");
     assert!(UdpSocket::bind((local, port)).is_ok());
     assert!(UdpSocket::bind((peer::LOCAL6, port)).is_ok());
     poll("both peers disconnected", || {

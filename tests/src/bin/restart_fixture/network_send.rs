@@ -48,7 +48,7 @@ impl NetworkDriver for Forward {
             action: action.clone(),
             actual: action.settings(),
             listening: false,
-            dht_running: false,
+            dht_authorized: false,
             port_mapping: false,
             connections: Default::default(),
         };

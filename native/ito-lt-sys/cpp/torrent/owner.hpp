@@ -137,6 +137,7 @@ public:
     uint32_t tracker_identity(ito_lt_identity& actual);
     uint32_t poll_pex(ito_pex_page& output);
     uint32_t connect_peers(uint32_t origin, ito_lt_endpoint const* peers, uint32_t count);
+    uint32_t discard_candidates(uint32_t origin);
     uint32_t inspect_transport(ito_lt_transport& actual);
     uint32_t reset();
     uint32_t swarm(ito_lt_swarm& observation);

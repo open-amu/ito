@@ -1,6 +1,8 @@
 """Replay every mounted suite once. A failed sibling still has to finish before unmount."""
 
 import subprocess
+import sys
+from pathlib import Path
 import threading
 import unittest
 from unittest.mock import patch
@@ -58,6 +60,24 @@ class ReplayTests(unittest.TestCase):
             if not concurrent:
                 self.assertEqual(finished, list(suites))
                 self.assertEqual(audited, list(suites))
+
+    def test_preparation_cannot_replace_an_execution(self):
+        script = Path(__file__).with_name("check.py")
+        for other in (["--release"], ["--mounted-data"], ["--sanitizer", "address"]):
+            with self.subTest(other=other):
+                result = subprocess.run([sys.executable, "-B", str(script), "--prepare-replay", *other],
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("separate debug build", result.stderr)
+
+    def test_preparation_builds_the_exact_mounted_targets_without_running_them(self):
+        import check
+        with patch.object(check, "prepare", return_value="example-host") as prepare, \
+                patch.object(check, "run") as run:
+            check.prepare_replay()
+        prepare.assert_called_once_with(False, "")
+        self.assertEqual([call.args for call in run.call_args_list],
+                         [("cargo", "test", *suite, "--no-run") for suite in rust_suites(COMMON, True)])
 
     def test_only_mounted_linux_overlaps_profile_and_contracts_after_the_driver(self):
         self.exercise()

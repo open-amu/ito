@@ -56,7 +56,7 @@ libtorrent 会在内存里跳过它认为已有的数据。Ito 只承认自己�
 ## 构建时的保证
 
 - libtorrent 固定在 v2.0.16，作为子模块放在 `native/ito-lt-sys/vendor/libtorrent`，从不直接修改。
-- 需要的几处改动在编译时生成到输出目录：查看握手中的连接（[handshake_source.py](../../tools/native/handshake_source.py)）、标记为上传而发起的磁盘读取（[peer_source.py](../../tools/native/peer_source.py)）、检查 DHT 的目标地址（[dht_source.py](../../tools/native/dht_source.py)）。上游代码对不上时编译失败。
+- 需要的几处改动在编译时生成到输出目录：查看握手中的连接（[handshake_source.py](../../tools/native/handshake_source.py)）、标记为上传而发起的磁盘读取（[peer_source.py](../../tools/native/peer_source.py)）、检查 DHT 的目标地址（[dht_source.py](../../tools/native/dht_source.py)）并丢弃过期查询的答复（[dht_transactions.py](../../tools/native/dht_transactions.py)）。上游代码对不上时编译失败。
 - 来源、版本和摘要写在 [sources.lock](../../native/ito-lt-sys/sources.lock)，编译前逐一核对，不会使用系统里已安装的 libtorrent。
 - 一个程序只能链接一份 libtorrent，检查脚本会核对符号和编译参数。
 - 不使用 OpenSSL。HTTPS 只用于跟踪器，由 Rust 一侧处理。

@@ -11,8 +11,8 @@ pub mod sources;
 pub use backend::mapping;
 #[cfg(feature = "native")]
 pub use backend::{
-    DiscoveryConfig, DriverError, Libtorrent, ListenerConfig, LoopbackPeer, LoopbackSwarm,
-    Observation, OwnerTurns, PieceState, TransferSnapshot, TransferWaiter,
+    DhtStatus, DiscoveryConfig, DriverError, Libtorrent, ListenerConfig, LoopbackPeer,
+    LoopbackSwarm, Observation, OwnerTurns, PieceState, TransferSnapshot, TransferWaiter,
 };
 #[cfg(feature = "native")]
-pub use ito_lt_sys::{DiskStats, SwarmStatus};
+pub use ito_lt_sys::{DiskStats, MAX_DHT_BOOTSTRAP, SwarmStatus};

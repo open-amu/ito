@@ -7,7 +7,10 @@ the same probe and both test workspaces before mounting. Retain all
 the real device sequence, old owner, snapshot and late write controls.
 Every job has to succeed even on a draft or a documentation change.
 
-The native job reuses one audited build across the three filesystems.
+Require a separate Linux job for native replay whenever native is selected.
+Precompile the mounted suites on the ordinary filesystem before changing
+the temporary directory. Reuse one audited build across all three volumes.
+The ordinary Linux debug job retains its own build and isolated WAN trials.
 Within each mounted pass, the profile and contract processes can run
 together once the bridge and driver tests finish. Each process owns
 its own temporary data and native session table. Both must finish before
@@ -17,6 +20,8 @@ Each suite still requires its own successful test and ignored-case check.
 **Why.** Two sets of serial [replays](../evidence/linux-replays.md)
 exhausted the job budgets. Core setup on a fresh runner costs an extra
 build per volume but avoids races between loop device reservations.
+Combining the three mounts with WAN verification exhausted the debug
+job even after those changes. A second runner costs one more build.
 Repeating the C++ build on every volume would add substantial work.
 Keep Windows socket tests in their existing order. They can compete
 for the same port between the two protocol binds.

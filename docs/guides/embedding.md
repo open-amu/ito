@@ -17,9 +17,9 @@ cargo run --locked -p ito-profile --no-default-features --features native --exam
 应用分别持有受管配置 `ManagedProfile`、配置客户端 `ProfileClient`、配置订阅 `Subscription` 和播放读者 `PlaybackReader`。这四个对象互不借用，都满足 `Send + Sync + 'static`，实例方法用 `&self`。可把对象交给工作线程，或用 `Arc` 在多个线程间共享。会阻塞的调用要放在界面线程之外。
 
 1. 准备数据库和保存目录的绝对路径。数据库要放在保存目录之外。第一次用的保存目录必须专用。可以传入尚不存在的最后一级，由 Ito 创建。已有目录必须私有且为空，见[登记目录](../design/file-ownership.md#登记目录)。
-2. 调用 `ProfileOptions::new(database, downloads)`。默认使用[系统解析和密钥库](../design/sources-and-credentials.md#受管配置的默认能力)。macOS 要明确指定钥匙串。用 `keys` 或 `resolver` 可以换成应用自己的实现。换密钥用 `profile.rotate_key()?`，保留所有仍在用的旧版本。
+2. 调用 `ProfileOptions::new(database, downloads)`。默认使用[系统解析和密钥库](../design/sources-and-credentials.md#受管配置的默认能力)。macOS 要明确指定钥匙串。用 `keys` 或 `resolver` 可以换成应用自己的实现。换密钥用 `profile.rotate_key()?`，保留所有仍在用的旧版本。启用分布式哈希表（DHT）后，Ito 自动选择本机地址，使用两个默认引导节点。只有要替换节点时才调用 [`options.dht_bootstrap(&nodes)?`](../../crates/ito-profile/src/options.rs)，提供 1 至 16 个不同的公网 IPv4 地址、带方括号的公网 IPv6 地址或域名，每项附上 1024 至 65535 之间的端口。
 3. 新配置调用 `ManagedProfile::create(options)`，日常启动调用 `ManagedProfile::open(options)`。找不到数据库时 `open` 会报错。配置编号和存储世代由数据库保管，也可用 `options.expected(profile_id)` 核对指定的配置编号。
-4. 用 `ito_profile::info()` 读取版本、后端和支持的联网能力。用 `profile.network_settings()?` 读回已保存的联网设置。每次启动都要用 `profile.configure_network(settings, conditions)` 确认本次的[联网条件](../design/networking.md)。确认之前只做本地工作。网络发生变化时重新确认，离线可传 `NetworkSettings::CLOSED`。多个线程同时确认时，Ito 逐次读取、提交并更新缓存，以最后成功提交的策略为准。联网时用 `ito_profile` 导出的 `NetworkCapability` 和 `NetworkLimits` 设置能力和上限。受管配置只通过跟踪器寻找对端，不启用 DHT 或 PEX。
+4. 用 `ito_profile::info()` 查看版本、后端和联网能力，用 `profile.network_settings()?` 读回保存的设置。每次启动或网络变化后，调用 `profile.configure_network(settings, conditions)?` 确认[联网条件](../design/networking.md)。确认前只做本地工作，离线可传 `NetworkSettings::CLOSED`。并发确认以最后成功提交的策略为准。用 `NetworkLimits` 设置总额。公开的 v1、v2 和混合种子可在 `NetworkCapability::OutboundTcp` 基础上按需启用跟踪器、`Dht` 和 `Pex`。同时打开 `Ipv6` 可连接 IPv6 对端。再加上 `Listen` 可以接收入站连接，启用 `Utp` 或 `PortMapping` 都需要同时允许监听。网卡、网关和[端口](../design/networking.md#监听和端口映射)由 Ito 选择。DHT 会在核对监听地址后[登记端口](../design/networking.md#发现别人)，对端交换（PEX）通过已有连接接收候选地址。两项默认关闭，私有种子始终不用，见[发现别人](../design/networking.md#发现别人)。
 5. 可以先用 `profile.set_task_limit(principal, Some(10))?` 设置[每位用户的任务上限](../reference/errors-and-limits.md#任务与请求)。这不会授权。应用核实用户身份后调用 `profile.client(principal)`。多个线程要共用同一份授权时复制客户端。对同一用户再次调用 `client` 会使旧授权失效，`profile.revoke(principal)` 可撤销授权。
 
 ### 预留文件描述符
@@ -49,8 +49,9 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 - 显示进度条时，读取 `status.verified` 中的 `bytes` 和 `wanted`。Ito 优先采用当前写者对当前选集的采样，暂停时保留到封存成功。缺少采样时用已记录的进度，等待会话或重开配置后也能显示。只有进度未知时才为 `None`。复检期间仍显示上次封存的进度，`Activity::Checking` 单独统计已经检查的字节，包括缺失的分片。
 - `status.activity` 表示当前活动。联网条件允许时，新建或继续任务会先显示 `Starting`。等写者确认选集或解除暂停，再等联网生效即可，无需改动网络设置。`Waiting` 会自动重试，`Blocked(reason)` 可以通过 `reason.action()` 取得建议操作。遇到 `ExitProof` 用 [`client.exit_review(task)?`](../design/crash-recovery.md#旧写者和宿主一起消失时) 取得待确认的说明。用户确认后调用 `client.verify_exit(&review)?`，仍须独立核实进程已退出。
 - 暂停后，先确认 `record.control_version` 与调用返回的版本一致，且意图是 `Paused`。`Idle` 表示暂停已生效，排队中的任务可能跳过 `Stopping`。需要单独核实当前活动时，可调用 `task_view`。
-- `status.network` 有值时可用 `denial(feature)` 查看某项联网能力的拒绝原因。`status.discovery` 单独反映发现对端的情况。没有可用路由时为 `Off`，复检期间也是如此。跟踪器失败时，已有连接仍能传输。`Waiting` 给出[最短公告间隔](../design/sources-and-credentials.md#最短公告间隔)的剩余时间。
 - `status.traffic` 只给出当前会话的收发速率和连接数。首次采样的速率为零。交付时若文件缺失、磁盘已满或样本已满 3 秒，速率归零，连接数为 `None`。累计收发字节、分享率和时长看 [`status.sharing.totals`](../design/seeding.md#统计缺口)，上传策略和状态看 `status.sharing.policy()` 和 `status.sharing.state`。
+- `status.listening` 显示最近一次监听结果。`Active { port, utp, mapping }` 给出已核对的本机端口、uTP 和映射状态，不能保证公网可达。映射默认关闭（`Mapping::Off`），还可能是没有合适的网关（`Unavailable`）、申请失败（`Failed`）或已确认租约（`Active`）。`Pending` 表示尚在核对，`Unavailable` 表示没有可用的监听地址，`PortUnavailable` 表示监听失败，正在等待重试。`Off` 表示当前没有有效的监听报告，也可能还在撤回上一份授权。需要确认所有资源都已收回时检查关停结果。
+- `status.network` 有值时，用 `denial(feature)` 查看某项能力为何受限。`status.discovery` 汇总当前来源。没有路由或正在复检时为 `Off`。跟踪器失败时，只要 DHT 已就绪或已有连接协商好 PEX，仍显示 `Active`，此时也可能还没找到对端。`Waiting` 给出[最短公告间隔](../design/sources-and-credentials.md#最短公告间隔)的剩余时间，零表示还在等引导、认证或连接，没有预计时间。`Failed(issue)` 表示当前没有来源成功，已有连接仍可传输。用 `issue.action()` 查看建议。
 - `DiskFull` 的处理见[输出磁盘写满](../design/running-and-shutdown.md#输出磁盘写满)。缺少元信息的旧任务可移除后重新添加，见[旧任务](../design/crash-recovery.md)。
 - 重启后，已完成且不需要继续分享的任务保留文件占用，不启动会话，也不探测文件。外接盘上的文件若已移走，要到打开读者、重新核对时才能发现。打开已完成的文件时，Ito 会锁住文件组并逐片核对，即使暂停或八个会话都在下载也可以播放。
 - 用 `client.files(task)?` 读取[实际保存位置](../design/file-ownership.md#文件被改名或移走)。`missing` 为真时提示用户放回原件。下载中也会显示正常文件名，正式交给外部播放器之前先核对进度。**播放**时用 `client.open_reader(task, file, timeout)` 打开读者，`read_at(offset, &mut buffer, timeout)` 从文件内指定位置读取。`ReadStatus::Ready` 表示已填满，超时或失败时缓冲区不变。成功读取会续期，空闲 30 秒后让出文件，下次读取会重新申请，详见[播放](../design/playback.md)。
@@ -145,6 +146,4 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 ### 退出
 
-用 `ManagedShutdown`，步骤见[运行与关闭](../design/running-and-shutdown.md)。它返回 `Pending` 时，用同一个对象再次调用。
-
-来不及也可以直接退出，数据不会错，只是下次打开要多花时间核对，部分任务还需要退出证明。
+用 `ManagedShutdown`，步骤见[运行与关闭](../design/running-and-shutdown.md)。它返回 `Pending` 时，用同一个对象再次调用。直接退出后，下次打开要多花时间核对，部分任务还需要退出证明。

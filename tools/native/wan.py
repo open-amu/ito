@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from typing import Callable
 
 import dht_check
 import wan_lan
@@ -12,30 +13,20 @@ import wan_tls
 from check import artifacts, capture, contract_artifacts, prepare, run
 from sources import ROOT, require
 from wan_calibration import NETEM, SEED, calibrate
-from wan_evidence import collect, environment, folder, record
-from wan_isolation import ADDRESS, DHT_ADDRESS, FIXTURES, IPV6_ADDRESSES, LAN_ADDRESSES, docker_address, verify_target
+from wan_evidence import LINK, MAX_OUTPUT, collect, environment, folder, locations, record
+from wan_isolation import ADDRESS, FIXTURES, IPV6_ADDRESSES, NAMESPACE, docker_address, verify_gateway, verify_target
 
 
 # This is the only contract whose tracker and peer both use TCP under netem.
 SHAPED_TEST = "wan::isolated_wan_rechecks_partial_bytes_and_shares_only_after_a_new_grant"
+IPV6_TEST = "wan::discovery::ipv6_only::a_managed_ipv6_only_download_needs_no_listener_or_tracker"
+GATEWAY_TEST = "wan::managed::listening::mapping::managed_mapping_requires_the_observed_gateway"
+SWITCHES = ("ITO_ISOLATED_LAN", "ITO_WAN_NETEM", "ITO_WAN_IPV6_ONLY", "ITO_WAN_GATEWAY")
 
 
 # Only namespace setup needs privilege. Use positional arguments and drop
 # privilege before loading any project code, including the calibration.
-SETUP = rf"""
-[ "$(readlink /proc/self/ns/net)" != "$1" ]
-[ "$(ip -o link show | wc -l)" -eq 1 ]
-[ -z "$(ip -4 route show table all)" ]
-ip link set lo up
-ip -4 addr add {ADDRESS}/32 scope host dev lo
-if [ "$4" = plain ]; then
-    for addr in {DHT_ADDRESS} {" ".join(LAN_ADDRESSES)}; do
-        ip -4 addr add "$addr/32" scope host dev lo
-    done
-    for addr in {" ".join(IPV6_ADDRESSES)}; do
-        ip -6 addr add "$addr/128" dev lo nodad noprefixroute
-    done
-fi
+SETUP = NAMESPACE + rf"""
 unset ITO_NETEM_SEED
 if [ "$4" = netem ]; then
     # Older iproute2 builds do not accept a seed. Never claim that an
@@ -73,6 +64,50 @@ def binaries(release: bool) -> tuple[Path, Path, Path]:
     return binary, discovery, lan
 
 
+def contract_env() -> dict[str, str]:
+    env = dict(os.environ, ITO_ISOLATED_WAN="1")
+    for key in (*SWITCHES, "ITO_LT_SEED"):
+        env.pop(key, None)
+    return env
+
+
+def ipv6_only(binary: Path, directory: Path) -> None:
+    def verify() -> None:
+        require(not capture("ip", "-4", "route", "show", "table", "all").strip(), "unexpected IPv4 route")
+        for address in IPV6_ADDRESSES:
+            verify_target(address)
+
+    single(binary, directory, "ipv6", IPV6_TEST, "ITO_WAN_IPV6_ONLY", "managed_ipv6_only", verify)
+
+
+def gateway(binary: Path, directory: Path) -> None:
+    single(binary, directory, "gateway", GATEWAY_TEST, "ITO_WAN_GATEWAY", "managed_mapping", verify_gateway)
+
+
+def single(binary: Path, directory: Path, mode: str, test: str, flag: str, marker: str,
+           verify: Callable[[], None]) -> None:
+    with record(directory / f"{mode}.json", stage="isolation", mode=mode) as evidence:
+        verify()
+        suite = [str(binary), "--exact", test]
+        listed = capture(*suite, "--list").splitlines()
+        require([row for row in listed if row.endswith(": test")] == [test + ": test"],
+                f"wrong {mode} selection")
+        evidence.update(stage="contract", listed_tests=1)
+        env = contract_env()
+        env[flag] = "1"
+        result = subprocess.run([*suite, "--test-threads=1", "--nocapture", "--quiet"], cwd=ROOT / "tests",
+                                env=env, timeout=180, umask=0o077, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        data = result.stdout
+        require(len(data) <= MAX_OUTPUT, f"excessive {mode} output")
+        require(result.returncode == 0, f"{mode} contract failed" + locations(data))
+        reports = [LINK.fullmatch(row) for row in data.splitlines() if b"ITO_" in row]
+        require(len(reports) == 1 and reports[0] and reports[0][1] == marker.encode("ascii"),
+                f"missing or invalid {mode} evidence")
+        evidence["stage"] = "postflight"
+        verify()
+        evidence.update(verified_tests=1, contracts={marker: "passed"})
+
+
 def exercise(binary: Path, discovery: Path, lan: Path, shaped: bool, directory: Path) -> None:
     mode = "netem" if shaped else "plain"
     with record(directory / f"{mode}.json", stage="isolation", mode=mode) as evidence:
@@ -102,13 +137,9 @@ def exercise(binary: Path, discovery: Path, lan: Path, shaped: bool, directory: 
         require(count > 0, "no isolated tracker contracts in libtorrent_peer")
         # A separate plain run covers loss of the initial UDP connect packet.
         # Under netem only TCP runs, so random loss cannot invalidate a BEP 15 deadline.
-        env = os.environ.copy()
-        env.pop("ITO_LT_SEED", None)
-        env.pop("ITO_WAN_NETEM", None)
-        env.pop("ITO_ISOLATED_LAN", None)
+        env = contract_env()
         if shaped:
             env["ITO_WAN_NETEM"] = "1"
-        env["ITO_ISOLATED_WAN"] = "1"
         evidence.update(stage="contract", listed_tests=count)
         collect([*suite, "--test-threads=1", "--nocapture", "--quiet"], env, evidence)
         evidence["stage"] = "postflight"
@@ -118,9 +149,8 @@ def exercise(binary: Path, discovery: Path, lan: Path, shaped: bool, directory: 
 
 def check(release: bool, unshaped: bool) -> None:
     require(sys.platform == "linux", "isolated WAN requires Linux")
-    os.environ.pop("ITO_ISOLATED_WAN", None)
-    os.environ.pop("ITO_ISOLATED_LAN", None)
-    os.environ.pop("ITO_WAN_NETEM", None)
+    for name in ("ITO_ISOLATED_WAN", *SWITCHES):
+        os.environ.pop(name, None)
     directory = folder(release)
     print("WAN evidence:", directory.relative_to(ROOT), flush=True)
     with record(directory / "run.json", stage="preflight", **environment(release, unshaped)) as run_info:
@@ -148,10 +178,15 @@ def check(release: bool, unshaped: bool) -> None:
 
 
 if __name__ == "__main__":
-    require(len(sys.argv) == 6 and sys.argv[1] in ("plain", "netem"),
+    require(len(sys.argv) == 6 and sys.argv[1] in ("plain", "netem", "ipv6", "gateway"),
             "run via ./tools/check.sh network wan")
     require(os.getuid() != 0, "run the fixture as the original unprivileged user")
     destination = Path(sys.argv[5]).resolve(strict=True)
     require(destination.parent.parent == ROOT / "target/ci/wan", "unexpected evidence path")
-    exercise(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]),
-             sys.argv[1] == "netem", destination)
+    if sys.argv[1] == "ipv6":
+        ipv6_only(Path(sys.argv[2]), destination)
+    elif sys.argv[1] == "gateway":
+        gateway(Path(sys.argv[2]), destination)
+    else:
+        exercise(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]),
+                 sys.argv[1] == "netem", destination)

@@ -1,7 +1,62 @@
 //! A registered endpoint never implies authority to open it or choose
 //! a less restricted alternative when the host declines a prerequisite.
 
+#[path = "registration/replacement.rs"]
+mod replacement;
+
 use super::*;
+
+#[test]
+fn outbound_ipv6_alone_grants_neither_a_listener_nor_tracker_disclosure() {
+    use ito_domain::NetworkCapability::Ipv6;
+    let t = tracked(pieces::metadata());
+    let key = t.confirm(&[file(1)]).latest_selection().expect("confirmed");
+    let bare = NetworkSettings::new(
+        [OutboundTcp, Ipv6].into(),
+        settings().limits().expect("limits"),
+    )
+    .expect("direct TCP");
+    let policy = configure(&t.host, bare);
+    step(&t, &policy, Prepared(CLOSED));
+    let action = step(&t, &policy, Ready(bare));
+    assert!(matches!(
+        t.driver.tracker_identity(&action, key),
+        Err(TrackerError::Forbidden)
+    ));
+    assert_eq!(
+        t.driver
+            .connect_peers(&action, key, TrackerProtocol::Http, &[]),
+        Err(TrackerError::Forbidden)
+    );
+    step(&t, &configure(&t.host, CLOSED), Ready(CLOSED));
+    assert!(t.driver.tracker_identity(&action, key).is_err());
+    t.driver.close().expect("close");
+}
+
+#[test]
+fn a_pinned_ipv6_interface_cannot_become_a_dual_outbound_registration() {
+    use ito_domain::NetworkCapability::{Dht, Ipv6};
+    use ito_libtorrent::{DiscoveryConfig, ListenerConfig};
+    let t = Trial::registered(pieces::metadata(), |host, task, bytes| {
+        let local = "2001:4860:1::1".parse().expect("valid v6");
+        let config =
+            ListenerConfig::new_ipv6(local, std::num::NonZeroU32::MIN, 65000).expect("IPv6 only");
+        let bootstrap = SocketAddr::new(local.into(), 4096);
+        let discovery = DiscoveryConfig::new(local.into(), &[bootstrap]).expect("DHT");
+        registered(host, task, bytes)
+            .with_listener(config)
+            .expect("ceiling")
+            .with_discovery(discovery)
+            .expect("registration")
+    });
+    let requested = NetworkSettings::new(
+        [OutboundTcp, Ipv6, HttpTracker, Dht].into(),
+        settings().limits().expect("limits"),
+    )
+    .expect("direct");
+    assert_eq!(t.driver.route_ceiling(requested), NetworkCapabilities::NONE);
+    t.driver.close().expect("close");
+}
 
 #[test]
 fn withdrawing_proxy_authority_cannot_reopen_the_same_worker_directly() {

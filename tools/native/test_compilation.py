@@ -11,10 +11,13 @@ from compilation import audit, check_flags, public_abi
 from sources import BRIDGE
 
 BOOST = Path("/tmp/include path").resolve()
+BUILD = Path("/tmp/native target").resolve()
+ASIO = f"-isystem {shlex.quote(str(BUILD / 'ito_asio_headers'))}"
+PINNED = f"-isystem {shlex.quote(str(BOOST))}"
 FLAGS = (
     "c++ -DTORRENT_NO_DEPRECATE "
     "-DTORRENT_DISABLE_MUTABLE_TORRENTS -DTORRENT_USE_I2P=0 "
-    f"-fexceptions -isystem {shlex.quote(str(BOOST))}"
+    f"-fexceptions {ASIO} {PINNED}"
 )
 
 
@@ -65,27 +68,45 @@ class CompileTests(unittest.TestCase):
                     public_abi((change + " " + command) if change else "c++", pinned)
 
     def test_every_session_uses_one_dht_enabled_abi_without_overrides(self):
-        check_flags(FLAGS, BOOST, "", cpp=True)
+        check_flags(FLAGS, BOOST, "", cpp=True, build=BUILD)
         for change in ("-DTORRENT_DISABLE_DHT", "-DTORRENT_DISABLE_DHT=0",
                        "-UTORRENT_DISABLE_DHT", "-U TORRENT_DISABLE_DHT",
                        "-D TORRENT_DISABLE_DHT=1"):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "DHT"):
-                check_flags(FLAGS + " " + change, BOOST, "", cpp=True)
+                check_flags(FLAGS + " " + change, BOOST, "", cpp=True, build=BUILD)
 
     def test_only_ito_targets_must_treat_warnings_as_errors(self):
         flags = FLAGS + " -Wall -Wextra -Wpedantic -Werror"
-        check_flags(flags, BOOST, "", cpp=True, owned=True)
+        check_flags(flags, BOOST, "", cpp=True, owned=True, build=BUILD)
         with self.assertRaisesRegex(ValueError, "scoped"):
-            check_flags(flags, BOOST, "", cpp=True)
+            check_flags(flags, BOOST, "", cpp=True, build=BUILD)
         for invalid in (FLAGS, flags + " -w", flags + " -Wno-error=unused",
                         flags.replace("-Wextra", "")):
             with self.subTest(flags=invalid), self.assertRaises(ValueError):
-                check_flags(invalid, BOOST, "", cpp=True, owned=True)
+                check_flags(invalid, BOOST, "", cpp=True, owned=True, build=BUILD)
 
     def test_a_quoted_pinned_include_is_accepted_and_a_system_path_is_rejected(self):
-        check_flags(FLAGS, BOOST, "", cpp=True)
+        check_flags(FLAGS, BOOST, "", cpp=True, build=BUILD)
         with self.assertRaisesRegex(ValueError, "pinned"):
-            check_flags(FLAGS, BOOST.parent / "host", "", cpp=True)
+            check_flags(FLAGS, BOOST.parent / "host", "", cpp=True, build=BUILD)
+
+    def test_unix_consumers_require_the_checked_socket_factory_before_boost(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "boost").mkdir()
+            for altered in (FLAGS.replace(ASIO, ""), FLAGS + " " + ASIO,
+                            FLAGS.replace(f"{ASIO} {PINNED}", f"{PINNED} {ASIO}"),
+                            FLAGS.replace("-isystem ", "-I"),
+                            FLAGS + " -isystem" + shlex.quote(directory),
+                            FLAGS + " -I" + shlex.quote(directory),
+                            FLAGS + " -isystem " + shlex.quote(directory)):
+                with self.subTest(flags=altered), self.assertRaisesRegex(ValueError, "Boost"):
+                    check_flags(altered, BOOST, "", cpp=True, build=BUILD)
+        for name in ("BOOST_ASIO_SEPARATE_COMPILATION", "BOOST_ASIO_DETAIL_SOCKET_OPS_IPP",
+                     "SOCK_CLOEXEC", "FD_CLOEXEC", "accept4", "fcntl", "socket"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Asio"):
+                check_flags(FLAGS + f" -D{name}=0", BOOST, "", cpp=True, build=BUILD)
+        with self.assertRaisesRegex(ValueError, "Asio"):
+            check_flags(FLAGS + " -U__linux__", BOOST, "", cpp=True, build=BUILD)
 
     def test_no_extra_dependencies_or_changed_features_can_enter_the_build(self):
         for altered in (
@@ -101,14 +122,14 @@ class CompileTests(unittest.TestCase):
             FLAGS + " -fno-exceptions",
         ):
             with self.subTest(altered=altered), self.assertRaises(ValueError):
-                check_flags(altered, BOOST, "", cpp=True)
+                check_flags(altered, BOOST, "", cpp=True, build=BUILD)
 
     def test_every_sanitized_cpp_unit_requires_assertions_and_invariant_checks(self):
         flags = FLAGS + " -fsanitize=address -fno-sanitize-recover=all "
         for altered in ("", *ASSERTIONS.split(), ASSERTIONS.replace("=1", "=0"),
                         ASSERTIONS + " -DTORRENT_USE_ASSERTS=0", ASSERTIONS + " -UTORRENT_USE_ASSERTS"):
             with self.subTest(altered=altered), self.assertRaises(ValueError):
-                check_flags(flags + altered, BOOST, "address", cpp=True)
+                check_flags(flags + altered, BOOST, "address", cpp=True, build=BUILD)
 
     def test_each_translation_unit_must_match_the_requested_sanitizer(self):
         for cpp in (True, False):
@@ -116,13 +137,13 @@ class CompileTests(unittest.TestCase):
                 valid = FLAGS + f" -fsanitize={kind} -fno-sanitize-recover=all"
                 if cpp:
                     valid += " " + ASSERTIONS
-                check_flags(valid, BOOST, kind, cpp=cpp)
+                check_flags(valid, BOOST, kind, cpp=cpp, build=BUILD)
                 with self.assertRaises(ValueError):
-                    check_flags(valid, BOOST, "", cpp=cpp)
+                    check_flags(valid, BOOST, "", cpp=cpp, build=BUILD)
                 for altered in (FLAGS, valid.replace("-fno-sanitize-recover=all", ""),
                                 valid + f" -fno-sanitize={kind}"):
                     with self.assertRaises(ValueError):
-                        check_flags(altered, BOOST, kind, cpp=cpp)
+                        check_flags(altered, BOOST, kind, cpp=cpp, build=BUILD)
 
 
 class MsvcTests(unittest.TestCase):
@@ -143,7 +164,7 @@ class MsvcTests(unittest.TestCase):
         )
 
     def check(self, flags, sanitizer="", *, owned=True, cpp=True):
-        check_flags(flags, self.boost, sanitizer, cpp=cpp, owned=owned, windows_dir=self.directory)
+        check_flags(flags, self.boost, sanitizer, cpp=cpp, owned=owned, build=self.directory, windows=True)
 
     def abi(self, flags):
         return public_abi(flags, self.headers, self.overlay, windows_dir=self.directory)

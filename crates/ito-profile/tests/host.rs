@@ -11,6 +11,30 @@ use ito_profile::{
 use std::net::Ipv4Addr;
 
 #[test]
+fn bootstrap_options_are_bounded_and_need_no_open_profile() {
+    let base = ito_profile::ProfileOptions::new("tasks.db", "downloads");
+    let contacts: Vec<_> = (0..17)
+        .map(|i| format!("node{i}.example.org:6881"))
+        .collect();
+    let contacts: Vec<_> = contacts.iter().map(String::as_str).collect();
+    assert!(base.clone().dht_bootstrap(&contacts[..16]).is_ok());
+    assert!(matches!(
+        base.clone().dht_bootstrap(&contacts),
+        Err(SourceError::Limit)
+    ));
+    for invalid in [
+        &[][..],
+        &["10.0.0.1:6881"],
+        &["a.example.org:6881", "A.example.org.:6881"],
+    ] {
+        assert!(matches!(
+            base.clone().dht_bootstrap(invalid),
+            Err(SourceError::Invalid)
+        ));
+    }
+}
+
+#[test]
 fn build_information_matches_acceptance_of_every_network_capability() {
     use NetworkCapability::*;
     use ito_profile::{EngineInfo, ManagedProfile, ProfileOptions, ShutdownState, info};
@@ -25,7 +49,19 @@ fn build_information_matches_acceptance_of_every_network_capability() {
     assert_eq!(backends, ["libtorrent"]);
     assert_eq!(
         network,
-        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker].into()
+        [
+            OutboundTcp,
+            HttpTracker,
+            HttpsTracker,
+            UdpTracker,
+            Dht,
+            Pex,
+            Listen,
+            Utp,
+            PortMapping,
+            Ipv6
+        ]
+        .into()
     );
     assert_eq!(NetworkCapability::ALL.len(), 15);
     let temp = tempfile::tempdir().expect("temporary");

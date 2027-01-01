@@ -65,7 +65,7 @@ pub struct Announce {
     pub families: PeerFamilies,
     /// Must match the decrypted tracker scheme.
     pub protocol: TrackerProtocol,
-    /// Wire hash for this transfer.
+    /// Wire topic. Use v1 when present, otherwise the first 20 bytes of v2.
     pub info_hash: [u8; 20],
     /// The same identity used in the peer handshake.
     pub peer_id: [u8; 20],
@@ -133,7 +133,7 @@ pub struct TrackerIdentity {
     pub port: Option<NonZeroU16>,
     /// Verified first hop for both tracker and peer traffic. None requires a direct transport.
     pub proxy: Option<super::ProxyEndpoint>,
-    /// The actual torrent wire identity.
+    /// The first outbound handshake topic, never proof of full content identity.
     pub info_hash: [u8; 20],
     /// Must agree with the handshake on this session.
     pub peer_id: [u8; 20],

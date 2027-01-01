@@ -18,13 +18,15 @@ fn saved() -> NetworkSettings {
 
 fn refuse(host: &ManagedProfile) {
     let request = NetworkSettings::new(
-        [OutboundTcp, HttpTracker, Dht, Listen].into(),
+        [OutboundTcp, HttpTracker, Dht, Pex, Proxy, LocalDiscovery].into(),
         NetworkLimits::new(1, 1, 1).expect("limits"),
     )
     .expect("unsupported");
     assert_eq!(
         host.configure_network(request, NetworkConditions::default()),
-        Err(ProfileError::UnsupportedNetwork([Dht, Listen].into()))
+        Err(ProfileError::UnsupportedNetwork(
+            [Proxy, LocalDiscovery].into()
+        ))
     );
 }
 
@@ -93,5 +95,97 @@ fn a_kill_preserves_the_totals_without_granting_access_on_reopen() {
                 Ok(ShutdownState::Clean)
             );
         }
+    }
+}
+
+// A saved switch and even a live lookup before the crash give no
+// authority to the next open. Never call the system resolver here.
+#[test]
+fn a_kill_during_dht_bootstrap_requires_confirmation_on_every_reopen() {
+    use ito_profile::{Discovery, MAX_DNS_ANSWERS, Resolver, TrackerError};
+    use std::{
+        net::Ipv4Addr,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    const CUT: &str = "profile::faults::network::a_kill_during_dht_bootstrap_requires_confirmation_on_every_reopen";
+
+    struct Cache(AtomicBool);
+
+    impl Resolver for Cache {
+        fn lookup(
+            &self,
+            host: &str,
+            _: &mut [Ipv4Addr; MAX_DNS_ANSWERS],
+        ) -> Result<usize, TrackerError> {
+            assert_eq!(host, "bootstrap.invalid");
+            self.0.store(true, Ordering::Release);
+            Err(TrackerError::Busy)
+        }
+    }
+
+    let settings = NetworkSettings::new(
+        [OutboundTcp, Dht, Pex].into(),
+        NetworkLimits::new(16, 65536, 8192).expect("limits"),
+    )
+    .expect("DHT and PEX");
+    let cache = Arc::new(Cache(AtomicBool::new(false)));
+    let options = |database: &Path, root: &Path| {
+        ProfileOptions::new(database, root)
+            .resolver(cache.clone())
+            .dht_bootstrap(&["bootstrap.invalid:6881"])
+            .expect("private cache")
+    };
+    let wait = |app: &ProfileClient, task| {
+        eventually(|| {
+            let view = app.task_view(task).expect("writer");
+            cache.0.load(Ordering::Acquire)
+                && view.status.discovery == Discovery::Waiting(Duration::ZERO)
+                && view
+                    .status
+                    .network
+                    .is_some_and(|review| review.settings() == settings)
+        });
+    };
+    if let Some(database) = env::var_os(DATABASE) {
+        let root = env::var_os(ROOT).expect("root");
+        let host =
+            ManagedProfile::create(options(Path::new(&database), Path::new(&root))).expect("open");
+        let app = client(&host);
+        let task = app.add(host_id(), &torrent(), only(2)).expect("task").task;
+        host.configure_network(settings, Default::default())
+            .expect("authorize");
+        wait(&app, task);
+        println!("\n{}{}", owner::READY, task.get());
+        io::stdout().flush().expect("pending");
+        crash::hold_until_killed()
+    }
+
+    let db = Database::temporary();
+    let root = ManagedDir::new().expect("root");
+    let frame = owner::kill_frame(&db.path(), root.path(), CUT, 0);
+    let task = TaskId::new(frame.parse().expect("number")).expect("task");
+    for _ in 0..2 {
+        cache.0.store(false, Ordering::Release);
+        let host = ManagedProfile::open(options(&db.path(), root.path())).expect("handoff");
+        let app = client(&host);
+        assert_eq!(host.network_settings(), Ok(settings));
+        eventually(|| {
+            let view = app.task_view(task).expect("view");
+            assert_eq!(view.status.discovery, Discovery::Off);
+            assert_eq!(view.status.network, None);
+            running(&view)
+                && view.status.activity == Activity::Blocked(TaskBlocker::NetworkConfirmation)
+        });
+        assert!(!cache.0.load(Ordering::Acquire));
+        host.configure_network(settings, Default::default())
+            .expect("fresh confirmation");
+        wait(&app, task);
+        assert_eq!(
+            host.shutdown(Duration::from_secs(15)),
+            Ok(ShutdownState::Clean)
+        );
     }
 }

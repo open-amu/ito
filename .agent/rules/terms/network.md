@@ -19,6 +19,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 单会话连接上限 | `NetworkLimits::MAX_SESSION_CONNECTIONS` | Connections one transfer session may use under its measured ceiling | The profile total is separate |
 | 网络下发、网络序号、网络记录 | `NetworkAction`, `NetworkSequence`, `NetworkRecord` | Absolute setting for a binding, sent in order: awaiting readback, verified, or proof lost | Changed sources need a new sequence too |
 | 网络下发阶段 | `NetworkStage` | A preparation installs the safe overlap only. An activation cites a published preparation | Separate from having a readback |
+| 历史网络准备、历史网络激活 | `HistoricalPreparation`, `HistoricalActivation`, `NetworkPolicy::evaluate_historical` | Preserve an earlier listener requirement or physical rate ceiling for inspection | Never confirm or widen a historical send |
+| IPv6 下发历史 | `Ipv6History` | All sends requiring the former listener rule precede the first direct IPv6 preparation | Across bindings and restored epochs |
 | 网络回读、网络核实阶段 | `NetworkReadback`, `NetworkPhase` | Links the action, physical resources and the current result | A sent reply does not prove effect |
 | 网络会话端口、网络会话计划 | `NetworkDriver`, `NetworkSessionStore`, `SessionPlan` | The driver applies or inspects. The store checks the binding and send right against the full prior state | Not task control |
 | 网络采样目标、网络查询结果 | `NetworkTarget`, `NetworkInspection` | Fix binding, control version and last sequence before sampling. Results separate unknown, contradiction, readback and a retired action | Unknown grants no resend |
@@ -29,6 +31,14 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 地址范围、地址规则 | `AddressScope`, `AddressRule` | Scope from one registry. Only IPv4-mapped addresses inherit IPv4 rules | A class is not a connection grant |
 | 对端来源 | `PeerOrigin` | The one counted origin chosen from a candidate's valid evidence | WebSeed and inbound handshakes are separate |
 | 公网候选对端 | `PublicCandidates`, `reoffer` | Up to 128 addresses and origins remembered by one verified public writer until its proxy changes or it retires | Separate from the native roster of one grant |
+| 只连出的 IPv6 | `outbound_ipv6` | Direct TCP grant for IPv6 peers without a bound listener | No incoming socket, proxy permission or new source |
+| 监听端口组 | `ListenerPorts`, `ProfileOptions::listening_port` | Stable base followed by one port per live writer slot | A reservation grants no transport |
+| 监听状态 | `Listening`, `TaskStatus::listening` | The latest matching listener observation, including its bound port | Independent of public reachability |
+| 映射状态 | `Mapping`, `Listening::Active` | Off, no eligible gateway, failed attempt or confirmed lease | The listener port is local |
+| 映射暂缓 | `NetworkHold::MappingUnavailable` | A failed mapping on this endpoint after verified closure can drop just the mapping | Unconfirmed deletion inhibits reuse |
+| 端口映射 | `NatPmp`, `MappingGrant`, `MappingStatus` | An authorized same-link gateway leases and deletes ports | A successful address query proves no lease |
+| 监听设置 | `ListenerConfig`, `ListenerSlot`, `replace_listener` | One endpoint choice per verified closed route on a live writer | No port is opened by replacement |
+| 本机网络观察 | `NetworkSurvey`, `InterfaceAddress`, `DefaultRoute`, `Interfaces`, `AddressList` | A bounded sample of assigned addresses, prefixes and default next hops by OS interface index | No address selection, bind authority or reachability proof |
 | 对端地址族 | `PeerFamilies` | Endpoint families usable by this transfer, sharing one candidate budget | The tracker's own family does not decide the peers' |
 | 公网准入 | public network access | Allow public BT transfer per platform, build and policy | Does not open remote management |
 | 原生会话全关回读 | `network::closed_settings`, `network::verify_closed`, `network::verify_idle` | Verify real connections, listeners and settings before opening | A switch alone does not prove that nothing is in use |
@@ -38,6 +48,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 元信息 | `Metainfo`, `MetainfoBytes`, `MAX_METAINFO_BYTES` | Original encoded info and optional piece layers in a bounded, routing-free envelope | Neither discovery endpoints nor a metadata supplement |
+| 联网标识 | wire topic, `info_hash` | First outbound handshake, tracker and DHT identity. Use v1 when present, otherwise the first 20 bytes of v2 | Never proves content identity or file ownership |
 | 内容标识 | `ContentId`, `content_id` | v1 info-hash, v2 info-hash or both for a hybrid torrent | Neither the digest of the envelope nor a host source ID |
 | 元信息布局 | `MetainfoLayout` | Derive the layout and immutable bytes from one trusted extraction for a legacy task | No independent host-supplied file list |
 | 元信息状态、补上元信息 | `MetainfoStatus`, `supply_metainfo`, `MetainfoUnconfirmed` | Distinguish a deliberate omission, an old task, admission and a later one-time supply | Supplying a matching layout does not prove the original content |
@@ -58,7 +69,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 已保存的联网设置 | `network_settings` | Read requested capabilities and finite totals in storage | Does not confirm the connection for this open |
 | 受管配置不支持的联网能力 | `ProfileError::UnsupportedNetwork` | Complete set of requested capabilities missing from this managed build | Neither a denial for one session nor an outage |
 | 系统域名解析 | `Resolver`, system DNS | Resolve absolute names away from announcement workers. Check every answer before use | A system miss never proves a private site failed |
-| 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |
+| 跟踪器、对等发现 | tracker, `tr`, DHT, PEX, `pex_peers`, LSD | Trackers give candidates. Distributed table, peer exchange and local discovery have separate policies | A candidate is not permission to connect |
 | 跟踪器来源、跟踪器槽位 | `TrackerSources`, `TrackerSlot` | Sources numbered from 1 within the initial or metadata batch | Valid only in that task and batch |
 | 私有种子的当前跟踪器 | `PrivateTracker`, `select_private_tracker`, `private_tracker_failed` | One authenticated slot per writer. A failed announcement permits withdrawal before a switch | A transport grant alone never authorizes a second site |
 | 跟踪器信任配置不可用 | `ito_wintrust_sys::TrustUnavailable`, `TrackerError::TrustUnavailable`, `DiscoveryIssue::Trust`, `TaskAction::CheckTrust` | Check platform trust and reopen before retrying HTTPS | Neither a site failure nor a policy exclusion |
@@ -71,10 +82,15 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 跟踪器客户端、跟踪器传输驱动 | `TrackerClient`, `TrackerDriver`, `TrackerIdentity` | The client announces as authorized. The driver supplies handshake identity and takes numeric candidates | No credentials on the native interface |
 | 对等协议加密、跟踪器 TLS | peer protocol encryption, HTTPS tracker | Protect peer connections and tracker connections | Verified separately |
 | 发现会话、发现端口 | `DiscoverySession`, `discovery_port` | DHT sessions per address family in one profile and driver instance, and their UDP ports | Hold no task files and no transfer slots |
-| 引导节点、出站过滤 | bootstrap node, egress filter | First DHT contacts, and the address check before every send | An empty bootstrap list is not an egress limit |
+| 查询许可、端口公告许可 | `DiscoveryGrant` | Lifetime of a client lookup or one explicit port advertisement per topic and family. Return it before losing the listener | A replacement never inherits a token or a late answer |
+| 引导解析 | `BootstrapDns`, `DnsReply` | A complete family-checked system reply can serve both DHT families. Tracker destinations stay IPv4 | A custom resolver never falls back to the system |
+| 共用发现服务 | `PublicDiscovery`, `DiscoveryConfig`, `discovery::service::Service`, `Permit`, `DhtStatus`, `dht_authorized` | One profile's bounded DHT workers, one per enabled family, held only while a grant needs them | Never connects a peer or owns a torrent |
+| 引导探测 | `bootstrap::Probe`, `BootstrapRoute` | Resolve a bounded list and sample the local address once for a network generation | Address evidence expires independently of task authority |
+| 引导节点、出站过滤 | `bootstrap::Bootstrap`, `dht_bootstrap`, bootstrap node, egress filter | First DHT contacts, and the address check before every send | An empty bootstrap list is not an egress limit |
 | 传输会话、传输端口 | transfer session, `transfer_port` | The managed torrent session of an active task and its verified listen port | Not the discovery port |
 | 环回种源、传输授权 | `LoopbackPeer`, `start_transfer` | Only an explicit local seed, started by the host after the selection is confirmed | A magnet cannot authorize addresses or files |
 | 受控环回群组、群组观测 | `LoopbackSwarm`, `SwarmStatus` | Host-authorized local peers with their own rates and observed connections | Never addresses or trackers named by a magnet |
 | 接收背压 | `disk::Receive`, `DownloadPressure` | Stop accepting more network data when the disk work queue needs to drain. Resume on returned credit | A connection is not a disk reservation |
 | 受控多对等网络 | controlled swarm | One BT swarm whose seeds, peers and routes the test controls | Not multi-node scheduling |
 | 模拟广域网、公网冒烟 | WAN emulation, public network smoke test | Link conditions in an isolated network, or observation of real public connections | Reported separately |
+| 按来源撤回候选地址 | `discard_candidates`, `PeerOrigin` | Remove one origin's dial rights and retries, keeping live connections and independently supplied addresses | Does not grant an additional route or disconnect current peers |

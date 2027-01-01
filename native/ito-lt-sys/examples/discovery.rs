@@ -7,7 +7,8 @@ mod node;
 mod pex;
 
 use ito_lt_sys::{
-    DiscoverySession, MAX_DHT_BOOTSTRAP, MAX_DHT_PEERS, MAX_DHT_TOPICS, NativeError, NativeSession,
+    DiscoveryMode, DiscoverySession, MAX_DHT_BOOTSTRAP, MAX_DHT_PEERS, MAX_DHT_TOPICS, NativeError,
+    NativeSession,
 };
 use node::Node;
 use std::{
@@ -46,12 +47,12 @@ fn wait(mut ready: impl FnMut() -> bool) {
     }
 }
 
-fn exercise(local: IpAddr, read_only: bool) {
+fn exercise(local: IpAddr, mode: DiscoveryMode) {
     let node = Node::new(local);
     let mut owner =
-        DiscoverySession::new(local, &[node.address()], read_only).expect("UDP-only discovery");
+        DiscoverySession::new(local, &[node.address()], mode).expect("UDP-only discovery");
     let initial = owner.status().expect("readback");
-    assert!(initial.running && !initial.lost && initial.read_only == read_only);
+    assert!(initial.running && !initial.lost && initial.mode == mode);
     let _tcp = TcpListener::bind((local, initial.port)).expect("no incidental TCP");
     assert_eq!(owner.lookup(TOPIC), Err(NativeError::Busy));
     node.reply(initial.port, "get_peers", None);
@@ -69,7 +70,7 @@ fn exercise(local: IpAddr, read_only: bool) {
     });
     let transfer = TcpListener::bind((local, 0)).expect("transfer listener");
     let port = transfer.local_addr().expect("port").port();
-    if read_only {
+    if mode == DiscoveryMode::ReadOnly {
         assert_eq!(owner.announce(TOPIC, port), Err(NativeError::Invalid));
     } else {
         owner.announce(TOPIC, port).expect("explicit port");
@@ -86,15 +87,18 @@ fn exercise(local: IpAddr, read_only: bool) {
 fn independent_tables() {
     let lookup = |local| {
         let node = Node::new(local);
-        let mut owner = DiscoverySession::new(local, &[node.address()], true).expect("open");
+        let mut owner =
+            DiscoverySession::new(local, &[node.address()], DiscoveryMode::ReadOnly).expect("open");
         let port = owner.status().expect("inspect").port;
         node.reply(port, "get_peers", None);
         wait(|| owner.status().expect("bootstrap").bootstrapped);
-        owner.lookup(TOPIC).expect("independent cooldown");
-        (node, owner, port)
+        let grant = owner.lookup(TOPIC).expect("independent cooldown");
+        (node, owner, port, grant)
     };
-    let (_node4, v4, port4) = lookup(LOCAL.into());
-    let (node6, mut v6, port6) = lookup(LOCAL6.into());
+    let (_node4, v4, port4, grant4) = lookup(LOCAL.into());
+    let (node6, mut v6, port6, grant6) = lookup(LOCAL6.into());
+    assert_ne!(grant4, grant6);
+    assert_eq!(v6.release(grant4), Err(NativeError::Stale));
     // Revoke the first worker while both lookups are outstanding.
     v4.close().expect("revoke IPv4");
     let _released4 = UdpSocket::bind((LOCAL, port4)).expect("released IPv4");
@@ -113,17 +117,19 @@ fn budgets() {
         .map(|_| Node::new(LOCAL.into()))
         .collect::<Vec<_>>();
     let routers = nodes.iter().map(Node::address).collect::<Vec<_>>();
-    DiscoverySession::new(LOCAL.into(), &routers, true)
+    DiscoverySession::new(LOCAL.into(), &routers, DiscoveryMode::ReadOnly)
         .expect("exact bootstrap limit")
         .close()
         .expect("join");
     for count in [MAX_DHT_PEERS, MAX_DHT_PEERS + 1] {
         let node = Node::new(LOCAL.into());
-        let mut owner = DiscoverySession::new(LOCAL.into(), &[node.address()], true).expect("open");
+        let mut owner =
+            DiscoverySession::new(LOCAL.into(), &[node.address()], DiscoveryMode::ReadOnly)
+                .expect("open");
         let port = owner.status().expect("inspect").port;
         node.reply(port, "get_peers", None);
         wait(|| owner.status().expect("bootstrap").bootstrapped);
-        owner.lookup(TOPIC).expect("lookup");
+        let first = owner.lookup(TOPIC).expect("lookup");
         node.candidates(port, count);
         if count == MAX_DHT_PEERS {
             wait(|| {
@@ -138,6 +144,16 @@ fn budgets() {
                     .expect("within grant");
             }
             assert_eq!(owner.lookup([255; 20]), Err(NativeError::Invalid));
+            owner.release(first).expect("return one topic");
+            let ninth = owner.lookup([255; 20]).expect("same socket, ninth topic");
+            assert_eq!(owner.release(first), Err(NativeError::Stale));
+            assert_eq!(owner.lookup(TOPIC), Err(NativeError::Invalid));
+            assert_eq!(owner.status().expect("same table").port, port);
+            owner.release(ninth).expect("return ninth");
+            let fresh = owner.lookup(TOPIC).expect("new grant");
+            assert_ne!(fresh, first);
+            assert_eq!(owner.release(first), Err(NativeError::Stale));
+            assert_eq!(owner.lookup(TOPIC), Err(NativeError::Busy));
         } else {
             wait(|| owner.status().expect("loss").lost);
             let retired = owner.status().expect("retired");
@@ -151,7 +167,11 @@ fn budgets() {
 fn main() {
     isolated();
     let mut transfer = NativeSession::open(16).expect("closed transfer-independent session");
-    for mode in [true, false] {
+    for mode in [
+        DiscoveryMode::ReadOnly,
+        DiscoveryMode::Node,
+        DiscoveryMode::Client,
+    ] {
         exercise(LOCAL.into(), mode);
         exercise(LOCAL6.into(), mode);
         transfer.post_stats().expect("unaffected worker");
@@ -159,6 +179,8 @@ fn main() {
     independent_tables();
     println!("PASS: isolated IPv4 and IPv6 DHT routing tables");
     budgets();
+    node::revocation::exercise();
+    node::revocation::announcements();
     for enabled in [false, true] {
         pex::exercise(enabled);
     }

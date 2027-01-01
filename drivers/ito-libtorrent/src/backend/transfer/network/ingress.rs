@@ -6,7 +6,7 @@ use super::{
 };
 use crate::backend::{
     DriverError, ListenerConfig,
-    listener::{GatewayReceipt, Listener},
+    listener::{GatewayReceipt, Listener, Proof},
 };
 use ito_domain::SourcePrivacy;
 use ito_lt_sys::ListenerPolicy;
@@ -17,39 +17,23 @@ pub(super) fn extension(feature: NetworkCapability) -> bool {
     use NetworkCapability::*;
     matches!(
         feature,
-        Listen | Utp | Ipv6 | LocalNetwork | LocalDiscovery | PortMapping
+        Listen | Utp | LocalNetwork | LocalDiscovery | PortMapping
     )
 }
 
 impl<W: ManagedWrite> Libtorrent<W> {
-    /// Register one immutable interface. Replacing it requires revocation
-    /// and another registration. Registration itself never binds a port.
-    pub fn with_listener(mut self, config: ListenerConfig) -> Result<Self> {
-        if !self.mode.tracked() || self.proxy.is_some() || self.listener.is_some() {
-            return Err(DriverError::Unauthorized);
-        }
-        self.listener = Some(config);
-        Ok(self)
-    }
-
     pub(super) fn inbound_capabilities(&self, privacy: SourcePrivacy) -> NetworkCapabilities {
         use NetworkCapability::*;
         let base = match self.mode {
             Mode::Trackers(SourcePrivacy::Private) => Self::site_capabilities(),
             _ => self.public_capabilities(),
         };
-        let Some(config) = self.listener.as_ref() else {
-            return base;
-        };
         NetworkCapability::ALL
             .into_iter()
-            .filter(|&feature| match feature {
-                Listen | Utp => true,
-                Ipv6 => config.ipv6().is_some(),
-                PortMapping => config.mapping_enabled(),
-                LocalNetwork => config.prefix().is_some(),
-                LocalDiscovery => config.prefix().is_some() && privacy == SourcePrivacy::Public,
-                _ => base.contains(feature),
+            .filter(|&feature| {
+                base.contains(feature)
+                    || (extension(feature)
+                        && (feature != LocalDiscovery || privacy == SourcePrivacy::Public))
             })
             .collect()
     }
@@ -62,6 +46,15 @@ pub(super) fn policy(
     use NetworkCapability::*;
     let caps = action.settings().capabilities();
     if !caps.contains(Listen) {
+        // With no binding the system may choose either permitted family.
+        // A pinned IPv6-only registration never authorizes that IPv4 path.
+        if caps != NetworkCapabilities::NONE
+            && config.is_some_and(|c| {
+                c.endpoint().is_ipv6() || (caps.contains(Ipv6) && c.ipv6().is_none())
+            })
+        {
+            return Err(DriverError::Unauthorized);
+        }
         return Ok(None);
     }
     let config = config.ok_or(DriverError::Unauthorized)?;
@@ -112,14 +105,14 @@ impl Ingress {
         Ok(())
     }
 
-    pub(super) fn inspect(&mut self, actual: Option<ListenerPolicy>) -> Result<bool> {
+    pub(super) fn inspect(&mut self, actual: Option<ListenerPolicy>) -> Result<Proof> {
         self.port = None;
         if actual != self.granted {
             return Err(DriverError::Native);
         }
         let Some(grant) = actual else {
             self.revoke()?;
-            return Ok(false);
+            return Ok(Proof::Verified);
         };
         let result = self.resources.inspect(
             grant.endpoint,
@@ -127,17 +120,29 @@ impl Ingress {
             Instant::now(),
         );
 
-        let mapped = result?;
-        self.port = NonZeroU16::new(mapped.map_or(grant.endpoint.port(), |pair| pair.tcp()));
-        Ok(mapped.is_some())
+        let proof = result?;
+        self.port = match proof {
+            Proof::Verified => NonZeroU16::new(grant.endpoint.port()),
+            Proof::Mapped(ports) => NonZeroU16::new(ports.tcp()),
+            Proof::Pending | Proof::Refused => None,
+        };
+        Ok(proof)
     }
 
-    pub(super) fn families(&self) -> PeerFamilies {
+    // Only use after a physical readback matched this exact grant.
+    pub(super) fn families(&self, verified: ito_domain::NetworkSettings) -> PeerFamilies {
         match self.granted {
             Some(listener) if listener.endpoint.is_ipv6() => PeerFamilies::Ipv6,
             Some(listener) if listener.ipv6().is_some() => PeerFamilies::Dual,
+            None if verified.capabilities().contains(NetworkCapability::Ipv6) => PeerFamilies::Dual,
             _ => PeerFamilies::Ipv4,
         }
+    }
+
+    // A successful readback enables exactly the bound endpoints. A
+    // translated gateway port is not an address-family listener.
+    pub(super) fn confirmed(&self) -> Option<ListenerPolicy> {
+        self.port.and(self.granted)
     }
 
     pub(super) fn port(&self) -> Option<NonZeroU16> {

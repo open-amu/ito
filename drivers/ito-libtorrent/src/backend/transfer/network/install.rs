@@ -3,7 +3,7 @@
 
 use super::{
     Live, ManagedWrite, Mode, NetworkAction, NetworkCapability, NetworkSettings, Result,
-    TrackerPolicy, Transport,
+    TrackerPolicy, Transport, cooldown::Scope,
 };
 use crate::backend::{ListenerConfig, listener::GatewayReceipt};
 use ito_ports::network::NetworkHold;
@@ -21,23 +21,26 @@ impl<W: ManagedWrite> Live<W> {
                 .native
                 .inspect_route()
                 .map_err(crate::DriverError::from)
-                .and_then(|proof| self.ingress.inspect(proof.policy.listener));
+                .and_then(|proof| self.inspect_listener(proof.policy.listener));
             if matches!(result, Err(error) if error != crate::DriverError::Pending) {
-                self.cooldown.start(Instant::now());
+                self.cooldown.fail(Instant::now(), Scope::Transport);
                 self.withdraw_transport()?;
             }
         }
         Ok(())
     }
 
-    pub(super) fn transport_hold(&mut self) -> Option<NetworkHold> {
+    pub(super) fn transport_hold(
+        &mut self,
+        registered: Option<&ListenerConfig>,
+    ) -> Option<NetworkHold> {
         // A failed renewal can start a cooldown and leave cleanup unconfirmed.
         // Expiry cannot reopen a listener whose retirement is irreversible.
         if self.ingress.inhibited() {
             return Some(NetworkHold::ListenerCleanupFailed);
         }
-        if let Some(delay) = self.cooldown.remaining(Instant::now()) {
-            return Some(NetworkHold::Cooldown(delay));
+        if let Some(reason) = self.cooldown.hold(Instant::now(), registered) {
+            return Some(reason);
         }
         match self.read_pause() {
             Ok(false) => None,
@@ -51,7 +54,10 @@ impl<W: ManagedWrite> Live<W> {
         action: NetworkAction,
         can_open: bool,
         mode: Mode,
-        discovery: Option<&crate::backend::DiscoveryConfig>,
+        discovery: Option<(
+            &crate::backend::DiscoveryConfig,
+            ito_ports::sources::ContentId,
+        )>,
         proxy: Option<ito_ports::network::ProxyEndpoint>,
         listener: Option<&ListenerConfig>,
     ) {
@@ -62,8 +68,6 @@ impl<W: ManagedWrite> Live<W> {
         let grant = if settings == NetworkSettings::CLOSED {
             Some(Transport::CLOSED)
         } else if can_open
-            && (!listener.is_some_and(|l| l.endpoint().is_ipv6())
-                || settings.capabilities().contains(NetworkCapability::Ipv6))
             && (settings.capabilities().contains(NetworkCapability::Proxy) == proxy.is_some())
             && (discovery.is_some()
                 || ![NetworkCapability::Dht, NetworkCapability::Pex]
@@ -71,7 +75,7 @@ impl<W: ManagedWrite> Live<W> {
                     .any(|c| settings.capabilities().contains(c)))
             && self.permits_policy(mode, &action)
             && self.route.permits(&action)
-            && self.transport_hold().is_none()
+            && self.transport_hold(listener).is_none()
             && self
                 .measure(mode)
                 .is_ok_and(|(actual, _)| self.route.matches(actual))
@@ -85,10 +89,31 @@ impl<W: ManagedWrite> Live<W> {
         // Consume the sequence even when native acceptance is uncertain.
         self.route.fence(action.sequence);
         self.proxy = proxy.filter(|_| settings != NetworkSettings::CLOSED);
+        let mut failure = grant
+            .filter(|_| settings != NetworkSettings::CLOSED)
+            .map(|_| Scope::Transport);
         if let Some(transport) = grant
-            && self.discovery.stop().is_ok()
-            && self.ingress.revoke().is_ok()
-            && self.configure(mode, transport, &action, listener).is_ok()
+            && self.restrict_discovery(settings.capabilities()).is_ok()
+            && self
+                .ingress
+                .revoke()
+                .inspect_err(|error| {
+                    // A restriction may preserve listening. Deleting the old
+                    // leases takes more than one turn even on a healthy route.
+                    // Fence this attempt, then wait for withdrawal readback.
+                    if *error == crate::DriverError::Pending {
+                        failure = None;
+                    }
+                })
+                .is_ok()
+            && self
+                .configure(mode, transport, &action, listener)
+                .inspect_err(|_| {
+                    if settings.capabilities().contains(NetworkCapability::Listen) {
+                        failure = Some(Scope::Listener);
+                    }
+                })
+                .is_ok()
             && self
                 .discovery
                 .activate(settings.capabilities(), discovery, listener)
@@ -97,12 +122,15 @@ impl<W: ManagedWrite> Live<W> {
             if settings != NetworkSettings::CLOSED {
                 self.candidates.install(mode, self.proxy);
             }
-            self.route.install(action);
+            // Always allow closure. Only an owner free of control holds
+            // may use that closure later to choose a new endpoint.
+            self.route
+                .install(action, can_open && settings == NetworkSettings::CLOSED);
         } else {
             // Only back off a locally attempted opening. Never delay
             // withdrawal, or penalize a stale or unauthorized action.
-            if grant.is_some() && settings != NetworkSettings::CLOSED {
-                self.cooldown.start(Instant::now());
+            if let Some(scope) = failure {
+                self.cooldown.fail(Instant::now(), scope);
             }
             let _ = self.withdraw_transport();
         }
@@ -113,7 +141,9 @@ impl<W: ManagedWrite> Live<W> {
     }
 
     pub(in crate::backend::transfer) fn withdraw_local(&mut self) -> Result<GatewayReceipt> {
-        let stopped = self.discovery.stop().and(self.ingress.retire());
+        let stopped = self
+            .restrict_discovery(ito_domain::NetworkCapabilities::NONE)
+            .and(self.ingress.retire());
         self.proxy = None;
         if self.route.inhibit() {
             self.native.configure_transport(Transport::CLOSED)?;
@@ -135,6 +165,8 @@ impl<W: ManagedWrite> Live<W> {
                 transport,
                 TrackerPolicy {
                     listener: grant,
+                    outbound_ipv6: grant.is_none()
+                        && capabilities.contains(NetworkCapability::Ipv6),
                     multicast: capabilities.contains(NetworkCapability::LocalDiscovery),
                     http: capabilities.contains(NetworkCapability::HttpTracker),
                     udp: capabilities.contains(NetworkCapability::UdpTracker),

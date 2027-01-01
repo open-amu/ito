@@ -25,8 +25,8 @@ pub use admission::{
 pub use alert::{AlertPage, NativeAlert};
 pub use bencode::{Bencode, BencodeError};
 pub use discovery::{
-    DiscoveryReply, DiscoverySession, DiscoveryStatus, MAX_DHT_BOOTSTRAP, MAX_DHT_PEERS,
-    MAX_DHT_TOPICS,
+    DiscoveryGrant, DiscoveryMode, DiscoveryReply, DiscoverySession, DiscoveryStatus,
+    MAX_DHT_BOOTSTRAP, MAX_DHT_PEERS, MAX_DHT_TOPICS,
 };
 pub use error::NativeError;
 #[cfg(any(target_os = "linux", target_os = "android"))]

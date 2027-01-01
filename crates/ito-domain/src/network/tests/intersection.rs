@@ -50,6 +50,7 @@ fn all_requested_sets_only_narrow_and_explain_every_omitted_feature() {
         assert_eq!(requested.bits(), bits);
         let profile = policy(requested);
         let effective = profile.evaluate(context());
+        let historical = profile.evaluate_historical(context());
         let enabled = effective.settings();
         let granted = enabled.capabilities();
         assert_eq!(granted.bits() & !bits, 0);
@@ -59,6 +60,13 @@ fn all_requested_sets_only_narrow_and_explain_every_omitted_feature() {
         );
         assert_eq!(enabled.intersect(enabled), enabled);
         for feature in NetworkCapability::ALL {
+            let previous = if feature == Ipv6 && granted.contains(Ipv6) && !granted.contains(Listen)
+            {
+                Some(NetworkDenial::RequiresListen)
+            } else {
+                effective.denial(feature)
+            };
+            assert_eq!(historical.denial(feature), previous);
             assert_eq!(
                 effective.denial(feature).is_none(),
                 granted.contains(feature)
@@ -73,8 +81,12 @@ fn all_requested_sets_only_narrow_and_explain_every_omitted_feature() {
             assert!(!granted.contains(LocalDiscovery) && !granted.contains(Dht));
             assert!(!granted.contains(LocalNetwork));
         }
-        if granted.contains(Utp) || granted.contains(Ipv6) || granted.contains(PortMapping) {
+        if granted.contains(Utp) || granted.contains(PortMapping) {
             assert!(granted.contains(Listen));
+        }
+        if granted.contains(Ipv6) {
+            assert!(granted.contains(Listen) || granted.contains(OutboundTcp));
+            assert!(!granted.contains(Proxy));
         }
         if granted.contains(LocalDiscovery) {
             assert!(granted.contains(LocalNetwork) && granted.contains(Listen));

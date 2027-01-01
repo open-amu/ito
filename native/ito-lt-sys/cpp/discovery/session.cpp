@@ -42,6 +42,7 @@ lt::session_params settings(lt::address const& local, Nodes const& nodes, bool r
     cfg.set_int(sp::alert_mask, lt::alert_category::dht | lt::alert_category::dht_operation | lt::alert_category::error
                 | lt::alert_category::status);
     cfg.set_bool(sp::dht_read_only, read_only);
+    cfg.set_bool(sp::dht_privacy_lookups, false);
     cfg.set_int(sp::dht_upload_rate_limit, 8192);
     cfg.set_int(sp::dht_search_branching, 3);
     cfg.set_int(sp::dht_max_peers_reply, ITO_DHT_PEERS);
@@ -55,9 +56,9 @@ lt::session_params settings(lt::address const& local, Nodes const& nodes, bool r
 }
 }
 
-Session::Session(bool read_only, lt::address const& local, Nodes const& nodes)
-    : local_(local), read_only_(read_only),
-      backend_(std::make_unique<lt::session>(settings(local, nodes, read_only)))
+Session::Session(uint32_t mode, lt::address const& local, Nodes const& nodes)
+    : local_(local), grants_(mode),
+      backend_(std::make_unique<lt::session>(settings(local, nodes, mode != ITO_DHT_NODE)))
 {
     lt::port_filter ports;
     ports.add_rule(0, 1023, lt::port_filter::blocked);
@@ -76,7 +77,9 @@ void Session::inspect(bool active)
     settings.set_bool(sp::enable_dht, false);
     if (!assigned(*backend_, local_) || !network::isolated(settings)
         || enabled != active || backend_->is_dht_running() != active
-        || settings.get_bool(sp::dht_read_only) != read_only_ || settings.get_bool(sp::enable_incoming_tcp)
+        || settings.get_bool(sp::dht_privacy_lookups)
+        || settings.get_bool(sp::dht_read_only) != (grants_.mode() != ITO_DHT_NODE)
+        || settings.get_bool(sp::enable_incoming_tcp)
         || settings.get_bool(sp::enable_outgoing_tcp) || backend_->listen_port() || backend_->ssl_listen_port()
         || settings.get_str(sp::listen_interfaces) != interface_spec(local_)
         || backend_->get_ip_filter().export_filter() != addresses(local_).export_filter())
@@ -109,7 +112,7 @@ void Session::inspect(bool active)
         return ito_dht_status{uint64_t(counters[lt::counters::dht_messages_out]),
                               uint64_t(counters[lt::counters::dht_messages_out_dropped])
                                   + uint64_t(counters[lt::counters::dht_messages_in_dropped]),
-                              active, read_only_, port, 0, last_.bootstrapped, 0};
+                              active, grants_.mode(), port, 0, last_.bootstrapped, 0};
     });
     auto result = inspect.get_future();
     lt::post(backend_->get_context(), [task = std::move(inspect)]() mutable { task(); });

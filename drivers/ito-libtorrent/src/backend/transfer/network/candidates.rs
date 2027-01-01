@@ -23,7 +23,7 @@ struct Remembered {
 
 struct Candidate {
     peer: SocketAddr,
-    origin: NetworkCapability,
+    origins: NetworkCapabilities,
     offered: NetworkSequence,
 }
 
@@ -61,16 +61,40 @@ impl PublicCandidates {
             return;
         };
         for &peer in peers {
-            list.peers.retain(|entry| entry.peer != peer);
+            // The same address can be independently supplied by a
+            // tracker and by discovery. Keep one dial per sequence.
+            let origins = list
+                .peers
+                .iter()
+                .position(|entry| entry.peer == peer)
+                .and_then(|index| list.peers.remove(index))
+                .map_or(NetworkCapabilities::NONE, |entry| entry.origins);
             if list.peers.len() == MAX_TRACKER_PEERS {
                 list.peers.pop_front();
             }
             list.peers.push_back(Candidate {
                 peer,
-                origin,
+                origins: NetworkCapability::ALL
+                    .into_iter()
+                    .filter(|&source| source == origin || origins.contains(source))
+                    .collect(),
                 offered,
             });
         }
+    }
+
+    pub(super) fn discard_candidates(&mut self, source: PeerOrigin) {
+        let (Some(list), Some(origin)) = (&mut self.0, capability(source)) else {
+            return;
+        };
+        let remaining: NetworkCapabilities = NetworkCapability::ALL
+            .into_iter()
+            .filter(|&source| source != origin)
+            .collect();
+        list.peers.retain_mut(|entry| {
+            entry.origins = entry.origins.intersect(remaining);
+            entry.origins != NetworkCapabilities::NONE
+        });
     }
 
     fn offer(
@@ -93,7 +117,16 @@ impl PublicCandidates {
                 .iter()
                 .rev()
                 .filter(|entry| {
-                    entry.origin == origin
+                    // A new native roster sees one offer per endpoint.
+                    // Prefer a surviving origin when DHT can turn over
+                    // without replacing this grant.
+                    if origin == NetworkCapability::Dht
+                        && caps.contains(NetworkCapability::Pex)
+                        && entry.origins.contains(NetworkCapability::Pex)
+                    {
+                        return false;
+                    }
+                    entry.origins.contains(origin)
                         && entry.offered != sequence
                         && families.allows(entry.peer)
                         && AddressScope::public_peer(entry.peer)
@@ -111,7 +144,7 @@ impl PublicCandidates {
                 PeerAdmission::Accepted | PeerAdmission::Full => {
                     // A busy later batch must not repeat this one.
                     for entry in &mut list.peers {
-                        if entry.origin == origin {
+                        if peers.contains(&entry.peer) {
                             entry.offered = sequence;
                         }
                     }
@@ -126,6 +159,7 @@ impl<W: ManagedWrite> Live<W> {
     // Only start_transfer serializes the latest intent with a new dial.
     // Never replay from an idle disk turn, which could race a committed pause.
     pub(in crate::backend::transfer) fn reoffer(&mut self, mode: Mode) -> Result<()> {
+        self.refresh_candidates()?;
         if self
             .candidates
             .0
@@ -149,7 +183,7 @@ impl<W: ManagedWrite> Live<W> {
             self.candidates.offer(
                 sequence,
                 settings.capabilities(),
-                self.ingress.families(),
+                self.ingress.families(actual),
                 |source, peers| Ok(self.native.connect_peers(source, peers)?),
             )
         });
@@ -157,7 +191,8 @@ impl<W: ManagedWrite> Live<W> {
             Ok(()) => Ok(()),
             Err(DriverError::Pending) => Err(DriverError::Pending),
             Err(_) => {
-                self.cooldown.start(Instant::now());
+                self.cooldown
+                    .fail(Instant::now(), super::cooldown::Scope::Transport);
                 self.withdraw_transport()?;
                 Err(DriverError::Pending)
             }

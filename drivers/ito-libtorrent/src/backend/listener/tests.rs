@@ -131,7 +131,7 @@ fn private_metadata_accepts_a_verified_listener_but_cannot_discover_or_outlive_d
         .expect("listener");
     assert_eq!(owner.discover(TOPIC), Err(DriverError::Pending));
     let now = Instant::now();
-    assert_eq!(owner.inspect(tcp, Some(1024), now), Ok(None));
+    assert_eq!(owner.inspect(tcp, Some(1024), now), Ok(Proof::Verified));
     assert_eq!(owner.discover(TOPIC), Ok(Vec::new()));
     assert_eq!(
         owner.inspect(tcp, Some(1025), now),

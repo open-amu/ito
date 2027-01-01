@@ -70,7 +70,10 @@ pub fn tracker_families(
     let ipv6 = caps.contains(Feature::Ipv6);
     let proxy = caps.contains(Feature::Proxy);
     if (observed != PeerFamilies::Ipv4) != ipv6
-        || (ipv6 && (!caps.contains(Feature::Listen) || proxy))
+        || (ipv6 && proxy)
+        || (ipv6
+            && !caps.contains(Feature::Listen)
+            && (!caps.contains(Feature::OutboundTcp) || observed != PeerFamilies::Dual))
         || (proxy && protocol == TrackerProtocol::Udp)
     {
         return None;

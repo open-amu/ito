@@ -15,10 +15,11 @@ from wan_isolation import ADDRESS, verify_target
 
 
 TEST = "wan::tls::platform_trust_binds_the_sealed_announce_to_its_origin"
+LISTENER = "wan::managed::listening::a_private_listener_only_advertises_to_the_current_site"
 CERTIFICATE_FAILURES = ("wrong_host", "expired", "unknown_ca")
 MANAGED = ("managed", "managed_redirect", "managed_oversize", "managed_filtered")
-CASES = ("trusted", "private", "private_reconnect", "switch", *MANAGED, *CERTIFICATE_FAILURES,
-         "redirect", "downgrade")
+CASES = ("trusted", "private", "private_reconnect", "private_listener", "switch", *MANAGED,
+         *CERTIFICATE_FAILURES, "redirect", "downgrade")
 ORIGIN = "tracker.invalid"
 
 
@@ -38,13 +39,20 @@ def answer(peer: ssl.SSLSocket, port: int, sink: int, case: str) -> None:
         require(b"&event=" not in data, "expected an update on the current site")
     else:
         require(b"&event=started HTTP/1.1\r\n" in data, "missing TLS start event")
-    private = case in ("private", "private_reconnect", "before_private", "switch", "failure",
-                       "fallback", *MANAGED)
+    private = case in ("private", "private_reconnect", "private_listener", "before_private",
+                       "switch", "failure", "fallback", *MANAGED)
     digest = ("3f04505adca01d654febeae2a46dffc4cf1ab325" if private else
               "f9f4f96a323829e81498cdfd4fd5092a4846725f")
     escaped = b"".join(b"%%%02X" % byte for byte in bytes.fromhex(digest))
     require(data[match.end():].startswith(escaped + b"&peer_id="), "unexpected swarm identity")
-    if case in ("before", "before_private"):
+    if case == "private_listener":
+        # The fixture field comes from the test's independent port allocation.
+        line = data.split(b"\r\n", 1)[0]
+        require(1024 <= int(match[1]) <= 65535 and line.count(b"&port=") == 1
+                and b"&port=" + match[1] + b"&uploaded=" in line, "incorrect listener port")
+        body = b"d8:intervali1800e5:peers0:e"
+        status = "200 OK"
+    elif case in ("before", "before_private"):
         body = b"d8:intervali30e5:peers0:e"
         status = "200 OK"
     elif case in ("failure", "managed"):
@@ -111,8 +119,10 @@ def check(binary: Path, root: Path, case: str) -> None:
         env.update(ITO_ISOLATED_WAN="1", ITO_WAN_TLS_CASE=case,
                    ITO_WAN_TLS_SECOND=str(sink.getsockname()[1]),
                    ITO_WAN_TLS_PORT=str(origin.getsockname()[1]), SSL_CERT_FILE=str(root / f"{ca}.pem"))
-        with subprocess.Popen([str(binary), "--exact", TEST, "--quiet"], cwd=ROOT / "tests",
-                              env=env, umask=0o077, stdin=subprocess.DEVNULL,
+        test = LISTENER if case == "private_listener" else TEST
+        gate = subprocess.PIPE if case == "private_listener" else subprocess.DEVNULL
+        with subprocess.Popen([str(binary), "--exact", test, "--quiet"], cwd=ROOT / "tests",
+                              env=env, umask=0o077, stdin=gate,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as client:
             try:
                 if case in ("trusted", "private", "wrong_host"):
@@ -123,6 +133,11 @@ def check(binary: Path, root: Path, case: str) -> None:
                         serve(root, origin, sink, case)
                 elif case != "managed_filtered":
                     serve(root, origin, sink, case)
+                if case == "private_listener":
+                    # Allow the incoming peer only after the station has
+                    # checked the request and returned an empty peer list.
+                    client.stdin.write(b"A")
+                    client.stdin.flush()
                 if case == "switch":
                     serve(root, origin, sink, "failure")
                 if case == "switch" or case in MANAGED:

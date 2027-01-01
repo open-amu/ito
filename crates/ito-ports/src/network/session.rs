@@ -67,7 +67,14 @@ impl NetworkAction {
     /// Reconstruct the desired ceiling and denials. Drivers must use
     /// [Self::settings] for the actual send and any physical readback.
     pub fn effective(&self) -> EffectiveNetwork {
-        self.policy.evaluate(self.context)
+        match self.stage {
+            NetworkStage::Prepare(_) | NetworkStage::Activate(_) => {
+                self.policy.evaluate(self.context)
+            }
+            NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
+                self.policy.evaluate_historical(self.context)
+            }
+        }
     }
 }
 

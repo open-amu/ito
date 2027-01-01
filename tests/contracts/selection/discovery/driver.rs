@@ -15,7 +15,7 @@ impl NetworkDriver for Driver {
             action: action.clone(),
             actual: action.settings(),
             listening: action.settings().capabilities().contains(Listen),
-            dht_running: false,
+            dht_authorized: false,
             port_mapping: false,
             connections: NetworkConnections {
                 tcp_out: active,

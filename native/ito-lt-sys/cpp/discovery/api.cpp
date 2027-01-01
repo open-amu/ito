@@ -3,26 +3,25 @@
 #include "session.hpp"
 #include "../session/outputs.hpp"
 #include "authority.hpp"
-#include "../session/slots.hpp"
+#include "../session/process.hpp"
 #include <algorithm>
 
 namespace {
 using namespace ito::native;
 Slots<discovery::Session, SessionKind::discovery>& sessions()
 {
-    static Slots<discovery::Session, SessionKind::discovery> registry;
-    return registry;
+    return process_slots<discovery::Session, SessionKind::discovery>();
 }
 }
 
 extern "C" uint32_t ito_lt_dht_open(ito_lt_endpoint local, ito_lt_endpoint const* nodes,
-                                    uint32_t count, uint32_t read_only, uint64_t* session) noexcept
+                                    uint32_t count, uint32_t mode, uint64_t* session) noexcept
 try {
     using namespace ito::native;
     if (!count || count > ITO_DHT_BOOTSTRAP || !disjoint(session, nodes, count)
-        || local.port || !network::canonical(local) || read_only > 1) return ITO_LT_INVALID;
+        || local.port || !network::canonical(local)) return ITO_LT_INVALID;
     auto const bind = network::decode(local);
-    if (!discovery::may_bind(bind, read_only != 0)) return ITO_LT_INVALID;
+    if (!discovery::may_bind(bind, mode)) return ITO_LT_INVALID;
     if (!ito_lt_library_version()) return ITO_LT_FAILED;
     discovery::Nodes endpoints;
     for (uint32_t i = 0; i < count; ++i) {
@@ -35,19 +34,27 @@ try {
             return ITO_LT_INVALID;
         endpoints.push_back(endpoint);
     }
-    return sessions().open(read_only, *session, bind, endpoints);
+    return sessions().open(mode, *session, bind, endpoints);
 } catch (...) {
     return ITO_LT_FAILED;
 }
 
 extern "C" uint32_t ito_lt_dht_query(uint64_t session, uint8_t const* topic, uint32_t length,
-                                     uint32_t port) noexcept
+                                     uint32_t port, uint64_t* grant) noexcept
 try {
-    if (length != 20 || !topic || (port && port < 1024) || port > UINT16_MAX)
+    if (length != 20 || !ito::native::disjoint(grant, topic, length) || (port && port < 1024) || port > UINT16_MAX)
         return ITO_LT_INVALID;
     lt::sha1_hash const hash(reinterpret_cast<char const*>(topic));
     if (hash.is_all_zeros()) return ITO_LT_INVALID;
-    return sessions().call(session, [&](auto& owner) { return owner.query(hash, port); });
+    return sessions().call(session, [&](auto& owner) { return owner.query(hash, port, *grant); });
+} catch (...) {
+    return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_dht_release(uint64_t session, uint64_t grant) noexcept
+try {
+    if (!grant) return ITO_LT_INVALID;
+    return sessions().call(session, [&](auto& owner) { return owner.release(grant); });
 } catch (...) {
     return ITO_LT_FAILED;
 }

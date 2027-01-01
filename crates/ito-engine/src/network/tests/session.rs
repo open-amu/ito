@@ -37,7 +37,7 @@ fn pending(view: &DeliverySnapshot) -> (NetworkStatus, NetworkReadback) {
         actual: action.settings(),
         action,
         listening: false,
-        dht_running: false,
+        dht_authorized: false,
         port_mapping: false,
         connections: Default::default(),
     };

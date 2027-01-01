@@ -84,6 +84,7 @@ impl SessionWorker<'_> {
                         before();
                     }
                 }
+                let sampled = Instant::now();
                 let (sample, peers) = self.uploads(task, binding)?;
                 if sample.needs_recheck {
                     self.damaged(task, binding);
@@ -99,7 +100,7 @@ impl SessionWorker<'_> {
                     task,
                     binding,
                     self.flow.as_deref(),
-                    Instant::now(),
+                    sampled,
                     sample,
                     peers,
                 )?));

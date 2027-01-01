@@ -29,6 +29,16 @@ pub struct TaskStatus {
     pub network: Option<crate::EffectiveNetwork>,
     /// Discovery on the current route, independent of active transfers.
     pub discovery: Discovery,
+    /// Local listener on this writer, independent of source authentication.
+    pub listening: Listening,
+    // Do not publish an inferred tracker protocol while another
+    // source can already provide peers.
+    pub(super) authenticating: bool,
+    // Keep the sample clock through the last authorized read, then
+    // discard these facts before handing the observation to the host.
+    pub(super) sampled: Option<std::time::Instant>,
+    pub(super) pex: bool,
+    pub(super) families: Option<ito_ports::network::PeerFamilies>,
     /// Live verified pieces, otherwise the last seal for this selection.
     /// Absent only while unknown. Recheck work is counted in Activity::Checking.
     pub verified: Option<VerifiedBytes>,
@@ -36,6 +46,47 @@ pub struct TaskStatus {
     pub sharing: super::SharingView,
     /// Latest traffic measurement on this writer.
     pub traffic: Option<Traffic>,
+}
+
+/// The most recent matching listener observation. A local bind does not
+/// establish public reachability, port forwarding or successful discovery.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Listening {
+    /// No current listener report for this intent and network policy.
+    #[default]
+    Off,
+    /// Waiting for confirmation from the driver.
+    Pending,
+    /// No suitable local interface was found.
+    Unavailable,
+    /// The assigned port could not be opened. The session can retry.
+    PortUnavailable,
+    /// Confirmed by the driver on the current route.
+    Active {
+        /// Local TCP port.
+        port: u16,
+        /// Whether the same port also accepts uTP.
+        utp: bool,
+        /// NAT-PMP result on this listener and its current transports.
+        mapping: Mapping,
+    },
+}
+
+/// The latest mapping observation on a confirmed listener. A gateway
+/// reply does not establish public reachability.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Mapping {
+    /// No mapping was requested.
+    #[default]
+    Off,
+    /// No eligible IPv4 gateway was observed for the listening address.
+    Unavailable,
+    /// The attempt failed and cleanup is complete. The local listener remains open.
+    Failed,
+    /// The driver verified the mapping for every requested transport.
+    Active,
 }
 
 /// What the host can expect from the current intent.
@@ -78,9 +129,10 @@ pub enum Discovery {
     Off,
     /// Discovery is enabled.
     Active,
-    /// Time until a replacement route may request fresh peers.
+    /// Remaining interval, or zero when waiting for bootstrap or
+    /// an authorized PEX connection without a predicted deadline.
     Waiting(Duration),
-    /// No site succeeded on the current route.
+    /// No source succeeded on the current route.
     Failed(DiscoveryIssue),
 }
 
@@ -88,6 +140,8 @@ pub enum Discovery {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum DiscoveryIssue {
+    /// The DHT service lacks a usable contact, failed to start or lost its interface.
+    Dht,
     /// The tracker could not supply peers.
     Site,
     /// The platform could not verify HTTPS.
@@ -100,7 +154,7 @@ impl DiscoveryIssue {
     /// Suggested next step while the current transfer can continue.
     pub fn action(self) -> TaskAction {
         match self {
-            Self::Site => TaskAction::Wait,
+            Self::Site | Self::Dht => TaskAction::Wait,
             Self::Trust => TaskAction::CheckTrust,
             Self::Keys => TaskAction::UnlockKeys,
         }

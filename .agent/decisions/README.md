@@ -33,6 +33,11 @@ decided, why, and what would justify opening it again.
 | [drain-wakeups](drain-wakeups.md) | A returned file workspace wakes live retirements that contended for it |
 | [session-queue](session-queue.md) | Retire one eligible writer per waiting task and protect playback through handoff |
 | [hosts-wait](hosts-wait.md) | Hosts wait on a hint instead of calling `pump` in a loop |
+| [shared-discovery](shared-discovery.md) | Share one table per family and retire topic grants independently |
+| [wire-topic](wire-topic.md) | Match the first handshake without changing stored content identity |
+| [managed-listening](managed-listening.md) | Keep a stable block through withdrawal and release only after the real driver joins |
+| [listener-replacement](listener-replacement.md) | A final observed closure permits one endpoint choice on the same writer |
+| [outbound-ipv6](outbound-ipv6.md) | Direct IPv6 without a listener cannot grant inbound traffic or widen a previous send |
 | [network-budget-shares](network-budget-shares.md) | Version the divisor for running sessions and keep aggregate activation checks |
 | [managed-uploads](managed-uploads.md) | Persist an application goal independently of a writer grant and retain the first proven stop |
 | [read-only-seeding](read-only-seeding.md) | Keep completed-task handoff off after an inconclusive download comparison |

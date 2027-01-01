@@ -168,7 +168,7 @@ fn a_private_registration_excludes_public_protocols_without_confusing_a_missing_
         .task;
     let binding = running(&app, task);
     let settings = NetworkSettings::new(
-        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker].into(),
+        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Ipv6].into(),
         NetworkLimits::new(12, 65536, 8192).expect("limits"),
     )
     .expect("policy");
@@ -186,6 +186,7 @@ fn a_private_registration_excludes_public_protocols_without_confusing_a_missing_
     assert_eq!(eligibility.denial(HttpTracker), Some(NetworkDenial::Driver));
     assert_eq!(eligibility.denial(UdpTracker), Some(NetworkDenial::Driver));
     assert_eq!(eligibility.denial(OutboundTcp), None);
+    assert_eq!(eligibility.denial(Ipv6), None);
     assert_eq!(row.status.discovery, Discovery::Off);
     assert_eq!(row.status.activity, Activity::Transferring);
     let store = &*app.shared.store;
@@ -197,7 +198,7 @@ fn a_private_registration_excludes_public_protocols_without_confusing_a_missing_
         .action;
     assert_eq!(
         physical(&app, &action).capabilities(),
-        [OutboundTcp, HttpsTracker].into()
+        [OutboundTcp, HttpsTracker, Ipv6].into()
     );
     let switching = host
         .configure_network(
@@ -212,7 +213,7 @@ fn a_private_registration_excludes_public_protocols_without_confusing_a_missing_
         let status = app.task_view(task).expect("switching").status;
         status.network.is_some_and(|current| {
             current.network_version() == switching.policy().network_version()
-                && [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker]
+                && [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Ipv6]
                     .into_iter()
                     .all(|cap| current.denial(cap) == Some(NetworkDenial::Switching))
         }) && status.activity == Activity::Blocked(TaskBlocker::NetworkConditions)
@@ -418,32 +419,43 @@ fn an_idle_completion_and_a_transport_without_a_peer_source_take_no_network_shar
             crate::AddOptions::default(),
         )
         .expect("add");
-    let bare = running(&app, added.task);
-    let store = &app.shared.store;
+    let public = running(&app, added.task);
+    let mut private = SINGLE
+        .strip_suffix(b"e12:piece layersdee")
+        .expect("info")
+        .to_vec();
+    private.extend_from_slice(b"7:privatei1ee12:piece layersdee");
+    let site = app
+        .add(
+            crate::fixture::host_id(),
+            &crate::Torrent::parse(&private).expect("private v2"),
+            crate::AddOptions::default(),
+        )
+        .expect("private");
+    let restricted = running(&app, site.task);
+    for (task, expected) in [(added.task, true), (site.task, false)] {
+        let caps = driver(&app, task)
+            .network_capabilities()
+            .expect("registered");
+        for source in [
+            NetworkCapability::HttpTracker,
+            NetworkCapability::Dht,
+            NetworkCapability::Pex,
+        ] {
+            assert_eq!(caps.contains(source), expected, "{source:?}");
+        }
+        assert!(caps.contains(NetworkCapability::HttpsTracker));
+        // A correct piece from a local fixture must never bypass the network gate.
+        let current = app.task(task).expect("tracked v2 task");
+        assert_eq!(
+            driver(&app, task).submit_piece(&current, 0, vec![b'A'; 16_384]),
+            Err(ito_libtorrent::DriverError::Invalid)
+        );
+    }
     host.configure_network(share(1), Default::default())
         .expect("network");
-    let mut observed = Vec::new();
-    eventually(|| {
-        observed.clear();
-        for binding in [active, idle, bare] {
-            let current = store
-                .session_snapshot(store.history(), binding)
-                .expect("snapshot");
-            let Some(record) = &current.status.latest else {
-                return false;
-            };
-            if !current.status.covers(&record.action) || record.action.needs_activation() {
-                return false;
-            }
-            observed.push(physical(&app, &record.action));
-        }
-        observed[0] != NetworkSettings::CLOSED
-    });
+    settled(&app, &[active, public], &[idle, restricted]);
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
-    assert_eq!(
-        observed,
-        [share(1), NetworkSettings::CLOSED, NetworkSettings::CLOSED]
-    );
 }
 
 #[test]

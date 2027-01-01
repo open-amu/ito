@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* Compare the linked bridge with this header before any other entry point. */
-enum { ITO_LT_ABI_VERSION = 22 };
+enum { ITO_LT_ABI_VERSION = 24 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */
@@ -179,9 +179,12 @@ uint32_t ito_lt_torrent_configure_transport(uint64_t session, uint32_t connectio
 uint32_t ito_lt_torrent_inspect_transport(uint64_t session, ito_lt_transport* actual) ITO_LT_NOEXCEPT;
 
 /* Bound metainfo only. Private metadata requires HTTPS. Opting in admits no endpoints. Protocols is a bit
- * mask (HTTP = 1, UDP = 2, HTTPS = 4, DHT = 8, PEX = 16) for grants, a single bit for a batch. The host
+ * mask (HTTP = 1, UDP = 2, HTTPS = 4, DHT = 8, PEX = 16, multicast = 32) for grants, a single origin
+ * bit for a batch. The listener sets bit 64. Without a listener or proxy, bit 128 permits outbound TCP
+ * to IPv6 peers in addition to IPv4. It is never a peer origin or permission to start. The host
  * supplies family 4 or 6, then 4 or 16 bytes in network order (unused
  * tail zero), and a host-order port. Never retain caller-owned buffers. */
+enum { ITO_LT_OUTBOUND_IPV6 = 128 };
 typedef struct ito_lt_endpoint {
     uint32_t family;
     uint8_t address[16];
@@ -212,7 +215,7 @@ typedef struct ito_lt_identity {
     uint64_t downloaded;
     uint64_t uploaded;
     uint64_t left;
-    uint8_t info_hash[20];
+    uint8_t info_hash[20]; /* Wire topic: v1 when present, otherwise the v2 prefix. */
     uint8_t peer_id[20];
     uint32_t key;
     uint32_t reserved;
@@ -231,6 +234,8 @@ uint32_t ito_lt_torrent_tracker_identity(uint64_t session, ito_lt_identity* actu
  * endpoints if active connections cannot be evicted. */
 uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,
     ito_lt_endpoint const* peers, uint32_t count) ITO_LT_NOEXCEPT;
+/* Withdraw retry rights for one origin without closing live peers. */
+uint32_t ito_lt_torrent_discard_candidates(uint64_t session, uint32_t origin) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_tracker_peer_allowed(ito_lt_endpoint peer) ITO_LT_NOEXCEPT;
 
 /* Only outgoing TCP to 127.0.0.1:port. Magnet queries accept one hex btih,
@@ -258,6 +263,8 @@ typedef struct ito_lt_swarm {
     uint32_t upload_limit;
     uint32_t plaintext_peers;
     uint64_t accepted_bytes;
+    /* Outgoing peers with an active ticket and negotiated ut_pex. */
+    uint32_t pex_peers;
 } ito_lt_swarm;
 uint32_t ito_lt_torrent_open_swarm(uint32_t queue_limit, uint16_t const* ports, uint32_t count,
     uint32_t download_limit, uint32_t upload_limit, uint32_t plaintext, uint64_t* session) ITO_LT_NOEXCEPT;
