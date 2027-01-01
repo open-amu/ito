@@ -105,6 +105,10 @@ four suites once with `native --prepare-replay`, then run all three mounted pass
 The ordinary debug job still runs WAN verification on the same build as its checks.
 The native plan also requires an Android engine link and, on a ready Apple job,
 both the device link and simulator recovery [exercise](bindings.md).
+Ready pull requests use one Mac. On manual runs and pushes to main,
+the native plan also requires an independent macOS Release job and its
+Release step. The gate derives this from the event and ref. Keep separate
+object cache lanes for both builds. See [Apple timings](../evidence/bindings.md#apple-ci).
 The Windows job loads the x64 MSVC environment
 and checks the default members and non-native test workspace, including style self-tests and the
 ignored-test guard for both. Unix continues to run both workspaces.

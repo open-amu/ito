@@ -170,16 +170,39 @@ class LayoutTests(unittest.TestCase):
         self.assert_invocation(step, "debug", "network", "wan")
         self.assert_invocation(step, "release", "network", "wan", "--release")
 
-    def test_one_macos_allocation_covers_every_apple_result(self):
+    def test_full_apple_release_is_independent_of_debug_and_simulator_time(self):
+        self.assertIn("macos_release", job_names())
+        header = section("macos_release").split("\n    steps:\n", 1)[0]
+        self.assertIn("    needs: plan\n", header)
+        self.assertIn("    if: needs.plan.outputs.native == 'true' && needs.plan.outputs.macos_release == 'true'\n",
+                      header)
+        self.assertIn("    runs-on: macos-latest\n", header)
+        self.assertIn("    timeout-minutes: 90\n", header)
+        self.assertIn("      release: ${{ steps.release.outcome }}", header)
+        checkout = self.required_step("macos_release", "uses: actions/checkout@v4")
+        prepare = self.required_step("macos_release", "uses: ./.github/actions/prepare-native")
+        cache = self.required_step("macos_release", "uses: ./.github/actions/native-cache")
+        release = self.required_step("macos_release", "id: release")
+        self.assertEqual(steps("macos_release")[:4], [checkout, prepare, cache, release])
+        self.assertIn("        run: ./tools/check.sh native --release\n", release)
+        self.assertEqual(text().count("run: ./tools/check.sh native --release\n"), 1)
+        self.assertNotIn("release:", section("macos"))
+        self.assertNotIn("native --release", section("macos"))
+
+    def test_one_mac_covers_every_apple_target_on_a_ready_pull_request(self):
         workflow = text()
-        self.assertEqual(workflow.count("runs-on: macos-"), 1)
+        self.assertEqual(workflow.count("runs-on: macos-"), 2)
+        self.assertIn("    if: needs.plan.outputs.macos == 'true'\n", section("macos"))
+        self.assertIn("    timeout-minutes: 90\n", section("macos"))
+        self.assertEqual(set(MACOS_SECTIONS),
+                         {"darwin", "ios", "simulator", "device_engine", "sim_engine", "core", "debug"})
         self.assertNotIn("runner: macos", workflow)
         mac = section("macos")
         self.assertIn("runs-on: macos-", mac)
         for command in ("./tools/check.sh platform aarch64-apple-darwin --exercise\n",
                         "./tools/check.sh platform aarch64-apple-ios\n",
                         "./tools/check.sh platform aarch64-apple-ios-sim --exercise\n",
-                        "./tools/check.sh native\n", "./tools/check.sh native --release\n"):
+                        "./tools/check.sh native\n"):
             self.assertIn(f"run: {command}", mac)
         for action in ("check-core", "prepare-native", "native-cache"):
             self.assertIn(f"uses: ./.github/actions/{action}\n", mac)
@@ -302,7 +325,7 @@ class LayoutTests(unittest.TestCase):
     def test_sanitizer_objects_never_share_the_plain_cache(self):
         self.assertIn("family: ${{ (matrix.mode == 'address' || matrix.mode == 'undefined') "
                       "&& matrix.mode || 'plain' }}", section("native"))
-        for job in ("network", "macos", "native_replay"):
+        for job in ("network", "macos", "macos_release", "native_replay"):
             self.assertIn("family: plain\n", section(job))
 
     def test_each_native_build_saves_its_own_objects(self):
@@ -310,7 +333,8 @@ class LayoutTests(unittest.TestCase):
             "native": "${{ matrix.mode }}",
             "network": "network",
             "native_replay": "replay",
-            "macos": "${{ needs.plan.outputs.macos_release == 'true' && 'full' || 'debug' }}",
+            "macos": "debug",
+            "macos_release": "release",
         }
         for job, lane in lanes.items():
             with self.subTest(job=job):

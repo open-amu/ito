@@ -78,6 +78,8 @@ Linux 持续集成用 [remount.sh](../../tools/ci/remount.sh) 在 XFS、ext4 和
 
 GitHub 上必须通过的结果只有 `CI result`。计划内的检查必须成功，范围外的作业必须明确跳过。草稿 PR 跳过 macOS，仍按改动范围运行 [Windows 原生检查](../platforms/windows.md#持续集成)。
 
+可审核的 PR 用一个 macOS 作业检查 Apple 目标。手动运行和推送到 `main` 时，如果需要检查原生代码，另一个 macOS 作业并行验证 Release。汇总时要同时核对作业结果和 Release 步骤的结果。
+
 ## 常见问题
 
 - **普通编译没有 libtorrent**：正常。不打开 `native` 功能时只编译外壳。
