@@ -6,7 +6,7 @@ use ito_domain::DomainError;
 use ito_ports::network::SessionPlan;
 use ito_runtime::WorkerError;
 
-fn issue(pair: &Pair, index: usize, plan: &SessionPlan) {
+pub(super) fn issue(pair: &Pair, index: usize, plan: &SessionPlan) {
     assert_eq!(plan.next().phase, NetworkPhase::Pending);
     pair.t.host.store.commit_session(plan).expect("one send");
     let pending = pair.current(index);
@@ -32,7 +32,7 @@ fn issue(pair: &Pair, index: usize, plan: &SessionPlan) {
 
 // Apply once, withholding the only observation until the caller decides
 // whether the host will inspect again or replace the policy.
-fn withhold(pair: &mut Pair, index: usize, plan: &SessionPlan) -> SessionPlan {
+pub(super) fn withhold(pair: &mut Pair, index: usize, plan: &SessionPlan) -> SessionPlan {
     let action = &plan.next().action;
     let current = pair.current(index);
     let previous = pair.live[index].clone();

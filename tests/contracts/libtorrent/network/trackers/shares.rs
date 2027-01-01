@@ -5,6 +5,8 @@
 mod inspection;
 #[path = "shares/interruption.rs"]
 mod interruption;
+#[path = "shares/task.rs"]
+mod task;
 
 use super::*;
 use ito_contracts::Totals;

@@ -5,19 +5,37 @@ use super::*;
 use ito_ports::acceptance::Scope;
 use ito_runtime::NetworkSnapshot;
 
+impl Route {
+    // Sharing can run before the next ordinary network turn. Revalidate a
+    // running picker on the new control version only after a fully published
+    // readback. A closed or partial preparation already cleared started.
+    pub(super) fn continues(
+        &self,
+        policy: &NetworkSnapshot,
+        task: &Task,
+        context: NetworkContext,
+        actual: NetworkSettings,
+    ) -> bool {
+        let policy = policy.policy();
+        self.started.is_some_and(|started| {
+            started.0 == policy.network_version()
+                && started.1.get() < task.control_version().get()
+                && self.current(started) == Some((Review::Open, context))
+                && policy.evaluate(context).limited_by(self.limits).settings() == actual
+        })
+    }
+}
+
 impl SessionWorker<'_> {
     pub(super) fn start_route(
         &mut self,
         task: &Task,
         binding: Binding,
         policy: &NetworkSnapshot,
-        scope: Option<Scope>,
-        effective: NetworkSettings,
     ) -> Result<Option<Review>, ProfileError> {
         let shared = self.shared;
         let version = (policy.policy().network_version(), task.control_version());
         if self.network.started != Some(version) {
-            let _edit = shared.exclusive(self.task_id)?;
             let history = shared.store.history();
             let network = Network::new(&*shared.store, history, &shared.scheduler);
             if shared.task(self.task_id)? != *task
@@ -41,6 +59,18 @@ impl SessionWorker<'_> {
                 Err(error) => return Err(error.into()),
             }
         }
+        Ok(Some(Review::Open))
+    }
+
+    pub(super) fn discover(
+        &mut self,
+        task: &Task,
+        binding: Binding,
+        policy: &NetworkSnapshot,
+        scope: Option<Scope>,
+        effective: NetworkSettings,
+    ) -> Result<(), ProfileError> {
+        let shared = self.shared;
         let caps = effective.capabilities();
         if caps.contains(NetworkCapability::Dht)
             && let Some(scope) = scope
@@ -60,6 +90,6 @@ impl SessionWorker<'_> {
                 Err(error) => return Err(error),
             }
         }
-        Ok(Some(Review::Open))
+        Ok(())
     }
 }

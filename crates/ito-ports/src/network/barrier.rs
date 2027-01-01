@@ -89,11 +89,22 @@ impl NetworkStatus {
             return NetworkSettings::CLOSED;
         };
         let old = &previous.action;
+        // An edit never confirms a pending send. Reuse only a range
+        // already published at the same limits, with unchanged authority.
+        if old.control_version != action.control_version {
+            return if previous.phase == NetworkPhase::Confirmed
+                && self.published >= Some(old.sequence)
+                && action.continuous_with(old)
+            {
+                old.settings()
+            } else {
+                NetworkSettings::CLOSED
+            };
+        }
         // Direct candidates are derived from source evidence, not a bit
         // in the settings. A newly eligible source needs its own barrier.
         if (old.effective().explicit_peer_denial().is_some()
             && action.effective().explicit_peer_denial().is_none())
-            || old.control_version != action.control_version
             || action
                 .policy
                 .network_version()

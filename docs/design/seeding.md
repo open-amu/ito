@@ -7,7 +7,7 @@ Ito 默认不上传。受管配置可以边下边传，选中的文件一旦下�
 添加时把策略传给 `AddOptions::sharing`。例如，允许在下载期间上传，累计发出 64 MiB 后停止。
 
 ```rust
-use ito_profile::{AddOptions, SharingCondition, SharingGoal, SharingPolicy};
+use ito_profile::{AddOptions, SharingCondition, SharingGoal, SharingPolicy, TaskEdit};
 
 let goal = SharingGoal::any(&[SharingCondition::UploadedBytes(64 << 20)])?;
 let options = AddOptions::default().sharing(SharingPolicy::DuringDownload(goal));
@@ -20,9 +20,9 @@ let receipt = client.add(key, &torrent, options)?;
 
 ```rust
 let view = client.task_view(receipt.task)?;
-let version = client.configure_sharing(
+let version = client.configure_task(
     receipt.task,
-    SharingPolicy::Disabled,
+    TaskEdit::Sharing(SharingPolicy::Disabled),
     Some(view.record.control_version),
 )?;
 ```

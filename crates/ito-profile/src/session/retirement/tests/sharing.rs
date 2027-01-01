@@ -21,11 +21,11 @@ fn a_policy_change_alone_keeps_the_space_blocker_on_the_same_writer() {
     ] {
         let previous = version;
         version = app
-            .configure_sharing(id, policy.clone(), Some(previous))
+            .configure_task(id, crate::TaskEdit::Sharing(policy.clone()), Some(previous))
             .expect("edit");
         assert_ne!(version, previous);
         assert_eq!(
-            app.configure_sharing(id, policy, Some(version)),
+            app.configure_task(id, crate::TaskEdit::Sharing(policy), Some(version)),
             Ok(version)
         );
         eventually(|| {

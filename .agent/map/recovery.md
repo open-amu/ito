@@ -7,6 +7,10 @@
 - Planning: [recovery.rs](../../crates/ito-engine/src/recovery.rs)
 - Storage: [recovery.rs](../../adapters/ito-sqlite/src/recovery.rs), [open/backup.rs](../../adapters/ito-sqlite/src/open/backup.rs), [open/activate_backup.rs](../../adapters/ito-sqlite/src/open/activate_backup.rs)
 - Managed [review decisions](../decisions/recovery-reviews.md) and [kill evidence](../evidence/recovery-reviews.md)
+- [Registration](../../adapters/ito-sqlite/src/process_lock/registration.rs) compares sealed
+  root tokens with [outstanding claims](../../adapters/ito-sqlite/src/files/roots.rs).
+  On ordinary open, [register additions](../../crates/ito-profile/src/profile/startup.rs)
+  only after this check. A vacant directory cannot satisfy an existing claim.
 
 ## Owns
 
@@ -68,12 +72,15 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
   Keep the new floor even on success. Confirm the exact attempt only after observing exit
   and committing its [diagnostic](../../adapters/ito-sqlite/migrations/047_exit_reviews.sql).
   The diagnostic alone cannot restore eligibility. Ordinary settlement checks still apply.
-- [Restore](../../adapters/ito-sqlite/src/open/restore.rs) captures an independent
-  [inventory](../../adapters/ito-sqlite/src/open/restore/inventory.rs) before moving either
-  original file. Require the released pair, clean marker and no unsettled writers.
+- [Restore](../../adapters/ito-sqlite/src/open/restore.rs) requires already registered roots.
+  Check claims in the backup. A readable omitted claim in the
+  [displaced store](../../adapters/ito-sqlite/src/open/restore/displaced.rs)
+  also vetoes replacement. To support a managed review, capture an independent
+  [inventory](../../adapters/ito-sqlite/src/open/restore/inventory.rs) before moving
+  either original file. Require the released pair, clean marker and no unsettled writers.
   The [profile](../../crates/ito-profile/src/profile/restore.rs) checks the new lock,
-  [physical groups](../../adapters/ito-fs/src/root/inventory.rs) and watermark on both
-  calls. Only the existing verification transaction can clear the whole barrier.
+  [physical groups](../../adapters/ito-fs/src/root/inventory.rs) across all roots and
+  the watermark on both calls. Only the verification transaction can clear the whole barrier.
 
 ## Must not break
 

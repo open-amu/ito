@@ -3,8 +3,8 @@
 ## Managed path
 
 - [AddOptions](../../crates/ito-profile/src/client/add.rs) sets the initial
-  [policy](../../crates/ito-ports/src/sharing/intent.rs). A [change](../../crates/ito-profile/src/client/sharing.rs)
-  uses the [command planner](../../crates/ito-engine/src/commands/configure_sharing.rs)
+  [policy](../../crates/ito-ports/src/sharing/intent.rs). A [change](../../crates/ito-profile/src/client/edit/submit.rs)
+  uses the [command planner](../../crates/ito-engine/src/commands/configure_task.rs)
   and [ordinary acceptance](../../adapters/ito-sqlite/src/commit/acceptance.rs).
 - Compare the entire [original record](../../adapters/ito-sqlite/src/checkpoint/sharing/intents.rs)
   for a retry. Recheck the grant before returning a receipt. An older driver

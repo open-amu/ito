@@ -3,9 +3,9 @@
 Use the [example](../../crates/ito-profile/examples/managed_profile.rs) for a complete caller.
 The [host tests](../../crates/ito-profile/tests/host.rs) use [profile exports](../../crates/ito-profile/src/lib.rs) alone.
 [Error actions](../../crates/ito-profile/src/error/action.rs) preserve the original refusal or uncertain outcome.
-[Task limits](../../crates/ito-profile/src/profile/quota.rs) use [claim limits](../../adapters/ito-sqlite/src/quota.rs) under exclusive metainfo admission.
-The [profile](../../crates/ito-profile/src/profile.rs) owns one database, root, process lock
-and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) distinguishes create, open and restore.
+[Task quotas](../../crates/ito-profile/src/profile/quota.rs) use [claim limits](../../adapters/ito-sqlite/src/quota.rs) under exclusive metainfo admission.
+The [profile](../../crates/ito-profile/src/profile.rs) owns one database, [registered roots](task-management.md), one process lock
+and one coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) distinguishes create, open and restore.
 [Shared state](../../crates/ito-profile/src/shared.rs) supplies the same store and scheduler
 to every runtime entry. No runtime entry depends on this crate.
 
@@ -30,8 +30,8 @@ projection. A pause can seal and retire the worker during the read. Resolve the 
 against the authorized task after releasing the report lock.
 [Interpret activity and discovery separately](../../crates/ito-profile/src/status/reason.rs).
 An old execution supplies no rates. Both a query and [subscription delivery](../../crates/ito-profile/src/status/recent.rs)
-drop speeds and peers on a file or space blocker, or three seconds after the original traffic sample.
-A pause must settle every grant. Observe [uploads and goals](sharing.md) separately.
+drop speeds and peer counts on a file or space blocker, or three seconds after the original traffic sample.
+A pause must settle every grant. Observe [uploads and goals](sharing.md) separately. Inspect [peers and trackers](task-management.md) only on demand.
 [Picker samples](../../crates/ito-runtime/src/checkpoint/picker.rs) carry the observed checkpoint
 serial. Show their verified bytes for the same writer and confirmed selection until a new
 seal, even across an intent change before the worker wakes. Fall back to recorded progress
@@ -54,7 +54,7 @@ during recheck or without a live sample. Rates require the same intent too.
    its selected payloads before reserving a free session. Dispatch still takes a fresh lease.
    [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
    keep panicked registrations out of circulation. [Parking records](../../crates/ito-profile/src/coordinator/parking.rs)
-   keep damage and space holds across sharing edits. A stranded session survives all edits.
+   keep damage and space holds across [settings edits](../../crates/ito-profile/src/coordinator/parking/retry.rs). A stranded session survives all edits.
    Recheck the intent of stranded tasks after joining and publish worker loss once per version.
    The worker publishes [eligibility to yield](../../crates/ito-profile/src/coordinator/slots/signal.rs)
    for its own execution and intent. Recheck both and [reader demand](playback.md) before retirement.

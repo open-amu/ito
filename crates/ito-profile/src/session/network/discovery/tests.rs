@@ -81,7 +81,10 @@ fn check_late_delivery(stopping: bool) {
         utp: true,
         mapping: crate::Mapping::Off,
     };
-    let mut route = Route::default();
+    let mut route = Route {
+        limits: ito_domain::TaskLimits::new(Some(1), Some(1024), Some(512)).expect("caps"),
+        ..Route::default()
+    };
     let now = Instant::now();
     let mut sample = Observation::transferring(&task, binding, now);
     let mut recent = status::Recent::default();
@@ -107,6 +110,10 @@ fn check_late_delivery(stopping: bool) {
         };
         route.review = Some((version, Review::Open, context));
         let fact = route.fact(shared, &task, &mut sample);
+        assert_eq!(
+            sample.network.expect("review").settings().limits(),
+            NetworkLimits::new(1, 1024, 512),
+        );
         let live = Report::Live(Hold::default(), fact, sample.clone());
         recent.publish(&task, live, now);
         view.status = recent.since(&mut 0)[0].at(now);

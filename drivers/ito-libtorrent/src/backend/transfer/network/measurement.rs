@@ -46,6 +46,10 @@ impl<W: ManagedWrite> Live<W> {
         {
             return Err(DriverError::Native);
         }
+        if actual.transport.limits().is_some() && self.verify_preference().is_err() {
+            let _ = self.withdraw_transport();
+            return Err(DriverError::Native);
+        }
         let mapped = self.inspect_listener(actual.policy.listener)?;
         translate(actual, mapped).ok_or(DriverError::Native)
     }

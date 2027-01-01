@@ -12,7 +12,7 @@ uniffi::setup_scaffolding!();
 #[cfg(feature = "bindings")]
 mod bindings;
 #[cfg(feature = "bindings")]
-pub use bindings::{NetworkInputs, NetworkReceipt, OpenInputs, SharingInputs};
+pub use bindings::{LimitInputs, NetworkInputs, NetworkReceipt, OpenInputs, SharingInputs};
 
 mod announce;
 mod client;
@@ -40,7 +40,7 @@ mod subscription;
 mod torrent;
 pub use torrent::{FileEntry, Torrent};
 
-pub use client::{AddOptions, AddReceipt, FileChoice, ProfileClient};
+pub use client::{AddOptions, AddReceipt, FileChoice, ProfileClient, TaskEdit};
 pub use error::{ErrorAction, ProfileError};
 pub use info::{EngineInfo, info};
 #[cfg(target_os = "android")]
@@ -55,18 +55,19 @@ pub use ito_domain::{
     NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkDenial, NetworkLimits,
     NetworkSettings, NetworkVersion, OutputId, SelectionProgress, SelectionStatus, Session,
     SharingCondition, SharingDecision, SharingGaps, SharingGoal, SharingPolicy, SharingRule,
-    SharingTotals, TaskId,
+    SharingTotals, TaskId, TaskLimits,
 };
 pub use ito_engine::PlanError;
 pub use ito_fs::create_private_directory;
+pub use ito_libtorrent::ConnectedPeer;
 use ito_libtorrent::sources::Metainfo;
 #[cfg(test)]
 use ito_ports::acceptance::Receipt;
 pub use ito_ports::deletion::{DeletionKey, DeletionPhase};
 pub use ito_ports::watch::{CreationStage, Projection, TaskRange};
 pub use ito_ports::{
-    acceptance::{HostTaskId, PrincipalId, Scope},
-    network::TrackerError,
+    acceptance::{HostTaskId, PrincipalId, QueueMove, Scope},
+    network::{TrackerError, TrackerSlot},
     sources::{FileName, SourceError, TaskTitle},
     store::{History, ProfileId, StoreEpoch, StoreFailure},
 };
@@ -80,7 +81,7 @@ pub use profile::{DeletionReview, ManagedProfile, RestoreReview};
 use shared::Shared;
 pub use status::{
     Activity, Discovery, DiscoveryIssue, Listening, Mapping, SharingView, TaskAction, TaskBlocker,
-    TaskStatus, TaskView, Traffic, UploadState, WaitReason,
+    TaskStatus, TaskView, TrackerStatus, Traffic, UploadState, WaitReason,
 };
 pub use subscription::{Filter, ListUpdate, Subscription};
 

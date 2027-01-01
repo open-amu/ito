@@ -2,6 +2,7 @@
 
 mod authority;
 mod completion;
+mod queue;
 mod sources;
 
 use std::num::NonZeroU32;

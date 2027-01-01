@@ -35,12 +35,18 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 17. Its [copy and cleanup ledgers](export-and-delete.md) use scripts 049 and 050.
+The last entry of `SCHEMA` is version 17. [Task settings](../../adapters/ito-sqlite/migrations/051_task_settings.sql)
+keep the accepted operands and [queue order](../../adapters/ito-sqlite/src/projection/queue.rs).
+[Validate](../../adapters/ito-sqlite/src/projection/settings/validate.rs) the receipts and operands after pruning.
+[Transfer continuity](../../adapters/ito-sqlite/migrations/052_transfer_continuity.sql) bounds route reuse by version.
+[Tracker edits](../../adapters/ito-sqlite/migrations/053_tracker_edits.sql) store the effective
+[replacement batch](../../adapters/ito-sqlite/src/sources/trackers.rs) separately from the original creation input.
+The [copy and cleanup ledgers](export-and-delete.md) use scripts 049 and 050.
 [Migration 048](../../adapters/ito-sqlite/migrations/048_sharing_intents.sql)
 binds a [policy and its first proven stop](sharing.md) to the original
 receipt. After pruning, [check](../../adapters/ito-sqlite/src/checkpoint/sharing/intents/validate.rs)
 both directions, ordering, fingerprint, reason and digest on every open.
-[Retained policy events](../../adapters/ito-sqlite/src/watch/event/sharing.rs)
+[Retained settings events](../../adapters/ito-sqlite/src/watch/event/setting.rs)
 carry a separate digest of the public row. Check it and the original
 operation via the receipt sequence on open and delivery
 even when the preceding revision has already expired.

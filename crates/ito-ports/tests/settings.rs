@@ -105,3 +105,80 @@ fn removing_the_final_tracker_is_explicit_and_the_receipt_keeps_no_plaintext() {
     assert_eq!(full.tag(), &[91; 32]);
     assert!(!format!("{:?}", TaskSetting::Trackers(full)).contains("91"));
 }
+
+#[test]
+fn a_selection_or_tracker_header_alone_is_incomplete_even_when_clearing() {
+    use ito_domain::{
+        ControlVersion, Download, ExecutionId, ManifestId, OutputId, RequestId, SelectionKey,
+        SelectionVersion, SourceId,
+    };
+    use ito_ports::{
+        acceptance::{Command, ConfigureTask, Create, Pause, Recheck, Remove, Resume, Select},
+        sources::TrackerBatch,
+    };
+    let request = RequestId::new(2).expect("command");
+    let task = TaskId::new(1).expect("owner");
+    let expected = ControlVersion::INITIAL;
+    let edit = |setting| {
+        Command::ConfigureTask(ConfigureTask {
+            request,
+            task,
+            expected,
+            setting,
+        })
+    };
+    let select = Command::Select(Select {
+        request,
+        task,
+        expected,
+    });
+    assert!(select.requires_attachment());
+    for batch in [
+        TrackerBatch::of(None),
+        TrackerBatch::new(1, [1; 32]).expect("replacement"),
+    ] {
+        assert!(edit(TaskSetting::Trackers(batch)).requires_attachment());
+    }
+    for command in [
+        Command::Create(Create {
+            request,
+            download: Download {
+                source: SourceId::new(3).expect("source"),
+                output: OutputId::new(4).expect("output"),
+            },
+        }),
+        Command::Pause(Pause {
+            request,
+            task,
+            expected,
+        }),
+        Command::Resume(Resume {
+            request,
+            task,
+            expected,
+        }),
+        Command::Remove(Remove {
+            request,
+            task,
+            expected,
+        }),
+        Command::Recheck(Recheck {
+            request,
+            task,
+            expected,
+        }),
+        edit(TaskSetting::Queue(QueueMove::Front)),
+        edit(TaskSetting::Limits(Default::default())),
+        edit(TaskSetting::Sharing(Default::default())),
+        edit(TaskSetting::Files {
+            execution: ExecutionId::new(5).expect("writer"),
+            selection: SelectionKey {
+                manifest_id: ManifestId::new(6).expect("manifest"),
+                selection_version: SelectionVersion::INITIAL,
+            },
+            first: Default::default(),
+        }),
+    ] {
+        assert!(!command.requires_attachment(), "{command:?}");
+    }
+}

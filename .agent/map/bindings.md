@@ -3,7 +3,8 @@
 1. [ito-profile](../../crates/ito-profile/Cargo.toml) selects the optional
    language adapter with `bindings`. [Value conversions](../../crates/ito-profile/src/bindings.rs)
    check input with the same constructors as Rust.
-   [Network](../../crates/ito-profile/src/bindings/network.rs) and
+   [Task limits](../../crates/ito-profile/src/bindings/task.rs),
+   [network](../../crates/ito-profile/src/bindings/network.rs) and
    [sharing](../../crates/ito-profile/src/bindings/sharing.rs) lower the
    results of the original profile methods.
 2. [ito-ffi](../../adapters/ito-ffi/src/lib.rs) re-exports the generated
@@ -13,7 +14,8 @@
    compiling Swift against the module map and Kotlin against pinned JNA.
    It covers engine information, profile creation, reopening, client grants,
    identifiers, quotas, revocation, shutdown, network configuration, torrent
-   parsing, addition, file status, selection, intent, recheck and sharing.
+   parsing, addition, file status, selection, intent, recheck and task edits.
+   Validate all supplied roots before use. Peer and tracker inspections stay in Rust.
 3. [Mobile build selection](../../native/ito-lt-sys/build/mobile.rs)
    configures one C++ target. Keep CMake build trees distinct for different
    generated header inventories. [The link check](../../tools/native/mobile.py)

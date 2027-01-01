@@ -16,6 +16,7 @@ pub use playback::PLAYBACK_BYTES;
 pub(crate) use playback::{Registration, Reservation};
 pub(crate) use shutdown::ShutdownBudget;
 pub(crate) use tracker::Due;
+pub use tracker::TrackerTiming;
 
 #[cfg(test)]
 mod tests;
@@ -105,7 +106,7 @@ impl Scheduler {
         match request.command {
             Command::Remove(_) => self.urgent(bytes),
             Command::Create(_)
-            | Command::ConfigureSharing(_)
+            | Command::ConfigureTask(_)
             | Command::Pause(_)
             | Command::Recheck(_)
             | Command::Resume(_)

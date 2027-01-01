@@ -31,7 +31,7 @@
 - 默认全部关闭，逐项打开。
 - HTTP、HTTPS、UDP 跟踪器，DHT，PEX，本地发现，uTP，IPv6，监听，NAT-PMP 端口映射，本机 SOCKS5 代理。
 - 私有种子只使用站点自己的跟踪器。
-- 跟踪器网址加密保存。
+- 跟踪器网址加密保存。可以修改公开种子的初始跟踪器，按需查看[跟踪器状态和已连接的对端](../design/task-management.md#查看来源和对端)。
 
 **界面配合**
 - [配置订阅](../design/subscriptions.md)先给出完整列表，再按顺序交付变化的行。历史清理后自动重新取快照。自行装配的宿主可以用游标续接。
@@ -57,6 +57,6 @@
 - 一次最多选 256 个文件。
 - 重新打开后要[核对全部选中分片](../design/crash-recovery.md#要核对多少)。已有内容只读不重写，读盘和计算哈希仍需时间。
 - 程序和下载后端一起被杀时，有些任务需要应用提供“旧进程确实已退出”的证明才能继续，见[崩溃恢复](../design/crash-recovery.md)。
-- [受管配置](../guides/embedding.md)在后台推动任务，每次打开都要由应用确认联网条件。它使用一个保存目录，可以通过跟踪器和[公开种子的 DHT、PEX](../design/networking.md#发现别人)寻找对端。打开监听后，可以在相同公网地址的 DHT 上登记端口，也能单独启用 [NAT-PMP 端口映射](../design/networking.md#网关和映射)。代理等功能仍需自行装配底层接口。
+- [受管配置](../guides/embedding.md)在后台推动任务，每次打开都要由应用确认联网条件。可以登记[多个保存目录](../design/task-management.md)，也能调整排队顺序、任务上限和优先下载的文件。可以通过跟踪器和[公开种子的 DHT、PEX](../design/networking.md#发现别人)寻找对端。打开监听后，可以在相同公网地址的 DHT 上登记端口，也能单独启用 [NAT-PMP 端口映射](../design/networking.md#网关和映射)。代理等功能仍需自行装配底层接口。
 
 全部上限见[错误与限制](../reference/errors-and-limits.md)。

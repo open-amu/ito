@@ -6,7 +6,9 @@ mod evidence;
 mod history;
 mod inventory;
 mod pause;
+pub(crate) mod queue;
 mod read;
+pub(crate) mod settings;
 mod update;
 
 use ito_domain::{Desired, Task};

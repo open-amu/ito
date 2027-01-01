@@ -1,6 +1,11 @@
 //! A replacement grant may reuse a public endpoint. The station minimum
 //! still binds every writer, including one that has lost its only peer.
 
+#[path = "limits.rs"]
+mod limits;
+#[path = "local_edits.rs"]
+mod local_edits;
+
 use super::{super::tls::Dns, *};
 use ito_contracts::managed::active_execution;
 use ito_domain::NetworkCapability::HttpsTracker;
@@ -98,11 +103,20 @@ fn reconnect(change: Change, candidate: Candidate) {
             .then_some(())
     });
     assert!(!partial.disconnected());
+    let peers = app.connected_peers(task).expect("active endpoint");
+    assert_eq!(peers.len(), 1);
+    assert!(peers[0].address.is_ipv4() && peers[0].address.port() == partial.port());
+    assert_eq!(peers[0].progress_ppm, 250_000);
     quiet(&listener);
     let reachable = matches!(candidate, Candidate::Available | Candidate::Private(_));
     let retained = reachable.then_some(listener);
     let withdrawn = || {
         poll("withdrawn", || partial.disconnected().then_some(()));
+        assert!(
+            app.connected_peers(task)
+                .expect("retired endpoint")
+                .is_empty()
+        );
         tracker.quiet();
         if let Some(queue) = &retained {
             quiet(queue);

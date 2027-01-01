@@ -84,7 +84,10 @@ impl<'a> SessionWorker<'a> {
             let (task, binding, pending) = reread(shared, || {
                 let (task, binding, pending) = self.snapshot(previous.take())?;
                 if previous_intent != Some(task.control_version()) {
-                    shared.parking.carry_sharing(&shared.store, &task)?;
+                    shared.parking.carry_settings(&shared.store, &task)?;
+                    if let Some(previous) = previous_intent {
+                        pressure.changed(shared, &task, previous)?;
+                    }
                 }
                 #[cfg(test)]
                 self.inject_output_full(task.control_version(), binding)?;

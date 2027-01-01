@@ -48,7 +48,7 @@ profile.shutdown(timeout)?;                             // 没有完成时可以
 
 ## 改变任务
 
-- `pause`、`resume`、`remove`、`select` 和 `configure_sharing` 表达的是要达到的状态。不确定有没有成功时，再调一次即可。
+- `pause`、`resume`、`remove`、`select` 和 [`configure_task`](../../design/task-management.md) 表达的是要达到的状态。按位置替换或删除跟踪器时必须带上原槽位和原版本，遇到版本冲突先重新读取，避免改到另一个地址。
 - 可以传入看到的控制版本。传了就只在没人改过时执行，否则返回 `VersionConflict`。不传就按最新状态执行。远程管理必须传。
 - 任务已经是要求的状态时，直接返回当前的控制版本，不产生新版本。即使目标相同，也要先通过授权和显式版本检查。
 - **磁盘写满或文件反复读错之后，一次 `resume` 就能请求重试。** Ito 仍要等原写者[完成刷盘或退役](../../design/running-and-shutdown.md#输出磁盘写满)。只有原来的写者和控制版本能用这次重试。

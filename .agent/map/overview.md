@@ -35,7 +35,7 @@ from `ito-runtime` even when declared only for tests.
 
 | Entry | Port module | Map page |
 |---|---|---|
-| [Service](../../crates/ito-runtime/src/service.rs) | `acceptance` | [commands](commands.md) |
+| [Service](../../crates/ito-runtime/src/service.rs) | `acceptance` | [commands](commands.md), [task settings and placement](task-management.md) |
 | [Delivery](../../crates/ito-runtime/src/delivery.rs) | `delivery` | [delivery](delivery.md) |
 | [Controls](../../crates/ito-runtime/src/control.rs) | `control` | [control](control.md) |
 | [Recovery](../../crates/ito-runtime/src/recovery.rs) | `recovery` | [recovery](recovery.md) |

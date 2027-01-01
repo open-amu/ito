@@ -5,12 +5,19 @@ use crate::{ControlVersion, Desired, DomainError, Revision, Task, TaskId};
 use super::{binding, new_task};
 
 #[test]
-fn sharing_advances_both_versions_without_overflow_or_an_extra_writer() {
+fn a_setting_advances_both_versions_without_overflow_or_an_extra_writer() {
     let task = new_task();
     let owner = task.execution().task;
     let changed = task
-        .configure_sharing(owner, task.control_version())
-        .expect("policy");
+        .configure_task(owner, task.control_version())
+        .expect("setting");
+    assert_eq!(changed.writers(), task.writers());
+    assert_eq!(changed.execution(), task.execution());
+    assert_eq!(changed.revision().get(), task.revision().get() + 1);
+    assert_eq!(
+        changed.control_version().get(),
+        task.control_version().get() + 1
+    );
     assert_eq!(
         task.clone().rebuild_intent(
             ControlVersion::INITIAL,
@@ -34,7 +41,7 @@ fn sharing_advances_both_versions_without_overflow_or_an_extra_writer() {
     ] {
         let before = exhausted.clone();
         assert_eq!(
-            exhausted.configure_sharing(owner, exhausted.control_version()),
+            exhausted.configure_task(owner, exhausted.control_version()),
             Err(DomainError::VersionExhausted)
         );
         assert_eq!(exhausted, before);

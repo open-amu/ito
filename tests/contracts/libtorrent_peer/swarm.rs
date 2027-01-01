@@ -5,6 +5,8 @@
 mod authority;
 #[path = "swarm/burst.rs"]
 mod burst;
+#[path = "swarm/connected_peers.rs"]
+mod connected_peers;
 #[path = "swarm/contention.rs"]
 mod contention;
 #[path = "swarm/damage.rs"]
@@ -57,7 +59,7 @@ impl Source {
         FIRST_AVAILABLE..FIRST_AVAILABLE + count
     }
 
-    pub(super) fn check_encryption(self, trial: &Trial<()>) {
+    pub(super) fn check_encryption<P>(self, trial: &Trial<P>) {
         if let Self::Tracked { other, .. } = self {
             poll("encrypted seed connections", || {
                 let status = trial.driver.swarm(trial.binding).expect("controlled swarm");

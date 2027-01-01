@@ -89,7 +89,7 @@ impl SessionWorker<'_> {
             && previous != task.control_version()
         {
             let store = &self.shared.store;
-            if store.sharing_edits(store.history(), task, previous)? {
+            if store.setting_edits(store.history(), task, previous)? {
                 self.hold = Hold::Space(task.control_version(), cause);
             }
         }

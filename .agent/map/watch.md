@@ -9,6 +9,9 @@
   [WatchStore](../../crates/ito-ports/src/watch.rs) defines the authorized reads.
   [SQLite](../../adapters/ito-sqlite/src/watch.rs) checks the grant and retained position.
   [Retention](../../adapters/ito-sqlite/src/watch/retention.rs) removes a contiguous prefix only.
+- [Settings events](../../adapters/ito-sqlite/src/watch/event/setting.rs)
+  check the digest of the public projection at the edit, even at the retention boundary.
+  [Tracker domains and connected peers](task-management.md) remain separate on-demand reads.
 
 ## First pull and expiration
 

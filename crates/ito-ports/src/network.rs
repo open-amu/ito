@@ -15,7 +15,7 @@ pub use hold::NetworkHold;
 pub use proxy::ProxyEndpoint;
 pub use tracker::{
     Announce, MAX_TRACKER_PEERS, TrackerClient, TrackerDriver, TrackerError, TrackerEvent,
-    TrackerIdentity, TrackerProtocol, TrackerReply, TrackerSlot, TrackerSources,
+    TrackerIdentity, TrackerKey, TrackerProtocol, TrackerReply, TrackerSlot, TrackerSources,
 };
 
 pub use barrier::OtherBindings;
@@ -24,7 +24,7 @@ pub use stage::NetworkStage;
 pub use readback::{NetworkConnections, NetworkDriver, NetworkInspection, NetworkReadback};
 pub use session::{
     NetworkAction, NetworkPhase, NetworkRecord, NetworkSequence, NetworkSessionSnapshot,
-    NetworkSessionStore, NetworkStatus, SessionPlan,
+    NetworkSessionStore, NetworkStatus, SessionPlan, TransferSettings,
 };
 
 use crate::store::{CommitPlan, History, StoreFailure};

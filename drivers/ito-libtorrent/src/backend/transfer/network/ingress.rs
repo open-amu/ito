@@ -10,7 +10,7 @@ use crate::backend::{
 };
 use ito_domain::SourcePrivacy;
 use ito_lt_sys::ListenerPolicy;
-use ito_ports::network::PeerFamilies;
+use ito_ports::network::{PeerFamilies, ProxyEndpoint};
 use std::{net::SocketAddrV4, num::NonZeroU16, time::Instant};
 
 pub(super) fn extension(feature: NetworkCapability) -> bool {
@@ -82,6 +82,24 @@ pub(in crate::backend::transfer) struct Ingress {
     granted: Option<ListenerPolicy>,
     next: Option<Instant>,
     port: Option<NonZeroU16>,
+}
+
+// Capability bits cannot distinguish two ports on the same interface
+// or two SOCKS exits. Check the actual installation after measurement.
+pub(super) fn same_endpoints(
+    action: &NetworkAction,
+    config: Option<&ListenerConfig>,
+    measured: Option<ListenerPolicy>,
+    registered: Option<ProxyEndpoint>,
+    installed: Option<ProxyEndpoint>,
+) -> bool {
+    registered == installed
+        && action
+            .settings()
+            .capabilities()
+            .contains(NetworkCapability::Proxy)
+            == registered.is_some()
+        && policy(config, action).is_ok_and(|expected| expected == measured)
 }
 
 impl Ingress {

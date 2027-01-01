@@ -30,8 +30,8 @@ use rusqlite::Connection;
 use crate::{Result, SqliteStore, StoreError, authority, files, sources::SourceMode};
 
 pub(crate) use acceptance::{
-    ManagedFiles, accept_deletion, accept_selection, accept_with_files, prepare_create,
-    prepare_selection,
+    ManagedFiles, accept_deletion, accept_selection, accept_trackers, accept_with_files,
+    prepare_create, prepare_selection, prepare_trackers,
 };
 pub(crate) use checked::CheckedWrite;
 pub(crate) use host::{
@@ -41,6 +41,9 @@ pub(crate) use host::{
 
 impl AcceptanceStore for SqliteStore {
     fn prepare(&self, request: Request) -> std::result::Result<Admission, StoreFailure> {
+        if request.command.requires_attachment() {
+            return Err(StoreFailure::InvalidPlan);
+        }
         match request.command {
             Command::Create(_) => {
                 // Only the writer reserves identifiers. No read snapshot or
@@ -59,7 +62,7 @@ impl AcceptanceStore for SqliteStore {
                 })
             }
             Command::Pause(_)
-            | Command::ConfigureSharing(_)
+            | Command::ConfigureTask(_)
             | Command::Recheck(_)
             | Command::Resume(_)
             | Command::Remove(_) => {
@@ -76,11 +79,14 @@ impl AcceptanceStore for SqliteStore {
         plan: CommitPlan,
     ) -> std::result::Result<Receipt, StoreFailure> {
         let clock = Arc::clone(&self.clock);
+        if request.command.requires_attachment() {
+            return Err(StoreFailure::InvalidPlan);
+        }
         let urgent = match request.command {
             Command::Remove(_) => true,
             Command::Create(_)
             | Command::Pause(_)
-            | Command::ConfigureSharing(_)
+            | Command::ConfigureTask(_)
             | Command::Recheck(_)
             | Command::Resume(_) => false,
             Command::Select(_) => return Err(StoreFailure::InvalidPlan),

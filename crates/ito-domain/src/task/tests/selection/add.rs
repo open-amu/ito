@@ -18,7 +18,7 @@ fn add(start: Start, initial: &Selection) -> Result<Task, DomainError> {
 }
 
 #[test]
-fn sharing_cannot_detach_a_pending_check_or_bypass_a_restart_barrier() {
+fn settings_cannot_detach_a_pending_check_or_bypass_a_restart_barrier() {
     let task = add(Start::Run, &choice()).expect("initial");
     let owner = task.execution().task;
     let writer = binding(&task);
@@ -37,11 +37,11 @@ fn sharing_cannot_detach_a_pending_check_or_bypass_a_restart_barrier() {
     let scanning = queued.dispatch(writer.attempt).expect("scan");
     for pending in [&queued, &retiring, &scanning] {
         assert_eq!(
-            pending.configure_sharing(owner, pending.control_version()),
+            pending.configure_task(owner, pending.control_version()),
             Err(DomainError::NotReady)
         );
         assert_eq!(
-            pending.configure_sharing(owner, task.control_version()),
+            pending.configure_task(owner, task.control_version()),
             Err(DomainError::VersionConflict {
                 expected: task.control_version(),
                 actual: pending.control_version(),
@@ -53,8 +53,8 @@ fn sharing_cannot_detach_a_pending_check_or_bypass_a_restart_barrier() {
         .pause(owner, scanning.control_version())
         .expect("cancel");
     let updated = cancelled
-        .configure_sharing(owner, cancelled.control_version())
-        .expect("policy");
+        .configure_task(owner, cancelled.control_version())
+        .expect("setting");
     assert!(updated.needs_full_recheck());
     assert!(updated.rechecking());
     assert_eq!(updated.desired(), Desired::Paused);

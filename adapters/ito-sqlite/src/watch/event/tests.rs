@@ -105,3 +105,35 @@ fn an_incomplete_or_mislabeled_selection_cannot_enter_history() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn task_edits_need_the_exact_event_and_the_receipts_kind() -> Result<()> {
+    let (_directory, db, scope) = log()?;
+    let scan = read::scan(&db, scope, Filter::All, 5, NonZeroU16::MAX)?;
+    let projection = &scan.changes[0];
+    let digest = setting::setting_digest(projection)?;
+    for (kind, command, expected) in [
+        ("configure_task", "configure_task", true),
+        ("configure_sharing", "configure_sharing", true),
+        ("configure_task", "configure_sharing", false),
+        ("configure_sharing", "configure_task", false),
+        ("select", "configure_task", false),
+        ("configure_task", "select", false),
+    ] {
+        let mut stmt = db.prepare(
+            "SELECT ?1 AS kind,?2 AS setting_digest,?3 AS setting_command,
+                    e.*,NULL AS declined,NULL AS refusal FROM events e WHERE seq=6",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![kind, digest, command])?;
+        let event = decode(rows.next()?.expect("current event"));
+        if expected {
+            assert_eq!(event.expect("authenticated edit"), *projection);
+        } else {
+            assert!(
+                matches!(event, Err(StoreError::Corrupt)),
+                "{kind} / {command}"
+            );
+        }
+    }
+    Ok(())
+}

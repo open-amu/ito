@@ -8,7 +8,7 @@ CREATE TABLE operations (
     operation_id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (operation_id > 0),
     task_id INTEGER NOT NULL REFERENCES tasks,
     principal_id INTEGER NOT NULL REFERENCES principals,
-    kind TEXT NOT NULL CHECK (kind IN ('create','remove','pause','resume','select','recheck','configure_sharing')),
+    kind TEXT NOT NULL CHECK (kind IN ('create','remove','pause','resume','select','recheck','configure_sharing','configure_task')),
     UNIQUE (operation_id, task_id, principal_id)
 ) STRICT;
 INSERT INTO operations SELECT * FROM prior_operations;
@@ -22,9 +22,9 @@ CREATE INDEX created_by_principal ON operations(principal_id,task_id) WHERE kind
 CREATE INDEX prior_selection_intent ON operations(task_id,operation_id) WHERE kind IN ('pause','resume');
 
 CREATE INDEX last_other_command ON operations(task_id,operation_id)
-    WHERE kind!='configure_sharing';
+    WHERE kind NOT IN ('configure_sharing','configure_task');
 
--- Count rechecks, their cancellation while paused, and sharing edits
+-- Count rechecks, their cancellation while paused, and task edits
 -- together. None of these commands changes the desired state or selection.
 ALTER TABLE tasks RENAME COLUMN check_commands TO other_commands;
 CREATE TEMP TABLE previous_events AS SELECT * FROM events;
@@ -38,7 +38,7 @@ CREATE TABLE events (
                          'rejected','not_applied','quarantine','historical_writer','restore_hold',
                          'pause','resume','paused','resumed','restore_verified','released',
                          'select','selection_confirmed','selection_rejected','checkpoint','restart','retire','sharing_configured','sharing_enable','sharing_disable',
-                         'recheck','replace_missing','rechecked','configure_sharing')),
+                         'recheck','replace_missing','rechecked','configure_sharing','configure_task')),
     desired TEXT NOT NULL CHECK (desired IN ('run','paused','removed')),
     creation TEXT NOT NULL CHECK (creation IN ('ready','dispatching','uncertain','bound',
                                                 'rejected','superseded','quarantined')),
@@ -65,9 +65,9 @@ CREATE TABLE events (
     CHECK(recheck_requested IN (0,1) AND (desired!='removed' OR recheck_requested=0))
     CHECK(kind NOT IN ('recheck','replace_missing') OR recheck_requested=1)
     CHECK(kind!='rechecked' OR recheck_requested=0),
-    sharing_digest BLOB CHECK (length(sharing_digest)=32)
-        CHECK ((kind='configure_sharing')=(sharing_digest IS NOT NULL)),
-    CHECK(kind!='configure_sharing' OR (desired!='removed' AND recheck_requested=0 AND control_version>1)),
+    setting_digest BLOB CHECK (length(setting_digest)=32)
+        CHECK ((kind IN ('configure_sharing','configure_task'))=(setting_digest IS NOT NULL)),
+    CHECK(kind NOT IN ('configure_sharing','configure_task') OR (desired!='removed' AND recheck_requested=0 AND control_version>1)),
     CHECK ((latest_selection_version IS NULL) = (manifest_id IS NULL)),
     CHECK (selection_version IS NULL OR manifest_id IS NOT NULL),
     CHECK ((kind='selection_rejected') = (rejected_version IS NOT NULL)),
@@ -203,15 +203,15 @@ WHEN NEW.kind='configure_sharing' AND NOT EXISTS (
        AND r.revision=NEW.revision AND r.seq=NEW.seq)
 BEGIN SELECT RAISE(ABORT,'missing sharing intent'); END;
 
-CREATE TRIGGER protect_sharing_event BEFORE UPDATE OF kind,sharing_digest ON events
-WHEN NEW.kind IS NOT OLD.kind OR NEW.sharing_digest IS NOT OLD.sharing_digest
+CREATE TRIGGER protect_setting_event BEFORE UPDATE OF kind,setting_digest ON events
+WHEN NEW.kind IS NOT OLD.kind OR NEW.setting_digest IS NOT OLD.setting_digest
 BEGIN SELECT RAISE(ABORT,'immutable event identity'); END;
 
 -- A row that lost both the kind and its proof still belongs to the
 -- original command. Receipts have a unique index on the sequence.
 CREATE VIEW watch_events AS
-SELECT e.*,EXISTS(SELECT 1 FROM receipts r JOIN operations o USING(operation_id)
-                   WHERE r.seq=e.seq AND o.kind='configure_sharing') AS sharing_command
+SELECT e.*,(SELECT o.kind FROM receipts r JOIN operations o USING(operation_id)
+                   WHERE r.seq=e.seq AND o.kind IN ('configure_sharing','configure_task')) AS setting_command
 FROM events e;
 
 CREATE TRIGGER check_sharing_policy BEFORE INSERT ON sharing_settings

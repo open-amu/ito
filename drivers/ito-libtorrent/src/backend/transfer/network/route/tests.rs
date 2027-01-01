@@ -1,6 +1,8 @@
 //! Native closure can fail independently of the sequence fence. Only a
 //! physically closed session can certify retirement of an unanswered send.
 
+mod continuity;
+
 use super::*;
 use ito_domain::{
     Attempt, Binding, BindingId, ControlVersion, CreateAttempt, Execution, ExecutionId, Generation,
@@ -43,6 +45,7 @@ fn query(sequence: u64) -> NetworkAction {
         sequence: NetworkSequence::new(sequence).expect("sequence"),
         stage: NetworkStage::Prepare(NetworkSettings::CLOSED),
         revision: Revision::new(3).expect("revision"),
+        transfer: Default::default(),
         control_version: ControlVersion::INITIAL,
         policy: NetworkPolicy::initial()
             .configure(open(), Default::default())
@@ -58,6 +61,27 @@ fn query(sequence: u64) -> NetworkAction {
             output_authorized: true,
         },
     }
+}
+
+#[test]
+fn a_preparation_never_allows_a_different_transfer_at_the_same_control_version() {
+    let mut route = Route::default();
+    let prepare = query(1);
+    route.install(prepare.clone(), true);
+    route.inspect(
+        prepare.clone(),
+        Some(NetworkSettings::CLOSED),
+        false,
+        NetworkConnections::default(),
+    );
+    let mut next = query(2);
+    next.stage = NetworkStage::Activate(prepare.sequence);
+    assert!(route.permits(&next));
+    next.transfer.first = ito_ports::files::FilePreference::from_bytes([1; 32]);
+    assert!(!route.permits(&next));
+    next.transfer.first = Default::default();
+    next.transfer.limits = ito_domain::TaskLimits::new(None, Some(1024), None).expect("limit");
+    assert!(!route.permits(&next));
 }
 
 #[test]

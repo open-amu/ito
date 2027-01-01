@@ -47,6 +47,18 @@ impl Slots {
         self.active.len() + self.failed.len() >= usize::from(crate::SESSIONS.get())
     }
 
+    pub(super) fn carry_settings(
+        &mut self,
+        shared: &Shared,
+        task: &Task,
+    ) -> Result<(), ProfileError> {
+        let retry = self
+            .retry
+            .get_mut(&task.execution().task.get())
+            .map(|(version, _)| version);
+        self.queue.carry_settings(shared, task, retry)
+    }
+
     pub(super) fn retrying(
         &mut self,
         task_id: TaskId,

@@ -7,6 +7,11 @@
 - Runtime: `Files::select` in [files/selection.rs](../../crates/ito-runtime/src/files/selection.rs), then `Controls::drive_selection`
 - Storage: [selection.rs](../../adapters/ito-sqlite/src/selection.rs), [control/selection.rs](../../adapters/ito-sqlite/src/control/selection.rs)
 - The driver installs priorities in [backend/transfer/selection.rs](../../drivers/ito-libtorrent/src/backend/transfer/selection.rs) and switches mappings in [disk/reselection.rs](../../drivers/ito-libtorrent/src/disk/reselection.rs).
+- A [file preference](../../crates/ito-ports/src/files/preference.rs) identifies positions
+  in the ordered selection. [Reconstruction](../../adapters/ito-sqlite/src/projection/settings.rs)
+  clears it on an explicit new choice, including a subsequently refused choice.
+  A handoff of the same group preserves it. Only the [driver](driver.md)
+  expands those positions into native slots.
 
 ## Owns
 

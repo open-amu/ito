@@ -1,6 +1,6 @@
 //! Decode historical facts directly. The current task may already be many revisions ahead.
 
-pub(super) mod sharing;
+pub(super) mod setting;
 
 use std::num::NonZeroU64;
 
@@ -129,15 +129,19 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
         paused: row.get("paused")?,
         released: row.get("released")?,
     };
-    let sharing = row.get_ref("kind")? == rusqlite::types::ValueRef::Text(b"configure_sharing");
-    if sharing != row.get::<_, bool>("sharing_command")? {
+    let kind = row
+        .get_ref("kind")?
+        .as_str()
+        .map_err(|_| StoreError::Corrupt)?;
+    let setting = matches!(kind, "configure_task" | "configure_sharing").then_some(kind);
+    if setting != row.get::<_, Option<String>>("setting_command")?.as_deref() {
         return Err(StoreError::Corrupt);
     }
-    if sharing {
-        if sharing::sharing_digest(&projection)? != crate::columns::fixed(row, "sharing_digest")? {
+    if setting.is_some() {
+        if setting::setting_digest(&projection)? != crate::columns::fixed(row, "setting_digest")? {
             return Err(StoreError::Corrupt);
         }
-    } else if row.get_ref("sharing_digest")? != rusqlite::types::ValueRef::Null {
+    } else if row.get_ref("setting_digest")? != rusqlite::types::ValueRef::Null {
         return Err(StoreError::Corrupt);
     }
     Ok(projection)

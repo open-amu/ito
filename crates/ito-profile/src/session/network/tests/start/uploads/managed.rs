@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod continuity;
+
 #[test]
 fn withdrawing_a_route_expires_uploads_before_the_tracker_authenticates() {
     use crate::{Filter, ListUpdate, UploadState};
@@ -76,7 +78,11 @@ fn a_no_op_keeps_the_gate_but_a_real_edit_closes_the_registered_writer() {
             .register(id, Arc::clone(worker.driver))
             .expect("register");
         assert_eq!(
-            app.configure_sharing(id, during(), Some(current_version)),
+            app.configure_task(
+                id,
+                crate::TaskEdit::Sharing(during()),
+                Some(current_version)
+            ),
             Ok(current_version)
         );
         assert!(
@@ -87,7 +93,11 @@ fn a_no_op_keeps_the_gate_but_a_real_edit_closes_the_registered_writer() {
                 .upload_enabled
         );
         let next = app
-            .configure_sharing(id, SharingPolicy::Disabled, Some(current_version))
+            .configure_task(
+                id,
+                crate::TaskEdit::Sharing(SharingPolicy::Disabled),
+                Some(current_version),
+            )
             .expect("disable");
         assert_ne!(next, current_version);
         assert!(
@@ -114,8 +124,12 @@ fn a_commit_without_local_withdrawal_must_still_drain_the_old_gate() {
         // The isolated worker has no live registration in Readers. The
         // command reaches storage but cannot touch this writer's gate.
         let id = worker.task_id;
-        app.configure_sharing(id, SharingPolicy::Disabled, Some(current.control_version()))
-            .expect("commit only");
+        app.configure_task(
+            id,
+            crate::TaskEdit::Sharing(SharingPolicy::Disabled),
+            Some(current.control_version()),
+        )
+        .expect("commit only");
         let edited = app.task(id).expect("disabled");
         worker.sharing = None;
         assert!(
@@ -153,8 +167,12 @@ fn manual_stop_persists_a_new_stopped_serial_on_the_same_picker() {
             .register(id, Arc::clone(worker.driver))
             .expect("register");
         let stop = SharingPolicy::DuringDownload(SharingGoal::MANUAL_STOP);
-        app.configure_sharing(id, stop, Some(current.control_version()))
-            .expect("stop");
+        app.configure_task(
+            id,
+            crate::TaskEdit::Sharing(stop),
+            Some(current.control_version()),
+        )
+        .expect("stop");
         assert!(!worker.driver.swarm(binding).expect("edit").upload_enabled);
         worker.sharing = None;
         open(app, worker, binding);
@@ -231,7 +249,7 @@ fn active(run: impl FnOnce(&ProfileClient, &mut SessionWorker<'_>, Binding, Task
     let _sessions = sessions();
     let (_temp, app, _) = unscheduled();
     let id = add(&app, 2).task;
-    app.configure_sharing(id, during(), None)
+    app.configure_task(id, crate::TaskEdit::Sharing(during()), None)
         .expect("configure");
     writer(&app, id, |worker, binding| {
         select(worker, binding);

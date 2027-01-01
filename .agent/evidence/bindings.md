@@ -19,6 +19,15 @@ A non-Unicode native path crosses as absent, never a substituted path.
 No generated source was edited. Borrowed playback buffers did not pass the
 Swift protocol check in the initial fixture. See [scope](../decisions/language-bindings.md).
 
+The [task edits](../../crates/ito-profile/src/bindings/task.rs) on
+`94319db2` with local changes replaced the separate policy setter with
+`configureTask`. The first conversion build failed on missing limits,
+root lists and tracker ordinals. Nine conversion tests passed, including
+rejection of duplicate roots, an empty output, oversized rates and zero
+slots. Both compilers still checked 19 methods. The Swift object measured
+719,648 bytes and the Kotlin jar 327,036 bytes with six redundant nullable
+markers. The generated input can hold a sensitive address. Never log it.
+
 ## Cross builds
 
 With the standard libraries installed, run `./tools/check.sh mobile TARGET`

@@ -78,12 +78,12 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 
 ## 升级
 
-- 打开旧版本的库时自动升级。升级前先在旁边留一份备份，名字以 `.before-v<旧版本>.bak` 结尾，已有同名文件就加序号。
-- 所有步骤在一个事务里完成，失败就回到原样。
-- 升级后旧版程序打不开新库。需要退回时，用升级前的那份备份走还原流程。不能靠修改版本号降级。
-- 当前格式是第 17 版，共有 50 个迁移脚本。已经发布的脚本不再修改，摘要见 [migrations.sha256](../../adapters/ito-sqlite/migrations.sha256)。
+- 打开旧版本的库时自动升级。升级前先在旁边留一份备份，名字以 `.before-v<旧版本>.bak` 结尾，已有同名文件就加序号。升级事务失败时恢复原状。升级成功后旧版程序打不开新库。需要退回时，用升级前的那份备份走还原流程。不能靠修改版本号降级。
+- 当前格式是第 17 版，共有 53 个迁移脚本。已经发布的脚本不再修改，摘要见 [migrations.sha256](../../adapters/ito-sqlite/migrations.sha256)。
 - 从第 16 版升级时，[040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql) 增加空表 `completion_invalidations`，记录[直接播放](playback.md)时发现的损坏。[041](../../adapters/ito-sqlite/migrations/041_torrent_names.sql) 增加任务标题和文件名。[042](../../adapters/ito-sqlite/migrations/042_saved_files.sql) 记录[保存位置](file-ownership.md#文件被改名或移走)。[043](../../adapters/ito-sqlite/migrations/043_host_tasks.sql) 保存应用任务编号，重建任务和事件表，让首次选集与创建共用回执。[044](../../adapters/ito-sqlite/migrations/044_source_keys.sql) 保存[来源密钥版本](sources-and-credentials.md#受管配置的默认能力)，还原只保留生效的版本。[045](../../adapters/ito-sqlite/migrations/045_recheck.sql) 保存[主动复检](task-lifecycle.md#主动复检)的回执、派发意图和结束位置。[046](../../adapters/ito-sqlite/migrations/046_replacement.sql) 限制补建文件时能变更的标识。[047](../../adapters/ito-sqlite/migrations/047_exit_reviews.sql) 保存旧进程的确认记录。
-- [048](../../adapters/ito-sqlite/migrations/048_sharing_intents.sql) 按控制版本保存[受管上传策略](seeding.md)和首次封存的达标原因。打开数据库和订阅回放时会核对每条策略变更事件的摘要，即使前一条事件已清理。升级不替旧任务开启上传。[049](../../adapters/ito-sqlite/migrations/049_exports.sql) 记录导出阶段和副本证明。[050](../../adapters/ito-sqlite/migrations/050_deletions.sql) 记录[删除授权和逐项清理结果](export-and-delete.md)。还原前未完成的许可失效。旧任务保留原进度，不推测原先的名字或编号。受管配置在打开或还原数据库前先核对保存目录。旧式目录返回 `UnsupportedLayout`，保留原配置和文件，另建配置重新添加。
+- [048](../../adapters/ito-sqlite/migrations/048_sharing_intents.sql) 按控制版本保存[受管上传策略](seeding.md)和首次封存的达标原因。打开数据库和订阅回放时会核对每条策略变更事件的摘要，即使前一条事件已清理。升级不替旧任务开启上传。[049](../../adapters/ito-sqlite/migrations/049_exports.sql) 记录导出阶段和副本证明。[050](../../adapters/ito-sqlite/migrations/050_deletions.sql) 记录[删除授权和逐项清理结果](export-and-delete.md)。还原前未完成的许可失效。旧任务保留原进度，不推测原先的名字或编号。
+- [051](../../adapters/ito-sqlite/migrations/051_task_settings.sql) 保存[任务设置](task-management.md)的原始参数和队列顺序。[052](../../adapters/ito-sqlite/migrations/052_transfer_continuity.sql) 限制可以沿用原传输的控制版本范围。[053](../../adapters/ito-sqlite/migrations/053_tracker_edits.sql) 单独保存修改后的跟踪器密文，保留首次添加时的凭据，供重复请求核对。
+- 受管配置在打开或还原数据库前先核对保存目录。旧式目录返回 `UnsupportedLayout`，保留原配置和文件，另建配置重新添加。
 - 从第 15 版升级时，[039](../../adapters/ito-sqlite/migrations/039_process_lock.sql) 增加只有一行的 `process_lock` 表。`mark` 保存与 `.ito-life` 配对的 16 字节非全零随机标记，初值为空。旧锁记录不再沿用。升级前的执行保留文件占用，不能从新锁记录取得退出证明。
 - 从第 14 版升级时，[038](../../adapters/ito-sqlite/migrations/038_completion.sql) 给任务和事件加上选集进度。旧任务在下次封存检查点前进度未知。
 - 试用期间创建的第 15 版数据库如果只有完成度、缺少两项字节数，必须重新建库。

@@ -3,8 +3,10 @@
 
 mod network;
 mod sharing;
+mod task;
 pub use network::{NetworkInputs, NetworkReceipt};
 pub use sharing::SharingInputs;
+pub use task::LimitInputs;
 #[cfg(test)]
 mod tests;
 

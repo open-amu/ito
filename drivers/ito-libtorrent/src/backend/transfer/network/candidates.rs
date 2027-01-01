@@ -51,6 +51,18 @@ impl PublicCandidates {
         }
     }
 
+    // Only dials already offered to this unchanged roster belong to its
+    // new sequence. An interrupted batch may still have unoffered peers.
+    pub(super) fn retain_offers(&mut self, old: NetworkSequence, next: NetworkSequence) {
+        if let Some(list) = &mut self.0 {
+            for entry in &mut list.peers {
+                if entry.offered == old {
+                    entry.offered = next;
+                }
+            }
+        }
+    }
+
     pub(super) fn remember(
         &mut self,
         offered: NetworkSequence,

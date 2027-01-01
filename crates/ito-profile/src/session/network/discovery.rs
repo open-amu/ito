@@ -91,7 +91,7 @@ impl Route {
             requested,
         );
         if let Some(context) = context {
-            let review = policy.evaluate(context);
+            let review = policy.evaluate(context).limited_by(self.limits);
             observation.network = Some(review);
             let caps = review.settings().capabilities();
             if matches!(fact, RouteFact::Active(_)) && caps.contains(NetworkCapability::Dht) {

@@ -127,6 +127,24 @@ fn isolated_wan_peer_exchange_requires_no_bootstrap_or_public_ipv4_assignment() 
     // is still waiting at the gate before its first handshake.
     assert_eq!(suppliers(), 1);
     assert_eq!(seed.bytes(), 0);
+    let authorized = trial.task();
+    let listed = trial
+        .driver
+        .connected_peers(&authorized, Some(&grant))
+        .expect("confirmed peer");
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].address.is_ipv4() && listed[0].address.port() == hint.port());
+    assert_eq!(
+        trial.driver.connected_peers(&authorized, None),
+        Err(DriverError::Unauthorized)
+    );
+    let mut foreign = grant.clone();
+    foreign.sequence = ito_ports::network::NetworkSequence::new(grant.sequence.get() + 1)
+        .expect("future sequence");
+    assert_eq!(
+        trial.driver.connected_peers(&authorized, Some(&foreign)),
+        Err(DriverError::Unauthorized)
+    );
     gate.send(()).expect("release seed");
     transfer::wait_for_pieces(&trial, 0..16);
     let expected = peer::payload();
@@ -145,6 +163,10 @@ fn isolated_wan_peer_exchange_requires_no_bootstrap_or_public_ipv4_assignment() 
     assert_eq!(closed.actual, NetworkSettings::CLOSED);
     assert_eq!(closed.connections, NetworkConnections::default());
     assert_eq!(suppliers(), 0, "revoked PEX source remained active");
+    assert_eq!(
+        trial.driver.connected_peers(&authorized, Some(&grant)),
+        Err(DriverError::Unauthorized)
+    );
     assert!(UdpSocket::bind((local, port)).is_ok());
     assert!(UdpSocket::bind((peer::LOCAL6, port)).is_ok());
     poll("both peers disconnected", || {

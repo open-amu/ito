@@ -62,6 +62,7 @@ impl Interval {
             issued: now,
             interval: self,
             route,
+            disconnected: false,
         }
     }
 }
@@ -74,6 +75,7 @@ pub(super) enum Cadence {
         issued: Duration,
         interval: Interval,
         route: Route,
+        disconnected: bool,
     },
     Backoff {
         issued: Duration,
@@ -84,6 +86,29 @@ pub(super) enum Cadence {
 }
 
 impl Cadence {
+    // A verified replacement route with no peers waits for the station
+    // minimum. Observations share the original monotonic baseline.
+    pub(super) fn observe(&mut self, connections: NetworkConnections) {
+        if let Self::Sent { disconnected, .. } = self {
+            *disconnected = connections == NetworkConnections::default();
+        }
+    }
+
+    pub(super) fn remaining(self, now: Duration) -> Option<Duration> {
+        if let Self::Sent {
+            issued,
+            interval,
+            disconnected: true,
+            ..
+        } = self
+        {
+            let remaining = Duration::from_secs(interval.minimum.into())
+                .saturating_sub(now.saturating_sub(issued));
+            return (!remaining.is_zero()).then_some(remaining);
+        }
+        self.wait(now, false)
+    }
+
     // Measure elapsed time so even a maximum minimum cannot overflow
     // the monotonic clock or turn a later inspection into an early send.
     fn period(self) -> (Duration, Duration) {
@@ -116,6 +141,7 @@ impl Cadence {
                 issued,
                 interval,
                 route: prior,
+                ..
             } if route.replaces(prior) => Some(Renewal {
                 regular,
                 minimum: Duration::from_secs(interval.minimum.into())

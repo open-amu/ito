@@ -23,14 +23,14 @@ pub use android::{AndroidContext, AndroidKeyStore};
 pub use ios::DataProtectionKeychain;
 #[cfg(all(feature = "system-store", target_os = "linux"))]
 pub use linux::SecretServiceStore;
-pub use trackers::Trackers;
+pub use trackers::{TrackerSite, Trackers};
 #[cfg(all(feature = "system-store", target_os = "windows"))]
 pub use windows::UserDataProtection;
 
 pub use keys::{KeySlot, KeyStore, KeyVersion, SecretKey};
 #[cfg(target_os = "macos")]
 pub use macos::Keychain;
-pub use sources::Vault;
+pub use sources::{TrackerEdit, Vault};
 
 #[cfg(test)]
 mod tests;

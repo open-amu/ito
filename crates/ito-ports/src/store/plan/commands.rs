@@ -3,7 +3,7 @@
 use ito_domain::{DomainError, Task};
 
 use super::{CommitPlan, Write};
-use crate::acceptance::{Assignment, ConfigureSharing, Create, Pause, Recheck, Remove, Resume};
+use crate::acceptance::{Assignment, ConfigureTask, Create, Pause, Recheck, Remove, Resume};
 
 impl CommitPlan {
     /// Initial projection, conditional on an unused task ID and free output.
@@ -75,19 +75,15 @@ impl CommitPlan {
         ))
     }
 
-    /// Record a changed policy independently of a worker checkpoint.
-    /// The transaction must compare the previous policy before acceptance.
-    pub fn configure_sharing_intent(
-        current: &Task,
-        command: ConfigureSharing,
-    ) -> Result<Self, DomainError> {
-        if !command.policy.managed() {
-            return Err(DomainError::InvalidSharingGoal);
-        }
+    /// Record one exact operand independently of a worker checkpoint.
+    /// The store checks the prior value, owner and any attached inputs.
+    pub fn configure_task(current: &Task, command: ConfigureTask) -> Result<Self, DomainError> {
+        let next = current.configure_task(command.task, command.expected)?;
+        command.setting.check(command.task)?;
         Ok(Self::update(
             current,
-            current.configure_sharing(command.task, command.expected)?,
-            Write::ConfigureSharing(command.request, command.policy),
+            next,
+            Write::ConfigureTask(command.request, command.setting),
         ))
     }
 

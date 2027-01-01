@@ -102,7 +102,7 @@ impl CommitPlan {
             | Write::Restart(..)
             | Write::Retire(_)
             | Write::Recheck(_)
-            | Write::ConfigureSharing(..)
+            | Write::ConfigureTask(..)
             | Write::FinishRecheck
             | Write::ReplaceMissing
             | Write::InvalidateCompletion(_)
@@ -155,7 +155,7 @@ impl CommitPlan {
             | Write::Restart(..)
             | Write::Retire(_)
             | Write::Recheck(_)
-            | Write::ConfigureSharing(..)
+            | Write::ConfigureTask(..)
             | Write::FinishRecheck
             | Write::ReplaceMissing
             | Write::InvalidateCompletion(_)

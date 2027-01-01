@@ -23,7 +23,7 @@ use crate::{SqliteStore, StoreError, authority};
 
 pub(crate) use event::{
     encode_stage,
-    sharing::{sharing_digest, validate_sharing_events},
+    setting::{setting_digest, validate_setting_events},
 };
 pub(crate) use retention::validate_log;
 pub(crate) use signal::Signal;

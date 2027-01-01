@@ -63,7 +63,7 @@
 ```rust
 let goal = SharingGoal::any(&[SharingCondition::UploadedBytes(1_048_576)])?;
 let policy = SharingPolicy::DuringDownload(goal);
-let version = client.configure_sharing(task, policy, None)?;
+let version = client.configure_task(task, TaskEdit::Sharing(policy), None)?;
 let sharing = client.task_view(task)?.status.sharing;
 ```
 

@@ -146,6 +146,6 @@ pub fn assess(
         history,
         binding,
         revision: task.revision(),
-        effective: policy.evaluate(context),
+        effective: policy.evaluate(context).limited_by(facts.transfer.limits),
     })
 }

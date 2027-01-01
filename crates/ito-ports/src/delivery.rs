@@ -3,7 +3,7 @@
 
 mod store;
 
-pub use store::{DeliverySnapshot, DeliveryStore};
+pub use store::{DeliverySnapshot, DeliveryStore, QueueRank};
 
 use ito_domain::{Binding, CreateAttempt, CreateRejection, Download, NonExecution};
 

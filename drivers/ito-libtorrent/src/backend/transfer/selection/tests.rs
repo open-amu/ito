@@ -3,6 +3,7 @@
 
 mod ordinary;
 mod pause;
+mod preferences;
 mod restart;
 mod retry;
 mod writer;
@@ -41,6 +42,15 @@ fn wait<T>(mut poll: impl FnMut() -> Option<T>) -> T {
 }
 
 fn bound(writer: Writer, metadata: &[u8]) -> (Libtorrent<Writer>, Binding, History) {
+    bind(writer, |session, history, download, manifest| {
+        Libtorrent::new(session, history, download, manifest, metadata.to_vec(), 64)
+    })
+}
+
+fn bind(
+    writer: Writer,
+    register: impl Fn(Session, History, Download, ManifestId) -> Result<Libtorrent<Writer>>,
+) -> (Libtorrent<Writer>, Binding, History) {
     let history = History {
         profile: ProfileId::new(1).expect("profile"),
         epoch: StoreEpoch::new(1).expect("store"),
@@ -64,12 +74,10 @@ fn bound(writer: Writer, metadata: &[u8]) -> (Libtorrent<Writer>, Binding, Histo
     };
     let manifest = ManifestId::new(1).expect("manifest");
     // The test binary can run more cases than there are native slots.
-    let driver = wait(|| {
-        match Libtorrent::new(session, history, download, manifest, metadata.to_vec(), 64) {
-            Ok(driver) => Some(driver),
-            Err(DriverError::Pending) => None,
-            Err(error) => panic!("registration failed: {error:?}"),
-        }
+    let driver = wait(|| match register(session, history, download, manifest) {
+        Ok(driver) => Some(driver),
+        Err(DriverError::Pending) => None,
+        Err(error) => panic!("registration failed: {error:?}"),
     });
     let CreateEvidence::Bound(binding) = driver
         .call(move |owner| owner.lifetime.bind(attempt, download, Some(0), writer))
@@ -82,7 +90,12 @@ fn bound(writer: Writer, metadata: &[u8]) -> (Libtorrent<Writer>, Binding, Histo
 }
 
 fn selected(writer: Writer, metadata: &[u8]) -> (Libtorrent<Writer>, Action, Selection) {
-    let (driver, binding, history) = bound(writer, metadata);
+    select_first(bound(writer, metadata))
+}
+
+fn select_first(
+    (driver, binding, history): (Libtorrent<Writer>, Binding, History),
+) -> (Libtorrent<Writer>, Action, Selection) {
     let action = |number, kind| Action {
         history,
         binding,

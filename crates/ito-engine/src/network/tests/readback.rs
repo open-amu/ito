@@ -40,6 +40,7 @@ fn with_routes(
             NetworkSequence::new(1).expect("prepare"),
         ),
         revision: task.revision(),
+        transfer: Default::default(),
         control_version: task.control_version(),
         policy: policy.next().clone(),
         context: NetworkContext {

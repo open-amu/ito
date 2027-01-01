@@ -21,6 +21,8 @@ pub struct DeliverySnapshot {
     /// A finished queued task still needs a picker for a sharing goal.
     /// A fresh verified grant is always required before uploading.
     pub sharing_due: bool,
+    /// Current individual transfer settings in this same snapshot.
+    pub transfer: crate::network::TransferSettings,
     /// A named group refused before a priority grant, with no effective
     /// fallback or superseding choice. Probe its files before handing the
     /// group to the first dispatch of a fresh execution.
@@ -81,4 +83,14 @@ pub trait DeliveryStore {
 
     /// Retain an uncorrelated notification separately from projection evidence.
     fn isolate(&self, history: History, evidence: CreateEvidence) -> Result<(), StoreFailure>;
+}
+
+/// One provisional place among ordinary waiting downloads. A later
+/// move, even by a different task, invalidates this ordering.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct QueueRank {
+    /// Relative position. Released tasks can leave gaps.
+    pub place: core::num::NonZeroU64,
+    /// Latest explicit move in this history, absent before the first move.
+    pub latest: Option<crate::acceptance::OperationId>,
 }

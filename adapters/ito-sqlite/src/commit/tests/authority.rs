@@ -181,14 +181,16 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     )
     .expect("recheck");
     let checked = CommitPlan::finish_recheck(check.next()).expect("direct");
-    let upload = CommitPlan::configure_sharing_intent(
+    let upload = CommitPlan::configure_task(
         current,
-        ito_ports::acceptance::ConfigureSharing {
+        ito_ports::acceptance::ConfigureTask {
             request: RequestId::new(73).expect("request"),
             task: receipt.task,
             expected: current.control_version(),
-            policy: ito_ports::sharing::SharingIntent::new(
-                &ito_domain::SharingPolicy::DuringDownload(ito_domain::SharingGoal::CONTINUOUS),
+            setting: ito_ports::acceptance::TaskSetting::Sharing(
+                ito_ports::sharing::SharingIntent::new(&ito_domain::SharingPolicy::DuringDownload(
+                    ito_domain::SharingGoal::CONTINUOUS,
+                )),
             ),
         },
     )

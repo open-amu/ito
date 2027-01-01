@@ -85,7 +85,9 @@ fn resume_before_the_next_observation_retries_the_exact_failed_writer_once() {
         worker.hold = Hold::Space(task.control_version(), Local::Clear);
         let parking = &app.shared.parking;
         parking.set(&task, worker.report(&task, false));
-        let version = app.configure_sharing(id, during(), None).expect("enable");
+        let version = app
+            .configure_task(id, crate::TaskEdit::Sharing(during()), None)
+            .expect("enable");
         assert_eq!(app.resume(id, Some(version)), Ok(version));
         let edited = app.task(id).expect("new intent");
         assert!(parking.take_retry(&edited));
@@ -143,4 +145,32 @@ fn an_edit_prevents_a_send_and_an_old_grant_cannot_enable_a_withdrawn_route() {
     });
     shared.stop();
     shared.announcers.join().expect("join");
+}
+
+#[test]
+fn a_fresh_grant_or_inspection_cannot_straddle_a_managed_edit() {
+    let _sessions = sessions();
+    let (_temp, app, _) = unscheduled();
+    let id = add(&app, 2).task;
+    writer(&app, id, |worker, binding| {
+        select(worker, binding);
+        worker
+            .checkpoints
+            .configure_sharing(binding, during())
+            .expect("initial checkpoint");
+        open(&app, worker, binding);
+        let before = app.task(id).expect("selected");
+        let edit = app.shared.exclusive(id).expect("editing");
+        assert_eq!(
+            worker.network_turn(&before, binding, DriveAction::Restrict),
+            Err(ProfileError::Storage(StoreFailure::Busy))
+        );
+        drop(edit);
+        assert_eq!(
+            worker.network_turn(&before, binding, DriveAction::Restrict),
+            Ok(DriveOutcome::Done)
+        );
+    });
+    app.shared.stop();
+    app.shared.announcers.join().expect("join");
 }

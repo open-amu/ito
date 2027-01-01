@@ -35,7 +35,7 @@ match copy.run()? {
 
 应用要在移除任务**之前**取得清单，并把完整清单交给用户确认。只需保留原件时，直接调用 `client.remove(task, None)?`。
 
-1. 调用 `let review = client.deletion_review(task)?`。用 `review.task()` 和 `review.control_version()` 标识这次确认。`review.files()` 给出文件编号和登记时的相对路径，包括已经取消选择的文件。
+1. 调用 `let review = client.deletion_review(task)?`。用 `review.task()` 和 `review.control_version()` 标识这次确认。同时显示 `review.output()` 的保存目录和 `review.files()` 的文件编号、登记时的相对路径，包括已经取消选择的文件。不同目录中可能有同名文件。
 2. 只有用户明确同意删除全部列出的原件后，配置持有者才调用 `profile.delete(&review)?`。不能传入要删除的路径。版本、授权、文件清单或配置变了，重新核对并确认。已经普通移除的任务不能事后追加删除。
 3. 返回控制版本表示移除和删除清单已一起存盘。若答复不明，仍在原配置中时用同一份确认清单再调一次。普通移除回执不能证明用户授权了删除。Ito 停止接纳新的读写，等原有写者和读者退出、[占用解除](file-ownership.md#什么时候放开)，再逐个移入私有目录，复核后删除。其他程序按相同规则持锁时，这一项稍后再试。
 4. 用 `client.deletion_status(task)?` 读取每一项的结果。空列表表示没有清理记录。放开占用后，库里不再保存原文件名，应用自己持有的清单和旧备份仍可能含有这些名字。

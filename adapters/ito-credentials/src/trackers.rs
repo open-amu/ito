@@ -2,15 +2,42 @@
 //! The runtime selects a sealed slot, never a URL or an arbitrary callback.
 
 use crate::Vault;
+use hmac::{Hmac, Mac};
 use ito_ports::{
     network::{
-        Announce, TrackerClient, TrackerError, TrackerProtocol, TrackerReply, TrackerSources,
+        Announce, TrackerClient, TrackerError, TrackerKey, TrackerProtocol, TrackerReply,
+        TrackerSources,
     },
     sources::{SourceError, SourceKind},
 };
 use ito_tracker::Client;
-use std::num::NonZeroU16;
+use sha2::Sha256;
+use std::{fmt, num::NonZeroU16};
 use zeroize::Zeroizing;
+
+/// An authenticated tracker slot. A domain grants no authority to send.
+#[derive(Clone, Eq, PartialEq)]
+pub struct TrackerSite {
+    /// One-based position in the entire source batch, including non-trackers.
+    pub ordinal: NonZeroU16,
+    /// Lowercase DNS name without a final dot. Empty for a literal address
+    /// or a single label. Never contains a port or request target.
+    pub domain: String,
+    /// Protocol recorded on this slot, independent of current route policy.
+    pub protocol: TrackerProtocol,
+    /// In-memory correspondence across edits. Never persist it or show it
+    /// to the user. The host still has to verify the batch at send time.
+    pub key: TrackerKey,
+}
+
+impl fmt::Debug for TrackerSite {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TrackerSite")
+            .field("ordinal", &self.ordinal)
+            .field("protocol", &self.protocol)
+            .finish_non_exhaustive()
+    }
+}
 
 /// A short-lived host adapter. Drop after the current worker returns.
 pub struct Trackers<'a> {
@@ -18,19 +45,52 @@ pub struct Trackers<'a> {
     transport: &'a Client,
 }
 
+// The replay commitment covers exact input spelling. The volatile clock
+// instead follows the same destination and encoded request target, even
+// across resealing, a new ordinal or a different protocol spelling.
+fn site(address: &Hmac<Sha256>, ordinal: u16, text: &str) -> Option<TrackerSite> {
+    let (domain, protocol, spelling) = ito_tracker::tracker_site(text).ok()?;
+    let mut tag = address.clone();
+    if let Some(origin) = spelling {
+        tag.update(match protocol {
+            TrackerProtocol::Http => b"http\0",
+            TrackerProtocol::Https => b"https\0",
+            TrackerProtocol::Udp => b"udp\0",
+        });
+        let host = text.get(origin.host())?;
+        tag.update(host.to_ascii_lowercase().as_bytes());
+        tag.update(&[0]);
+        tag.update(&origin.port().to_be_bytes());
+        let (prefix, target, suffix) = origin.target();
+        tag.update(prefix.as_bytes());
+        tag.update(text.get(target)?.as_bytes());
+        tag.update(suffix.as_bytes());
+    } else {
+        // Retain the identity of an unsupported slot without making it
+        // equivalent to any origin accepted by the transport.
+        tag.update(text.as_bytes());
+    }
+    Some(TrackerSite {
+        ordinal: NonZeroU16::new(ordinal)?,
+        domain: domain.to_ascii_lowercase(),
+        protocol,
+        key: TrackerKey::new(tag.finalize().into_bytes().into()),
+    })
+}
+
 impl<'k> Vault<'k> {
-    /// Authenticate a live batch before proposing slots for discovery. Only
-    /// one-based ordinals and protocols leave the vault. Unlock missing keys
-    /// before retrying. No socket opens and each send must recheck authority.
-    pub fn tracker_protocols(
+    /// Read domains from one fully authenticated initial or metadata batch.
+    /// No results escape if a later slot or the replay tag fails. Unlock
+    /// missing keys before retrying. Each send must recheck authority.
+    pub fn tracker_sites(
         &self,
         sources: TrackerSources<'_>,
-    ) -> Result<Vec<(NonZeroU16, TrackerProtocol)>, SourceError> {
-        let mut slots = Vec::new();
-        self.verify_trackers(sources, |ordinal, text| {
-            slots.push(NonZeroU16::new(ordinal).zip(protocol(text)));
+    ) -> Result<Vec<TrackerSite>, SourceError> {
+        let mut sites = Vec::new();
+        self.verify_trackers(sources, |ordinal, text, address| {
+            sites.push(site(address, ordinal, text));
         })?;
-        slots
+        sites
             .into_iter()
             .collect::<Option<_>>()
             .ok_or(SourceError::Invalid)
@@ -39,15 +99,15 @@ impl<'k> Vault<'k> {
     fn verify_trackers(
         &self,
         sources: TrackerSources<'_>,
-        mut visit: impl FnMut(u16, &str),
+        mut visit: impl FnMut(u16, &str, &Hmac<Sha256>),
     ) -> Result<(), SourceError> {
         let (batch, manifest) = match sources {
             TrackerSources::Initial(list) => (list, None),
             TrackerSources::Metadata(meta) => (meta.sources(), Some(meta.manifest_id())),
         };
-        self.verify_each(batch, manifest, |context, text| {
+        self.verify_each(batch, manifest, |context, text, address| {
             if context.kind == SourceKind::Tracker {
-                visit(context.ordinal, text);
+                visit(context.ordinal, text, address);
             }
         })
     }
@@ -73,7 +133,7 @@ impl TrackerClient for Trackers<'_> {
             return Err(TrackerError::Cancelled);
         }
         let mut selected = None;
-        let verified = self.vault.verify_trackers(sources, |position, text| {
+        let verified = self.vault.verify_trackers(sources, |position, text, _| {
             if position == ordinal {
                 selected = Some(Zeroizing::new(text.to_owned()));
             }
@@ -90,15 +150,4 @@ impl TrackerClient for Trackers<'_> {
         let endpoint = selected.ok_or(TrackerError::Invalid)?;
         self.transport.announce(&endpoint, request, current)
     }
-}
-
-fn protocol(text: &str) -> Option<TrackerProtocol> {
-    let (scheme, _) = text.split_once("://")?;
-    [
-        ("http", TrackerProtocol::Http),
-        ("https", TrackerProtocol::Https),
-        ("udp", TrackerProtocol::Udp),
-    ]
-    .into_iter()
-    .find_map(|(name, protocol)| scheme.eq_ignore_ascii_case(name).then_some(protocol))
 }

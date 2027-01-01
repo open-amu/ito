@@ -28,6 +28,25 @@ fn offered(
 }
 
 #[test]
+fn keeping_the_roster_does_not_repeat_accepted_dials_or_consume_pending_peers() {
+    let mut list = PublicCandidates::default();
+    list.install(PUBLIC, None);
+    list.remember(sequence(1), PeerOrigin::Https, &[peer(2301)]);
+    list.remember(sequence(2), PeerOrigin::Https, &[peer(2302)]);
+    list.retain_offers(sequence(2), sequence(4));
+    list.retain_offers(sequence(4), sequence(5));
+    assert_eq!(
+        offered(&mut list, 5, NetworkCapabilities::ALL, PeerFamilies::Ipv4),
+        [peer(2301)]
+    );
+    assert!(offered(&mut list, 5, NetworkCapabilities::ALL, PeerFamilies::Ipv4).is_empty());
+    assert_eq!(
+        offered(&mut list, 6, NetworkCapabilities::ALL, PeerFamilies::Ipv4),
+        [peer(2302), peer(2301)]
+    );
+}
+
+#[test]
 fn newest_128_distinct_candidates_survive_and_are_offered_once_per_grant() {
     let mut list = PublicCandidates::default();
     list.install(PUBLIC, None);

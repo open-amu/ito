@@ -6,6 +6,33 @@ use ito_ports::{clock::Clock, store::StoreFailure};
 mod cuts;
 mod damage;
 
+#[test]
+fn clearing_an_edited_only_source_cannot_recreate_the_replay_key() -> Result<()> {
+    let db = rusqlite::Connection::open_in_memory()?;
+    db.execute_batch(
+        "CREATE TABLE store_meta(singleton,store_epoch);
+         INSERT INTO store_meta VALUES(1,1);
+         CREATE TABLE store_epochs(store_epoch,reason);
+         INSERT INTO store_epochs VALUES(1,'created');
+         CREATE TABLE network_source_sets(task_id);
+         CREATE TABLE network_sources(task_id);
+         CREATE TABLE metadata_source_sets(task_id);
+         CREATE TABLE metadata_sources(task_id);
+         CREATE TABLE tracker_sources(task_id);
+         CREATE TABLE task_edits(task_id,kind,operand);",
+    )?;
+    assert!(super::empty_origin(&db)?);
+    db.execute("INSERT INTO tracker_sources VALUES (1)", [])?;
+    assert!(matches!(super::empty_origin(&db), Err(StoreError::Corrupt)));
+    db.execute("DELETE FROM tracker_sources", [])?;
+    db.execute_batch(
+        "INSERT INTO task_edits VALUES(1,'trackers',CAST(X'0001' || zeroblob(32) AS BLOB));
+         INSERT INTO task_edits VALUES(1,'trackers',zeroblob(34));",
+    )?;
+    assert!(!super::empty_origin(&db)?);
+    Ok(())
+}
+
 struct Time;
 
 impl Clock for Time {

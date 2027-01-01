@@ -2,8 +2,9 @@
 //! A receipt belongs to the original complete policy, even on reconciliation.
 
 use super::*;
+use crate::StoreFailure;
 use crate::{AddOptions, ErrorAction, SharingGoal, Torrent, fixture};
-use ito_ports::acceptance::Request;
+use ito_ports::acceptance::{Command, ConfigureTask, Request};
 
 #[test]
 fn unsupported_phases_are_refused_even_when_admission_is_paused() {
@@ -25,7 +26,7 @@ fn unsupported_phases_are_refused_even_when_admission_is_paused() {
             Err(ProfileError::UnsupportedSharing)
         );
         assert_eq!(
-            app.configure_sharing(row.task, policy, None),
+            app.configure_task(row.task, crate::TaskEdit::Sharing(policy), None),
             Err(ProfileError::UnsupportedSharing)
         );
     }
@@ -42,13 +43,21 @@ fn unsupported_phases_are_refused_even_when_admission_is_paused() {
     let view = app.task_view(task).expect("off");
     assert_eq!(view.status.sharing.policy(), SharingPolicy::Disabled);
     assert_eq!(
-        app.configure_sharing(task, SharingPolicy::Disabled, None),
+        app.configure_task(
+            task,
+            crate::TaskEdit::Sharing(SharingPolicy::Disabled),
+            None
+        ),
         Ok(view.record.control_version)
     );
     assert_eq!(app.task_view(task), Ok(view));
     app.shared.stop();
     assert_eq!(
-        app.configure_sharing(task, SharingPolicy::Seed(SharingGoal::CONTINUOUS), None),
+        app.configure_task(
+            task,
+            crate::TaskEdit::Sharing(SharingPolicy::Seed(SharingGoal::CONTINUOUS)),
+            None
+        ),
         Err(ProfileError::Closed)
     );
     app.shared.announcers.join().expect("join");
@@ -64,11 +73,11 @@ fn a_lost_policy_reply_cannot_be_recovered_with_another_threshold_or_grant() {
     let request = |value: &SharingPolicy| Request {
         scope: app.scope,
         window,
-        command: Command::ConfigureSharing(ConfigureSharing {
+        command: Command::ConfigureTask(ConfigureTask {
             request: window.request_id().expect("key"),
             task,
             expected,
-            policy: SharingIntent::new(value),
+            setting: ito_ports::acceptance::TaskSetting::Sharing(SharingIntent::new(value)),
         }),
     };
     let unknown = |value| {
@@ -81,10 +90,18 @@ fn a_lost_policy_reply_cannot_be_recovered_with_another_threshold_or_grant() {
     let unresolved = Err(StoreFailure::OutcomeUnknown.into());
     assert_eq!(unknown(&permit), unresolved);
     let changed = app
-        .configure_sharing(task, permit.clone(), Some(expected))
+        .configure_task(
+            task,
+            crate::TaskEdit::Sharing(permit.clone()),
+            Some(expected),
+        )
         .expect("edit");
     let stopped = app
-        .configure_sharing(task, SharingPolicy::Disabled, Some(changed))
+        .configure_task(
+            task,
+            crate::TaskEdit::Sharing(SharingPolicy::Disabled),
+            Some(changed),
+        )
         .expect("stop");
     let latest = app.task(task).expect("disabled");
     assert_eq!(unknown(&permit), Ok(changed));
@@ -99,7 +116,11 @@ fn a_lost_policy_reply_cannot_be_recovered_with_another_threshold_or_grant() {
         .expect("renew");
     assert_eq!(unknown(&permit), unresolved);
     assert_eq!(
-        app.configure_sharing(task, SharingPolicy::Disabled, Some(stopped)),
+        app.configure_task(
+            task,
+            crate::TaskEdit::Sharing(SharingPolicy::Disabled),
+            Some(stopped)
+        ),
         Err(StoreFailure::Unauthorized.into())
     );
     app.shared.stop();

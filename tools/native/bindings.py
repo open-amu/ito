@@ -15,7 +15,7 @@ from sources import require
 
 METHODS = ("info", "create", "open", "client", "profileId", "setTaskLimit", "revoke",
            "shutdown", "parse", "add", "pause", "resume", "remove", "files", "select",
-           "recheck", "configureSharing", "networkSettings", "configureNetwork")
+           "recheck", "configureTask", "networkSettings", "configureNetwork")
 JNA_SHA256 = "260c4b1e22b1db9e110ee441c4f13ce115f841fa48c41d78750986214b395557"
 
 

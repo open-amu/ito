@@ -3,8 +3,9 @@
 use ito_profile::{
     Activity, AddOptions, ErrorAction, Filter, HostTaskId, ListUpdate, ManagedProfile,
     NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings, PrincipalId,
-    ProfileError, ProfileOptions, ReadStatus, Session, SharingGoal, SharingPolicy, ShutdownState,
-    Torrent, UploadState, WaitReason, create_private_directory, info,
+    ProfileError, ProfileOptions, QueueMove, ReadStatus, Session, SharingGoal, SharingPolicy,
+    ShutdownState, TaskEdit, TaskLimits, Torrent, UploadState, WaitReason,
+    create_private_directory, info,
 };
 use std::{
     error::Error,
@@ -38,11 +39,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     // unlocked Keychain via options.keys. Keep old slots after rotate_key.
     // Omit listening_port to derive a stable block from the profile ID.
     // Choosing the first port alone grants no permission to listen.
-    let options = ProfileOptions::new(database.join("tasks.db"), downloads)
+    let options = ProfileOptions::new(database.join("tasks.db"), workspace.path().join("default"))
+        .additional_roots(std::slice::from_ref(&downloads))?
         .listening_port(25000)?
         .wait_budget(Duration::from_secs(10));
     let profile = ManagedProfile::create(options)?;
-    let operation = add_download(&profile, &database, &workspace.path().join("copies"));
+    let operation = add_download(
+        &profile,
+        &database,
+        downloads,
+        &workspace.path().join("copies"),
+    );
 
     // Drain even after a failed command. A timeout leaves this profile in charge.
     let shutdown = profile.shutdown(Duration::from_secs(20));
@@ -61,6 +68,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn add_download(
     profile: &ManagedProfile,
     database: &Path,
+    downloads: std::path::PathBuf,
     copies: &Path,
 ) -> Result<(), Box<dyn Error>> {
     // Set shared limits at each open. Keep this example offline.
@@ -105,7 +113,13 @@ fn add_download(
     let key: HostTaskId = "54de75d0-3a58-4ca5-bbaf-189ebcc324f4".parse()?;
     save(&database.join("download"), key, TORRENT)?;
     let upload = SharingPolicy::DuringDownload(SharingGoal::CONTINUOUS);
-    let receipt = client.add(key, &torrent, AddOptions::default().sharing(upload.clone()))?;
+    let receipt = client.add(
+        key,
+        &torrent,
+        AddOptions::default()
+            .output(downloads.clone())
+            .sharing(upload.clone()),
+    )?;
 
     // Each next confirms the previous update. Apply rows in delivery order.
     let mut tasks = std::collections::BTreeMap::new();
@@ -142,16 +156,16 @@ fn add_download(
     let cancelled = list.next(wait).expect_err("cancelled subscription");
     assert_eq!(cancelled.action(), ErrorAction::Stop);
 
-    // An actual policy change invalidates readers. Edit before opening one.
-    let disabled = SharingPolicy::Disabled;
-    let version = client.configure_sharing(
+    // Apply settings before opening a reader. A new control version ends the old read grant.
+    let disabled = TaskEdit::Sharing(SharingPolicy::Disabled);
+    let version = client.configure_task(
         receipt.task,
         disabled.clone(),
         Some(receipt.control_version),
     )?;
     assert_ne!(version, receipt.control_version);
     assert_eq!(
-        client.configure_sharing(receipt.task, disabled, Some(version))?,
+        client.configure_task(receipt.task, disabled, Some(version))?,
         version
     );
     let sharing = client.task_view(receipt.task)?.status.sharing;
@@ -164,6 +178,25 @@ fn add_download(
             totals.ratio()
         );
     }
+
+    // One queued task is already at the front. Explicit versions
+    // protect the sequence even when an edit leaves the order unchanged.
+    let front = client.configure_task(
+        receipt.task,
+        TaskEdit::Queue(QueueMove::Front),
+        Some(version),
+    )?;
+    assert_eq!(front, version);
+    let limits = TaskLimits::new(Some(2), Some(1 << 20), None).ok_or("invalid ceiling")?;
+    let capped = client.configure_task(receipt.task, TaskEdit::Limits(limits), Some(front))?;
+    client.configure_task(
+        receipt.task,
+        TaskEdit::Prefer(vec![file.file_id]),
+        Some(capped),
+    )?;
+    // Request sensitive details only while displaying them. This input is offline.
+    assert!(client.trackers(receipt.task)?.is_empty());
+    assert!(client.connected_peers(receipt.task)?.is_empty());
 
     // Opening a file requests priority without pausing another download.
     if client.task_view(receipt.task)?.status.activity == Activity::Waiting(WaitReason::Capacity) {
@@ -217,6 +250,8 @@ fn add_download(
     // Show the owner every allocation. Without explicit consent to delete
     // these originals, ordinary removal keeps them.
     let review = client.deletion_review(receipt.task)?;
+    // Always show the registered directory together with the relative names.
+    assert!(review.output() == downloads);
     for (id, path) in review.files() {
         println!("Allocated file {} at {path}", id.get());
     }

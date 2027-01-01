@@ -58,5 +58,5 @@ pub(crate) fn validate_intents(db: &Connection) -> Result<()> {
     while let Some(row) = rows.next()? {
         super::read(row)?;
     }
-    crate::watch::validate_sharing_events(db)
+    Ok(())
 }

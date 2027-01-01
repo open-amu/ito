@@ -8,8 +8,8 @@ fn a_policy_change_never_replays_an_unrequested_pause_or_a_changed_selection() -
     for (prune, change) in [
         (false, "desired='paused'"),
         (true, "desired='paused'"),
-        (true, "kind='pause',desired='paused',sharing_digest=NULL"),
-        (true, "sharing_digest=zeroblob(32)"),
+        (true, "kind='pause',desired='paused',setting_digest=NULL"),
+        (true, "setting_digest=zeroblob(32)"),
         (true, "paused=1"),
         (true, "frozen=1"),
         (true, "creation='dispatching'"),
@@ -47,12 +47,12 @@ fn a_policy_change_never_replays_an_unrequested_pause_or_a_changed_selection() -
             );
             damage(&db, "protect_completion_event_with_sharing", &sql)?;
             assert_eq!(db.changes(), 1);
-        } else if change.contains("sharing_digest") {
+        } else if change.contains("setting_digest") {
             assert!(
                 db.execute(&sql, []).is_err(),
                 "event proof must be immutable"
             );
-            damage(&db, "protect_sharing_event", &sql)?;
+            damage(&db, "protect_setting_event", &sql)?;
             assert_eq!(db.changes(), 1);
         } else {
             assert_eq!(db.execute(&sql, [])?, 1);

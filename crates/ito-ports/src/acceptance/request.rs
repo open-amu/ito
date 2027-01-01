@@ -5,8 +5,8 @@ use core::num::NonZeroU64;
 use ito_domain::{ControlVersion, RequestId, Revision, TaskId};
 
 use super::{
-    Authorization, ConfigureSharing, Create, OperationId, Pause, PrincipalId, Recheck, Remove,
-    Resume, Select,
+    Authorization, ConfigureTask, Create, OperationId, Pause, PrincipalId, Recheck, Remove, Resume,
+    Select, TaskSetting,
 };
 use crate::store::{History, ProfileId, StoreEpoch};
 
@@ -60,8 +60,8 @@ impl Scope {
     }
 }
 
-/// Fixed-width business inputs. Managed creates and selections additionally
-/// require the original targets or selection input on every submission.
+/// Fixed-width business inputs. The store must also check any attached
+/// creation, selection or tracker batch on every submission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     /// Create a task.
@@ -72,8 +72,8 @@ pub enum Command {
     Resume(Resume),
     /// Request a fresh check of existing files.
     Recheck(Recheck),
-    /// Set the upload policy without sending a grant.
-    ConfigureSharing(ConfigureSharing),
+    /// Set one task option without sending a grant.
+    ConfigureTask(ConfigureTask),
     /// Change the selected files through the selection acceptance port.
     Select(Select),
     /// Remove a task.
@@ -81,6 +81,26 @@ pub enum Command {
 }
 
 impl Command {
+    /// These headers require their own acceptance path on first submission
+    /// and replay. Clearing a tracker batch still checks an explicit absence.
+    pub fn requires_attachment(self) -> bool {
+        match self {
+            Self::Select(_) => true,
+            Self::ConfigureTask(edit) => match edit.setting {
+                TaskSetting::Trackers(_) => true,
+                TaskSetting::Sharing(_)
+                | TaskSetting::Queue(_)
+                | TaskSetting::Limits(_)
+                | TaskSetting::Files { .. } => false,
+            },
+            Self::Create(_)
+            | Self::Pause(_)
+            | Self::Resume(_)
+            | Self::Recheck(_)
+            | Self::Remove(_) => false,
+        }
+    }
+
     /// Unique across all command kinds in this profile and principal.
     pub fn id(self) -> RequestId {
         match self {
@@ -88,7 +108,7 @@ impl Command {
             Self::Pause(pause) => pause.request,
             Self::Resume(resume) => resume.request,
             Self::Recheck(check) => check.request,
-            Self::ConfigureSharing(sharing) => sharing.request,
+            Self::ConfigureTask(edit) => edit.request,
             Self::Select(select) => select.request,
             Self::Remove(remove) => remove.request,
         }

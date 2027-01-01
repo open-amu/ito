@@ -74,7 +74,7 @@ and returns `Closed` to waiting readers.
 ## Must not break
 
 - Live writers require `read_piece_alert`. For writerless delivery follow [behaviour](../rules/behaviour.md#playback). See [no-direct-reads](../decisions/no-direct-reads.md).
-- A missing piece gets an unflagged deadline. Reset it and restore ordinary priority on
+- A missing piece gets an unflagged deadline. Reset it and restore the [file priority](task-management.md) on
   cancellation or possession. A held piece uses exactly one explicit read alert.
 - Every delivery rechecks caller, grant, source, control version, selection and file.
 - Reused authorization needs the same even writer generation, the same `data_version` in the same read snapshot, and the same scope and coordinates.
@@ -90,7 +90,7 @@ and returns `Closed` to waiting readers.
   delays retries for one and two seconds, then suspends this intent after a third damaged
   retirement. Only one minute of healthy, complete samples from the same writer clears
   earlier failures. Slow checks and repairs do not count. A new download intent or reopen resets the limit.
-  [Sharing edits alone](../../crates/ito-profile/src/coordinator/parking/tests/sharing.rs) preserve the count.
+  [Settings edits alone](../../crates/ito-profile/src/coordinator/parking/retry.rs) preserve the count.
 - Never fill holes with zeros and never expose neighbouring files.
 - [Owned delivery](../../crates/ito-runtime/src/playback/owned.rs) transfers the window's reservation
   with the bytes. Recheck the original grant in storage, then check cancellation immediately

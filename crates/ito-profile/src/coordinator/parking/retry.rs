@@ -14,9 +14,9 @@ pub(super) fn held(report: &Report, task: &Task) -> bool {
 }
 
 impl Parking {
-    // A policy edit never retries a suspended writer or clears the repair
+    // A setting change never retries a suspended writer or clears the repair
     // window. Check the complete suffix of edits without holding the map.
-    pub(crate) fn carry_sharing(
+    pub(crate) fn carry_settings(
         &self,
         store: &SqliteStore,
         task: &Task,
@@ -50,7 +50,7 @@ impl Parking {
             }
             *control_version
         };
-        if !store.sharing_edits(store.history(), task, previous)? {
+        if !store.setting_edits(store.history(), task, previous)? {
             return Ok(Report::Idle);
         }
         let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
