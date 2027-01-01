@@ -180,3 +180,30 @@ fn writer_and_retired_copies_keep_the_source_separate_and_reject_byte_changes() 
     assert_eq!(fs::read(original).expect("source"), vec![b'A'; 16384]);
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_busy_destination_returns_the_copy_slot_before_waiting() {
+    let (_guard, temp, host, app) = profile();
+    let task = empty(&app);
+    let file = FileId::new(1).expect("empty file");
+    let path = destination(temp.path());
+    let copy = app.export(task, file, &path).expect("request");
+    let directory = fs::File::open(path.parent().expect("parent")).expect("open");
+    directory.try_lock().expect("exclude publication");
+    let next = app.clone();
+    *app.shared.before_retry.lock().expect("gate") = Some(Box::new(move || {
+        drop(directory);
+        let slot = ito_runtime::Export::new(
+            &*next.shared.store,
+            next.scope,
+            task,
+            file,
+            &next.shared.scheduler,
+        );
+        assert!(slot.is_ok(), "refused target retained the only copy slot");
+    }));
+    assert_eq!(copy.run(), Ok(crate::ExportStatus::Published));
+    assert!(app.shared.before_retry.lock().expect("gate").is_none());
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+}

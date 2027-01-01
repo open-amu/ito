@@ -85,6 +85,8 @@ impl Export {
     /// Concurrent calls on this object return Busy. Before publication,
     /// interruption can leave a private temporary file. After a lost
     /// acknowledgement use the same destination to inspect the outcome.
+    /// Admission shares one retry deadline. Once admitted, each read or
+    /// store step has its own wait budget. Use [Self::cancel] to interrupt.
     pub fn run(&self) -> Result<ExportStatus, ProfileError> {
         self.check()?;
         if self.active.swap(true, Ordering::Acquire) {
@@ -92,20 +94,21 @@ impl Export {
         }
         let _running = Running(self);
         let shared = &self.client.shared;
-        let mut export = shared.call(|| {
+        // A busy destination must release the profile's only copy slot
+        // before another admission attempt under the same deadline.
+        let (mut export, target) = shared.call(|| {
             self.check()?;
             self.client.task(self.task)?;
-            Ok(ito_runtime::Export::new(
+            let export = ito_runtime::Export::new(
                 &*shared.store,
                 self.client.scope,
                 self.task,
                 self.file,
                 &shared.scheduler,
-            )?)
-        })?;
-        let target = shared.call(|| {
+            )?;
             self.check()?;
-            Ok(ExportTarget::open(&self.path, &shared.database)?)
+            let target = ExportTarget::open(&self.path, &shared.database)?;
+            Ok((export, target))
         })?;
         export.run(&Destination::new(self, target))
     }
