@@ -32,17 +32,22 @@ pub(super) fn check_reservation(
     if task.is_released() {
         return Ok(());
     }
-    match task.creation() {
-        Creation::Ready | Creation::Rejected(..) | Creation::Superseded => Ok(()),
-        Creation::Bound(..) | Creation::Uncertain(_)
-            if shared.registration_path(&task) == RegistrationPath::SettleExit =>
+    match (task.creation(), shared.registration_path(&task)) {
+        (Creation::Ready | Creation::Rejected(..) | Creation::Superseded, _)
+        | (Creation::Bound(..) | Creation::Uncertain(_), RegistrationPath::SettleExit) => Ok(()),
+        // A control edit can invalidate a bound restart after the worker's
+        // first read. As with Skip on entry, let the final preflight reject
+        // the old writer until its exit is proven.
+        (Creation::Bound(..), RegistrationPath::Skip)
+            if error == ProfileError::Storage(StoreFailure::StalePlan) =>
         {
             Ok(())
         }
-        Creation::Bound(..)
-        | Creation::Uncertain(_)
-        | Creation::Dispatching(_)
-        | Creation::Quarantined { .. } => Err(error),
+        (
+            Creation::Bound(..) | Creation::Uncertain(_),
+            RegistrationPath::Skip | RegistrationPath::Driver,
+        )
+        | (Creation::Dispatching(_) | Creation::Quarantined { .. }, _) => Err(error),
     }
 }
 
