@@ -16,6 +16,8 @@ use crate::{Result, StoreError};
 
 pub(crate) use backup::backup;
 use file::local_path;
+#[cfg(not(windows))]
+pub(crate) use file::lock_options;
 #[cfg(windows)]
 pub(crate) use file::windows::{Directory, profile_lock, read_file, sidecar_lock};
 pub use profile::ProfileIdentity;

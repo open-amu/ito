@@ -11,12 +11,14 @@ use rustix::{
 };
 
 mod attributes;
+mod export;
 mod lineage;
 mod transfer;
 pub(crate) use self::{
     create_directory as create_hidden_directory, create_file as create_hidden_file,
 };
 pub(crate) use attributes::{check_stamp_absent, create_stamp, read_stamp};
+pub(crate) use export::clone_or_create;
 pub(crate) use lineage::{
     Lineage, VolumeId, check_empty, create_directory, create_lineage, entries, entry_exists,
     open_lineage, register_lineage, registration, verified_root, volume_id,
@@ -157,7 +159,7 @@ pub(crate) fn open_file(parent: &File, name: &str, mode: OpenMode) -> Result<Fil
 
 pub(crate) fn sync_directory(directory: &File) -> Result<()> {
     #[cfg(test)]
-    tests::before_sync(directory);
+    tests::before_sync(directory)?;
     sync_file(directory)
 }
 

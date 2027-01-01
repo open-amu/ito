@@ -51,4 +51,4 @@ SDK 放在单独的仓库里，本仓库的计划完成之后再开始。
 
 ## 当前状态
 
-暂不开始。现在只有 Rust 接口，见[接入宿主](../guides/embedding.md)。进度和完成状态沿用现有的[任务状态](task-status.md)。插件名、坐标和版本[先用暂定的](kotlin-sdk/packaging.md#应用怎样写)。
+暂不开始。[受管接口](../guides/embedding.md)中已标记的方法可以生成 Kotlin 和 Swift 代码并通过[编译检查](../../.agent/evidence/bindings.md)。SDK 仍待单独开发。进度和完成状态沿用现有的[任务状态](task-status.md)。插件名、坐标和版本[先用暂定的](kotlin-sdk/packaging.md#应用怎样写)。

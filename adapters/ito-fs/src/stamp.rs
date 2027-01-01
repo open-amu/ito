@@ -32,6 +32,28 @@ pub(super) fn root_token(root: &File) -> Result<FileIdentity> {
 pub(super) struct Stamp(String);
 
 impl Stamp {
+    #[cfg(windows)]
+    pub(super) fn discard(token: FileIdentity) -> Self {
+        Self(format!("discard/{:032x}", token.get()))
+    }
+
+    // The destination and parent are opaque digests. A copied attribute
+    // still has to match the physical file number in the ordinary binding.
+    pub(super) fn export(
+        destination: [u8; 32],
+        parent: [u8; 32],
+        proof: &ito_ports::export::ExportProof,
+    ) -> Self {
+        let digest = Sha256::new()
+            .chain_update(destination)
+            .chain_update(parent)
+            .chain_update(proof.token.get().to_be_bytes())
+            .chain_update(proof.length.to_be_bytes())
+            .chain_update(proof.digest)
+            .finalize();
+        Self(format!("export/{digest:x}"))
+    }
+
     pub(super) fn container(root: FileIdentity, name: &str) -> Self {
         Self(format!("container/{:032x}/{name}", root.get()))
     }

@@ -14,8 +14,8 @@ WINDOWS_SECTIONS = {
     "windows_release": ("native", "local", "admin"),
     "windows_address": ("native",),
 }
-JOBS = ("core", "core_replay", "windows_core", "native", "native_replay", "network", "platforms", *WINDOWS_SECTIONS, "macos")
-MACOS_SECTIONS = ("darwin", "ios", "simulator", "core", "debug", "release")
+JOBS = ("core", "core_replay", "windows_core", "native", "native_replay", "network", "platforms", "android", *WINDOWS_SECTIONS, "macos")
+MACOS_SECTIONS = ("darwin", "ios", "simulator", "device_engine", "sim_engine", "core", "debug", "release")
 
 
 def requirements(scope: dict[str, bool], event: str, ref: str) -> tuple[dict[str, bool], dict[str, bool]]:
@@ -29,6 +29,7 @@ def requirements(scope: dict[str, bool], event: str, ref: str) -> tuple[dict[str
         "native_replay": scope["native"],
         "network": scope["native"],
         "platforms": scope["platform"],
+        "android": scope["native"],
         "windows_release": scope["windows"],
         "windows_address": scope["windows"] and address,
         "macos": scope["macos"],
@@ -39,6 +40,8 @@ def requirements(scope: dict[str, bool], event: str, ref: str) -> tuple[dict[str
         "simulator": scope["platform"],
         "core": True,
         "debug": scope["native"],
+        "device_engine": scope["native"],
+        "sim_engine": scope["native"],
         "release": scope["native"] and scope["macos_release"],
     }
     return jobs, sections

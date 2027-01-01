@@ -4,14 +4,14 @@
 
 - Port: [files.rs](../../crates/ito-ports/src/files.rs) (`FileRoot`, `ManagedDriver`, `FileStore`), [files/lease.rs](../../crates/ito-ports/src/files/lease.rs), [files/managed.rs](../../crates/ito-ports/src/files/managed.rs) (`ManagedWrite`)
 - [PayloadRoot::read_group](../../crates/ito-ports/src/files/payload.rs) returns a [ManagedRead](../../crates/ito-ports/src/files/read.rs) for exact reads under a shared lock.
-- [Files](../../crates/ito-runtime/src/files.rs) owns release and [creation](../../crates/ito-runtime/src/files/creation.rs). [Files::playback](../../crates/ito-runtime/src/files/reader.rs) groups verified reads by caller, task and selection.
+- [Files](../../crates/ito-runtime/src/files.rs) owns release and [creation](../../crates/ito-runtime/src/files/creation.rs). [Files::playback](../../crates/ito-runtime/src/files/reader.rs) groups verified reads by caller, task and selection. See [export and deletion](export-and-delete.md) for copy authority and custody after release.
 - [files/metainfo.rs](../../crates/ito-runtime/src/files/metainfo.rs) loads a live envelope or attaches one trusted extraction to a legacy claim.
 - Adapter: [root.rs](../../adapters/ito-fs/src/root.rs) (`Root::register`), [guard.rs](../../adapters/ito-fs/src/guard.rs) (`Drain`, `PayloadGuard`), [write_handle.rs](../../adapters/ito-fs/src/write_handle.rs), [pin.rs](../../adapters/ito-fs/src/pin.rs), [stamp.rs](../../adapters/ito-fs/src/stamp.rs)
 - [`create_private_directory`](../../adapters/ito-fs/src/root.rs) creates the last component for application state or a future root. It uses the same pinned ancestors as registration and leaves the child unsealed. The [fixture](../../tests/src/directory.rs) delegates to this entry on both platforms.
 - [Unix root registration](../../adapters/ito-fs/src/os/unix/lineage.rs) owns a separate
   host lock. [Closing a root](../../adapters/ito-fs/src/root/tests.rs) hands off that
   lock even across a fork. Keep ancestor, writer and reader locks independent.
-- [os.rs](../../adapters/ito-fs/src/os.rs) selects the backend at compile time. Both backends pin ancestors and recheck names. The [Unix backend](../../adapters/ito-fs/src/os/unix.rs) uses [extended attributes](../../adapters/ito-fs/src/os/unix/attributes.rs).
+- [os.rs](../../adapters/ito-fs/src/os.rs) selects the backend at compile time. Both recheck names from pinned directories. [Mobile](../decisions/mobile-storage.md) starts at the app-private parent. The [Unix backend](../../adapters/ito-fs/src/os/unix.rs) uses [extended attributes](../../adapters/ito-fs/src/os/unix/attributes.rs).
 - The [Windows backend](../../adapters/ito-fs/src/os/windows.rs) uses [relative opens](../../adapters/ito-winfs-sys/src/open.rs), [protected ACLs](../../adapters/ito-winfs-sys/src/privacy.rs), [identity locks](../../adapters/ito-fs/src/os/windows/locks.rs) and [named streams](../../adapters/ito-winfs-sys/src/open/stream.rs). `Root::create_and_register` creates only the last component.
 - [Managed paths](../../adapters/ito-fs/src/os/windows/lineage.rs) check [cloud membership](../../adapters/ito-winfs-sys/src/open/cloud.rs)
   once on the pinned parent before creation or on the final directory when opening it.
@@ -94,7 +94,7 @@ verification and a fresh [playback](playback.md) decision can authorize delivery
 
 ## Must not break
 
-- Every path component is resolved from a pinned directory. Links and non-regular files are refused.
+- Resolve each component below the trusted starting point from a pinned directory. Links and non-regular files are refused.
 - A driver receives the whole verified group or nothing. It never sees a path.
 - First registration needs an empty, locally owned, private directory. A partial or foreign seal is never repaired.
 - A failed write can change bytes. Revoke coverage. Report `OutputFull` for space or quota exhaustion and `OutcomeUnknown` for other uncertain writes. Never repeat the write on this evidence.

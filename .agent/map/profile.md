@@ -10,12 +10,12 @@ and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) dist
 to every runtime entry. No runtime entry depends on this crate.
 
 Inspect a [torrent](../../crates/ito-profile/src/torrent.rs) before admission. The application owns `ManagedProfile`, `ProfileClient`, [`Subscription`](watch.md) and
-[`PlaybackReader`](playback.md). Their methods take `&self`. The [compile-time checks](../../crates/ito-profile/tests/host.rs)
-require `Send + Sync + 'static` for all four and for each delivered `ListUpdate`. Share a handle
+[`PlaybackReader`](playback.md), plus [`Export`](export-and-delete.md) for a requested copy. Their methods take `&self`. The [compile-time checks](../../crates/ito-profile/tests/host.rs)
+require `Send + Sync + 'static` for these five handles and for each delivered `ListUpdate`. Share a handle
 through `Arc` or clone a client to keep its grant. Calling `client` again for the same
 principal replaces that grant. Only the profile owns [shutdown](shutdown.md).
 
-[Managed calls](../decisions/managed-waits.md) use [one deadline](../../crates/ito-profile/src/shared/waiting.rs) for definite refusals.
+[Managed calls](../decisions/managed-waits.md) use [one deadline](../../crates/ito-profile/src/shared/waiting.rs) per admission. Active export streams budget each verified read and store step.
 Release the task edit on every attempt. Only a paused recheck can deny resume until retirement.
 [Opening](../../crates/ito-profile/src/profile/startup.rs) drops every reservation before retrying a database,
 process or root lock. Creation and restore can already have published the database and never retry.

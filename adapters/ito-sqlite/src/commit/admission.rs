@@ -16,13 +16,28 @@ pub(super) enum Decision {
     Fresh(window::Valid),
 }
 
-pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Result<Decision> {
+pub(super) fn check(
+    db: &Connection,
+    clock: &dyn Clock,
+    request: Request,
+    deleting: bool,
+) -> Result<Decision> {
     let scope = request.scope;
     authority::check(db, scope)?;
+    if deleting {
+        let Command::Remove(command) = request.command else {
+            return Err(StoreError::InvalidPlan);
+        };
+        if !authority::owns(db, scope, command.task)? {
+            return Err(StoreError::Unauthorized);
+        }
+    }
     if request.window.history != scope.history() {
         return Err(StoreError::WrongEpoch);
     }
-    if let Some(receipt) = receipt::lookup(db, scope, request.command.id(), Some(request))? {
+    if let Some(receipt) =
+        receipt::lookup(db, scope, request.command.id(), Some((request, deleting)))?
+    {
         return Ok(Decision::Replay(receipt));
     }
     let window = window::check(db, clock, request)?;
@@ -46,7 +61,7 @@ pub(super) fn visible(db: &Connection, scope: Scope, task: TaskId) -> Result<Opt
 }
 
 pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Result<Admission> {
-    let window = match check(db, clock, input)? {
+    let window = match check(db, clock, input, false)? {
         Decision::Replay(receipt) => return Ok(Admission::Replay(receipt)),
         Decision::Fresh(window) => window,
     };

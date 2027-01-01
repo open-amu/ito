@@ -647,6 +647,7 @@ dependencies = [
  "ito-volume-sys",
  "ito-winfs-sys",
  "rusqlite",
+ "rustix",
  "sha2 0.10.9",
  "tempfile",
 ]

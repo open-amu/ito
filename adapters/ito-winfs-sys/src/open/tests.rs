@@ -1,6 +1,7 @@
 //! Exercise actual NT opens. A matching bug in the stamp writer and reader
 //! must not be able to hide a stamp on the wrong object or stream.
 
+mod deletion;
 mod entries;
 mod sparse;
 
@@ -248,6 +249,14 @@ fn a_junction_counts_as_an_entry_but_never_grants_access_to_its_target() -> io::
         io::ErrorKind::PermissionDenied
     );
     let link = pin(&scratch.path().join(name))?;
+    assert!(deletion(&parent, name).is_err());
+    assert!(deletion(&link, "item".as_ref()).is_err());
+    let item = OsStr::new("original");
+    drop(child(&parent, item, Kind::CreateFile)?);
+    let held = deletion(&parent, item)?;
+    assert!(isolate(&held, &link, "item".as_ref()).is_err());
+    drop(held);
+    assert!(entry_exists(&parent, item)?);
     assert!(child(&link, "item".as_ref(), Kind::CreateFile).is_err());
     assert!(flush_handle(&link).is_err());
     assert!(is_empty(&link).is_err());

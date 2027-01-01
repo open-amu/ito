@@ -7,13 +7,18 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 配置、受管配置 | profile, `ManagedProfile`, `ito-profile` | One store, its files, credentials and download sessions assembled and driven by Ito | Network settings belong to an individual profile |
+| 语言绑定 | `bindings`, `ito-uniffi`, `ito-bindgen`, `ito-ffi` | Optional ABI conversion and code generation adapter, packaging the managed types and methods directly | No independent facade, queue or SDK |
+| 联网配置参数、确认结果 | `NetworkInputs`, `NetworkReceipt` | Checked network settings and the host's single confirmed network snapshot across the language boundary | No additional networking policy |
+| 移动目标 | `mobile`, `Mobile` | Cross-compile a verified arm64 bridge against the selected NDK or Apple SDK | No hardware approval or independent exit evidence |
+| 分享目标参数 | `SharingInputs` | Owned condition lists for the same checked sharing goals at the language boundary | No policy or session state |
+| 打开配置的参数 | `OpenInputs` | Data-only parameters for the default profile providers across a language boundary | No foreign service implementations |
 | 配置客户端 | `ProfileClient` | One principal's entry to an open managed profile | The tracker client serves a different role |
 | 引擎信息 | `EngineInfo`, `info` | Version, included backends and capabilities of this managed build | No current permission to use a capability |
 | 配置错误的处理 | `ErrorAction`, `ProfileError::action` | Next step for a failed call, preserving an unknown outcome | A task obstacle has a separate TaskAction |
 | 每位用户的任务上限 | `set_task_limit` | Limit output claims per principal, including draining removals | Independent of identity reservation limits |
 | 受管配置选项、配置错误 | `ProfileOptions`, `ProfileError` | Host directories, key provider, resolver and the outcome of one blocking call | No session or epoch allocation by the application |
 | 等待预算 | `wait_budget`, `call_until` | One deadline across all retries of a definite refusal. An explicit timeout replaces the default | No deadline authorizes a second uncertain write |
-| 主动取消、已取消 | `cancel`, `ProfileError::Cancelled` | Withdraw one managed subscription or playback reader and interrupt its wait. Repeated calls have no additional effect | `ProfileError::Closed` ends profile admission |
+| 主动取消、已取消 | `cancel`, `ProfileError::Cancelled` | Withdraw one subscription, reader or export. Repeated calls have no additional effect. A spent rename grant can leave an unknown outcome | `ProfileError::Closed` ends profile admission |
 | 受管配置关停 | `ManagedProfile::shutdown` | Stop admission once and share the final coordinator result across callers with independent timeouts | A timeout never releases ownership |
 | 内部请求 | `Submission`, `issue_window`, `request_id` | Retain the same history-bound window through certain refusals of one command | A different expected version requires a fresh command |
 | 选中的文件 | `requested_files` | Authorized current, pending or displaced membership in one snapshot | Highest rejected version can differ |
@@ -22,11 +27,11 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 任务受阻原因、可用操作 | `TaskBlocker`, `TaskAction` | A current obstacle and what the caller can do to resolve it | Not a durable intent change |
 | 任务视图、任务状态 | `TaskView`, `TaskStatus` | One authorized projection and observations for that intent | An observation cannot grant permission |
 | 当前活动、等待原因 | `Activity`, `WaitReason` | Exactly one current activity, including an automatic wait or a blocker | Not a command or a durable phase |
-| 发现状态、发现问题 | `Discovery`, `DiscoveryIssue` | Tracker availability and remaining interval independent of transfer | A discovery failure can coexist with downloading |
+| 发现状态、发现问题 | `Discovery`, `DiscoveryIssue` | Tracker, DHT and PEX availability and remaining interval independent of transfer | A discovery failure can coexist with downloading |
 | 流量、流量观测 | `Traffic`, `Flow` | Sampled rates and a live peer count. Flow retains the sample behind them | Cumulative bytes belong to the sharing view |
 | 当前任务、当前投影 | `Watch::current`, `WatchStore::current` | The caller's authorized task and its public projection at the same committed revision, including that revision's sequence and selection refusal | Never a replay cursor |
 | 损坏的传输 | `Transfer::Damaged` | A failed piece readback requires a new writer and a paused recheck | Settle issued controls and drain readers before retirement. Removal still uses stop |
-| 连续损坏、连续健康观测 | `DamageWindow`, `Healthy`, `Parked::Damaged`, `TaskBlocker::Damaged` | The third damaged writer suspends automatic retries for this intent unless a replacement has stayed healthy for one minute | Count each retired writer once. Checking and repairing do not count as healthy time. A later command or profile reopen clears the count |
+| 连续损坏、连续健康观测 | `DamageWindow`, `Healthy`, `Parked::Damaged`, `TaskBlocker::Damaged` | The third damaged writer suspends automatic retries for this intent unless a replacement has stayed healthy for one minute | Count each retired writer once. Checking and repairing do not count as healthy time. A changed download intent or profile reopen clears the count. Sharing edits alone preserve it |
 | 会话限制 | `Hold`, `Local` | What the session must resolve before more work, with a space failure scoped to one control version | Independent of the driver's transfer observation |
 | 任务等待安排 | `Parking`, `Parked` | Admission outcome for the current intent or the original worker lost until shutdown | A host-facing reason never drives admission |
 | 联网观察、公告结果汇总 | `RouteFact`, `Review`, `AnnounceResult` | A route can be open, waiting for its writer or restricted. Only an open route supplies discovery results | No permission to send |

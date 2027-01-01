@@ -102,21 +102,25 @@ jobs:
           ./tools/ci/remount.sh tests/target/debug/remount_probe core "$FILESYSTEM"
 
   windows_core:
-    name: Core (Windows)
+    name: Core (Windows, ${{ matrix.suite }})
     runs-on: windows-2025
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [workspace, contracts]
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
-      - name: Check default Rust packages and non-native contracts with x64 MSVC
+      - name: Check ${{ matrix.suite }} with x64 MSVC
         shell: pwsh
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $vs) { throw 'MSVC x64 tools not found' }
           $env:VSDEVCMD = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py'
+          cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py windows-core ${{ matrix.suite }}'
           exit $LASTEXITCODE
 
   native:
@@ -229,6 +233,23 @@ jobs:
       - name: Report native object reuse
         if: always()
         run: ccache --show-stats
+
+  android:
+    name: Mobile engine (Android arm64)
+    needs: plan
+    if: needs.plan.outputs.native == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-native
+      - name: Prepare the arm64 toolchain
+        run: |
+          rustup target add aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;27.2.12479018'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Link and inspect the Android engine
+        run: ./tools/check.sh mobile aarch64-linux-android
 
   platforms:
     name: Platform ${{ matrix.target }} (release)
@@ -360,6 +381,8 @@ jobs:
       darwin: ${{ steps.darwin.outcome }}
       ios: ${{ steps.ios.outcome }}
       simulator: ${{ steps.simulator.outcome }}
+      device_engine: ${{ steps.device_engine.outcome }}
+      sim_engine: ${{ steps.sim_engine.outcome }}
       core: ${{ steps.core.outcome }}
       debug: ${{ steps.debug.outcome }}
       release: ${{ steps.release.outcome }}
@@ -400,13 +423,21 @@ jobs:
         id: release
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' && needs.plan.outputs.macos_release == 'true' }}
         run: ./tools/check.sh native --release
+      - name: Link and inspect the iOS engine
+        id: device_engine
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+        run: ./tools/check.sh mobile aarch64-apple-ios
+      - name: Load and reopen the engine in a disposable simulator
+        id: sim_engine
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+        run: ./tools/check.sh mobile aarch64-apple-ios-sim --exercise
       - name: Report native object reuse
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
         run: ccache --show-stats
 
   result:
     name: CI result
-    needs: [plan, core, core_replay, windows_core, native, native_replay, network, platforms, windows_release, windows_address, macos]
+    needs: [plan, core, core_replay, windows_core, native, native_replay, network, platforms, android, windows_release, windows_address, macos]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

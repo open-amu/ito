@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
 impl ManagedProfile {
     /// Read the last committed profile totals. Reading them never confirms
     /// the environment for this open or grants a session network access.

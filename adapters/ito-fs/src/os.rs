@@ -1,17 +1,21 @@
 //! Choose one file backend at compile time. Callers specify intent, never OS flags.
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) mod publish;
+
+#[cfg(unix)]
 mod unix;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 use unix as backend;
 #[cfg(windows)]
 use windows as backend;
 
 #[cfg(unix)]
 pub(crate) type Registration = ito_volume_sys::HostLock;
+#[cfg(unix)]
+pub(crate) use unix::clone_or_create;
 #[cfg(windows)]
 pub(crate) type Registration = std::fs::File;
 

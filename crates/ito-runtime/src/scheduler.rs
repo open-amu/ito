@@ -37,7 +37,7 @@ pub use crate::service::{Queued, Reply};
 use control::{CONTROL_BYTES, MAX_CONTROL_BYTES};
 use ledger::{Lane, Ledger};
 pub use limits::{Capacity, Limits};
-pub(crate) use permit::{DrainSlot, Permit};
+pub(crate) use permit::{DrainSlot, ExportSlot, Permit};
 
 const REQUEST_BYTES: usize = size_of::<Request>() + size_of::<Result<Receipt, ServiceError>>();
 /// Shared by every endpoint and worker for one open profile. Acquisition

@@ -9,6 +9,7 @@
 | 能力 | 真实后端 | 强杀后恢复 | 测试 |
 |---|---|---|---|
 | 添加、暂停、继续、移除、重复提交 | 已测 | 已测 | [restart.rs](../../tests/faults/restart.rs)、[intent.rs](../../tests/contracts/intent.rs) |
+| [导出和删除](../design/export-and-delete.md) | 已测 | 本地 APFS 上测过改名前后、隔离和清理中断，未测拔盘 | [八处强退并重开两次](../../.agent/evidence/export-and-delete.md) |
 | 答复丢失后查询，不重复创建 | 已测 | 已测 | [lost_reply.rs](../../tests/faults/lost_reply.rs)、[delivery.rs](../../tests/contracts/delivery.rs) |
 | 程序与后端同时死亡 | 已测，需要[退出证明](../platforms/README.md#进程退出证明) | 已测 | [lost_writer.rs](../../tests/faults/lost_writer.rs)、[offline.rs](../../tests/faults/offline.rs) |
 | Windows 11 x64 接手首次封存前的任务 | [重新挂载检查](../platforms/windows.md#重新挂载检查)用测试后端 | 本地 NTFS 上已测强行结束和连续打开两次，范围见[实测记录](../../.agent/evidence/windows-exit-proof.md) | [丢锁与重开](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen.rs)、[句柄继承](../../tests/platform/windows/locks/inheritance.rs) |

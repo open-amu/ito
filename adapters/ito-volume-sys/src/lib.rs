@@ -1,13 +1,19 @@
 //! Host lock handoff, registered volume queries and Darwin writeback.
-#![cfg(any(target_os = "linux", target_os = "macos", windows))]
+#![cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "ios",
+    windows
+))]
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod darwin;
 #[cfg(unix)]
 mod host_lock;
 #[cfg(unix)]
 pub use host_lock::HostLock;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod linux;
 #[cfg(test)]
 mod tests;
@@ -69,17 +75,18 @@ impl VolumeId {
 
 /// Query a borrowed directory synchronously. Reject registration if the
 /// filesystem cannot report a persistent identity. Never substitute a
-/// mount number or a device-derived statfs identifier. On macOS require
+/// mount number or a device-derived statfs identifier. On macOS and iOS require
 /// local APFS or journaled HFS+ with ownership enabled before sealing a root.
+/// Android needs the same filesystem query as Linux even in app storage.
 /// Windows requires NTFS with persistent ACLs and named streams. The caller
 /// must separately verify the local drive root and its ancestors.
 pub fn volume_id(file: &File) -> io::Result<VolumeId> {
     if !file.metadata()?.is_dir() {
         return Err(io::ErrorKind::NotADirectory.into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     return VolumeId::new(darwin::uuid(file)?, None);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     return linux::identify(file);
     #[cfg(windows)]
     windows::identify(file)

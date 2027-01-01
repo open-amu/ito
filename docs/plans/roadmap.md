@@ -43,15 +43,15 @@
 - [x] [Windows 移植](windows-port.md)，支持 Windows 11 x64 的本地 NTFS。
 - [x] [受管配置](managed-profile.md)已能自行推动任务，公开种子断开后可以重新连接已知对端。
 - [x] [任务状态](task-status.md)保留上次存盘的选集进度，也能显示实时进度、速度和等待原因。
-- [ ] [宿主接口](host-interface.md)：一次添加、自动重试和续期、用正常的名字保存文件、受阻后能解开、DHT 和 PEX，以及更快的重新打开
+- [x] [宿主接口](host-interface.md)已接入一次添加、自动重试和续期、可读文件名、解除阻塞、DHT 和 PEX。已标记的方法能生成 Kotlin 和 Swift 代码并通过编译。
 - [ ] [会话、排队和做种](sessions-and-seeding.md)：下完就能播放，没有来源的任务让位，一个会话给很多种子做种
 - [ ] [任务管理](task-management.md)：多个保存目录、排队顺序、单任务限速和跟踪器管理
 - [x] [边下边播时的重复下载](playback-cancels.md)，已测量受管宿主首次读取和拖动后的等待时间，以及多收的字节数。是否调整调度留给维护者决定。
 - [x] [监听、uTP 和 IPv6](listening-and-ipv6.md)已接入受管配置，已在隔离网络验证入站连接、纯 IPv6 下载和端口映射。手机和双网卡另行验收。
-- [ ] [移动端引擎](mobile-engine.md)：在 Android 和 iOS 上编译、保存和恢复
+- [ ] [移动端引擎](mobile-engine.md)：已交叉编译，私有路径、挂起和恢复仍待真机核对
 - [ ] [各平台待验收项目](mobile-and-desktop-checks.md)
 - [ ] [磁盘支持](volume-support.md)：exFAT、FAT32 和网络共享
-- [ ] [导出和删除文件](export-and-delete.md)
+- [ ] [导出和删除文件](export-and-delete.md)，另存副本和确认删除已接入。还要核实拔盘、锁的回收和 HTTP 改名
 - [ ] [Kotlin SDK](kotlin-sdk.md)：Android、iOS 和桌面应用接入。放在单独的仓库里，暂不开始
 - [ ] [HTTP 下载和更多后端](http-downloads.md)：aria2、Gopeed，以及更换后端
 - [ ] [后台程序和远程管理](background-and-remote.md)：桌面后台程序、手机管理、多台设备

@@ -30,7 +30,7 @@ pub(crate) fn lock(path: &Path) -> Result<ProfileLock> {
     let file = {
         let mut name = path.as_os_str().to_owned();
         name.push(".ito-lock");
-        std::fs::OpenOptions::new()
+        crate::open::lock_options(path)?
             .read(true)
             .write(true)
             .create(true)

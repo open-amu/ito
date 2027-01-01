@@ -106,7 +106,7 @@ Ito 优先使用标为 UTF-8 且能解码的名字。普通名字能按 UTF-8 �
 
 写者确认新选集后仍保持暂停。如果原文件已经放回、额外的硬链接也已去掉，可以在继续下载前正常关闭并重开受管配置。点继续后，Ito 会先[完整复检](crash-recovery.md#要核对多少)，只重新下载没有通过核验的分片。
 
-需要重新检查同一组文件时（例如怀疑磁盘上的数据坏了），先暂停，再用 `Selection::for_recheck` 重新提交同样的集合。
+需要重新检查同一组文件时，受管配置用 [`ProfileClient::recheck`](../plans/host-interface/unblocking.md#主动重新核对)，保留运行或暂停意图。自行装配的宿主可以先暂停，再用 `Selection::for_recheck` 重新提交同样的集合。
 
 ## 数量限制
 
@@ -121,7 +121,7 @@ Ito 优先使用标为 UTF-8 且能解码的名字。普通名字能按 UTF-8 �
 | `SelectionRequired`、`SelectionPending` | 有一次选择等着交给写者，调用 `drive_selection` |
 | `PauseRequired` | 先暂停，等确认后用新的版本再提交 |
 | `PayloadPinUnavailable` | 文件暂时打不开。提示用户检查磁盘，稍后再试。暂停和移除不受影响 |
-| `Unauthorized` | 选中的文件被删除或替换。可以改选别的文件。要重新下载它，需移除任务，释放后重新添加 |
+| `Unauthorized` | 先核实权限和原文件。原件确实缺失时，可在受管配置里主动复检，待取得独占权后补建。原位置有其他文件时不会覆盖 |
 | `SelectionReportTooLarge` | 文件太多，答复超出预算。调整限制后继续查询，不能重发 |
 
 ## 想继续了解

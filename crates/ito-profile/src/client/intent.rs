@@ -35,6 +35,7 @@ pub(super) fn check_version(
     Ok(actual)
 }
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
 impl ProfileClient {
     /// Pause and cancel any pending explicit recheck, even when paused.
     /// Otherwise repeating a pause leaves its version alone. An explicit
@@ -66,7 +67,9 @@ impl ProfileClient {
     ) -> Result<ControlVersion, ProfileError> {
         self.intent(task, expected, Desired::Removed)
     }
+}
 
+impl ProfileClient {
     fn intent(
         &self,
         task: TaskId,

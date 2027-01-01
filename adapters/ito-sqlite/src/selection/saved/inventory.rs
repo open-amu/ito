@@ -7,11 +7,11 @@ use ito_domain::{ExecutionId, Task, TaskId};
 use ito_ports::files::{MAX_SLOTS, Manifest, Payload};
 use rusqlite::Connection;
 
-pub(super) fn visit(
+pub(crate) fn visit(
     db: &Connection,
     owner: ExecutionId,
     count: usize,
-    mut accept: impl FnMut(Payload),
+    mut accept: impl FnMut(Payload) -> Result<()>,
 ) -> Result<Option<String>> {
     if !(1..=MAX_SLOTS).contains(&count) {
         return Err(StoreError::Corrupt);
@@ -31,7 +31,7 @@ pub(super) fn visit(
         } else if directory.as_deref() != top {
             return Err(StoreError::Corrupt);
         }
-        accept(item);
+        accept(item)?;
     }
     Ok(directory)
 }
@@ -43,7 +43,10 @@ pub(crate) fn locations(
 ) -> Result<Option<(Manifest, Vec<Payload>)>> {
     let owner = task.execution().id;
     let mut items = Vec::new();
-    visit(db, owner, count, |item| items.push(item))?;
+    visit(db, owner, count, |item| {
+        items.push(item);
+        Ok(())
+    })?;
     if items.is_empty() {
         return Ok(None);
     }
@@ -77,7 +80,7 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
         let owner = ExecutionId::new(row.get(0)?).ok_or(StoreError::Corrupt)?;
-        visit(db, owner, row.get(1)?, |_| {})?;
+        visit(db, owner, row.get(1)?, |_| Ok(()))?;
     }
     Ok(())
 }

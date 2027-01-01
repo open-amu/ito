@@ -5,7 +5,7 @@
 mod tests;
 
 use super::{
-    FileId, Group, PlaybackReader, ProfileClient, ProfileError, StoreFailure, TaskId,
+    FileId, Group, PlaybackReader, ProfileClient, ProfileError, ReaderFile, StoreFailure, TaskId,
     reader::Requests,
 };
 use ito_domain::{Creation, Desired, SelectionStatus};
@@ -34,6 +34,7 @@ impl ProfileClient {
         let deadline = Instant::now()
             .checked_add(timeout)
             .ok_or(StoreFailure::OutOfRange)?;
+        let file = ReaderFile::Playback(file);
         let (group, lease) = self
             .shared
             .call_until(deadline, || self.acquire(task, file, deadline, None))?;
@@ -43,11 +44,12 @@ impl ProfileClient {
     pub(super) fn acquire(
         &self,
         task: TaskId,
-        file: FileId,
+        target: ReaderFile,
         deadline: Instant,
         reader: Option<&PlaybackReader>,
     ) -> Result<(Group, Arc<Requests>), ProfileError> {
         let shared = &self.shared;
+        let file = target.file_id();
         let edit = shared.exclusive(task)?;
         let current = self.task(task)?;
         if let Some(reader) = reader {
@@ -67,6 +69,9 @@ impl ProfileClient {
         }
         if current.desired() == Desired::Removed || current.is_released() {
             return Err(ProfileError::ReaderClosed);
+        }
+        if let ReaderFile::Export(grant) = target {
+            self.check_export(grant)?;
         }
         if matches!(current.creation(), Creation::Rejected(..))
             || current.selection().is_none()
@@ -95,9 +100,10 @@ impl ProfileClient {
             if paused && !(complete && matches!(current.creation(), Creation::Bound(..))) {
                 return Err(StoreFailure::StalePlan.into());
             }
-            if paused
-                || current.creation() == Creation::Ready
-                || shared.demand.reader_pending(&current, now)
+            if matches!(target, ReaderFile::Playback(_))
+                && (paused
+                    || current.creation() == Creation::Ready
+                    || shared.demand.reader_pending(&current, now))
             {
                 // Demand can displace a writer before a playback grant exists.
                 // Never register it for a file outside the effective choice.
@@ -135,7 +141,7 @@ impl ProfileClient {
         };
         let reply = shared
             .playback
-            .enqueue(shared, group, file, deadline, reader)?;
+            .enqueue(shared, group, target, deadline, reader)?;
         drop(edit);
         if let Some(reader) = reader {
             reader.waiting(reply.interrupt)?;
@@ -146,6 +152,9 @@ impl ProfileClient {
         shared.ensure_open()?;
         if let Some(reader) = reader {
             reader.check_reply(shared)?;
+        }
+        if let ReaderFile::Export(grant) = target {
+            self.check_export(grant)?;
         }
         let lease = match response {
             Ok(Ok(lease)) => lease,

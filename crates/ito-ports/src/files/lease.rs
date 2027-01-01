@@ -97,4 +97,10 @@ impl<F: FileRoot> DrainLease<F> {
     pub fn verified(&self) -> (ProfileId, &Arc<Manifest>) {
         (self.profile, &self.manifest)
     }
+
+    /// Borrow the physical guard for a checked operation without allowing
+    /// the manifest or owner to change until the guard is returned.
+    pub fn guard(&self) -> &F::Drain {
+        &self._drain
+    }
 }

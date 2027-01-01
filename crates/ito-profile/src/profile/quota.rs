@@ -5,6 +5,7 @@ use super::{ManagedProfile, PrincipalId, ProfileError};
 #[cfg(test)]
 mod tests;
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
 impl ManagedProfile {
     /// Limit a principal's tasks until their output claims are released,
     /// including paused and removed tasks still holding files. This does not

@@ -297,6 +297,7 @@ fn managed_objects_and_list_updates_are_owned_and_shareable() {
     owned::<ProfileClient>();
     owned::<PlaybackReader>();
     owned::<Subscription>();
+    owned::<ito_profile::Export>();
     owned::<ListUpdate>();
     owned::<ito_profile::Torrent>();
     owned::<ito_profile::FileEntry>();

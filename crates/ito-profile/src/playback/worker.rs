@@ -80,20 +80,37 @@ fn run(
         }
         for open in batch {
             let reader = open.check().and_then(|()| {
-                let (lease, reader) = Lease::open(&mut owner, &wake, open.file)?;
+                let (lease, reader) = Lease::open(&mut owner, &wake, open.file.file_id())?;
                 leases.push(lease);
                 // A caller can abandon the open while the file system
                 // is blocked. Its reply must not consume newer demand.
                 open.check()?;
-                // A late client reply could otherwise consume a request
-                // for a successor that kept this same control version.
-                shared
-                    .demand
-                    .reader_opened(group.task, group.control_version);
+                if let super::ReaderFile::Export(grant) = open.file {
+                    client.check_export(grant)?;
+                    // No piece alert exists for an empty member. Audit the
+                    // live writer's actual pins as direct open already does.
+                    if grant.file.length() == 0
+                        && let Some(driver) = driver.as_ref()
+                    {
+                        let task = client.task(group.task)?;
+                        if grant.execution() != task.execution()
+                            || grant.control_version != task.control_version()
+                        {
+                            return Err(ProfileError::ReaderClosed);
+                        }
+                        driver.check_transfer_files(&task)?;
+                    }
+                } else {
+                    // Consume demand here, before a late reply can displace
+                    // a successor's request. Exports have no such demand.
+                    shared
+                        .demand
+                        .reader_opened(group.task, group.control_version);
+                }
                 Ok(reader)
             });
             if let Some(review) = &direct {
-                review.opened(open.file, reader.as_ref().err());
+                review.opened(open.file.file_id(), reader.as_ref().err());
             }
             let _ = open.reply.try_send(reader);
         }

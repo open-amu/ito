@@ -9,6 +9,7 @@
 | `ito-engine` | Planning and reconciliation: facts in, plan or verdict out | Store connections, threads, driver calls, `std` |
 | `ito-runtime` | Use case entries: read, plan, commit, call the driver | SQL, native types, concrete adapters |
 | `ito-profile` | Assemble runtime entries, adapters and driver sessions for one managed profile | SQL, native bridge calls, independent planning policy |
+| Language adapters | Link the managed profile and convert values | A second facade, retries, task policy or access to the store |
 | Storage adapters | Transactions, migrations, durable mapping, authority checks per entry | Planning functions, driver calls |
 | Drivers and native bridge | Driver calls, evidence normalization, FFI and memory ownership | Writes to task tables, decisions about intent |
 

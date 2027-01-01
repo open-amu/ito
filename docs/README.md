@@ -34,6 +34,7 @@
 - [任务的一生](design/task-lifecycle.md)：从添加到移除
 - [数据怎样保存](design/storage.md)：数据库、授权、备份、升级
 - [文件归属](design/file-ownership.md)：保存目录、独占和放开
+- [导出副本和删除数据](design/export-and-delete.md)
 - [选择文件](design/file-selection.md)：选择和改选
 - [崩溃恢复](design/crash-recovery.md)：程序被强行结束之后
 - [播放](design/playback.md)：边下边播

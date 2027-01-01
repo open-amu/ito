@@ -6,6 +6,12 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
+| 删除授权、删除清单 | `deletion`, `DeletionReview`, `Consent`, `deletion_review`, `delete`, `deletion_status`, `DeletionStore`, `Deletion` | A separately confirmed removal bound to one control version and complete allocated set | Ordinary removal never deletes payloads |
+| 隔离和清理 | `DeletionMember`, `DeletionRecord`, `DeletionId`, `DeletionKey`, `DeletionPhase`, `DeletionPlan`, `DeletionFiles`, `DeletionLocation`, `reconcile_deletion`, `open::isolate`, `open::erase` | One recognized object after release, issued individually under a fresh exclusive drain, with independent inspection after interruption | Unknown objects and changed names cannot inherit a grant |
+| 导出副本 | `export`, `Export`, `ExportStore`, `ExportSource`, `ExportRecord`, `ExportPlan`, `ExportGuard` | One destination for one verified file under the original grant and claim | Never a transfer of the original |
+| 导出核对 | `ExportDecision`, `reconcile_export`, `ExportSlot` | One admitted inspection chooses whether to issue, confirm or report an existing copy | Never repeat an issued rename |
+| 导出阶段 | `ExportPhase`, `ExportStatus`, `Prepared`, `Publishing`, `Published` | Durable preparation, single publication right and verified result. Repeat calls inspect the same destination | A receipt alone cannot prove readability |
+| 导出目标、暂存文件 | `open::publication`, `ExportTarget`, `ExportStage`, `ExportStage::cancel`, `ExportProof`, `ExportDestination`, `ExportLocation` | A pinned parent with a no-replace leaf, a unique sibling and its independently checked length, identity and digest | A name or a hash alone cannot identify the file |
 | 种子、种子标题 | `Torrent`, `TaskTitle` | Parsed input and the bounded display name retained after release | No authority over a path |
 | 文件选择、首次选集 | `FileChoice`, `InitialSelection` | All payloads or explicit file IDs in canonical order, admitted with creation | The first group is pending until read back |
 | 清理后的文件名 | `TorrentNames`, `FileName`, `names`, `clean`, `canonical_encoding` | Portable title and relative names in native payload order, decoded from the canonical charset label when needed | Padding has no user file |

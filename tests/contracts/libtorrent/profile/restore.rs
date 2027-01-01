@@ -6,6 +6,154 @@ use ito_ports::store::StoreFailure;
 use ito_profile::{InstanceEpoch, InstanceId, ProfileError, Session};
 
 #[test]
+fn a_backup_before_ordinary_removal_cannot_recreate_cleaned_files_or_dispose_of_replacements() {
+    restored_group(false);
+    restored_group(true);
+}
+
+fn restored_group(replaced: bool) {
+    use ito_profile::{DeletionKey::Internal, DeletionPhase};
+    use std::fs;
+    use std::io::Write;
+
+    let db = ito_contracts::Database::temporary();
+    let root = ManagedDir::new().expect("root");
+    let opts = ProfileOptions::new(db.path(), root.path());
+    let backup = db.path().with_extension("backup");
+    let profile = ManagedProfile::create(opts.clone()).expect("create");
+    let original = client(&profile);
+    let torrent = torrent();
+    let key = host_id();
+    let row = original
+        .add(key, &torrent, only(1).paused())
+        .expect("first allocation");
+    let visible = original.files(row.task).expect("files")[0]
+        .saved_path
+        .clone()
+        .expect("allocated");
+    let group = |task: ito_profile::TaskId| {
+        let name: String = db
+            .reader()
+            .query_row(
+                "SELECT lower(hex(container_token)) FROM file_manifests
+                 JOIN executions USING(execution_id) WHERE task_id=?1 AND active=1",
+                [task.get()],
+                |r| r.get(0),
+            )
+            .expect("managed group");
+        root.path().join(".ito").join(name)
+    };
+    let base = group(row.task);
+    let edge = base.join("edge");
+    let checkpoint = base.join("checkpoint");
+    assert!(edge.is_file() && checkpoint.is_file());
+    profile.backup(&backup).expect("paused backup");
+    original
+        .remove(row.task, Some(row.control_version))
+        .expect("ordinary removal");
+    let settled = |app: &ProfileClient, phase: DeletionPhase| {
+        eventually(|| {
+            app.task_view(row.task).expect("task").record.released
+                && app.deletion_status(row.task).expect("cleanup")
+                    == [(Internal(0), phase), (Internal(1), phase)]
+        });
+    };
+    settled(&original, DeletionPhase::Removed);
+    assert_eq!(
+        profile.shutdown(Duration::from_secs(15)),
+        Ok(ShutdownState::Clean)
+    );
+    assert!(visible.is_file() && !edge.exists() && !checkpoint.exists());
+    if replaced {
+        fs::File::create_new(&edge)
+            .expect("unrecognized file")
+            .write_all(b"unrelated")
+            .expect("contents");
+    }
+    let preserved = || {
+        assert!(visible.is_file() && !checkpoint.exists());
+        if replaced {
+            assert_eq!(fs::read(&edge).expect("preserved"), b"unrelated");
+        } else {
+            assert!(!edge.exists());
+        }
+    };
+
+    let restored = ManagedProfile::restore(opts.clone(), &backup).expect("restore");
+    let app = client(&restored);
+    assert_ne!(app.scope().history(), original.scope().history());
+    assert!(
+        app.deletion_status(row.task)
+            .expect("no old grants")
+            .is_empty()
+    );
+    let review = restored.restore_review().expect("inventory");
+    if !ito_contracts::crash::temp_exit_proof() {
+        assert_eq!(review, None);
+        eventually(|| {
+            app.task_view(row.task).expect("blocked").status.activity
+                == Activity::Blocked(TaskBlocker::Restore)
+        });
+        assert_eq!(
+            restored.shutdown(Duration::from_secs(15)),
+            Ok(ShutdownState::Clean)
+        );
+        preserved();
+        return;
+    }
+    assert!(
+        restored
+            .verify_restore(&review.expect("clean handoff"))
+            .expect("verified")
+    );
+    assert_eq!(app.add(key, &torrent, only(1).paused()), Ok(row));
+    let version = app
+        .resume(row.task, Some(row.control_version))
+        .expect("resume original");
+    eventually(|| {
+        let view = app.task_view(row.task).expect("blocked");
+        let status = view.status.activity;
+        assert_eq!(view.record.creation, CreationStage::Ready);
+        assert!(
+            !matches!(
+                status,
+                Activity::Blocked(TaskBlocker::Backend | TaskBlocker::ExitProof)
+            ),
+            "{status:?}, replacement={replaced}"
+        );
+        status == Activity::Blocked(TaskBlocker::Files)
+    });
+    preserved();
+    app.remove(row.task, Some(version))
+        .expect("remove incomplete group");
+    settled(&app, DeletionPhase::Skipped);
+    let fresh = app
+        .add(host_id(), &torrent, only(1).paused())
+        .expect("add again");
+    assert_ne!(fresh.task, row.task);
+    let new_group = group(fresh.task);
+    assert_ne!(new_group, base);
+    assert!(new_group.join("edge").is_file() && new_group.join("checkpoint").is_file());
+    let new_file = app.files(fresh.task).expect("files")[0]
+        .saved_path
+        .clone()
+        .expect("fresh payload");
+    assert_ne!(new_file, visible);
+    assert_eq!(
+        restored.shutdown(Duration::from_secs(15)),
+        Ok(ShutdownState::Clean)
+    );
+    let reopened = ManagedProfile::open(opts).expect("open verified history");
+    settled(&client(&reopened), DeletionPhase::Skipped);
+    assert_eq!(
+        reopened.shutdown(Duration::from_secs(15)),
+        Ok(ShutdownState::Clean)
+    );
+    assert!(new_file.is_file());
+    preserved();
+}
+
+#[test]
 fn a_valid_backup_replaces_a_damaged_profile_and_preserves_the_original_files() {
     let db = ManagedDir::new().expect("database");
     let root = ManagedDir::new().expect("root");

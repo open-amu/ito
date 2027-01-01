@@ -13,6 +13,7 @@
     "ito-engine"
   ],
   "ito-profile": [
+    "ito-uniffi",
     "ito-domain",
     "ito-ports",
     "ito-engine",
@@ -84,8 +85,7 @@
     "ito-remote"
   ],
   "ito-ffi": [
-    "ito-domain",
-    "ito-ports",
     "ito-profile"
-  ]
+  ],
+  "ito-uniffi": []
 }

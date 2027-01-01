@@ -27,7 +27,7 @@ fn stalled_reader(
     let reader = PlaybackReader::new(
         &app.shared,
         group,
-        FileId::new(1).expect("file"),
+        ReaderFile::Playback(FileId::new(1).expect("file")),
         lease.clone(),
     );
     (reader, lease)
@@ -123,9 +123,14 @@ fn a_full_queue_discards_expired_opens_before_refusing_the_next_call() {
     let file = FileId::new(1).expect("file");
     let now = std::time::Instant::now();
     let expired = (0..wake::OPEN_LIMIT)
-        .map(|_| wake.open(file, now, None).expect("slot"))
+        .map(|_| {
+            wake.open(ReaderFile::Playback(file), now, None)
+                .expect("slot")
+        })
         .collect::<Vec<_>>();
-    let current = wake.open(file, now + WAIT, None).expect("new open");
+    let current = wake
+        .open(ReaderFile::Playback(file), now + WAIT, None)
+        .expect("new open");
     let opens = wake.take(true, Duration::ZERO).expect("one live request");
     assert_eq!(opens.len(), 1);
     for open in expired {
@@ -155,8 +160,12 @@ fn a_handoff_retries_queued_and_in_flight_opens_under_their_original_deadlines()
     let wake = PlaybackWake::default();
     let file = FileId::new(1).expect("file");
     let open = || {
-        wake.open(file, std::time::Instant::now() + WAIT, None)
-            .expect("queued")
+        wake.open(
+            ReaderFile::Playback(file),
+            std::time::Instant::now() + WAIT,
+            None,
+        )
+        .expect("queued")
     };
     let first = open();
     let batch = wake.take(false, WAIT).expect("admitted");

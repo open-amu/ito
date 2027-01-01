@@ -9,6 +9,9 @@ decided, why, and what would justify opening it again.
 | [linux-replays](linux-replays.md) | Give each core replay its own runner and overlap independent native suites within a mount |
 | [exit-needs-independent-proof](exit-needs-independent-proof.md) | Only a qualified process-lifetime lock can replace the independent process survey for an in-process writer |
 | [recorded-completion](recorded-completion.md) | Record the last seal for the effective choice and carry it only across a valid handoff |
+| [export-and-delete](export-and-delete.md) | Issue a rename once and delete only reviewed allocations after release |
+| [mobile-storage](mobile-storage.md) | Start at private app parents, retain volume checks and withhold exit proof |
+| [language-bindings](language-bindings.md) | Generate direct calls with an optional adapter and no second host |
 | [requested-recheck](requested-recheck.md) | A receipt requests fresh evidence for the current selection without changing download intent |
 | [replacing-missing-files](replacing-missing-files.md) | Preserve physical custody until a missing member has a fresh durable identity |
 | [recovery-reviews](recovery-reviews.md) | A managed caller may return reviewed facts only with independent verification |
@@ -22,7 +25,7 @@ decided, why, and what would justify opening it again.
 | [saved-files](saved-files.md) | Keep private support files and pinned visible names under one root and one claim |
 | [torrent-names](torrent-names.md) | Bind portable names to native slots and retain only the title on release |
 | [list-updates](list-updates.md) | One managed list position through paging, pruning and transient observations |
-| [managed-waits](managed-waits.md) | One deadline per managed call, renewable custody only on verified delivery |
+| [managed-waits](managed-waits.md) | One deadline per admission, renewable custody only on verified delivery |
 | [no-direct-reads](no-direct-reads.md) | Read alerts for live writers and verified, pinned groups after retirement |
 | [reads-through-own-handles](reads-through-own-handles.md) | All driver I/O goes through file handles that Ito verified |
 | [playback-decision-reuse](playback-decision-reuse.md) | One successful authorization is reused while the store is unchanged |

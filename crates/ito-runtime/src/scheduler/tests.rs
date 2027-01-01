@@ -264,3 +264,24 @@ fn shutdown_reserves_locks_once_and_rejects_a_permanently_oversized_flush() {
     drop(final_pass);
     assert!(scheduler.shutdown_budget(8192).is_ok());
 }
+
+#[test]
+fn one_export_leaves_room_for_its_own_direct_group_and_an_urgent_stop() {
+    let scheduler = Scheduler::default();
+    let baseline = scheduler.usage().expect("ledger");
+    let copy = scheduler.export_slot().expect("copy");
+    assert!(matches!(scheduler.export_slot(), Err(StoreFailure::Busy)));
+    let scratch = scheduler
+        .ordinary(selection_bytes().expect("whole selection"))
+        .expect("direct reader");
+    let stop = scheduler.urgent(512 * 1024).expect("stop");
+    drop((scratch, stop));
+    assert!(
+        !scheduler
+            .drain(std::time::Duration::ZERO)
+            .expect("copy still held")
+    );
+    drop(copy);
+    assert_eq!(scheduler.usage(), Ok(baseline));
+    let _next = scheduler.export_slot().expect("release");
+}

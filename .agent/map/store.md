@@ -35,7 +35,7 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 17.
+The last entry of `SCHEMA` is version 17. Its [copy and cleanup ledgers](export-and-delete.md) use scripts 049 and 050.
 [Migration 048](../../adapters/ito-sqlite/migrations/048_sharing_intents.sql)
 binds a [policy and its first proven stop](sharing.md) to the original
 receipt. After pruning, [check](../../adapters/ito-sqlite/src/checkpoint/sharing/intents/validate.rs)

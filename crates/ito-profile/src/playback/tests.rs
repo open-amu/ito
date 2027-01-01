@@ -10,21 +10,7 @@ mod waiting;
 use super::{wake::PlaybackWake, *};
 use std::{thread, time::Duration};
 
-// Use the real offline ingress for local pieces, including on reopen.
-// V1 siblings and normal profile fixtures still register tracked drivers.
-fn offline_v2(mut options: crate::ProfileOptions) -> crate::ProfileOptions {
-    options.offline_v2 = true;
-    options
-}
-
-fn offline_profile() -> (
-    std::sync::MutexGuard<'static, ()>,
-    tempfile::TempDir,
-    crate::ManagedProfile,
-    ProfileClient,
-) {
-    crate::fixture::profile_with(offline_v2)
-}
+use crate::fixture::{offline_profile, offline_v2};
 
 // A predecessor's result is still visible during a replacement scan.
 // A reader or an offline piece requires this writer's own seal and resume.
@@ -105,20 +91,20 @@ fn a_queued_open_prevents_an_idle_exit_and_the_last_close_prevents_new_admission
     let file = FileId::new(1).expect("file");
     let waiting = wake
         .open(
-            file,
+            ReaderFile::Playback(file),
             std::time::Instant::now() + Duration::from_secs(10),
             None,
         )
         .expect("open");
     let calls = wake.take(true, Duration::ZERO).expect("live");
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].file, file);
+    assert_eq!(calls[0].file.file_id(), file);
     drop(calls);
     assert!(waiting.result.recv().is_err());
     assert!(wake.take(true, Duration::ZERO).is_none());
     assert!(matches!(
         wake.open(
-            file,
+            ReaderFile::Playback(file),
             std::time::Instant::now() + Duration::from_secs(10),
             None
         ),
@@ -133,7 +119,7 @@ fn a_full_open_queue_refuses_more_and_shutdown_releases_every_waiter() {
     let waiting = (0..wake::OPEN_LIMIT)
         .map(|_| {
             wake.open(
-                file,
+                ReaderFile::Playback(file),
                 std::time::Instant::now() + Duration::from_secs(10),
                 None,
             )
@@ -142,7 +128,7 @@ fn a_full_open_queue_refuses_more_and_shutdown_releases_every_waiter() {
         .collect::<Vec<_>>();
     assert!(matches!(
         wake.open(
-            file,
+            ReaderFile::Playback(file),
             std::time::Instant::now() + Duration::from_secs(10),
             None
         ),

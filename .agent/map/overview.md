@@ -14,10 +14,11 @@ UI or remote API in this repository.
 | `crates/ito-engine` | planning and reconciliation | `no_std` |
 | `crates/ito-runtime` | use case entries, scheduler | calls store and drivers through ports |
 | [crates/ito-profile](../../crates/ito-profile/src/lib.rs) | managed profile assembly | composes runtime and adapters, enables libtorrent with `native` |
+| `adapters/ito-uniffi`, `adapters/ito-ffi` | [bindings and mobile builds](bindings.md) | converters, generator and linkage |
 | `adapters/ito-sqlite` | the store and [process lifetime lock](recovery.md#process-lifetime-lock) | one database per profile |
 | [adapters/ito-process-sys](../../adapters/ito-process-sys/src/lib.rs) | process identity | Linux, macOS and Windows observations for the SQLite adapter |
 | [adapters/ito-network-sys](../../adapters/ito-network-sys/src/lib.rs) | local network observations | interface assignments and default routes only |
-| `adapters/ito-fs`, [adapters/ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs) | managed files and stable volume identity | Linux, macOS and Windows x64 on NTFS. SQLite also checks the volume on Unix |
+| `adapters/ito-fs`, [adapters/ito-volume-sys](../../adapters/ito-volume-sys/src/lib.rs) | managed files and stable volume identity | Linux, macOS and Windows x64 on NTFS. SQLite also checks the volume on Unix. [Mobile probes](bindings.md) require private parents |
 | `adapters/ito-winfs-sys` | Windows handle operations, ACLs, locks, streams and flushing | file and SQLite adapters only |
 | `adapters/ito-tracker`, `adapters/ito-credentials` | tracker client, source vault and key stores | |
 | `adapters/ito-wintrust-sys` | Windows cache-only certificate chain verification | tracker adapter only |
@@ -25,7 +26,7 @@ UI or remote API in this repository.
 | `native/ito-lt-sys` | C++ bridge and FFI | needs feature `native` |
 
 Allowed edges are in [architecture.json](../../tools/architecture/architecture.json). It
-also lists crates that do not exist yet (`itod`, `ito-ffi`, `ito-aria2` and others).
+also lists crates that do not exist yet (`itod`, `ito-aria2` and others).
 The daemon and FFI reach the implementation through `ito-profile`.
 [Cargo fixtures](../../tools/architecture/test_cargo.py) reject the reverse dependency
 from `ito-runtime` even when declared only for tests.
@@ -39,6 +40,8 @@ from `ito-runtime` even when declared only for tests.
 | [Controls](../../crates/ito-runtime/src/control.rs) | `control` | [control](control.md) |
 | [Recovery](../../crates/ito-runtime/src/recovery.rs) | `recovery` | [recovery](recovery.md) |
 | [Files](../../crates/ito-runtime/src/files.rs) | `files` | [files](files.md), [selection](selection.md) |
+| [Export](../../crates/ito-runtime/src/export.rs) | `export` | [copy and publish](export-and-delete.md) |
+| [Deletion](../../crates/ito-runtime/src/deletion.rs) | `deletion` | [confirmation and cleanup](export-and-delete.md) |
 | [Sources](../../crates/ito-runtime/src/files/sources.rs) | `sources` | [sources-and-trackers](sources-and-trackers.md) |
 | [Playback](../../crates/ito-runtime/src/playback.rs) | `playback` | [playback](playback.md) |
 | [Checkpoints](../../crates/ito-runtime/src/checkpoint.rs) | `checkpoint`, `sharing` | [checkpoint-and-restart](checkpoint-and-restart.md), [sharing](sharing.md) |

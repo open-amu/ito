@@ -1,6 +1,8 @@
 //! Compile the pinned native inputs only on explicit opt-in. Source preparation
 //! belongs to tools/native/fetch.py and must never happen during a Cargo build.
 
+#[path = "build/mobile.rs"]
+mod mobile;
 #[path = "build/msvc.rs"]
 mod msvc;
 
@@ -15,8 +17,14 @@ use std::{
 
 // CMake reads CC and CXX only on the first configure of each build tree.
 // Keep paths and flags out of directory names while preserving unset values.
-fn compiler_cache_key(msvc: bool) -> String {
+fn compiler_cache_key(msvc: bool, mobile: Option<&mobile::Mobile>) -> String {
     let mut key = DefaultHasher::new();
+    // A different generated header set could leave stale includes in
+    // the tree. Keep the strict overlay inventory in both directions.
+    include_bytes!("../../tools/native/handshake_source.py").hash(&mut key);
+    if let Some(selected) = mobile {
+        selected.hash(&mut key);
+    }
     for variable in ["CC", "CXX"] {
         println!("cargo::rerun-if-env-changed={variable}");
         env::var_os(variable).hash(&mut key);
@@ -54,11 +62,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let target_os = env::var("CARGO_CFG_TARGET_OS")?;
     let target = env::var("TARGET")?;
     let msvc = target_os == "windows" && target == "x86_64-pc-windows-msvc";
-    if target != env::var("HOST")? || !(msvc || matches!(target_os.as_str(), "macos" | "linux")) {
+    let host = env::var("HOST")?;
+    let mobile = mobile::Mobile::select(&host, &target, &target_os)?;
+    if mobile.is_none()
+        && (target != host || !(msvc || matches!(target_os.as_str(), "macos" | "linux")))
+    {
         return Err("expected a native macOS, Linux or Windows x64 MSVC host build".into());
     }
     for input in [
         "build/msvc.rs",
+        "build/mobile.rs",
         "CMakeLists.txt",
         "cmake",
         "cpp",
@@ -92,7 +105,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("windows", "address") => Some("clang_rt.asan_dynamic-x86_64"),
         _ => return Err("unsupported native sanitizer".into()),
     };
-    let compilers = compiler_cache_key(msvc);
+    let compilers = compiler_cache_key(msvc, mobile.as_ref());
     let python = if msvc {
         msvc::python()?
     } else {
@@ -132,6 +145,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             .arg("-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded")
             .args(["-DCMAKE_C_COMPILER=cl.exe", "-DCMAKE_CXX_COMPILER=cl.exe"]);
     }
+    if let Some(mobile) = &mobile {
+        mobile.configure(&mut configure);
+    }
     run(&mut configure, "native configuration failed")?;
 
     run(
@@ -163,6 +179,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "cargo::rustc-link-lib=static:-bundle=clang_rt.asan_dynamic_runtime_thunk-x86_64"
             );
         }
+    } else if let Some(mobile) = mobile {
+        mobile.link();
     } else if target_os == "macos" {
         println!("cargo::rustc-link-lib=dylib=c++");
         println!("cargo::rustc-link-lib=framework=CoreFoundation");

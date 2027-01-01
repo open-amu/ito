@@ -52,11 +52,15 @@ pub(crate) struct Shared {
     #[cfg(test)]
     pub(crate) before_selection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
+    pub(crate) refused_dispatch: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
     pub(crate) before_retire: OnceLock<Sender<(TaskId, Sender<()>)>>,
     #[cfg(test)]
     pub(crate) output_full: Mutex<Option<TaskId>>,
     #[cfg(test)]
     pub(crate) after_admission: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    pub(crate) cleanup_check: OnceLock<Box<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
     pub(crate) before_retry: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub(crate) wait_budget: std::time::Duration,
@@ -76,6 +80,7 @@ pub(crate) struct Shared {
     first_port: Option<u16>,
     pub(crate) configuration: Mutex<NetworkShares>,
     pub(crate) network: Mutex<Option<NetworkSnapshot>>,
+    pub(crate) database: std::path::PathBuf,
     pub(crate) output: std::path::PathBuf,
     pub(crate) root: Mutex<Option<Arc<Root>>>,
     pub(crate) failure: Mutex<Option<ProfileError>>,
@@ -119,11 +124,15 @@ impl Shared {
             #[cfg(test)]
             before_selection: Mutex::default(),
             #[cfg(test)]
+            refused_dispatch: Mutex::default(),
+            #[cfg(test)]
             before_retire: OnceLock::new(),
             #[cfg(test)]
             output_full: Mutex::default(),
             #[cfg(test)]
             after_admission: Mutex::default(),
+            #[cfg(test)]
+            cleanup_check: OnceLock::new(),
             #[cfg(test)]
             before_retry: Mutex::default(),
             wait_budget: options.wait_budget,
@@ -141,6 +150,7 @@ impl Shared {
             announcers,
             // A verified root has at most 128 components. Discard
             // redundant separators before copying it into file entries.
+            database: options.database,
             output: options.root.components().collect(),
             root: Mutex::new(Some(Arc::new(root))),
             keys,

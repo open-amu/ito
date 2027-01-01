@@ -3,6 +3,7 @@
 
 pub(crate) mod backup;
 mod commands;
+pub(crate) mod interruption;
 pub(crate) use commands::{
     host_id, next_window, receipt, reselect_writer, selection_receipt, unselected, window,
 };
@@ -74,6 +75,22 @@ pub(crate) fn sessions() -> MutexGuard<'static, ()> {
     // The capacity test needs every native slot in the process.
     static SESSIONS: Mutex<()> = Mutex::new(());
     SESSIONS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// Use the real offline ingress for local pieces, including on reopen.
+// V1 siblings and normal profile fixtures still register tracked drivers.
+pub(crate) fn offline_v2(mut options: ProfileOptions) -> ProfileOptions {
+    options.offline_v2 = true;
+    options
+}
+
+pub(crate) fn offline_profile() -> (
+    std::sync::MutexGuard<'static, ()>,
+    tempfile::TempDir,
+    ManagedProfile,
+    ProfileClient,
+) {
+    profile_with(offline_v2)
 }
 
 pub(crate) fn profile() -> (

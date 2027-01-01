@@ -2,7 +2,7 @@
 //! abandoned opens before refusing a caller at capacity.
 
 use super::{Inbox, Interrupt, PlaybackWake, ProfileError, StoreFailure};
-use crate::playback::{FileId, PlaybackReader, reader::Requests};
+use crate::playback::{PlaybackReader, ReaderFile, reader::Requests};
 use std::{
     sync::{
         Arc,
@@ -23,7 +23,7 @@ pub(in crate::playback) struct OpenReply {
 }
 
 pub(in crate::playback) struct Open {
-    pub(in crate::playback) file: FileId,
+    pub(in crate::playback) file: ReaderFile,
     pub(in crate::playback) reply: Arc<SyncSender<OpenResult>>,
     deadline: Instant,
     cancelled: Option<Arc<AtomicBool>>,
@@ -48,7 +48,7 @@ impl Open {
 impl PlaybackWake {
     pub(in crate::playback) fn open(
         &self,
-        file: FileId,
+        file: ReaderFile,
         deadline: Instant,
         reader: Option<&PlaybackReader>,
     ) -> Result<OpenReply, ProfileError> {

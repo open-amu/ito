@@ -1,8 +1,8 @@
 # Keep the first wire topic separate from the full content ID
 
 **Decision.** Choose v1 for v1 and hybrid transfers. For pure v2 use
-the first twenty bytes of the full v2 hash. Apply this only to the
-initial peer handshake, tracker requests and DHT lookups. The [writer](../../crates/ito-profile/src/session/registration.rs)
+the first twenty bytes of the full v2 hash. Use this for the initial peer handshake, tracker requests,
+DHT lookups and announcements, and local discovery in independent hosts. The [writer](../../crates/ito-profile/src/session/registration.rs)
 still needs an exact match on every original hash, a verified privacy
 classification and all required piece layers. A [private writer](private-tracker-switch.md)
 can use only the selected site over HTTPS.

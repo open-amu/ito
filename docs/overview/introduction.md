@@ -22,7 +22,7 @@ Ito 把这些情况当作主要工作来处理：每个操作都先记账再执�
 ## 现在做到了哪里
 
 - BitTorrent 的下载、选择文件、边下边播和崩溃恢复都已在 macOS、Linux 和 [Windows 11 x64](../platforms/windows.md)（仅限本地 NTFS）上测试过。这些平台也测过[自行装配时的做种](../design/seeding.md#自行装配)。
-- 只有 Rust 接口，还没有发布版本，接口可能变化。
+- 完整接口由 Rust 提供，部分方法可[生成 Kotlin 和 Swift 代码](../../.agent/evidence/bindings.md)。尚未发布，接口可能变化。
 - Android 和 iOS 还没有完成验收。
 - 没有 HTTP 下载、远程控制和命令行程序。
 

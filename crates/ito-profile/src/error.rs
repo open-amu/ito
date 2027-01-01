@@ -13,6 +13,7 @@ use std::{error::Error, fmt};
 /// A failed call may have committed. Consult [Self::action] before deciding
 /// whether the original operation can be repeated.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Error))]
 pub enum ProfileError {
     /// Check the history and claim. Retry Busy with the original request.
     Storage(StoreFailure),
@@ -52,6 +53,7 @@ pub enum ProfileError {
 /// Suggested next step after a call fails. This does not authorize any
 /// operation. Task blockers have their own [crate::TaskAction].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 pub enum ErrorAction {
     /// Wait before retrying the refused call with unchanged input.
     /// Inspect a create, restore or backup destination before another attempt.

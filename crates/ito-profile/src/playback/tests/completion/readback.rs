@@ -215,3 +215,36 @@ fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
     repair(&app, &fresh);
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }
+
+#[test]
+fn an_expired_export_does_not_follow_a_repaired_writer_under_the_same_intent() {
+    let (_sessions, temp, host, app) = profile();
+    let id = complete(&app);
+    let original = app.task(id).expect("sealed");
+    let file = FileId::new(1).expect("selected");
+    let (reader, grant) = app.export_reader(id, file).expect("export");
+    let mut bytes = [9];
+    assert_eq!(reader.read_export(grant, 0, &mut bytes), Ok(1));
+    assert_eq!(bytes, [b'A']);
+    super::export::expire(&app, id);
+    let old = damage(&app, &original, &payload(&app, id, &temp));
+    let replacement = rechecked(&app, &original);
+    repair(&app, &replacement);
+    let (fresh, current) = app.export_reader(id, file).expect("repaired");
+    assert_ne!(grant.source, current.source);
+    assert_eq!(grant.control_version, current.control_version);
+    bytes.fill(9);
+    for foreign in [grant, current] {
+        assert_eq!(
+            reader.read_export(foreign, 1, &mut bytes),
+            Err(ProfileError::ReaderClosed)
+        );
+        assert_eq!(bytes, [9]);
+    }
+    assert_eq!(fresh.read_export(current, 1, &mut bytes), Ok(1));
+    assert_eq!(bytes, [b'A']);
+    let demand = &app.shared.demand;
+    assert!(!demand.reader_pending(&replacement, demand.now()));
+    old.cancel();
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+}

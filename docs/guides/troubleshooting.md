@@ -38,7 +38,8 @@
 
 | 现象 | 做法 |
 |---|---|
-| `Discovery::Waiting(remaining)` | 还要等 `remaining` 才能[重新公告](../design/sources-and-credentials.md#最短公告间隔)。Ito 会自动安排 |
+| `Discovery::Waiting(remaining)` | 正值是[重新公告](../design/sources-and-credentials.md#最短公告间隔)前的等待时间，零表示仍在等发现结果。Ito 会自动安排 |
+| `DiscoveryIssue::Dht` | 检查网络和引导节点是否可达。等 Ito 重试，现有连接仍可传输 |
 | `DiscoveryIssue::Site` | 当前联网授权下，至少有一次公告失败，各跟踪器最近一次明确的答复中没有成功。等 Ito 重试。策略禁止、本地繁忙和延后公告不计入失败。私有种子[切换跟踪器](../design/sources-and-credentials.md#私有种子的备用跟踪器)时会断开旧连接 |
 | `DiscoveryIssue::Trust`（`CheckTrust`） | HTTPS 校验器不可用。检查平台支持和系统根证书，修复后重新打开配置。其他本地任务仍可用 |
 | `DiscoveryIssue::Keys`、`TaskBlocker::Keys` 或跟踪器返回 `KeyUnavailable` | 让用户解锁钥匙串或密钥环 |
@@ -70,7 +71,7 @@
 | 现象 | 做法 |
 |---|---|
 | 拉取时得到 `Busy` | 检查同一条[订阅](../design/subscriptions.md#并发调用和取消)上有没有未返回的调用。等它结束后再试。要结束订阅时，从其他线程调用 `subscription.cancel()` |
-| `ProfileError::Cancelled` | 应用主动取消了这一条订阅或这一个读者。需要继续时，重新订阅并接收完整列表，或重新打开读者 |
+| `ProfileError::Cancelled` | 应用取消了订阅、读者或导出。需要继续时重新订阅、打开读者或用原目标重新申请导出。发出改名许可后，取消也可能返回 `OutcomeUnknown` |
 | `ProfileError::Closed` | 受管配置正在关停或已关闭。等 `shutdown` 返回 `Clean`，重新打开配置，再取得新客户端 |
 | `ReaderClosed` | 这个播放读者已失效。重新读取任务状态，确认选集已生效、任务仍在运行或已完成后，再打开读者 |
 | 调用 `reader.cancel()` 后文件仍被占用 | 取消立即返回，播放线程随后释放这份读租约。移除时还须等同组的其他读者和写者都停止，再检查 `view.record.released` |

@@ -21,10 +21,12 @@ enum Startup<'a> {
     Restore(&'a Path),
 }
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
 impl ManagedProfile {
     /// Create a fresh database and register the private root. The first
     /// sourced addition or explicit rotation initializes the keys.
     /// Inspect a failed creation before retrying.
+    #[cfg_attr(feature = "bindings", uniffi::constructor)]
     pub fn create(options: ProfileOptions) -> Result<Self, ProfileError> {
         if options.expected.is_some() {
             return Err(StoreFailure::InvalidPlan.into());
@@ -36,6 +38,7 @@ impl ManagedProfile {
     /// gates initially closed, regardless of the previous policy.
     /// Retry contention within [ProfileOptions::wait_budget]. An individual
     /// filesystem or database operation can outlast that retry window.
+    #[cfg_attr(feature = "bindings", uniffi::constructor)]
     pub fn open(options: ProfileOptions) -> Result<Self, ProfileError> {
         Self::start(
             options,
@@ -45,7 +48,9 @@ impl ManagedProfile {
             },
         )
     }
+}
 
+impl ManagedProfile {
     /// Preserve the displaced database and activate a separate backup.
     /// Inherited grants are invalid. Complete an independent inventory
     /// with [Self::verify_restore] before expecting new dispatch.

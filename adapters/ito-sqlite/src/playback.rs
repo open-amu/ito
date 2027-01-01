@@ -8,7 +8,8 @@ mod spans;
 
 use crate::{Result, SqliteStore, StoreError, authority, control, projection, recovery};
 use ito_domain::{
-    Creation, Desired, FileId, Selection, SelectionKey, SelectionStatus, Task, TaskId,
+    Creation, Desired, ExecutionId, FileId, Selection, SelectionKey, SelectionStatus,
+    SelectionVersion, Task, TaskId,
 };
 use ito_ports::{
     acceptance::Scope,
@@ -36,7 +37,7 @@ impl PlaybackStore for SqliteStore {
             {
                 return Ok((grant, None));
             }
-            let grant = self.resolve_playback(db, scope, task, key, file)?;
+            let (grant, _, _) = Self::resolve_playback(&self.spans, db, scope, task, key, file)?;
             Ok((grant, version))
         })?;
         if let Some(stamp) = publish {
@@ -115,14 +116,16 @@ impl SqliteStore {
         })
     }
 
-    fn resolve_playback(
-        &self,
+    // Exports also retain the immutable choice that supplied this file.
+    // Its coordinates may differ from the owner of today's live claims.
+    pub(crate) fn resolve_playback(
+        spans: &Spans,
         db: &Connection,
         scope: Scope,
         task: TaskId,
         key: SelectionKey,
         file: FileId,
-    ) -> Result<PlaybackGrant> {
+    ) -> Result<(PlaybackGrant, ExecutionId, SelectionVersion)> {
         let current = authorized(db, scope, task)?;
         let owner = current.execution();
         let (source, layout, selected) = if current.creation() == Creation::Ready {
@@ -159,12 +162,13 @@ impl SqliteStore {
         if !selection::includes(db, owner.id, layout, selected, key.manifest_id, file)? {
             return Err(StoreError::Unauthorized);
         }
-        Ok(PlaybackGrant {
+        let grant = PlaybackGrant {
             source,
             selection: key,
-            file: self.spans.resolve(db, layout, key.manifest_id, file)?,
+            file: spans.resolve(db, layout, key.manifest_id, file)?,
             control_version: current.control_version(),
-        })
+        };
+        Ok((grant, layout, selected))
     }
 }
 

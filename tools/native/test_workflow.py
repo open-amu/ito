@@ -195,7 +195,10 @@ class LayoutTests(unittest.TestCase):
 
     def test_windows_core_always_runs_the_portable_checks_with_x64_msvc(self):
         job = section("windows_core")
-        self.assertIn("    name: Core (Windows)\n", job)
+        self.assertIn("    name: Core (Windows, ${{ matrix.suite }})\n", job)
+        self.assertIn("    timeout-minutes: 30\n", job)
+        self.assertIn("    strategy:\n      fail-fast: false\n      matrix:\n"
+                      "        suite: [workspace, contracts]\n    steps:\n", job)
         self.assertIn("    runs-on: windows-2025\n", job)
         self.assertNotRegex(job, r"(?m)^    (?:needs|if):")
         self.required_step("windows_core", "run: rustup toolchain install")
@@ -203,7 +206,7 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("vswhere.exe", step)
         self.assertIn("-requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64", step)
         self.assertIn("VsDevCmd.bat", step)
-        self.assertIn("""cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py'"""
+        self.assertIn("""cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py windows-core ${{ matrix.suite }}'"""
                       "\n          exit $LASTEXITCODE\n", step)
 
     def test_windows_native_jobs_run_only_on_their_planned_events_with_lf_checkout(self):
@@ -249,6 +252,14 @@ class LayoutTests(unittest.TestCase):
                     ])
                     checks.append(step)
                 self.assertCountEqual([step for step in steps(job) if "tools/check.py" in step], checks)
+
+    def test_engine_mobile_builds_use_the_native_plan_and_only_exercise_the_simulator(self):
+        self.assertIn("    if: needs.plan.outputs.native == 'true'\n", section("android"))
+        self.required_step("android", "uses: ./.github/actions/prepare-native")
+        self.required_step("android", "run: ./tools/check.sh mobile aarch64-linux-android")
+        for suffix in ("", "-sim --exercise"):
+            self.required_step("macos", f"run: ./tools/check.sh mobile aarch64-apple-ios{suffix}",
+                               condition="${{ !cancelled() && needs.plan.outputs.native == 'true' }}")
 
     def test_every_platform_target_is_exercised(self):
         self.required_step("platforms", 'run: ./tools/check.sh platform "${{ matrix.target }}" --exercise',
@@ -348,7 +359,9 @@ class PlanTests(unittest.TestCase):
         for path, native, platform, windows in (
                 ("tools/network/smoke.py", "false", "false", "false"),
                 ("native/ito-lt-sys/cpp/abi.cpp", "true", "false", "true"),
-                ("tools/network/platforms.py", "false", "true", "true"),
+                ("tools/network/platforms.py", "true", "true", "true"),
+                ("tools/network/store_ios.py", "true", "true", "true"),
+                ("tools/network/store_android.py", "false", "true", "true"),
                 ("adapters/ito-credentials/src/lib.rs", "true", "true", "true"),
                 ("adapters/ito-winfs-sys/src/open.rs", "true", "false", "true"),
                 ("tools/windows/msvc.ps1", "false", "false", "true"),

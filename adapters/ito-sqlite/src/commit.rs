@@ -30,7 +30,8 @@ use rusqlite::Connection;
 use crate::{Result, SqliteStore, StoreError, authority, files, sources::SourceMode};
 
 pub(crate) use acceptance::{
-    ManagedFiles, accept_selection, accept_with_files, prepare_create, prepare_selection,
+    ManagedFiles, accept_deletion, accept_selection, accept_with_files, prepare_create,
+    prepare_selection,
 };
 pub(crate) use checked::CheckedWrite;
 pub(crate) use host::{

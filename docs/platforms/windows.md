@@ -6,7 +6,7 @@ Ito 在 Windows 11 x64 上仅支持本地 NTFS，可以下载、选择文件和�
 
 ## 已经验证
 
-持续集成的 `Core (Windows)` 使用 x64 MSVC，检查默认工作区和不含原生驱动的测试工程。文件管理与 Unix 共用登记、租约、读写、选集和强杀重启测试。
+持续集成用 x64 MSVC 并行检查默认工作区（`Core (Windows, workspace)`）和不含原生驱动的测试工程（`Core (Windows, contracts)`）。两项均需通过。文件管理与 Unix 共用登记、租约、读写、选集和强杀重启测试。
 
 ### 受管文件
 

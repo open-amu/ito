@@ -1,7 +1,7 @@
-//! The coordinator owns eight session slots. Only the matching session
-//! thread ever calls its backend, including during drain and recovery.
+//! Only the matching session thread calls its backend, even during drain and recovery.
 
 mod admission;
+mod cleanup;
 mod finish;
 mod parking;
 pub(crate) use parking::{Parked, Parking, Report};
@@ -52,6 +52,7 @@ fn observed<T>(read: Result<T, ProfileError>) -> Result<Option<T>, ProfileError>
 pub(crate) struct Coordinator {
     slots: Slots,
     pruned: Option<Instant>,
+    cleanup: Option<ito_ports::deletion::DeletionId>,
 }
 
 impl Coordinator {
@@ -129,7 +130,9 @@ impl Coordinator {
                 }
                 Err(error) => return Err(error),
             };
-            store.wait(registered, wait)?;
+            if !self.clean_one(shared)? {
+                store.wait(registered, wait)?;
+            }
         }
     }
 

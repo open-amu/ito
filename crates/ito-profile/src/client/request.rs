@@ -8,10 +8,10 @@ use ito_ports::acceptance::{Command, Request, WindowId};
 // Each managed call can reach several confirmed refusals. A newly
 // observed version is a different command and gets a different window.
 #[derive(Default)]
-pub(super) struct Submission(Option<Request>);
+pub(crate) struct Submission(Option<Request>);
 
 impl Submission {
-    pub(super) fn request(
+    pub(crate) fn request(
         &mut self,
         client: &ProfileClient,
         command: impl Fn(ito_domain::RequestId) -> Command,

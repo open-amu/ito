@@ -6,6 +6,8 @@ members = [
     "crates/ito-runtime",
     "crates/ito-profile",
     "adapters/ito-credentials",
+    "adapters/ito-ffi",
+    "adapters/ito-uniffi",
     "adapters/ito-tracker",
     "adapters/ito-sqlite",
     "adapters/ito-fs",
@@ -29,6 +31,9 @@ publish = false
 
 [workspace.dependencies]
 ito-credentials = { path = "adapters/ito-credentials" }
+ito-profile = { path = "crates/ito-profile" }
+ito-uniffi = { path = "adapters/ito-uniffi" }
+uniffi = { version = "=0.33.0", default-features = false }
 ito-fs = { path = "adapters/ito-fs" }
 ito-sqlite = { path = "adapters/ito-sqlite" }
 ito-tracker = { path = "adapters/ito-tracker" }

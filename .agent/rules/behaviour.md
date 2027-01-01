@@ -20,7 +20,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - Only explicit creation mints a profile. Discovery refuses missing data and a mismatched expected owner.
   Restore preserves the displaced database and advances past both known storage epochs. Preserve unsent sessions and advance the same instance after dispatch.
 - A receipt confirms committed acceptance only. A timeout or missing receipt gives no proof about an external action.
-- A managed call retries only definite refusals within one budget. Exhaustion returns `Busy` without acceptance. Report an [action](../decisions/host-feedback.md) that distinguishes refusal from an uncertain result.
+- A managed call retries only definite refusals within one budget. After admission a streaming export budgets each verified read and store operation separately. Exhaustion returns `Busy` without acceptance. Report an [action](../decisions/host-feedback.md) that distinguishes refusal from an uncertain result.
 - For an unknown outcome look up the receipt or replay the identical request and window. Shutdown cannot turn it into a refusal.
 - Authorization is checked on every access, before replay. Only the host supplies the caller. Task limits count claims through release and never grant access.
 - [Add](../decisions/host-task-id.md) commits the key, first intent including uploads, metainfo, sources, names, pinned choice and receipt together. Match the original even after release or restore.
@@ -43,7 +43,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - A verified metainfo layout can reserve a choice before dispatch. Keep it pending through restart until priority readback.
 - A paused unfrozen writer can accept and verify priorities without resuming. Removal takes precedence.
   Allow authorized replacement while paused before dispatch. After dispatch wait for the pending result.
-- Never overwrite existing files. Removal keeps them. Only an [explicit check](../decisions/requested-recheck.md) permits replacing missing selected files under exclusive custody after writer closure.
+- Never overwrite files. [Export](../map/export-and-delete.md) needs a verified member, one durable rename grant and independent readback. Ordinary removal keeps payloads. Require separate owner consent for the version and all allocations, including deselected files, before deleting payloads. Clean only recognized members under exclusive custody after release. Only an [explicit check](../decisions/requested-recheck.md) permits replacing missing selected files under exclusive custody after writer closure.
 - Create visible files exclusively under the pinned root, separate from internal files. Managed open refuses old layouts.
   A rename requires the original stamped parent, file and native identity. Live pins retain their exact paths.
 - Keep a named choice refused before a send visible without a fallback. After return and retirement only a fresh
@@ -59,7 +59,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - A managed list starts or rebuilds at one position. Each pull confirms the prior update. Live observations cannot precede replay of their revision.
 - A concurrent pull or read on the same managed handle returns `Busy`. Shutdown takes precedence, rejects calls, wakes waiters with `Closed` and stops announcements.
 - `cancel` is repeatable, returns immediately and wakes callers waiting for events or playback replies. A queued or running database read must finish, even on a stalled disk.
-  The interrupted call returns `Cancelled` without delivering a list update, moving the cursor or changing the buffer. A copy already started finishes normally.
+  An interrupted pull or read returns `Cancelled` without a list update, cursor change or buffer change. A buffer copy already started finishes normally. Cancelling an export after issue can leave `OutcomeUnknown`.
 - Backups use a dedicated connection in turn. Shutdown callers share one result. Each deadline covers both readers. Timeout retains ownership for retry. Drop cannot certify shutdown.
 - The same driver resumes with a new session epoch, and only after the old writer is proven to have stopped.
 - Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full
@@ -121,7 +121,7 @@ Tests and benchmarks name the scenario they cover. "None" means that no test may
 | T03 | Create against remove, before and after dispatch, and a wrong stop notice | `tests/faults/restart.rs` |
 | T04 | Notifications out of order: old session, old generation, duplicates, reused native IDs | `tests/contracts/delivery/notifications.rs` |
 | T05 | Paths and processes: aliases, swapped links, competing profiles, surviving writer, inherited locks | `tests/faults/managed.rs`, `tests/platform/`, `adapters/ito-sqlite/src/process_lock/file/tests/reopen/handoff.rs` |
-| T06 | Publishing a file and resuming HTTP, killed around the rename | None |
+| T06 | Publishing a file, resuming HTTP, cleaning released files, killed around rename and erase | [Export and deletion kills](../evidence/export-and-delete.md). HTTP untested |
 | T07 | Restored backup. Switching drivers or machines | `tests/contracts/restore.rs`, the switch: none |
 | T08 | Views: concurrent update, lost wakeup, repeated event, narrowed permission, kill | `tests/contracts/watch.rs`, `tests/faults/profile/subscription.rs`, `tests/contracts/libtorrent/profile/reader.rs` |
 | T09 | Pieces and sharing: failed selection, boundary piece, two readers, seek, counter reset | `tests/contracts/selection/`, `tests/contracts/libtorrent_peer/` |

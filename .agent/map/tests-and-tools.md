@@ -64,7 +64,7 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
 
 | Path | Purpose |
 |---|---|
-| [check.py](../../tools/check.py) | Dispatches default checks and `native`, `platform`, `network`, `baseline`, `windows-volume`, `windows-files`, `windows-io`, `windows-writeback`. [check.sh](../../tools/check.sh) is the Unix wrapper |
+| [check.py](../../tools/check.py) | Dispatches default checks, their two MSVC jobs (`windows-core workspace` and `windows-core contracts`) and `native`, `platform`, `network`, `bindings`, `mobile`, `file-reopen`, `baseline`, `windows-volume`, `windows-files`, `windows-io`, `windows-writeback`. [check.sh](../../tools/check.sh) is the Unix wrapper |
 | [Android probe](../../tools/network/store_android.py) | Verify the disposable AVD name before installation. Run [instrumentation](../../adapters/ito-credentials/android/tests/StoreProbe.java) once per role and require its result plus the synced marker before force-stop. Never replay a write on failure |
 | [volume.py](../../tools/windows/volume.py) | Requires one successful directory flush test and one matching ordinary-user receipt. [Negative tests](../../tools/windows/test_volume.py) run on both platforms |
 | [Identity renewal](../../bench/file_io/reopen.py) | [Managed write path](../../bench/file_io/reopen.rs) with new pins and full readback in 128-file batches. [Receipts](../../bench/file_io/test_reopen.py) require complete AB/BA pairs, exact coverage and a fixed write budget |
@@ -83,7 +83,7 @@ Use [process lock evidence](../evidence/capabilities.md#process-lifetime-lock) f
 | [Windows batch selection](../../bench/file_io/batches.py) | Choose the largest batch meeting fixed checkpoint and wait limits in both high-rate runs. [Tests](../../bench/file_io/test_batches.py) cover ordering, exact limits and independent low-rate confirmations |
 | [Trial](../../bench/network/session.rs) | On Windows create a protected child under the empty workspace. The [supervisor](../../bench/network/throughput/peer.py) checks the payload there and keeps the temporary profile inside the trial. [Pipe readiness](../../native/ito-lt-sys/probe/supervisor.py) bounds each [channel reply](../../bench/network/throughput/channel.py) |
 | [contracts.py](../../tools/windows/contracts.py) | Exact [Windows file cases](../../tests/platform/windows.rs), [process observations](../../adapters/ito-process-sys/src/windows/tests.rs), [handoff](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen.rs) and [short-name collision](../../adapters/ito-winfs-sys/src/open/tests/short_name.rs). [Fixture checks](../../tools/windows/fixtures.py) run before issuing receipts. [Runner tests](../../tools/windows/test_contracts.py) cover negative controls |
-| [test_check.py](../../tools/test_check.py) | Entry, subprocess failures, arguments, MSVC selection and Unix workspace coverage. POSIX replaces the dispatcher on subcommands. Windows waits through Ctrl-C so the child can finish cleanup |
+| [test_check.py](../../tools/test_check.py) | Entry, subprocess failures, arguments, MSVC job equivalence and Unix workspace coverage. POSIX replaces the dispatcher on subcommands. Windows waits through Ctrl-C so the child can finish cleanup |
 | [tools/style](../../tools/style) | Module headers, no `mod.rs`, file sizes, leftover ignored tests |
 | [tools/documents](../../tools/documents) | Links, anchors, indexes, stage numbers and page sizes of `docs/` and `.agent/` |
 | [tools/architecture](../../tools/architecture) | Dependency edges |
@@ -103,6 +103,8 @@ workspaces before changing the temporary directory to the noexec volume.
 When native is selected, require a separate Linux replay job. Prebuild its
 four suites once with `native --prepare-replay`, then run all three mounted passes.
 The ordinary debug job still runs WAN verification on the same build as its checks.
+The native plan also requires an Android engine link and, on a ready Apple job,
+both the device link and simulator recovery [exercise](bindings.md).
 The Windows job loads the x64 MSVC environment
 and checks the default members and non-native test workspace, including style self-tests and the
 ignored-test guard for both. Unix continues to run both workspaces.

@@ -42,7 +42,7 @@ fn granting_a_lease_consumes_demand_before_the_client_handles_the_reply() {
         .enqueue(
             shared,
             group,
-            FileId::new(1).expect("file"),
+            ReaderFile::Playback(FileId::new(1).expect("file")),
             Instant::now() + TIMEOUT,
             None,
         )

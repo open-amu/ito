@@ -2,6 +2,7 @@
 //! a caller-supplied stream name can be substituted for a child component.
 
 mod cloud;
+mod deletion;
 mod native;
 mod scan;
 mod sparse;
@@ -18,6 +19,7 @@ use windows_sys::Win32::{
 use crate::handles::attributes;
 
 pub use cloud::check_local_directory;
+pub use deletion::{deletion, erase, isolate, publication};
 pub use scan::{entries, flush_handle, is_empty};
 pub use sparse::create_sparse_child;
 pub use stream::{Stream, check_stream_absent, create_stream, read_stream};
@@ -93,10 +95,12 @@ pub fn entry_exists(parent: &File, name: &OsStr) -> io::Result<bool> {
     }
 }
 
+// NTFS and ReFS limit each component to 255 UTF-16 code units.
+const MAX_COMPONENT_UNITS: usize = 255;
+
 fn component(name: &OsStr) -> io::Result<Vec<u16>> {
-    // NTFS and ReFS limit each component to 255 UTF-16 code units.
-    let units: Vec<_> = name.encode_wide().take(256).collect();
-    if units.len() > 255 {
+    let units: Vec<_> = name.encode_wide().take(MAX_COMPONENT_UNITS + 1).collect();
+    if units.len() > MAX_COMPONENT_UNITS {
         return Err(io::Error::from_raw_os_error(
             ERROR_FILENAME_EXCED_RANGE as i32,
         ));

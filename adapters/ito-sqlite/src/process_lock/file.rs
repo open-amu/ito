@@ -67,7 +67,7 @@ fn reserve_inspecting(
     let (file, directory) = crate::open::sidecar_lock(path, SUFFIX)?;
     #[cfg(not(windows))]
     let file = {
-        let mut options = File::options();
+        let mut options = crate::open::lock_options(path)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;

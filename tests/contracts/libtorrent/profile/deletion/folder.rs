@@ -20,6 +20,7 @@ fn running(loss: Loss, removing: bool) {
     let db = ManagedDir::new().expect("db");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
+    let inspect = options.clone();
     let profile = ManagedProfile::create(options.clone()).expect("create");
     let (task, path) = selected(&profile, &root);
     let first = checkpoint(&db, task.task).0;
@@ -56,6 +57,17 @@ fn running(loss: Loss, removing: bool) {
             fs::remove_file(member).expect("remove open file");
         }
     }
+    // A release receipt can race the next cleanup turn. External readers
+    // protect both surviving support files until we have checked the exact
+    // effects of retirement and removal, even across a clean shutdown.
+    let pins = [&edge, &control].map(|member| {
+        if matches!(loss, Loss::Move | Loss::Delete) || missing.contains(&member) {
+            return None;
+        }
+        let file = fs::File::open(member).expect("remaining support");
+        file.try_lock_shared().expect("external reader");
+        Some(file)
+    });
     if removing {
         remove(&profile, &task);
     } else if matches!(loss, Loss::DeleteVisible | Loss::MoveVisible) {
@@ -85,6 +97,34 @@ fn running(loss: Loss, removing: bool) {
             member.is_file(),
             parent.is_dir() && !missing.contains(&member)
         );
+    }
+    // Reopen without the readers and require evidence for *both* files.
+    // Neither a release nor an absent file proves a successful erase.
+    let expected = pins.map(|pin| {
+        if pin.is_some() {
+            ito_profile::DeletionPhase::Removed
+        } else {
+            ito_profile::DeletionPhase::Skipped
+        }
+    });
+    let reopened = ManagedProfile::open(inspect).expect("released");
+    let app = client(&reopened);
+    eventually(|| {
+        let status = app.deletion_status(task.task).expect("status");
+        status.len() == 2
+            && expected.iter().enumerate().all(|(index, phase)| {
+                status.contains(&(ito_profile::DeletionKey::Internal(index), *phase))
+            })
+    });
+    close(&reopened);
+    assert!(!edge.exists());
+    assert!(!control.exists());
+    assert_eq!(base.is_dir(), !matches!(loss, Loss::Move | Loss::Delete));
+    assert_eq!(folder.is_dir(), !missing.is_empty());
+    assert_eq!(path.is_file(), folder.is_dir() && !missing.contains(&&path));
+    if base.is_dir() {
+        let mut entries = fs::read_dir(&base).expect("preserved base");
+        assert!(entries.next().is_none(), "unreported isolated member");
     }
     if matches!(loss, Loss::Move | Loss::MoveVisible) {
         assert!(moved.join("test/b").is_file());

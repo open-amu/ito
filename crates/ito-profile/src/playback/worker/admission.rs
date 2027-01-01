@@ -5,7 +5,8 @@ use super::{
     Group, PlaybackReader, PlaybackWake, PlaybackWorker, ProfileError, Readers, Shared,
     StoreFailure, WorkerSlot, run, wake,
 };
-use ito_domain::{FileId, Task};
+use crate::playback::ReaderFile;
+use ito_domain::Task;
 use ito_ports::acceptance::Scope;
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -17,7 +18,7 @@ impl Readers {
         &self,
         shared: &Arc<Shared>,
         group: Group,
-        file: FileId,
+        file: ReaderFile,
         deadline: std::time::Instant,
         reader: Option<&PlaybackReader>,
     ) -> Result<wake::OpenReply, ProfileError> {

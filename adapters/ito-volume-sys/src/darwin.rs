@@ -1,5 +1,6 @@
 //! Validate Darwin volume identity and isolate descriptor-specific system calls.
 
+#[cfg(target_os = "macos")]
 pub(super) mod writeback;
 
 use std::{fs::File, io, os::fd::AsRawFd};
