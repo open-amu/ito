@@ -1,6 +1,9 @@
 //! A closed network has no transferable budget. A change between direct
 //! and proxy routing must pass through a fully closed network.
 
+mod task;
+pub use task::TaskLimits;
+
 use super::{NetworkCapabilities, NetworkCapability};
 
 /// Positive connection count and payload rates representable by the driver.

@@ -257,3 +257,41 @@ fn session_rates_match_the_native_bandwidth_classes_in_each_direction() {
         }
     }
 }
+
+#[test]
+fn task_caps_only_narrow_the_share_and_cannot_open_a_denied_route() {
+    let settings = settings([NetworkCapability::OutboundTcp].into());
+    let split = NetworkPolicy::initial()
+        .configure_shared(
+            settings,
+            NetworkConditions::default(),
+            NonZeroU8::new(2).expect("two"),
+        )
+        .expect("advance")
+        .expect("changed");
+    let share = split.evaluate(context());
+    let caps = TaskLimits::new(Some(2), Some(125), Some(300)).expect("finite");
+    assert_eq!(
+        share.limited_by(caps).settings().limits(),
+        NetworkLimits::new(2, 125, 250)
+    );
+    let upload = TaskLimits::new(None, None, Some(10)).expect("only upload");
+    assert_eq!(
+        share.limited_by(upload).settings().limits(),
+        NetworkLimits::new(4, 500, 10)
+    );
+    assert_eq!(share.limited_by(TaskLimits::default()), share);
+    let mut denied = context();
+    denied.output_authorized = false;
+    let closed = split.evaluate(denied).limited_by(caps);
+    assert_eq!(closed.settings(), NetworkSettings::CLOSED);
+    assert_eq!(
+        closed.denial(NetworkCapability::OutboundTcp),
+        Some(NetworkDenial::Output)
+    );
+    for value in [0, (i32::MAX as u32) + 1, u32::MAX] {
+        assert_eq!(TaskLimits::new(Some(value), None, None), None);
+        assert_eq!(TaskLimits::new(None, Some(value), None), None);
+        assert_eq!(TaskLimits::new(None, None, Some(value)), None);
+    }
+}

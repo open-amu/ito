@@ -49,7 +49,7 @@ pub use manifest::{FileManifest, FileSpan, LayoutEntry};
 pub use network::{
     EffectiveNetwork, NetworkCapabilities, NetworkCapability, NetworkConditions, NetworkContext,
     NetworkDenial, NetworkLimits, NetworkPolicy, NetworkSettings, NetworkVersion, PeerOrigin,
-    SourcePrivacy,
+    SourcePrivacy, TaskLimits,
 };
 pub use range::{ByteRange, PieceMap, PieceSlice};
 pub use selection::{

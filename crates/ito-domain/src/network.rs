@@ -16,7 +16,7 @@ pub use capability::{NetworkCapabilities, NetworkCapability};
 pub use constraints::NetworkDenial;
 pub use effective::{EffectiveNetwork, NetworkContext, SourcePrivacy};
 pub use origin::PeerOrigin;
-pub use settings::{NetworkLimits, NetworkSettings};
+pub use settings::{NetworkLimits, NetworkSettings, TaskLimits};
 
 /// Positive counter scoped to one profile history. Reaching the signed
 /// persistence ceiling requires operator intervention, never a reset.

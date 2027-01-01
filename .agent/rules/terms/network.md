@@ -10,6 +10,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 网络设置、网络预算、网络条件 | `NetworkSettings`, `NetworkLimits`, `NetworkConditions` | Allowed capabilities, finite limits, and conditions that can only narrow them | Zero never means unlimited |
 | 网络预算份数 | `budget_shares`, `configure_shared` | Versioned divisor of the connection and transfer limits before applying each session ceiling | Physical authority still requires confirmation |
 | 会话网络份额 | `NetworkShares`, `budget_shares` | One candidate per eligible binding, combined before changing the managed divisor | A pending withdrawal remains charged |
+| 单个任务的上限 | `TaskLimits` | Optional positive connection and payload ceilings applied to one session share | Cannot enlarge or enable the profile budget |
 | 对端预算 | `uses_peer_budget`, `supports_route` | A listener or a transport with a peer source can consume the profile budget | The activation transaction checks the aggregate |
 | 网络能力、网络能力集 | `NetworkCapability`, `NetworkCapabilities` | A behaviour and its canonical set with fixed durable bits | Compiled in is not authorized |
 | 来源属性、网络约束、有效网络能力、拒绝原因 | `SourcePrivacy`, `NetworkContext`, `EffectiveNetwork`, `NetworkDenial`, `TaskStatus.network` | Intersection for one task and environment, with reasons per capability | Actual effect needs a session readback |
@@ -29,6 +30,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 网络连接计数、下发进度 | `NetworkConnections`, `NetworkProgress` | Totals by protocol, family and origin, and the visible scope from all readbacks | Visible scope is not a send right |
 | 网络等待原因 | `NetworkHold` | Why a verified-closed session is blocked locally and when to sample again | Differs from a policy denial, missing proof or an unavailable driver |
 | 地址范围、地址规则 | `AddressScope`, `AddressRule` | Scope from one registry. Only IPv4-mapped addresses inherit IPv4 rules | A class is not a connection grant |
+| 已连接的对端 | `ConnectedPeer`, `connected_peers` | Bounded on-demand sample of completed handshakes for the current transfer. Endpoint, client name, progress and payload rates | Never stored, logged or sent to a subscriber |
 | 对端来源 | `PeerOrigin` | The one counted origin chosen from a candidate's valid evidence | WebSeed and inbound handshakes are separate |
 | 公网候选对端 | `PublicCandidates`, `reoffer` | Up to 128 addresses and origins remembered by one verified public writer until its proxy changes or it retires | Separate from the native roster of one grant |
 | 只连出的 IPv6 | `outbound_ipv6` | Direct TCP grant for IPv6 peers without a bound listener | No incoming socket, proxy permission or new source |
