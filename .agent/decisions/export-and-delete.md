@@ -15,8 +15,8 @@ the verified stream and an independent readback. The input and output must have
 distinct identities. A byte count, a copied stamp or a successful rename alone
 cannot establish readability.
 
-Bind one destination spelling to one task and file. Store digests of the spelling
-and physical parent separately so a replaced directory cannot redirect a replay.
+Within a task, bind each destination spelling to one file. Store separate digests
+of the spelling and physical parent so a replaced directory cannot redirect a replay.
 Use a single [private sibling](../../adapters/ito-fs/src/export.rs) for equivalent
 leaf names in that parent. A new random name per retry could leave unbounded
 copies after a crash. Only the current unfinished allocation may discard itself.

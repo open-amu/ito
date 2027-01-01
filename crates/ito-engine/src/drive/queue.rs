@@ -25,7 +25,8 @@ impl YieldOrder {
     }
 }
 
-/// Admit the lowest rank first, preserving arrival order within a rank.
+/// Admit the lowest rank first. Within the ordinary queue, use the saved
+/// place before arrival time unless the task just yielded its slot.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum QueuePosition {
     /// Already dispatched. Settle a proven exit or restart from a seal.

@@ -34,9 +34,10 @@ nine control report tests passed. The host simulated the Ninja dependency
 list. It did not run MSVC.
 
 Isolated Linux arm64 Btrfs, optimized build, Rust 1.99.1 and Python 3.11.16.
-Run the `network_control` benchmark with `--mode real --smoke` through
-[the checker](../../bench/network/control/check.py). First vary only the
-client at seven with the original native ceiling. Then run the complete
+Set `NETWORK_CONTROL` to the compiled `network_control` benchmark executable.
+From the repository root run [the checker](../../bench/network/control/check.py)
+with `python -B bench/network/control/check.py --binary "$NETWORK_CONTROL" --mode real --smoke`.
+First vary only the client at seven with the original native ceiling. Then run the complete
 change at eight and again after setting only the [limit](../../limits/bt_session_slots.inc)
 to seven in a disposable checkout. All three observed exactly as many
 active writers as requested, 200 acceptances, 400 events, no refusals

@@ -51,7 +51,7 @@
 | `ClockRegression` | 系统时间倒退到窗口开始之前 | 等时间恢复，用原来的请求重试 |
 | `UnmatchedEvidence`、`UnmatchedBinding`、`UnmatchedReply` | 后端的答复对不上任何记录 | 查询原来的操作，不要重发 |
 | `RecoveryRequired` | 从备份恢复后还没核对 | 先完成 `verify_restore` |
-| `PieceRecheckRequired` | 读回后发现某一片不对 | 暂停，重新核对，再请求 |
+| `PieceRecheckRequired` | 读回后发现某一片不对 | 已暂停的任务需要先继续。等待[复检和补片](../design/playback.md#为什么不会读到坏数据)后重新打开读者 |
 | `Full` | 磁盘满，事务已撤销 | 清理空间后重试 |
 | `OutputFull` | 文件写入或刷盘时空间或配额耗尽，部分数据可能已经写入 | [释放空间](../design/running-and-shutdown.md#输出磁盘写满)，保留原写者，不重发写入 |
 | `Closed` | 正在关闭 | 不再提交 |
@@ -101,8 +101,8 @@
 | 一次选中的文件，或任务的附属文件 | 256 个。[小文件测量](../plans/sessions-and-seeding/many-files.md#测量结果)分批进行 |
 | 分片 | 1,048,576 片，每片 4 MiB |
 | 路径 | 1,024 字节、32 级，每级 255 字节 |
-| 保存目录的上级 | 128 级 |
-| 来源 | 128 个，每个 4,096 字节 |
+| [保存目录](../design/task-management.md#保存目录) | 每个配置最多 8 个，含默认目录。上级目录最多 128 级 |
+| 来源 | 初始和补充两批各最多 128 个，去重前也受限。每个来源最多 4,096 字节 |
 
 ### 播放
 
@@ -119,10 +119,12 @@
 | 同时打开的下载会话 | 每个进程 [8 个](../../limits/bt_session_slots.inc)，可用 `Session::MAX_DOWNLOADS` 读取上限 |
 | 每个会话的连接 | 16 个 |
 | 每个会话的限速 | 1,431,655,764 字节/秒 |
+| [单任务上限](../design/task-management.md#改一项设置) | 连接数、下载和上传各取任务设置与会话份额的较小值 |
+| [对端列表](../design/task-management.md#查看来源和对端) | 最多 16 个已握手的对端。客户端名超过 64 字节时留空 |
 | DHT 引导节点 | 每次登记最多 16 个，受管配置可用 `ProfileOptions::dht_bootstrap` 替换整份列表 |
 | 每次发现返回的地址 | 128 个 |
 | 跟踪器请求 | 同时 4 个，每个最长 45 秒，答复 64 KiB |
-| 跟踪器排期 | 2,048 项，间隔 30 秒到 24 小时 |
+| 跟踪器排期 | 最多 2,048 项。常规间隔、站点指定的下限和提前公告的条件见[最短公告间隔](../design/sources-and-credentials.md#最短公告间隔) |
 | 下载接收暂停条件 | [64 项待完成的写入和校验](../design/networking.md)，不随连接数增加 |
 | 一次磁盘请求 | 1 MiB |
 | 上传缓存 | 每个会话 16 MiB、16 片 |

@@ -118,8 +118,8 @@ fn register(
     }
 }
 
-// Only opening an existing store can be retried. Creation and restore
-// may already have published a new database before the root refuses it.
+// Retry only an ordinary open. Creation can publish before root registration
+// fails. Restore checks roots first, but archiving can fail after replacement.
 fn open(
     options: &ProfileOptions,
     clock: &dyn MonotonicClock,

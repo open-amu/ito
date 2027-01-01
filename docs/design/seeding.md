@@ -87,4 +87,4 @@ Ito 按采样判断，两次检查之间可能多传一些。界面可以先显�
 
 修改设置后立即调用 `drive_sharing`。进度或用户意图变化时也要调用，另需定期调用并继续封存检查点。返回 `Active` 表示已打开，`Pending` 表示仍在切换或发送，`Stopped` 才表示已经关闭且没有残留发送。答复丢失时先核对原动作。文件暂时不可用时用 `check_transfer_files` 核对，恢复后再调用 `drive_sharing`。
 
-相关实现见[受管入口](../../crates/ito-profile/src/client/sharing.rs)、[停止条件](../../crates/ito-domain/src/sharing/goal.rs)和[上传读取](../../native/ito-lt-sys/cpp/disk/upload.cpp)。速度测量见[性能数据](../reference/performance.md#做种)。
+相关实现见[受管入口](../../crates/ito-profile/src/client/edit/submit.rs)、[停止条件](../../crates/ito-domain/src/sharing/goal.rs)和[上传读取](../../native/ito-lt-sys/cpp/disk/upload.cpp)。速度测量见[性能数据](../reference/performance.md#做种)。

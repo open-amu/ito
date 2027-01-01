@@ -17,7 +17,7 @@
 - 不替应用判断用户身份、授权范围和能不能联网。
 - 不猜测旧进程是否已经退出。没有退出证明就不放开文件。
 - 不引入异步运行时。协程和 `Future` 由各语言的封装去做。
-- 一个配置可以[登记多个保存目录](task-management.md)。下载会话仍是 8 个，[名额怎样分](sessions-and-seeding/queueing.md)另行计划。
+- 一个配置可以[登记多个保存目录](task-management.md)，共用 [8 个下载名额](sessions-and-seeding/queueing.md)。
 
 ## 步骤
 

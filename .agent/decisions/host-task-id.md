@@ -7,7 +7,9 @@ removal. Repeating a download needs a fresh application key.
 
 Use one verified layout, manifest one local to the execution. Compare both
 hybrid hashes, the extracted envelope digest including canonical encoding,
-layout, ordered source roles and keyed tag, intent and canonical membership.
+layout, [root identity](task-management.md#placement), ordered source roles
+and keyed tag, run intent, [initial sharing policy](managed-uploads.md)
+and canonical membership.
 Keep All distinct from an explicit set. Ignore unrelated outer keys and
 member order. Preserve the first spelling. A key error cannot strip sources.
 
