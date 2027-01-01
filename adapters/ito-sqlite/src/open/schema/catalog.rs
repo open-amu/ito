@@ -202,9 +202,10 @@ const SCHEMA: &[Migration] = &[
             include_str!("../../../migrations/048_sharing_intents.sql"),
             include_str!("../../../migrations/049_exports.sql"),
             include_str!("../../../migrations/050_deletions.sql"),
-            include_str!("../../../migrations/051_task_settings.sql"),
-            include_str!("../../../migrations/052_transfer_continuity.sql"),
-            include_str!("../../../migrations/053_tracker_edits.sql"),
+            include_str!("../../../migrations/051_task_commands.sql"),
+            include_str!("../../../migrations/052_task_settings.sql"),
+            include_str!("../../../migrations/053_transfer_continuity.sql"),
+            include_str!("../../../migrations/054_tracker_edits.sql"),
         ],
         before: None,
         after: Some(|db, _| {

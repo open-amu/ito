@@ -49,7 +49,7 @@ cargo test --offline --locked -p ito-sqlite --lib -- sources::trackers keys::tes
   committing the clear. Both cases reopened twice. Only the committed
   clear had a new receipt, event, empty marker and no current ciphertext.
   The uncommitted clear retained the previous edited set on both opens.
-- [SQL guards](../../adapters/ito-sqlite/migrations/053_tracker_edits.sql)
+- [SQL guards](../../adapters/ito-sqlite/migrations/054_tracker_edits.sql)
   refused updates, deletes, extra rows and `INSERT OR REPLACE`.
   With triggers disabled on a separate test connection, wrong ordinals,
   owners, versions, tiers, digests, missing rows and damaged ciphertext
@@ -122,3 +122,16 @@ exercise process termination, SQLite rollback and ordinary restart. They
 do not exercise power loss, vault hardware, announcement delivery or private
 tracker policy. [Peer observations](task-transfer.md#on-demand-peer-observations)
 have separate native and managed coverage.
+
+## Appending the command constraints
+
+On 2027-01-01 CI 53156054457 refused the edit to script 048 in `6e0d59b5`.
+The integration base was `66ca0fcc`. The [new rollback test](../../adapters/ito-sqlite/src/open/tests/upgrades/v16.rs)
+also failed because opening the store succeeded despite a deliberate
+trigger collision. [Script 051](../../adapters/ito-sqlite/migrations/051_task_commands.sql)
+extends both kind checks, keeping old operations, sequence and events.
+The collision leaves the original and backup at v16. Removing it allows
+two opens and a clean foreign key check. On macOS arm64, 29 debug tests
+covering upgrades, catalog, progress and sharing events passed in 44.73 s.
+All 54 digests passed. Reproduce the additional base comparison using
+`git diff --exit-code --no-renames --diff-filter=MDT 66ca0fcc HEAD -- adapters/ito-sqlite/migrations/`.

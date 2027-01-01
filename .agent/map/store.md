@@ -35,11 +35,13 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 17. [Task settings](../../adapters/ito-sqlite/migrations/051_task_settings.sql)
+The last entry of `SCHEMA` is version 17. [Task commands](../../adapters/ito-sqlite/migrations/051_task_commands.sql)
+extend both discriminants and restore the event guards in that transaction.
+[Task settings](../../adapters/ito-sqlite/migrations/052_task_settings.sql)
 keep the accepted operands and [queue order](../../adapters/ito-sqlite/src/projection/queue.rs).
 [Validate](../../adapters/ito-sqlite/src/projection/settings/validate.rs) the receipts and operands after pruning.
-[Transfer continuity](../../adapters/ito-sqlite/migrations/052_transfer_continuity.sql) bounds route reuse by version.
-[Tracker edits](../../adapters/ito-sqlite/migrations/053_tracker_edits.sql) store the effective
+[Transfer continuity](../../adapters/ito-sqlite/migrations/053_transfer_continuity.sql) bounds route reuse by version.
+[Tracker edits](../../adapters/ito-sqlite/migrations/054_tracker_edits.sql) store the effective
 [replacement batch](../../adapters/ito-sqlite/src/sources/trackers.rs) separately from the original creation input.
 The [copy and cleanup ledgers](export-and-delete.md) use scripts 049 and 050.
 [Migration 048](../../adapters/ito-sqlite/migrations/048_sharing_intents.sql)

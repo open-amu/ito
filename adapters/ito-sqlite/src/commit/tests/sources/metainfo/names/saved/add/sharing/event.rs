@@ -45,7 +45,7 @@ fn a_policy_change_never_replays_an_unrequested_pause_or_a_changed_selection() -
                 db.execute(&sql, []).is_err(),
                 "completion must be immutable"
             );
-            damage(&db, "protect_completion_event_with_sharing", &sql)?;
+            damage(&db, "protect_completion_event_with_settings", &sql)?;
             assert_eq!(db.changes(), 1);
         } else if change.contains("setting_digest") {
             assert!(

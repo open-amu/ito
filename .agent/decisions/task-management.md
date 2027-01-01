@@ -13,7 +13,12 @@ Keep the typed sharing history and use the same task command for its
 managed input. A second settings service would have to duplicate the
 version check, ambiguous outcome recovery and publication fence. The
 other operands and their acceptance proofs live in the same unreleased
-schema version. Inspect the settings at the version of each issued action.
+schema version. The integration branch has already accepted the sharing
+script. Extend both command and event constraints in a new script within
+the same upgrade transaction. Preserve the allocator and rebuild every
+event guard. No intermediate v17 is an upgrade source.
+
+Inspect the settings at the version of each issued action.
 An existing reader must still match its original control version.
 Applying new settings to an old action could make an old observation
 appear to confirm a change.

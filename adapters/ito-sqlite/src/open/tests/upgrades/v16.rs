@@ -236,3 +236,11 @@ fn failed_sharing_intent_upgrade_restores_the_original_receipts_and_events() -> 
     )?;
     failed_upgrade("guard_sharing_intent", "sharing_intents")
 }
+
+#[test]
+fn a_conflict_after_the_task_command_rebuild_restores_both_v16_copies() -> Result<()> {
+    failed_upgrade(
+        "guard_rebuilt_invalidation_event_with_settings",
+        "task_edits",
+    )
+}
