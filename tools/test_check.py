@@ -109,6 +109,31 @@ finally:
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertIn(b"usage:", result.stderr)
 
+    def test_windows_ci_jobs_together_run_exactly_the_local_checks(self):
+        def commands(*parts):
+            with patch.object(sys, "platform", "win32"), patch.object(check, "run") as run, \
+                    patch.object(check, "architecture") as architecture, \
+                    patch.object(subprocess, "check_output", return_value="host: " + check.WINDOWS_TARGET) as host, \
+                    patch.object(check, "ignored_tests", return_value=[]) as ignored:
+                for args in parts:
+                    self.assertEqual(check.main(args), 0)
+                self.assertEqual(host.call_count, len(parts))
+                return run.call_args_list, ignored.call_args_list, architecture.call_count
+
+        local = commands([])
+        workspace = commands(["windows-core", "workspace"])
+        contracts = commands(["windows-core", "contracts"])
+        self.assertEqual(workspace[1][0].args[0], check.ROOT / "Cargo.toml")
+        self.assertEqual(contracts[1][0].args[0], check.ROOT / "tests/Cargo.toml")
+        self.assertEqual(local, tuple(a + b for a, b in zip(workspace, contracts)))
+
+    def test_an_incomplete_or_foreign_windows_selection_never_runs_a_partial_suite(self):
+        for platform, parts in [("win32", []), ("win32", ["test"]), ("win32", ["workspace", "extra"]),
+                                ("darwin", ["workspace"])]:
+            with patch.object(sys, "platform", platform), patch.object(check, "run") as run:
+                self.assertEqual(check.main(["windows-core", *parts]), 2)
+                run.assert_not_called()
+
     def test_windows_requires_the_native_msvc_host(self):
         with patch.object(check, "python"), patch.object(check, "architecture"), \
                 patch.object(check, "rust") as rust, \

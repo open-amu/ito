@@ -39,7 +39,7 @@
 
   | 通道 | 运行内容 |
   |---|---|
-  | `Core (Windows)` | 默认工作区和测试工程（不含原生驱动）的格式、Clippy、测试及忽略项检查，另查默认工作区文档 |
+  | `Core (Windows, workspace)` 和 `Core (Windows, contracts)` | 默认工作区和测试工程（不含原生驱动）的格式、Clippy、测试及忽略项检查，另查默认工作区文档 |
   | `Native (Windows, release)` | MSVC 原生构建、ctest、契约测试、受管文件平台测试与 PE 审计 |
   | `Native (Windows, address)` | 对同一原生范围做发布版地址检查，仅限推送到 `main` 和手动触发 |
 

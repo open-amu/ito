@@ -195,7 +195,10 @@ class LayoutTests(unittest.TestCase):
 
     def test_windows_core_always_runs_the_portable_checks_with_x64_msvc(self):
         job = section("windows_core")
-        self.assertIn("    name: Core (Windows)\n", job)
+        self.assertIn("    name: Core (Windows, ${{ matrix.suite }})\n", job)
+        self.assertIn("    timeout-minutes: 30\n", job)
+        self.assertIn("    strategy:\n      fail-fast: false\n      matrix:\n"
+                      "        suite: [workspace, contracts]\n    steps:\n", job)
         self.assertIn("    runs-on: windows-2025\n", job)
         self.assertNotRegex(job, r"(?m)^    (?:needs|if):")
         self.required_step("windows_core", "run: rustup toolchain install")
@@ -203,7 +206,7 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("vswhere.exe", step)
         self.assertIn("-requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64", step)
         self.assertIn("VsDevCmd.bat", step)
-        self.assertIn("""cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py'"""
+        self.assertIn("""cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py windows-core ${{ matrix.suite }}'"""
                       "\n          exit $LASTEXITCODE\n", step)
 
     def test_windows_native_jobs_run_only_on_their_planned_events_with_lf_checkout(self):

@@ -102,21 +102,25 @@ jobs:
           ./tools/ci/remount.sh tests/target/debug/remount_probe core "$FILESYSTEM"
 
   windows_core:
-    name: Core (Windows)
+    name: Core (Windows, ${{ matrix.suite }})
     runs-on: windows-2025
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [workspace, contracts]
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
-      - name: Check default Rust packages and non-native contracts with x64 MSVC
+      - name: Check ${{ matrix.suite }} with x64 MSVC
         shell: pwsh
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $vs) { throw 'MSVC x64 tools not found' }
           $env:VSDEVCMD = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py'
+          cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py windows-core ${{ matrix.suite }}'
           exit $LASTEXITCODE
 
   native:
