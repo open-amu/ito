@@ -18,7 +18,7 @@ use crate::{
     stamp,
 };
 
-pub(super) const MARKER: &str = ".ito-owner";
+pub(crate) const MARKER: &str = ".ito-owner";
 
 pub(super) const INTERNAL: &str = ".ito";
 #[cfg(unix)]

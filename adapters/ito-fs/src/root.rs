@@ -1,8 +1,8 @@
-//! Host registration is exclusive. Child leases keep the root and its
-//! ancestors pinned without delaying a same-profile host restart.
+//! Child leases pin the root and its ancestors without delaying a same-profile host restart.
 
+mod deletion;
 mod inventory;
-mod owner;
+pub(super) mod owner;
 #[cfg(all(test, unix))]
 mod tests;
 

@@ -176,6 +176,17 @@ impl Drain {
         })
     }
 
+    // A live drain from another registration, or the right container with
+    // different membership, cannot confer custody for irreversible work.
+    pub(super) fn check(&self, anchor: &Anchor, base: &Manifest) -> Result<()> {
+        validate(base)?;
+        if !std::ptr::eq(self.guard.anchor(), anchor) || anchor.token() != base.root {
+            return Err(StoreFailure::Unauthorized);
+        }
+        let root = lease_root(anchor)?;
+        check_record(&mut self.guard.check_lock(root)?, base)
+    }
+
     /// Release the drain lock without deleting any file.
     pub fn close(self) {}
 }

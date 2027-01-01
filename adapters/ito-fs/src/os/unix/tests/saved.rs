@@ -17,14 +17,59 @@ const MARKER: &str = ".ito-owner";
 
 thread_local! {
     static REPLACE_INTERNAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FAIL_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static RETURN_EDGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-pub(in crate::os::unix) fn before_sync(parent: &File) {
+pub(in crate::os::unix) fn before_sync(parent: &File) -> crate::Result<()> {
+    if RETURN_EDGE.replace(false) {
+        super::super::create_file(parent, "edge").expect("late file");
+    }
+    if FAIL_FLUSH.replace(false) {
+        return Err(StoreFailure::Unavailable);
+    }
     if REPLACE_INTERNAL.replace(false) {
         use rustix::fs::{Mode, mkdirat, renameat};
         renameat(parent, ".ito", parent, "original").expect("move the new directory");
         mkdirat(parent, ".ito", Mode::RWXU).expect("another private directory");
     }
+    Ok(())
+}
+
+#[test]
+fn a_new_occupant_during_inspection_flush_withholds_the_earlier_absence() {
+    use crate::Root;
+    use ito_ports::{
+        deletion::{DeletionFiles, DeletionLocation, DeletionMember},
+        files::{FileKind, FileRoot, Target},
+        store::ProfileId,
+    };
+
+    let scratch = Scratch::new();
+    let root = Root::register_downloads(&scratch.0, ProfileId::new(1).expect("profile"))
+        .expect("register");
+    let base = root
+        .prepare(&[Target {
+            path: "edge".into(),
+            kind: FileKind::Boundary,
+        }])
+        .expect("base");
+    let item = DeletionMember::Internal { index: 0 };
+    let drain = root.drain(&base).expect("exclusive");
+    root.isolate(&drain, &base, &item).expect("isolate");
+    RETURN_EDGE.set(true);
+    assert_eq!(
+        root.deletion_location(&drain, &base, &item),
+        Ok(DeletionLocation::Conflict)
+    );
+    assert!(!RETURN_EDGE.get());
+    assert!(root.erase(&drain, &base, &item).is_err());
+    assert_eq!(
+        fs::read_dir(scratch.0.join(".ito").join(base.name()))
+            .expect("container")
+            .count(),
+        2
+    );
 }
 
 struct Scratch(PathBuf);
@@ -45,6 +90,81 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn export_flush_failure_after_rename_leaves_the_copy_for_inspection_without_a_second_move() {
+    use crate::ExportTarget;
+    use ito_ports::export::ExportLocation;
+
+    let scratch = Scratch::new();
+    let parent = scratch.0.join("exports");
+    crate::create_private_directory(&parent).expect("private destination");
+    let path = parent.join("movie");
+    let target = ExportTarget::open(&path, &scratch.0.join("tasks.db")).expect("destination");
+    let mut stage = target
+        .stage(ExportTarget::new_token().expect("token"))
+        .expect("reserve");
+    stage.append(b"kept").expect("append");
+    let proof = stage.finish().expect("saved");
+    assert_eq!(
+        target.inspect(&proof, || Ok(())),
+        Ok(ExportLocation::Prepared)
+    );
+    FAIL_FLUSH.set(true);
+    assert_eq!(
+        target.publish(&proof, || Ok(()), || Ok(())),
+        Err(StoreFailure::OutcomeUnknown)
+    );
+    assert!(!FAIL_FLUSH.get());
+    assert_eq!(fs::read(&path).expect("preserve"), b"kept");
+    assert_eq!(
+        target.inspect(&proof, || Ok(())),
+        Ok(ExportLocation::Published)
+    );
+    assert_eq!(fs::read_dir(parent).expect("names").count(), 1);
+}
+
+#[test]
+fn a_lost_flush_after_isolation_or_unlink_requires_readback_under_the_same_lease() {
+    use crate::Root;
+    use ito_ports::{
+        deletion::{DeletionFiles, DeletionLocation, DeletionMember},
+        files::{FileKind, FileRoot, Target},
+        store::ProfileId,
+    };
+
+    let scratch = Scratch::new();
+    let root = Root::register_downloads(&scratch.0, ProfileId::new(1).expect("profile"))
+        .expect("register");
+    let base = root
+        .prepare(&[Target {
+            path: "edge".into(),
+            kind: FileKind::Boundary,
+        }])
+        .expect("base");
+    let item = DeletionMember::Internal { index: 0 };
+    let drain = root.drain(&base).expect("exclusive");
+    FAIL_FLUSH.set(true);
+    assert_eq!(
+        root.isolate(&drain, &base, &item),
+        Err(StoreFailure::OutcomeUnknown)
+    );
+    assert!(!FAIL_FLUSH.get());
+    assert_eq!(
+        root.deletion_location(&drain, &base, &item),
+        Ok(DeletionLocation::Isolated)
+    );
+    FAIL_FLUSH.set(true);
+    assert_eq!(
+        root.erase(&drain, &base, &item),
+        Err(StoreFailure::OutcomeUnknown)
+    );
+    assert!(!FAIL_FLUSH.get());
+    assert_eq!(
+        root.deletion_location(&drain, &base, &item),
+        Ok(DeletionLocation::Absent)
+    );
 }
 
 #[test]
@@ -126,9 +246,9 @@ fn bounded_search_counts_every_non_dot_entry_in_the_original_directory() {
     create_hidden_directory(&parent, ".ito").expect("private directory");
     create_hidden_file(&parent, MARKER).expect("private seal");
     symlink("missing", path.join("link")).expect("dangling link");
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     let name = <OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff");
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     let name = OsStr::new("payload");
     File::create_new(path.join(name)).expect("ordinary entry");
     let moved = scratch.0.join("moved");

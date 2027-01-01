@@ -6,9 +6,9 @@ use std::{
     io::{self, Read, Write},
 };
 
-use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SHARING_VIOLATION};
 
-use super::{attributes, native};
+use super::{attributes, deletion::has_delete_access, native};
 
 const LIMIT: usize = 64 * 1024;
 
@@ -67,7 +67,18 @@ pub fn read_stream(file: &File, stream: Stream, bytes: &mut [u8]) -> io::Result<
     // SAFETY: The stream belongs to this call. The file backing the
     // relative lookup stays borrowed throughout the synchronous read.
     attributes(file)?;
-    let mut handle = open(file, stream, native::Request::ReadStream)?;
+    let mut handle = match open(file, stream, native::Request::ReadStream) {
+        // NTFS checks delete sharing across all streams. Only the held
+        // deletion pin may read its own artifact stamp through this conflict.
+        Err(error)
+            if matches!(stream, Stream::Artifact)
+                && error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
+                && has_delete_access(file)? =>
+        {
+            open(file, stream, native::Request::DeletionStamp)?
+        }
+        result => result?,
+    };
     handle.read_exact(bytes)?;
     if handle.read(&mut [0])? != 0 {
         return Err(io::ErrorKind::InvalidData.into());

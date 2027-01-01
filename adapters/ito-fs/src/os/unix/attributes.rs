@@ -15,12 +15,12 @@ use crate::Result;
 #[cfg(test)]
 mod tests;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const ABSENT: Errno = Errno::NODATA;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const ABSENT: Errno = Errno::NOATTR;
 
-fn attribute(kind: StampKind) -> &'static str {
+pub(super) fn attribute(kind: StampKind) -> &'static str {
     match kind {
         StampKind::Root => "user.ito.root.v1",
         StampKind::Artifact => "user.ito.artifact.v1",

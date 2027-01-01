@@ -34,6 +34,10 @@ pub(crate) struct Lineage {
 }
 
 impl Lineage {
+    pub(crate) fn share_parent(&self) -> Result<File> {
+        self.locks.acquire(identity(&self.root)?, false)
+    }
+
     pub(crate) fn check_target(&self, path: &str) -> Result<()> {
         paths::check_target(self.root_units, path)
     }

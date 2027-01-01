@@ -120,7 +120,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
     }
 
     // An audit reopen must match the stamp and the original pin.
-    fn reopen(&self, container: &Container, mode: OpenMode) -> Result<File> {
+    pub(super) fn reopen(&self, container: &Container, mode: OpenMode) -> Result<File> {
         let file = match (&self.saved, self.member.into()) {
             (Some(saved), Member::Payload(file_id)) => {
                 container.open_saved(&saved.path, file_id, &self.artifact, saved, mode)?

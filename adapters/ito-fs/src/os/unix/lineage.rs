@@ -1,11 +1,13 @@
 //! Ancestor locks and an exclusive registration lock serialize overlapping
 //! roots. Unrelated siblings can register concurrently. Never lock filesystem /.
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::path::Component;
 use std::{
     ffi::{OsStr, OsString},
     fs::{File, TryLockError},
     os::unix::ffi::OsStrExt,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use ito_ports::{files::MAX_PATH_BYTES, store::StoreFailure};
@@ -18,7 +20,19 @@ use super::{
 };
 use crate::{Result, os::Registration};
 
+#[cfg(any(test, target_os = "ios", target_os = "android"))]
+mod mobile;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use mobile::traverse;
+#[cfg(test)]
+mod tests;
+
 const MAX_DIRECTORIES: usize = 128;
+const SYSTEM: usize = if cfg!(target_vendor = "apple") {
+    1024
+} else {
+    4096
+};
 
 pub(crate) fn volume_id(root: &File) -> Result<VolumeId> {
     ito_volume_sys::volume_id(root).map_err(|_| StoreFailure::Unavailable)
@@ -32,9 +46,18 @@ pub(crate) struct Lineage {
     // descriptor keeps its device and inode, so only the lookup can change.
     path: Vec<(File, OsString, Stat)>,
     root: File,
+    #[cfg(any(test, target_os = "ios", target_os = "android"))]
+    app_parent: Option<PathBuf>,
 }
 
 impl Lineage {
+    // Protect an external directory against concurrent root registration.
+    pub(crate) fn share_parent(&self) -> Result<File> {
+        let parent = reopen_directory(&self.root)?;
+        parent.try_lock_shared().map_err(lock_error)?;
+        Ok(parent)
+    }
+
     // Pinned relative opens retain their original budget after a move.
     pub(crate) fn payload_units(&self) -> usize {
         MAX_PATH_BYTES
@@ -44,13 +67,16 @@ impl Lineage {
     // (including any expanded system prefix) and one slash per component.
     // PATH_MAX also includes the terminating NUL.
     pub(crate) fn payload_bytes(&self) -> usize {
-        #[cfg(target_os = "macos")]
-        const SYSTEM: usize = 1024;
-        #[cfg(target_os = "linux")]
-        const SYSTEM: usize = 4096;
+        let available = SYSTEM - 2;
+        #[cfg(any(test, target_os = "ios", target_os = "android"))]
+        let available = available.saturating_sub(
+            self.app_parent
+                .as_ref()
+                .map_or(0, |path| path.as_os_str().len()),
+        );
         self.path
             .iter()
-            .fold(SYSTEM - 2, |left, (_, name, _)| {
+            .fold(available, |left, (_, name, _)| {
                 left.saturating_sub(name.len()).saturating_sub(1)
             })
             .min(MAX_PATH_BYTES)
@@ -90,6 +116,7 @@ pub(crate) fn create_directory(parent: &File, name: impl AsRef<OsStr>) -> Result
     Ok(created)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn traverse(
     path: &Path,
     marker: &str,
@@ -133,6 +160,8 @@ fn traverse(
     Ok(Lineage {
         path: chain,
         root: parent,
+        #[cfg(test)]
+        app_parent: None,
     })
 }
 
@@ -152,6 +181,10 @@ pub(crate) fn registration(lineage: &Lineage) -> Result<Registration> {
 // Each name must still resolve to its pinned directory without following
 // a link. A link, a replacement or a moved ancestor names another object.
 pub(crate) fn verified_root(lineage: &Lineage) -> Result<&File> {
+    #[cfg(any(test, target_os = "ios", target_os = "android"))]
+    if let Some(app_parent) = &lineage.app_parent {
+        mobile::check_parent(lineage, app_parent)?;
+    }
     for (parent, name, pinned) in &lineage.path {
         let current = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(failure)?;
         if (current.st_dev, current.st_ino) != (pinned.st_dev, pinned.st_ino) {
@@ -210,7 +243,7 @@ fn system_path(path: &Path) -> PathBuf {
     path.to_owned()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn system_path(path: &Path) -> PathBuf {
     path.to_owned()
 }

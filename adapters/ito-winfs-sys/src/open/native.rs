@@ -19,10 +19,10 @@ use windows_sys::{
     Win32::{
         Foundation::{HANDLE, INVALID_HANDLE_VALUE, OBJ_CASE_INSENSITIVE, UNICODE_STRING},
         Storage::FileSystem::{
-            FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_APPEND_DATA, FILE_ATTRIBUTE_HIDDEN,
+            DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_APPEND_DATA, FILE_ATTRIBUTE_HIDDEN,
             FILE_ATTRIBUTE_NORMAL, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
-            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_DATA, READ_CONTROL,
-            SYNCHRONIZE,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_WRITE_DATA,
+            READ_CONTROL, SYNCHRONIZE,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -33,6 +33,9 @@ use crate::{nt_error, privacy::with_private_descriptor};
 
 pub(super) enum Request {
     Child(Kind),
+    Deletion,
+    Publication,
+    DeletionStamp,
     Probe,
     FlushDirectory,
     ReadStream,
@@ -58,6 +61,8 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
     let read = control | FILE_READ_DATA;
     let write = read | FILE_WRITE_DATA;
     let (rights, object, disposition) = match request {
+        Request::Publication => (read | DELETE, FILE_NON_DIRECTORY_FILE, FILE_OPEN),
+        Request::Deletion => (control | DELETE, FILE_NON_DIRECTORY_FILE, FILE_OPEN),
         Request::Probe => (FILE_READ_ATTRIBUTES, 0, FILE_OPEN),
         // Relative directory reopen also needs attribute access for
         // the final no-reparse check on the new handle.
@@ -73,7 +78,7 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
             FILE_CREATE,
         ),
         Request::Child(Kind::Audit) => (control, FILE_NON_DIRECTORY_FILE, FILE_OPEN),
-        Request::Child(Kind::Read) | Request::ReadStream => {
+        Request::Child(Kind::Read) | Request::ReadStream | Request::DeletionStamp => {
             (read, FILE_NON_DIRECTORY_FILE, FILE_OPEN)
         }
         Request::Child(Kind::Append) => {
@@ -88,6 +93,17 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
         Request::Child(Kind::CreateFile | Kind::CreateHiddenFile) | Request::CreateStream => {
             (write, FILE_NON_DIRECTORY_FILE, FILE_CREATE)
         }
+    };
+    // Keep the main stream exclusive until the owner drops its deletion
+    // handle. Only a read of its own stamp may share that delete access.
+    let share = match request {
+        Request::Deletion | Request::Publication => 0,
+        Request::DeletionStamp => FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        Request::Child(_)
+        | Request::Probe
+        | Request::FlushDirectory
+        | Request::ReadStream
+        | Request::CreateStream => FILE_SHARE_READ | FILE_SHARE_WRITE,
     };
     // Set visibility as part of exclusive creation. Never reopen an existing
     // name to change its attributes, even after an interrupted reservation.
@@ -118,7 +134,7 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
                 &mut status,
                 null(),
                 visibility,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                share,
                 disposition,
                 object | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
                 null(),
@@ -151,6 +167,9 @@ pub(super) fn open(parent: Option<&File>, name: &mut [u16], request: Request) ->
             | Kind::Writeback,
         )
         | Request::Probe
+        | Request::Deletion
+        | Request::Publication
+        | Request::DeletionStamp
         | Request::FlushDirectory
         | Request::ReadStream
         | Request::CreateStream => issue(null_mut()),

@@ -75,6 +75,13 @@ impl ReadGroup {
             .map_err(|_| StoreFailure::Unauthorized)
     }
 
+    // Keep the independent descriptor inside the group lease during a
+    // filesystem clone. The caller still verifies the logical bytes.
+    #[cfg(unix)]
+    pub(super) fn clone_source(&self, file: FileId) -> Result<std::fs::File> {
+        self.payloads[self.slot(file)?].reopen(&self.container, crate::os::OpenMode::Read)
+    }
+
     // A member refusal is conclusive only under the original root and lease.
     // Retry an unavailable lease, but keep descriptor pressure as Busy.
     fn audit_failure(&self, error: StoreFailure) -> StoreFailure {
