@@ -3,7 +3,9 @@
 use std::num::NonZeroU64;
 
 use ito_domain::{ControlVersion, RequestId, Revision, Task, TaskId};
-use ito_ports::acceptance::{Command, OperationId, Receipt, Request, Scope, WindowId};
+use ito_ports::acceptance::{
+    Command, ConfigureTask, OperationId, Receipt, Request, Scope, TaskSetting, WindowId,
+};
 use rusqlite::{Connection, params};
 
 use crate::{Result, StoreError};
@@ -16,7 +18,15 @@ fn canonical(command: Command, deleting: bool) -> [u8; 17] {
     let (tag, first, second) = match command {
         Command::Create(c) => (1, c.download.source.get(), c.download.output.get()),
         Command::Remove(c) => (if deleting { 8 } else { 2 }, c.task.get(), c.expected.get()),
-        Command::ConfigureSharing(c) => (7, c.task.get(), c.expected.get()),
+        Command::ConfigureTask(c) => (
+            if matches!(c.setting, TaskSetting::Sharing(_)) {
+                7
+            } else {
+                9
+            },
+            c.task.get(),
+            c.expected.get(),
+        ),
         Command::Recheck(c) => (6, c.task.get(), c.expected.get()),
         Command::Pause(c) => (3, c.task.get(), c.expected.get()),
         Command::Resume(c) => (4, c.task.get(), c.expected.get()),
@@ -74,10 +84,19 @@ pub(super) fn lookup(
         revision: Revision::new(row.get("revision")?).ok_or(StoreError::Corrupt)?,
         sequence: row.get("seq")?,
     };
-    if let Some(Command::ConfigureSharing(command)) = replay.map(|(request, _)| request.command)
-        && crate::checkpoint::sharing::original(db, receipt)? != command.policy
-    {
-        return Err(StoreError::RequestConflict);
+    if let Some(Command::ConfigureTask(command)) = replay.map(|(request, _)| request.command) {
+        let original = match command.setting {
+            TaskSetting::Sharing(_) => {
+                TaskSetting::Sharing(crate::checkpoint::sharing::original(db, receipt)?)
+            }
+            TaskSetting::Queue(_)
+            | TaskSetting::Files { .. }
+            | TaskSetting::Limits(_)
+            | TaskSetting::Trackers(_) => crate::projection::settings::original(db, receipt)?,
+        };
+        if command.setting != original {
+            return Err(StoreError::RequestConflict);
+        }
     }
     Ok(Some(receipt))
 }
@@ -95,7 +114,11 @@ pub(super) fn save(
     let kind = match input.command {
         Command::Create(_) => "create",
         Command::Remove(_) => "remove",
-        Command::ConfigureSharing(_) => "configure_sharing",
+        Command::ConfigureTask(ConfigureTask {
+            setting: TaskSetting::Sharing(_),
+            ..
+        }) => "configure_sharing",
+        Command::ConfigureTask(_) => "configure_task",
         Command::Recheck(_) => "recheck",
         Command::Pause(_) => "pause",
         Command::Resume(_) => "resume",

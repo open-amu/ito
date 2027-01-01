@@ -17,7 +17,10 @@ Use checked conversions for constrained numbers, identifiers, masks, limits
 and goals. Preserve an unrepresentable native path as absent. Substitution of
 a similar-looking path could redirect an operation. Keep adapter errors private
 and deliver the managed category and next action. Provider injection remains
-a Rust concern.
+a Rust concern. Route sharing changes through the same task edit as
+other settings. The input may contain a credential. Do not echo the
+original edit in a status or error. Keep the two live detail pages in
+Rust until the receiving host defines handling of sensitive peer data.
 
 A second facade would have to repeat every policy and lifetime change.
 Hand-written Kotlin and Swift marshalling would need two more implementations

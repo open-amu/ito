@@ -72,7 +72,8 @@ where
             self.store
                 .metainfo_status(self.history, task)?
                 .check_registration(content_id)?;
-            let bytes = group_bytes(self.store.target_count(self.history, task)?)?;
+            let header = self.store.manifest_header(self.history, task)?;
+            let bytes = group_bytes(header.target_count)?;
             permit.charge(bytes.checked_mul(2).ok_or(StoreFailure::OutOfRange)?)?;
             let manifest = self.store.manifest(self.history, task)?;
             let lease = WriteLease::acquire(root, manifest)?;

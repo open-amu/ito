@@ -1,5 +1,5 @@
-//! A policy edit may need to close the original writer's upload gate.
-//! Keep its existing registration through the call, never the mutex.
+//! Policy withdrawal and on-demand peer inspection both need the
+//! original writer. Keep its registration through the call, never the mutex.
 
 use super::{Arc, Driver, PoisonError, ProfileError, Readers, TaskId, WorkerSlot};
 use crate::{History, Task};
@@ -54,23 +54,34 @@ impl Readers {
         )))
     }
 
+    /// The caller holds the task edit. At most one borrowed writer per
+    /// task, returned on success, error or unwind before retirement.
+    pub(crate) fn with_driver<T>(
+        &self,
+        task: TaskId,
+        visit: impl FnOnce(&Driver) -> Result<T, ProfileError>,
+    ) -> Result<Option<T>, ProfileError> {
+        self.withdraw(task)?
+            .map(|reservation| visit(&reservation.0))
+            .transpose()
+    }
+
     pub(crate) fn inhibit_sharing(
         &self,
         history: History,
         task: &Task,
     ) -> Result<(), ProfileError> {
-        let Some(reservation) = self.withdraw(task.execution().task)? else {
-            return Ok(());
-        };
-        let driver = &reservation.0;
-        let session = driver.session();
-        for binding in task
-            .writers()
-            .bindings()
-            .filter(|b| b.attempt.execution.session == session)
-        {
-            driver.inhibit_sharing(history, binding)?;
-        }
+        self.with_driver(task.execution().task, |driver| {
+            let session = driver.session();
+            for binding in task
+                .writers()
+                .bindings()
+                .filter(|b| b.attempt.execution.session == session)
+            {
+                driver.inhibit_sharing(history, binding)?;
+            }
+            Ok(())
+        })?;
         Ok(())
     }
 }

@@ -16,6 +16,26 @@ fn success() -> AnnounceProgress {
 }
 
 #[test]
+fn an_edited_batch_cannot_keep_a_removed_trackers_failure() {
+    let status = AnnounceStatus::default();
+    let first = TrackerBatch::new(1, [1; 32]);
+    let second = TrackerBatch::new(1, [2; 32]);
+    status.authenticated(first, [TrackerProtocol::Https]);
+    status.record(FIRST, &Err(WorkerError::Tracker(TrackerError::Rejected)));
+    status.authenticated(first, [TrackerProtocol::Https]);
+    assert_eq!(status.observation().1, Some(AnnounceResult::Failed));
+    status.authenticated(second, [TrackerProtocol::Https]);
+    assert_eq!(status.observation().1, None);
+    status.record(FIRST, &Err(WorkerError::Tracker(TrackerError::Rejected)));
+    status.authenticated(None, []);
+    assert_eq!(status.observation().1, None);
+    let other = TrackerSlot::Metadata(NonZeroU16::MIN);
+    status.record(other, &Err(WorkerError::Tracker(TrackerError::Timeout)));
+    status.authenticated(first, [TrackerProtocol::Https, TrackerProtocol::Https]);
+    assert_eq!(status.observation().1, Some(AnnounceResult::Failed));
+}
+
+#[test]
 fn an_interval_wait_is_separate_from_a_failure_or_a_regular_deferral() {
     let status = AnnounceStatus::default();
     let second = TrackerSlot::Metadata(NonZeroU16::MIN);
@@ -31,7 +51,7 @@ fn an_interval_wait_is_separate_from_a_failure_or_a_regular_deferral() {
     ));
     status.locked();
     assert_eq!(status.observation().1, Some(AnnounceResult::Keys));
-    status.authenticated(&[]);
+    status.authenticated(None, []);
     status.record(FIRST, &ordinary);
     assert_eq!(status.observation().1, None);
     status.record(FIRST, &waiting);
@@ -60,7 +80,7 @@ fn a_second_tracker_timing_out_does_not_hide_success_on_the_current_route() {
         }
         status.locked();
         assert_eq!(status.observation().1, Some(AnnounceResult::Keys));
-        status.authenticated(&[]);
+        status.authenticated(None, []);
         assert_eq!(status.observation().1, None);
         status.record(FIRST, &timeout);
         assert_eq!(status.observation().1, Some(AnnounceResult::Failed));
@@ -120,7 +140,7 @@ fn deferred_cancelled_and_skipped_attempts_preserve_each_previous_report() {
                 );
                 assert_eq!(status.observation().1, Some(AnnounceResult::Keys));
             }
-            status.authenticated(&[]);
+            status.authenticated(None, []);
             assert_eq!(status.observation().1, previous);
             status.record(FIRST, &Err(WorkerError::Tracker(TrackerError::Timeout)));
             assert_eq!(status.observation().1, Some(AnnounceResult::Failed));
@@ -146,7 +166,7 @@ fn a_tracker_key_error_outranks_subsequent_failures_until_authentication() {
     );
     status.record(FIRST, &Err(WorkerError::Tracker(TrackerError::Unavailable)));
     assert_eq!(status.observation().1, Some(AnnounceResult::Keys));
-    status.authenticated(&[]);
+    status.authenticated(None, []);
     assert_eq!(status.observation().1, None);
 }
 
@@ -163,7 +183,7 @@ fn unavailable_trust_survives_other_failures_but_a_working_source_clears_the_blo
         assert_eq!(status.observation().1, Some(AnnounceResult::Trust));
         status.locked();
         assert_eq!(status.observation().1, Some(AnnounceResult::Keys));
-        status.authenticated(&[]);
+        status.authenticated(None, []);
         status.record(second, &Ok(success()));
         assert_eq!(status.observation().1, None);
     }

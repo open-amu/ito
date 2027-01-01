@@ -182,3 +182,26 @@ fn a_withdrawal_without_metadata_cannot_reopen_a_private_listener() {
         assert_eq!(action.effective().settings(), NetworkSettings::CLOSED);
     }
 }
+
+#[test]
+fn a_writer_cannot_accept_the_uncapped_or_old_preference_echo() {
+    use ito_domain::TaskLimits;
+    use ito_ports::files::FilePreference;
+    let mut view = facts(live_tasks()[3].clone());
+    let original = issue(&view, &empty());
+    view.transfer.limits = TaskLimits::new(None, Some(111), Some(222)).expect("rates");
+    let plan = issue(&view, &empty());
+    let bound = NetworkLimits::new(1, 111, 222);
+    let inspect = assess(history(), &policy(), &view, binding(), context()).expect("authorized");
+    assert_eq!(inspect.effective().settings().limits(), bound);
+    let action = &plan.next().action;
+    assert_eq!(action.effective().settings().limits(), bound);
+    assert_eq!(action.binding, original.next().action.binding);
+    assert!(!original.next().action.permitted(&view));
+    assert!(!original.matches(history(), &policy(), &view, &empty()));
+    let (state, reply) = pending(&view);
+    view.transfer.first = FilePreference::from_bytes([1; 32]);
+    assert!(!action.permitted(&view));
+    assert!(!plan.matches(history(), &policy(), &view, &empty()));
+    assert!(SessionPlan::confirm(history(), &policy(), &view, &state, &reply).is_err());
+}

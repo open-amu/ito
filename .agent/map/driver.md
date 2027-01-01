@@ -12,6 +12,15 @@
   by component. [Strip](../../drivers/ito-libtorrent/src/sources.rs) only a canonical
   encoding label before registration and piece verification.
 - Disk: [disk.rs](../../drivers/ito-libtorrent/src/disk.rs), requests served in [backend/transfer/tickets.rs](../../drivers/ito-libtorrent/src/backend/transfer/tickets.rs)
+- [Transfer settings](task-management.md) travel with the network action.
+  [Installation](../../drivers/ito-libtorrent/src/backend/transfer/network/install.rs)
+  checks the previous [route](../../drivers/ito-libtorrent/src/backend/transfer/network/route.rs).
+  Compare [preferences](../../drivers/ito-libtorrent/src/backend/transfer/network/preference.rs)
+  against the installed selection on first readback. A lost reply permits inspection only.
+- The [transfer gate](../../drivers/ito-libtorrent/src/backend/transfer/gate.rs)
+  admits a peer sample only for a bound transfer. A tracked sample needs the exact
+  verified route. [Delivery](../../crates/ito-profile/src/status/peers.rs)
+  rechecks publication, caller and task after the owner call.
 
 ## Threads of one registration
 

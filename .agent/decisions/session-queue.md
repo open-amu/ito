@@ -3,7 +3,9 @@
 ## Decision
 
 The [coordinator](../map/scheduler.md) owns one transient turn per waiting task or
-surviving delay. Rank by first observation of the current intent, then by task ID.
+surviving delay. Rank ordinary ready waiters by [persisted queue position](task-management.md#placement).
+Recheck that order before admission. Break ties by first observation of the
+current intent, then by task ID.
 Recover outstanding registrations before new work. A slot already won for playback
 goes to that demand on the next scan if still eligible. Give fresh playback and
 repair precedence over ordinary downloads. Cooling downloads and probes for known
@@ -33,4 +35,4 @@ the file claim lets a replaced choice displace work for an excluded file.
 ## Open again when
 
 Measure recheck cost, waiting time and useful progress on slow sources before
-tuning the delays. Revisit ordering when the host can explicitly move queued tasks.
+tuning the delays.

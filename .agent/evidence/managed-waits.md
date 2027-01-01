@@ -5,8 +5,11 @@ See [waiting decisions](../decisions/managed-waits.md) and the [managed profile]
 
 - [Immediate resume](../../crates/ito-profile/src/playback/tests/transfer/recheck.rs) returned
   `Service(Planning(Domain(NotReady)))` with the worker held at a partial scan. On release after
-  the refusal, the same key now produces one control change on the successor, retains the claim
-  and verifies both pieces. Replaying it returns the same receipt.
+  the refusal, the same key produced one control change on the successor, retained the claim
+  and verified both pieces. Replay returned the same receipt in that version.
+  The current test checks the internal receipt and repeats `resume(task, None)`, which returns
+  the same control version. Reusing the prior explicit version instead triggers
+  [`VersionConflict`](../../crates/ito-profile/src/client/intent.rs).
 - [Shutdown after admission](../../crates/ito-profile/src/profile/tests.rs) returned `Storage(Closed)`
   to an already admitted request. [The other entries](../../crates/ito-profile/src/profile/tests/admission.rs)
   check shutdown, revoked access, a removed task, invalid input and a zero budget.

@@ -2,6 +2,7 @@
 //! coordinator to a caller that might time out.
 
 mod admission;
+mod roots;
 
 use crate::{
     ProfileError, ShutdownState,
@@ -14,7 +15,7 @@ fn a_short_shutdown_can_time_out_while_another_caller_waits_for_the_same_clean_r
     let (_sessions, _temp, host, client) = profile();
     // Certification needs the root after all admission and session work ends.
     // Keep that barrier closed until the second caller has returned.
-    let root = host.shared.root.lock().expect("hold certification");
+    let root = host.shared.roots.lock().expect("hold certification");
     thread::scope(|threads| {
         let long = threads.spawn(|| host.shutdown(Duration::from_secs(10)));
         eventually(|| {
@@ -43,7 +44,7 @@ fn a_short_shutdown_can_time_out_while_another_caller_waits_for_the_same_clean_r
 #[test]
 fn dropping_an_unfinished_shutdown_still_signals_abandonment() {
     let (_sessions, _temp, host, client) = profile();
-    let root = client.shared.root.lock().expect("hold certification");
+    let root = client.shared.roots.lock().expect("hold certification");
     assert_eq!(host.shutdown(Duration::ZERO), Ok(ShutdownState::TimedOut));
     assert!(!client.shared.abandoned.load(Ordering::Acquire));
     drop(host);

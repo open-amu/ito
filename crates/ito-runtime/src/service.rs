@@ -1,6 +1,7 @@
 //! Command acceptance retries only confirmed snapshot races.
 
 mod queue;
+mod trackers;
 
 #[cfg(test)]
 mod tests;
@@ -9,14 +10,14 @@ use std::sync::Arc;
 
 use ito_domain::{RequestId, Session, Task, TaskId};
 use ito_engine::{
-    PlanError, plan_configure_sharing, plan_create, plan_pause, plan_remove, plan_request_recheck,
+    PlanError, plan_configure_task, plan_create, plan_pause, plan_remove, plan_request_recheck,
     plan_resume,
 };
 use ito_ports::{
     acceptance::{
         AcceptanceStore, Admission, Assignment, Command, EngineService, Receipt, Request, Scope,
     },
-    store::StoreFailure,
+    store::{CommitPlan, StoreFailure},
 };
 
 use crate::{ServiceError, routing::Sessions, scheduler::Scheduler};
@@ -51,25 +52,38 @@ impl<S: AcceptanceStore> Service<S> {
     }
 
     /// Reserve the request and worst-case reply before the host queues work.
-    /// Selections need their full file input, including for receipt replay.
+    /// File selections and tracker edits require the matching attachment.
     pub fn enqueue(&self, request: Request) -> Result<Queued<'_, S>, ServiceError> {
-        if matches!(request.command, Command::Select(_)) {
+        if request.command.requires_attachment() {
             return Err(StoreFailure::InvalidPlan.into());
         }
         Queued::reserve(self, request)
     }
 
     fn accept(&self, request: Request) -> Result<Receipt, ServiceError> {
+        self.accept_with(
+            request,
+            || self.store.prepare(request),
+            |plan| self.store.commit(request, plan),
+        )
+    }
+
+    fn accept_with(
+        &self,
+        request: Request,
+        prepare: impl Fn() -> Result<Admission, StoreFailure>,
+        commit: impl Fn(CommitPlan) -> Result<Receipt, StoreFailure>,
+    ) -> Result<Receipt, ServiceError> {
         // Bound contention. The only automatic retry is a known, rolled back
         // race. In particular an uncertain commit never starts another command.
         const MAX_PLANS: usize = 8;
         let _admission = self.scheduler.begin_admission()?;
         for _ in 0..MAX_PLANS {
-            let facts = self.store.prepare(request)?;
+            let facts = prepare()?;
             let plan = match (request.command, facts) {
                 (
                     Command::Create(_)
-                    | Command::ConfigureSharing(_)
+                    | Command::ConfigureTask(_)
                     | Command::Pause(_)
                     | Command::Recheck(_)
                     | Command::Resume(_)
@@ -99,8 +113,8 @@ impl<S: AcceptanceStore> Service<S> {
                 (Command::Pause(command), Admission::Intent(task)) => {
                     plan_pause(command, task.as_ref())?
                 }
-                (Command::ConfigureSharing(command), Admission::Intent(task)) => {
-                    plan_configure_sharing(command, task.as_ref())?
+                (Command::ConfigureTask(command), Admission::Intent(task)) => {
+                    plan_configure_task(command, task.as_ref())?
                 }
                 (Command::Recheck(command), Admission::Intent(task)) => {
                     plan_request_recheck(command, task.as_ref())?
@@ -113,7 +127,7 @@ impl<S: AcceptanceStore> Service<S> {
                 }
                 _ => return Err(StoreFailure::InvalidPlan.into()),
             };
-            match self.store.commit(request, plan) {
+            match commit(plan) {
                 Err(StoreFailure::StalePlan) => continue,
                 result => return result.map_err(Into::into),
             }

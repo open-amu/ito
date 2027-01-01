@@ -32,6 +32,7 @@
 一篇讲一个主题，说明现在怎样工作、为什么这样。
 
 - [任务的一生](design/task-lifecycle.md)：从添加到移除
+- [调整下载任务](design/task-management.md)
 - [数据怎样保存](design/storage.md)：数据库、授权、备份、升级
 - [文件归属](design/file-ownership.md)：保存目录、独占和放开
 - [导出副本和删除数据](design/export-and-delete.md)

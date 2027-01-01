@@ -3,17 +3,19 @@
 
 mod manifest;
 mod replay;
+mod roots;
 
 use ito_domain::{ExecutionId, TaskId};
 use ito_ports::{
     acceptance::{Admission, Command, Receipt, Request},
     files::{
-        DrainLease, FileIdentity, FileRoot, FileStore, MAX_TARGETS, Manifest, Target, WriteLease,
+        DrainLease, FileIdentity, FileRoot, FileStore, MAX_TARGETS, Manifest, ManifestHeader,
+        Target, WriteLease,
     },
     sources::{ContentId, MetainfoBytes, SealedSources},
     store::{CommitPlan, History, StoreFailure},
 };
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
 use crate::{
     SqliteStore, StoreError, authority, commit, projection,
@@ -21,6 +23,7 @@ use crate::{
 };
 pub(crate) use manifest::{check_count, check_held, insert, load};
 pub(crate) use replay::check_replay;
+pub(crate) use roots::check_claimed_roots;
 
 pub(crate) fn managed(db: &Connection, execution: ExecutionId) -> crate::Result<bool> {
     Ok(db.query_row(
@@ -113,17 +116,14 @@ impl FileStore for SqliteStore {
         self.commit_managed_create(request, plan, manifest, None, metainfo)
     }
 
-    fn target_count(&self, history: History, task: TaskId) -> Result<usize, StoreFailure> {
+    fn manifest_header(
+        &self,
+        history: History,
+        task: TaskId,
+    ) -> Result<ManifestHeader, StoreFailure> {
         self.read(|db| {
             authority::check_history(db, history)?;
-            db.query_row(
-                "SELECT file_count FROM file_manifests JOIN executions USING(execution_id)
-                WHERE task_id=?1 AND active=1",
-                [task.get()],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or(StoreError::InvalidPlan)
+            roots::header(db, task)
         })
         .map_err(Into::into)
     }

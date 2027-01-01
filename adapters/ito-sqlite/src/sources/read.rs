@@ -94,7 +94,7 @@ pub(super) fn verify_retirement(db: &Connection, task: TaskId, batch: Batch) -> 
     Ok(())
 }
 
-fn kind(value: ValueRef<'_>) -> Result<SourceKind> {
+pub(super) fn kind(value: ValueRef<'_>) -> Result<SourceKind> {
     match value {
         ValueRef::Text(b"tracker") => Ok(SourceKind::Tracker),
         ValueRef::Text(b"web_seed") => Ok(SourceKind::WebSeed),
@@ -102,6 +102,28 @@ fn kind(value: ValueRef<'_>) -> Result<SourceKind> {
         ValueRef::Text(b"explicit_peer") => Ok(SourceKind::ExplicitPeer),
         _ => Err(StoreError::Corrupt),
     }
+}
+
+pub(super) fn initial_batch(
+    db: &Connection,
+    task: TaskId,
+) -> Result<ito_ports::sources::TrackerBatch> {
+    let Some(initial) = header(db, task, Batch::Initial)?.filter(|h| !h.retired) else {
+        return Ok(ito_ports::sources::TrackerBatch::of(None));
+    };
+    ito_ports::sources::TrackerBatch::new(initial.count.try_into()?, initial.tag)
+        .ok_or(StoreError::Corrupt)
+}
+
+pub(super) fn entry(row: &rusqlite::Row<'_>, ordinal: usize) -> Result<SealedEntry> {
+    let ValueRef::Blob(bytes) = row.get_ref("ciphertext")? else {
+        return Err(StoreError::Corrupt);
+    };
+    if row.get::<_, usize>("ordinal")? != ordinal || bytes.len() > MAX_CIPHERTEXT_BYTES {
+        return Err(StoreError::Corrupt);
+    }
+    let role = kind(row.get_ref("kind")?)?;
+    SealedEntry::new(role, row.get("tier")?, bytes.to_vec()).ok_or(StoreError::Corrupt)
 }
 
 pub(super) fn load(db: &Connection, task: TaskId, batch: Batch) -> Result<Option<SealedSources>> {
@@ -119,16 +141,7 @@ pub(super) fn load(db: &Connection, task: TaskId, batch: Batch) -> Result<Option
     let mut entries = Vec::with_capacity(header.count);
     for ordinal in 1..=header.count {
         let row = rows.next()?.ok_or(StoreError::Corrupt)?;
-        let ValueRef::Blob(bytes) = row.get_ref("ciphertext")? else {
-            return Err(StoreError::Corrupt);
-        };
-        if row.get::<_, usize>("ordinal")? != ordinal || bytes.len() > MAX_CIPHERTEXT_BYTES {
-            return Err(StoreError::Corrupt);
-        }
-        let role = kind(row.get_ref("kind")?)?;
-        let entry =
-            SealedEntry::new(role, row.get("tier")?, bytes.to_vec()).ok_or(StoreError::Corrupt)?;
-        entries.push(entry);
+        entries.push(entry(row, ordinal)?);
     }
     SealedSources::new(header.binding, header.tag, entries)
         .map(Some)

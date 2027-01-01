@@ -6,6 +6,7 @@ mod layout;
 mod metainfo;
 mod pex;
 mod playback;
+mod preferences;
 mod statistics;
 mod swarm;
 mod tracker;
@@ -20,7 +21,7 @@ pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
 pub use metainfo::{TorrentHashes, TorrentMetainfo, V2Piece, inspect_metainfo, verify_piece};
 pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
 pub use statistics::DiskStats;
-pub use swarm::SwarmStatus;
+pub use swarm::{ConnectedPeer, SwarmStatus};
 pub use tracker::{
     ListenerPolicy, PeerAdmission, PeerOrigin, TrackerIdentity, TrackerPolicy, TrackerRoute,
     TransferCounts, tracker_peer_allowed,

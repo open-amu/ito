@@ -7,6 +7,7 @@ mod discovery;
 mod ingress;
 mod install;
 mod measurement;
+mod preference;
 mod replacement;
 mod route;
 mod tracker;

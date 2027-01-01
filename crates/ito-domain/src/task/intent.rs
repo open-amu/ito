@@ -4,9 +4,9 @@ use super::{Desired, DomainError, Phase, Task};
 use crate::{ControlVersion, TaskId};
 
 impl Task {
-    /// Advance the command ordering for a changed sharing policy. The
-    /// store checks the previous policy independently of the writer grant.
-    pub fn configure_sharing(
+    /// Order a setting change without modifying a writer, selection or
+    /// run intent. A pending explicit recheck still owns its version.
+    pub fn configure_task(
         &self,
         task: TaskId,
         expected: ControlVersion,

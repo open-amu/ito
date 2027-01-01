@@ -38,9 +38,9 @@ would have no whole-piece check or common delivery budget, so the old ordinal en
 
 **Scheduling.** A picker priority cannot preempt a full request queue. Install an
 unflagged libtorrent deadline for each missing playback piece. It may cancel ordinary
-requests and repeat a block already in flight. Reset the deadline and restore the normal
-priority on cancellation or possession. Request exactly one read alert through libtorrent
-once held, including on complete torrents.
+requests and repeat a block already in flight. On cancellation or possession reset the
+deadline and restore the piece's current [preferred or ordinary priority](task-management.md#transport-and-the-picker).
+Once held, request exactly one read alert even on complete torrents.
 See the [controlled resumption](../evidence/managed-profile-recovery.md#linux-arm64-resumption) for the wire observation.
 
 **What was measured.** Most of the time of a 1 MiB read is hashing, which any path has to do. The gap to the bare

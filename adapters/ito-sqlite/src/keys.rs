@@ -109,7 +109,7 @@ impl SqliteStore {
 }
 
 // A restore can predate the first use of a replay key on the displaced branch.
-// Set headers, including metadata-only batches, survive ciphertext erasure.
+// Set headers and nonempty edit receipts survive ciphertext erasure.
 fn empty_origin(db: &Connection) -> Result<bool> {
     let mut query = db.prepare_cached(
         "SELECT EXISTS (
@@ -117,16 +117,33 @@ fn empty_origin(db: &Connection) -> Result<bool> {
              WHERE m.singleton=1 AND reason IN ('created','upgraded')
                AND NOT EXISTS (SELECT 1 FROM store_epochs WHERE store_epoch<>m.store_epoch)),
            EXISTS (SELECT 1 FROM network_source_sets), EXISTS (SELECT 1 FROM network_sources),
-           EXISTS (SELECT 1 FROM metadata_source_sets), EXISTS (SELECT 1 FROM metadata_sources)",
+           EXISTS (SELECT 1 FROM metadata_source_sets), EXISTS (SELECT 1 FROM metadata_sources),
+           EXISTS (SELECT 1 FROM task_edits WHERE kind='trackers' AND operand!=zeroblob(34)),
+           EXISTS (SELECT 1 FROM tracker_sources)",
     )?;
-    let [original, initial, entries, supplement, metadata]: [bool; 5] = query
-        .query_row([], |r| {
-            Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?])
-        })?;
-    if initial != entries || supplement != metadata {
+    let [
+        original,
+        initial,
+        entries,
+        supplement,
+        metadata,
+        edited,
+        current,
+    ]: [bool; 7] = query.query_row([], |r| {
+        Ok([
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            r.get(5)?,
+            r.get(6)?,
+        ])
+    })?;
+    if initial != entries || supplement != metadata || (current && !edited) {
         return Err(StoreError::Corrupt);
     }
-    Ok(original && !initial && !supplement)
+    Ok(original && !initial && !supplement && !edited)
 }
 
 fn publish(db: &Connection, reservation: KeyReservation) -> Result<()> {

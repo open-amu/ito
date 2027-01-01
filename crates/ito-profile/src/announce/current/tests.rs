@@ -51,6 +51,57 @@ fn request() -> Announce {
 }
 
 #[test]
+fn a_reused_ordinal_cannot_send_after_any_change_to_its_verified_batch() {
+    use ito_domain::ManifestId;
+    use ito_ports::sources::SealedMetadata;
+    let binding = SourceBinding {
+        profile: ProfileId::new(1).expect("profile"),
+        task: TaskId::new(2).expect("task"),
+        source: SourceId::new(3).expect("source"),
+    };
+    let sealed = |tag| {
+        let entry = SealedEntry::new(SourceKind::Tracker, 0, vec![1]).expect("sealed");
+        SealedSources::new(binding, tag, vec![entry]).expect("batch")
+    };
+    let old = sealed([1; 32]);
+    let new = sealed([2; 32]);
+    let metadata = SealedMetadata::new(ManifestId::new(9).expect("manifest"), sealed([1; 32]))
+        .expect("metadata");
+    let key = TrackerKey::new([3; 32]);
+    let cancelled = AtomicBool::new(false);
+    let client = Current {
+        transport: &LateReply(&cancelled),
+        closing: &AtomicBool::new(false),
+        cancelled: &cancelled,
+        selected: Some((TrackerBatch::of(Some(&old)), key, NonZeroU16::MIN)),
+    };
+    assert!(client.tracker_key() == Some(key));
+    let mut private = request();
+    private.privacy = SourcePrivacy::Private;
+    let public = request();
+    for (batch, ordinal, sent) in [
+        (TrackerSources::Initial(&new), 1, &public),
+        (TrackerSources::Initial(&old), 2, &public),
+        (TrackerSources::Metadata(&metadata), 1, &public),
+        (TrackerSources::Initial(&old), 1, &private),
+        (TrackerSources::Initial(&new), 1, &public),
+    ] {
+        assert_eq!(
+            client.announce(batch, ordinal, sent, &|| true).err(),
+            Some(TrackerError::Cancelled)
+        );
+        assert!(!cancelled.load(Ordering::Acquire));
+    }
+    assert_eq!(
+        client
+            .announce(TrackerSources::Initial(&old), 1, &public, &|| true)
+            .err(),
+        Some(TrackerError::Cancelled)
+    );
+    assert!(cancelled.load(Ordering::Acquire));
+}
+
+#[test]
 fn closing_or_retiring_withdraws_the_next_wait_and_discards_late_replies() {
     let binding = SourceBinding {
         profile: ProfileId::new(1).expect("profile"),
@@ -68,6 +119,7 @@ fn closing_or_retiring_withdraws_the_next_wait_and_discards_late_replies() {
             transport: &transport,
             closing: &closing,
             cancelled: &cancelled,
+            selected: None,
         };
         let send =
             |grant: bool| client.announce(TrackerSources::Initial(&batch), 1, &request, &|| grant);

@@ -2,15 +2,15 @@
 //! A private refusal or a skipped renewal preserves the previous schedule.
 
 use super::{
-    Key, Scheduler, State, TrackerSlot,
+    Key, Scheduler, State,
     interval::{Cadence, Interval, Renewal, Route},
 };
 use crate::AnnounceProgress;
 use ito_ports::{
     clock::MonotonicClock,
     network::{
-        NetworkAction, NetworkConnections, NetworkSequence, TrackerEvent, TrackerProtocol,
-        TrackerReply,
+        NetworkAction, NetworkConnections, NetworkSequence, TrackerError, TrackerEvent,
+        TrackerProtocol, TrackerReply,
     },
 };
 use std::{sync::PoisonError, time::Duration};
@@ -19,11 +19,12 @@ pub(crate) struct Attempt<'a> {
     scheduler: &'a Scheduler,
     clock: &'a dyn MonotonicClock,
     action: &'a NetworkAction,
-    slot: TrackerSlot,
+    key: Key,
     protocol: TrackerProtocol,
     renewal: Option<Renewal>,
     previous: State,
     result: Outcome,
+    observation: Option<Result<(), TrackerError>>,
     jitter: u32,
 }
 
@@ -39,7 +40,7 @@ impl<'a> Attempt<'a> {
         scheduler: &'a Scheduler,
         clock: &'a dyn MonotonicClock,
         action: &'a NetworkAction,
-        slot: TrackerSlot,
+        key: Key,
         protocol: TrackerProtocol,
         renewal: Option<Renewal>,
         previous: State,
@@ -48,7 +49,7 @@ impl<'a> Attempt<'a> {
             scheduler,
             clock,
             action,
-            slot,
+            key,
             protocol,
             renewal,
             previous,
@@ -59,11 +60,22 @@ impl<'a> Attempt<'a> {
                 Outcome::Failed
             },
             jitter: 0,
+            observation: None,
         }
     }
 
-    pub(crate) fn deferred(&self, connections: NetworkConnections) -> Option<AnnounceProgress> {
-        self.renewal?.deferred(connections)
+    pub(crate) fn deferred(&mut self, connections: NetworkConnections) -> Option<AnnounceProgress> {
+        let wait = self.renewal?.deferred(connections);
+        self.previous.cadence.observe(connections);
+        wait
+    }
+
+    // Keep reporting separate from the wire interval. A late reply
+    // consumes time even if a withdrawal suppresses its result.
+    pub(crate) fn record(&mut self, result: Result<(), TrackerError>) {
+        if result.is_ok() || result.is_err_and(ito_engine::network::tracker_failed) {
+            self.observation = Some(result);
+        }
     }
 
     // No tracker operation began. Preserve its previous cadence when a
@@ -117,8 +129,10 @@ impl Drop for Attempt<'_> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let table = &mut schedule.0;
-        let key = Key(self.action.binding, self.slot);
-        let Some(index) = table.iter().position(|x| x.0 == key) else {
+        let Some(index) = table
+            .iter()
+            .position(|x| x.owner == self.action.binding && x.key == self.key)
+        else {
             return;
         };
         let mut state = self.previous;
@@ -127,7 +141,7 @@ impl Drop for Attempt<'_> {
                 if matches!(state.cadence, Cadence::Fresh) {
                     table.swap_remove(index);
                 } else {
-                    table[index].1 = Some(state);
+                    table[index].state = Some(state);
                 }
                 return;
             }
@@ -144,6 +158,9 @@ impl Drop for Attempt<'_> {
             Outcome::Failed => state.cadence.backoff(now, self.jitter, None),
             Outcome::TimedOut(route) => state.cadence.backoff(now, self.jitter, Some(route)),
         };
-        table[index].1 = Some(state);
+        table[index].state = Some(state);
+        if let Some(observation) = self.observation {
+            table[index].last = Some(observation);
+        }
     }
 }

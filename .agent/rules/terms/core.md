@@ -10,7 +10,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 初始意图 | `Start` | Run or remain paused on creation | A pause command is a later change |
 | 执行 | `Execution` | One ownership period of a task, with generation and session | |
 | 会话 | `Session` | One session of a backend instance: instance plus instance epoch | Not "instance" |
-| 配置编号、配置标识 | `ProfileId`, `ProfileIdentity` | The same profile owns its database and registered root. Startup can require an expected identity | Not a grant |
+| 配置编号、配置标识 | `ProfileId`, `ProfileIdentity` | The same profile owns its database and registered roots. Startup can require an expected identity | Not a grant |
 | 每任务会话、登记会话 | `per_task`, `registration_session` | Derive one instance from each new task ID. Keep the recorded session for a pending create, otherwise advance the same instance | A registration alone grants no writer |
 | 存储世代、会话世代 | `StoreEpoch`, `InstanceEpoch` | Database history, and lifetime of a backend session | Never a bare "epoch" |
 | 尝试 | `Attempt`, `CreateAttempt` | One delivery of a create action. Numbers only grow | |
@@ -24,7 +24,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 写者集合 | `Writers` | Latest delivery, current, quarantined and historical writers, pause observations and post-restore verification of one execution | An empty set does not prove there is no writer |
 | 占用 | `Claim` | Exclusive reservation of one output | |
 | 意图 | `intent`, `Desired` | What the user wants: running, paused or removed | |
-| 命令 | `Command`, `Create`, `Pause`, `Resume`, `Remove`, `Select`, `check_command` | A request that changes intent through admission. Check task and version after resolving replay | |
+| 命令 | `Command`, `Create`, `Pause`, `Resume`, `Remove`, `Select`, `Recheck`, `ConfigureTask`, `check_command` | A request to create a task or change its intent, selection, check request or settings. Resolve authorized replay before testing the current version | Acceptance alone grants no driver action |
 | 控制版本 | `ControlVersion` | Optimistic concurrency version of user commands. Name from the durable format | Not writer control |
 | 修订号 | `Revision` | Advances once per durable projection change | |
 | 控制 | `control`, `ControlEffect`, `Action`, `Controls` | Pause, resume, stop or commit a selection on one writer | Not a user command |
@@ -54,7 +54,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 被替换的数据库 | `Displaced` | Current database and its journals kept across restore, even if the old store epoch cannot be read | A readable foreign profile prevents replacement |
 | 核实 | `verify_restore`, `survey` | Prove with an independent survey that the restored writers are complete | |
 | 还原核对 | `restore_review`, `RestoreReview` | Data shown to the host for one restored history and watermark | Returning it requests fresh checks and supplies no authority |
-| 还原盘点 | `RestoreInventory`, `restore_inventory`, `check_containers` | Evidence from the clean displaced store, lifetime reservation and registered root during the restoring open | Never recover it from the restored database alone |
+| 还原盘点 | `RestoreInventory`, `restore_inventory`, `check_containers` | Evidence from the clean displaced store, lifetime reservation and registered roots during the restoring open | Never recover it from the restored database alone |
 | 持锁进程退出核对 | `ExitReview`, `exit_review`, `verify_exit` | One task, exact attempt and prior lifetime holder awaiting independent observation on this opening | The holder may be later than the writer |
 | 进程启动时间 | `HolderStart` | Native process start stamp with its platform time base | Linux ticks are relative to boot |
 | 退出核对记录 | `exit_reviews`, `verified_at` | Diagnostic time and scope of the positive reobservation | No grant or proof on a later open |
@@ -64,4 +64,5 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 领域错误 | `DomainError` | Why a domain input, evidence or transition was refused. Kept as `PlanError::Domain` by the engine | |
 | 输出空间不足 | `StoreFailure::OutputFull` | A file write or sync ran out of space. Some bytes may have changed | `Full` reports a rolled back store transaction |
 | 其他活跃绑定 | `OtherBindings` | Confirmed, plainly waiting, or physical proof lost | Only "all confirmed" allows a new activation |
+| 命令附件 | `Command::requires_attachment`, `prepare_trackers`, `commit_trackers`, `submit_trackers` | File choices require their file input. Tracker edits require the authenticated batch, including an explicit clear | A command header cannot confirm replay on its own |
 | 回执、请求窗口 | `Receipt`, `WindowId` | The admission record, and the time limit for first admission | |

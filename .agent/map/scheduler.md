@@ -33,6 +33,8 @@ See [why](../decisions/drain-wakeups.md) and the [race tests](../../crates/ito-r
   on its original driver. A busy or stale read cannot prove closure or authorize a replay.
 - A stop page continues immediately. An unfinished stop, busy resource or failed call backs off.
 - Rank the next [download sessions](../../crates/ito-domain/src/execution.rs) across all pages.
+  A [scan](../../crates/ito-profile/src/coordinator/queue/scan.rs) uses [queue rank](task-management.md)
+  only for ordinary ready waiters. Reject a mix of move watermarks and recheck before reservation.
   The [announcement pool](../../crates/ito-profile/src/announce/pool.rs) derives its task
   count from the same limit. Keep one turn per waiting intent or surviving
   delay. Treat both interrupted registration paths as existing obligations. An earlier
@@ -63,6 +65,8 @@ See [why](../decisions/drain-wakeups.md) and the [race tests](../../crates/ito-r
 - [Intervals and backoff](../../crates/ito-runtime/src/scheduler/tracker/interval.rs) survive
   withdrawal and [re-offering public peers](driver.md). A newer grant with no connections can [renew discovery](../decisions/tracker-renewal.md).
   The [attempt](../../crates/ito-runtime/src/scheduler/tracker/attempt.rs) reserves the slot through handoff.
+  At 2,048 [entries](../../crates/ito-runtime/src/scheduler/tracker.rs), replace only an expired,
+  idle entry. Otherwise refuse a new address with `Busy` without changing any site result.
 - One profile, one scheduler. A second one defeats shutdown and sharing of budgets.
 - A full budget returns `Busy`. An impossible reservation returns `OutOfRange`, and waiting cannot help.
 - The urgent reserve always fits one removal and one stop.

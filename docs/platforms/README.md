@@ -51,13 +51,17 @@
 
 ## 重新检查一个平台
 
-下面的命令编译跟踪器和凭据两个包，并运行系统密钥和证书测试：
+用下面的命令编译网络接口、跟踪器和凭据三个包。加上 `--exercise` 后还会运行相应平台的测试。
 
 ```sh
-./tools/check.sh platform <目标> --exercise
+./tools/check.sh platform <目标>
 ```
 
-目标可以是 `aarch64-apple-darwin`、`aarch64-apple-ios`、`aarch64-apple-ios-sim`、`x86_64-unknown-linux-gnu`、`x86_64-pc-windows-msvc` 或 `aarch64-linux-android`。去掉 `--exercise` 就只编译。Android 的这项测试只能在持续集成里运行。这项检查不包括下载引擎，桌面引擎用 `./tools/check.sh native` 检查。
+- `aarch64-apple-darwin`、`aarch64-apple-ios-sim`、`x86_64-unknown-linux-gnu` 和 `x86_64-pc-windows-msvc` 可加 `--exercise` 检查系统密钥和证书。[Windows 命令](windows.md#重新检查)使用 Python。
+- `aarch64-apple-ios` 只支持编译。测试请用模拟器目标。
+- `aarch64-linux-android` 可在本地编译。只有在 GitHub 托管的 Linux 运行器上才能加 `--exercise` 检查模拟器密钥库。
+
+这项检查不包括下载引擎，桌面引擎用 `./tools/check.sh native` 检查。
 
 移动引擎使用同一套锁定的[原生依赖](../../native/ito-lt-sys/sources.lock)。先为 Rust 安装相应目标。Android 设置 `ANDROID_NDK_HOME` 指向 NDK r27c，iOS 使用 Xcode。下面的命令只生成本地检查产物。
 

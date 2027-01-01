@@ -41,7 +41,7 @@ pub(super) fn ready(
         return Ok(false);
     };
     let _edit = shared.exclusive(task_id)?;
-    let root = shared.root()?;
+    let root = shared.output(task_id)?.root;
     if slots.replacement.is_some() {
         slots.defer(shared, task, Parked::Retry);
         return Ok(false);
@@ -89,7 +89,7 @@ pub(super) fn commit(
         slots.defer(shared, task, Parked::Unavailable);
         return Ok(());
     }
-    let root = shared.root()?;
+    let root = shared.output(task.execution().task)?.root;
     let candidate = slots.replacement.as_ref().ok_or(ProfileError::Thread)?;
     #[cfg(test)]
     if shared

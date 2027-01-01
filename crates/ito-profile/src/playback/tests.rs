@@ -14,7 +14,7 @@ use crate::fixture::{offline_profile, offline_v2};
 
 // A predecessor's result is still visible during a replacement scan.
 // A reader or an offline piece requires this writer's own seal and resume.
-fn running(app: &ProfileClient, task: TaskId) -> bool {
+pub(crate) fn running(app: &ProfileClient, task: TaskId) -> bool {
     let current = app.task(task).expect("current writer");
     current.checkpoint_serial().is_some()
         && !current.rechecking()

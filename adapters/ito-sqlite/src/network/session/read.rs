@@ -19,7 +19,7 @@ pub(super) struct Pair {
     active: bool,
 }
 
-fn rebuild(row: &Row<'_>, history: History, slot: &str) -> Result<NetworkRecord> {
+fn rebuild(db: &Connection, row: &Row<'_>, history: History, slot: &str) -> Result<NetworkRecord> {
     if row.get::<_, String>("slot")? != slot {
         return Err(StoreError::Corrupt);
     }
@@ -34,7 +34,15 @@ fn rebuild(row: &Row<'_>, history: History, slot: &str) -> Result<NetworkRecord>
     let policy = record::decode(row)?;
     let context = codec::context(row)?;
     let target: u32 = row.get("target_mask")?;
-    let current = policy.evaluate(context);
+    let control_version =
+        ControlVersion::new(row.get("control_version")?).ok_or(StoreError::Corrupt)?;
+    // Preflight can read an older schema before the task edit table exists.
+    let transfer = if db.table_exists(Some("main"), "task_edits")? {
+        projection::settings::transfer(db, binding.attempt.execution.task, control_version)?
+    } else {
+        Default::default()
+    };
+    let current = policy.evaluate(context).limited_by(transfer.limits);
     let changed = target != current.settings().capabilities().bits();
     let (stage, physical) = stage::decode(row, sequence, changed)?;
     let action = NetworkAction {
@@ -46,8 +54,8 @@ fn rebuild(row: &Row<'_>, history: History, slot: &str) -> Result<NetworkRecord>
         sequence,
         stage,
         revision: Revision::new(row.get("task_revision")?).ok_or(StoreError::Corrupt)?,
-        control_version: ControlVersion::new(row.get("control_version")?)
-            .ok_or(StoreError::Corrupt)?,
+        control_version,
+        transfer,
         policy,
         context,
     };
@@ -92,13 +100,18 @@ fn rebuild(row: &Row<'_>, history: History, slot: &str) -> Result<NetworkRecord>
     })
 }
 
-fn next(rows: &mut Rows<'_>, history: History) -> Result<Option<Pair>> {
+fn next(db: &Connection, rows: &mut Rows<'_>, history: History) -> Result<Option<Pair>> {
     let Some(row) = rows.next()? else {
         return Ok(None);
     };
     let active = record::flag(row, "active")?;
-    let latest = rebuild(row, history, "latest")?;
-    let first = rebuild(rows.next()?.ok_or(StoreError::Corrupt)?, history, "origin")?;
+    let latest = rebuild(db, row, history, "latest")?;
+    let first = rebuild(
+        db,
+        rows.next()?.ok_or(StoreError::Corrupt)?,
+        history,
+        "origin",
+    )?;
     let origin = first.action;
     let action = &latest.action;
     if !matches!(
@@ -140,7 +153,7 @@ pub(super) fn pair(db: &Connection, history: History, binding: Binding) -> Resul
         "SELECT * FROM network_history WHERE binding_id=?1 AND store_epoch=?2 ORDER BY slot",
     )?;
     let mut rows = query.query(params![binding.id.get(), history.epoch.get()])?;
-    let pair = next(&mut rows, history)?;
+    let pair = next(db, &mut rows, history)?;
     if rows.next()?.is_some() {
         return Err(StoreError::Corrupt);
     }
@@ -163,7 +176,7 @@ pub(super) fn validate(
     let mut ipv6 = stage::Ipv6History::default();
     let mut query = db.prepare("SELECT * FROM network_history ORDER BY binding_id,slot")?;
     let mut rows = query.query([])?;
-    while let Some(pair) = next(&mut rows, history)? {
+    while let Some(pair) = next(db, &mut rows, history)? {
         let action = &pair.latest.action;
         ipv6.include(&pair.origin, NetworkSettings::CLOSED);
         ipv6.include(action, pair.latest.overlap);

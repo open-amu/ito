@@ -7,12 +7,12 @@ mod validate;
 pub(crate) use validate::validate_intents;
 
 use super::Setting;
-use crate::{Result, SqliteStore, StoreError, authority, columns, projection};
-use ito_domain::{ControlVersion, Task, TaskId};
+use crate::{Result, SqliteStore, StoreError, authority, columns};
+use ito_domain::{ControlVersion, TaskId};
 use ito_ports::{
     acceptance::{PrincipalId, Receipt, Scope},
     sharing::SharingIntent,
-    store::{History, StoreFailure},
+    store::History,
 };
 use rusqlite::{Connection, Row, params};
 use sha2::{Digest, Sha256};
@@ -174,37 +174,5 @@ impl SqliteStore {
             }
             policy(db, scope.history(), task, expected)
         })
-    }
-
-    /// Check whether all user commands since a worker's previous version
-    /// were sharing edits. This never grants a send or supersedes a seal.
-    pub fn sharing_edits(
-        &self,
-        history: History,
-        task: &Task,
-        previous: ControlVersion,
-    ) -> std::result::Result<bool, StoreFailure> {
-        self.read(|db| {
-            authority::check_history(db, history)?;
-            let id = task.execution().task;
-            if projection::task(db, id)?.as_ref() != Some(task) {
-                return Err(StoreError::StalePlan);
-            }
-            if previous.get() >= task.control_version().get() {
-                return Ok(previous == task.control_version());
-            }
-            // The last non-sharing command bounds the entire suffix.
-            // A task without any earlier receipt cannot prove continuity.
-            let mut stmt = db.prepare_cached(
-                "SELECT r.control_version FROM operations o LEFT JOIN receipts r
-                   USING(operation_id,task_id,principal_id)
-                 WHERE o.task_id=?1 AND o.kind!='configure_sharing'
-                 ORDER BY o.operation_id DESC LIMIT 1",
-            )?;
-            let mut rows = stmt.query([id.get()])?;
-            let last = rows.next()?.ok_or(StoreError::Corrupt)?.get::<_, u64>(0)?;
-            Ok(last <= previous.get())
-        })
-        .map_err(Into::into)
     }
 }

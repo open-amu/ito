@@ -12,6 +12,22 @@ pub(super) struct Eligibility {
 }
 
 impl Eligibility {
+    pub(super) fn changed(
+        &mut self,
+        shared: &Shared,
+        task: &Task,
+        previous: ito_domain::ControlVersion,
+    ) -> Result<(), ProfileError> {
+        // The sample must be fresh even when the inactivity clock survives.
+        self.order = None;
+        self.sampled = false;
+        let store = &shared.store;
+        if store.setting_edits(store.history(), task, previous)? {
+            self.stall.carry_settings(task, previous);
+        }
+        Ok(())
+    }
+
     pub(super) fn sampled(&mut self) {
         self.sampled = true;
     }

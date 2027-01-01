@@ -1,8 +1,10 @@
 // Only a confirmed selection on an approved peer transport can
 // authorize sharing. No grant survives a pause, loss or failed read.
 #include "owner.hpp"
+#include "../session/endpoint.hpp"
 #include <libtorrent/peer_info.hpp>
 #include <libtorrent/torrent.hpp>
+#include <cstring>
 #include <future>
 
 namespace ito::native::torrent {
@@ -12,26 +14,52 @@ struct Connections {
     uint32_t plaintext = 0;
     uint32_t incoming = 0;
     uint32_t pex = 0;
+
+    void record(lt::peer_connection& peer, lt::peer_info const& info)
+    {
+        using flags = lt::peer_info;
+        if (info.flags & (flags::rc4_encrypted | flags::plaintext_encrypted)) ++encrypted;
+        else ++plaintext;
+        if (!(info.flags & flags::local_connection)) ++incoming;
+        else if (tracker::Handshake::supplies_pex(peer)) ++pex;
+    }
+};
+
+struct ConnectedPeers {
+    ito_lt_connected_peers page{};
+
+    void record(lt::peer_connection const& peer, lt::peer_info const& info)
+    {
+        if (page.count == ITO_LT_MAX_CONNECTED_PEERS || peer.is_disconnecting()) return;
+        auto& row = page.rows[page.count++];
+        row.address = network::encode(info.ip.address(), info.ip.port());
+        row.progress_ppm = static_cast<uint32_t>(info.progress_ppm);
+        row.download_bytes_per_second = static_cast<uint32_t>(info.payload_down_speed);
+        row.upload_bytes_per_second = static_cast<uint32_t>(info.payload_up_speed);
+        // Never truncate a remote string into a different client name.
+        if (!info.client.empty() && info.client.size() <= sizeof(row.client)) {
+            row.client_size = static_cast<uint32_t>(info.client.size());
+            std::memcpy(row.client, info.client.data(), info.client.size());
+        }
+    }
 };
 
 // Sample the handshake and its grant in the same session turn. Matching
 // an endpoint after get_peer_info returns could pair two different peers.
-Connections connections(lt::session& backend, lt::torrent_handle const& handle)
+template<class Sample>
+Sample connections(lt::session& backend, lt::torrent_handle const& handle)
 {
-    std::packaged_task<Connections()> sample([handle] {
+    std::packaged_task<Sample()> sample([handle] {
         auto const torrent = handle.native_handle();
         if (!torrent) throw lt::system_error(lt::errors::invalid_torrent_handle);
-        Connections result;
+        Sample result;
         for (auto* peer : *torrent) {
             if (peer->associated_torrent().expired()) continue;
             lt::peer_info info;
             peer->get_peer_info(info);
             using flags = lt::peer_info;
             if (info.flags & (flags::connecting | flags::handshake)) continue;
-            if (info.flags & (flags::rc4_encrypted | flags::plaintext_encrypted)) ++result.encrypted;
-            else ++result.plaintext;
-            if (!(info.flags & flags::local_connection)) ++result.incoming;
-            else if (tracker::Handshake::supplies_pex(*peer)) ++result.pex;
+            result.record(*peer, info);
         }
         return result;
     });
@@ -39,6 +67,25 @@ Connections connections(lt::session& backend, lt::torrent_handle const& handle)
     lt::post(backend.get_context(), [task = std::move(sample)]() mutable { task(); });
     return result.get();
 }
+}
+
+uint32_t Owner::connected_peers(ito_lt_connected_peers& page)
+{
+    if (!source_.loaded() || !(network_.loopback() || network_.tracked_transfer()))
+        return ITO_LT_INVALID;
+    if (!ready() || !network_.open() || !motion_.running() || !selection_.confirmed()
+        || observations_.health().needs_recheck() || disk_.upload().status().suspect >= 0
+        || (network_.tracked_transfer() && !transport_.protocols())) return ITO_LT_BUSY;
+    auto const current = connections<ConnectedPeers>(*backend_, source_.handle());
+    if (network_.tracked_transfer()) {
+        // A stale roster or a changed native budget makes this sample
+        // unusable. Leave reconciliation to the ordinary network review.
+        ito_lt_route actual{};
+        if (inspect_route(actual) != ITO_LT_OK
+            || current.page.count > actual.transport.connections) return ITO_LT_BUSY;
+    }
+    page = current.page;
+    return ITO_LT_OK;
 }
 
 void Owner::revoke()
@@ -88,7 +135,7 @@ uint32_t Owner::swarm(ito_lt_swarm& observation)
     auto const& handle = source_.handle();
     auto status = handle.status(lt::torrent_handle::query_pieces);
     if (!network_.observe(status)) return ITO_LT_FAILED;
-    auto const [encrypted, plaintext, incoming, pex] = connections(*backend_, handle);
+    auto const [encrypted, plaintext, incoming, pex] = connections<Connections>(*backend_, handle);
     // Count only completed handshakes. A plain transport has neither RC4
     // payloads nor the obfuscated handshake of plaintext_encrypted.
     if (network_.swarm() && (network_.plaintext() ? encrypted : plaintext)) return ITO_LT_FAILED;

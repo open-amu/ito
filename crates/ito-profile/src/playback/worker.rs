@@ -34,7 +34,7 @@ fn run(
     wake: Arc<PlaybackWake>,
 ) -> Result<(), ProfileError> {
     let _exit = Exit(Arc::clone(&wake));
-    let root = shared.root()?;
+    let root = crate::reading::reread(&shared, || shared.output(group.task))?.root;
     let files = shared.files(&root);
     use ito_runtime::playback::PlaybackInput;
     let input = match driver.as_deref() {

@@ -25,7 +25,8 @@ impl YieldOrder {
     }
 }
 
-/// Admit the lowest rank first, preserving arrival order within a rank.
+/// Admit the lowest rank first. Within the ordinary queue, use the saved
+/// place before arrival time unless the task just yielded its slot.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum QueuePosition {
     /// Already dispatched. Settle a proven exit or restart from a seal.
@@ -105,7 +106,7 @@ impl Cooldown {
 }
 
 /// A session tracks progress from its first post-verification sample.
-/// A change of execution or control version starts a new window.
+/// A new execution or run intent starts a new window.
 ///
 /// ```
 /// use ito_engine::drive::queue::Stall;
@@ -135,6 +136,19 @@ struct Window {
 }
 
 impl Stall {
+    /// Rebase only after the store proved that every command since
+    /// `previous` was a settings edit. Never carry an older window
+    /// through a pause, a reselection or another writer.
+    pub fn carry_settings(&mut self, task: &Task, previous: ControlVersion) {
+        if let Some(window) = &mut self.window
+            && window.execution == task.execution().id
+            && window.control_version == previous
+            && previous.get() < task.control_version().get()
+        {
+            window.control_version = task.control_version();
+        }
+    }
+
     /// Supply verified bytes for the confirmed, running selection in monotonic
     /// time order. Start with this execution's seal after any recheck, then
     /// use the filtered picker. A growing network payload counter also

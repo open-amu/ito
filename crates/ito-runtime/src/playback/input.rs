@@ -49,10 +49,11 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             PlaybackInput::Writer(drivers) => {
                 resolve(drivers, grant.binding()?.attempt.execution.session)?;
                 let history = self.scope.history();
-                let count = self.store.target_count(history, self.task)?;
-                let _scratch = self.scheduler.ordinary(group_bytes(count)?)?;
+                let header = self.store.manifest_header(history, self.task)?;
+                let _scratch = self.scheduler.ordinary(group_bytes(header.target_count)?)?;
                 let base = self.store.manifest(history, self.task)?;
-                if base.root != self.root.identity()? || base.artifacts.len() != count {
+                if base.root != self.root.identity()? || base.artifacts.len() != header.target_count
+                {
                     return Err(StoreFailure::Unauthorized.into());
                 }
                 (Some(self.root.guard_payloads(&base)?), None)

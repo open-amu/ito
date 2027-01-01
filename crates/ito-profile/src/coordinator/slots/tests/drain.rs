@@ -19,7 +19,7 @@ fn removing_an_unsent_create_after_registration_returns_the_slot_during_a_busy_d
     let store = &*shared.store;
     let history = store.history();
     let claim = store.manifest(history, task).expect("claim");
-    let root = shared.root().expect("root");
+    let root = shared.output(task).expect("root").root;
     let guard = root.drain(&claim).expect("bar dispatch and release");
     let mut owner = Coordinator::default();
     let ready = shared.task(task).expect("ready");

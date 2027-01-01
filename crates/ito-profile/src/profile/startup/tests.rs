@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::{ShutdownState, create_private_directory};
+use ito_fs::Root;
 use std::sync::Mutex;
 
 struct Clock(Mutex<Duration>);

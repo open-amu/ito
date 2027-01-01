@@ -2,7 +2,7 @@
 
 The [task](../../crates/ito-domain/src/task/checkpoint.rs) retains what the last sealed bitmap
 proved for its selection. [SelectionProgress](../../crates/ito-domain/src/selection/progress.rs)
-binds completion to verified and wanted bytes. Paused and queued tasks have no live picker to
+binds completion to verified and wanted bytes. Paused and queued tasks may lack a live picker to
 supply those counts. An event carries the effective result at its revision. An inherited value
 never authorizes reading, sharing or skipping a [restart check](full-recheck-after-restart.md).
 

@@ -16,7 +16,9 @@ Cancellation interrupts further work. It cannot unpublish a copy.
 **Why.** During a paused recheck the retiring writer needs the very edit the next
 resume tried to reserve. Waiting with the edit held blocks the only possible progress.
 Retry the refusal after dropping it. A concurrent change still wins by control version.
-Creation and restore can publish before reporting a root error. Do not repeat either.
+Only an ordinary [open](../../crates/ito-profile/src/profile/startup.rs) retries startup.
+Creation can publish before root registration fails. Restore checks registered
+roots before replacement but archiving can fail after publication.
 
 Only a refusal or a storage closure can need translation at shutdown. Keep a committed
 answer or an unknown result even after closure. A disconnected stream may also return

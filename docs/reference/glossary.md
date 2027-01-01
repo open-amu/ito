@@ -14,7 +14,8 @@
 | 主动取消 | `cancel`、`ProfileError::Cancelled` | 结束一次订阅、读取或导出。已发出改名许可时需按原路径核对结果 |
 | 受管配置关停 | `ManagedProfile::shutdown` | 停止整个配置。等待中的读取和拉取收到 `ProfileError::Closed` |
 | 应用任务编号 | `HostTaskId` | 应用为一次添加起的 UUID，同一配置和用户下唯一 |
-| 添加选项、文件选择 | `AddOptions`、`FileChoice` | 要下载的完整集合、初始运行要求和上传策略 |
+| 添加选项、文件选择 | `AddOptions`、`FileChoice` | 保存目录、要下载的完整集合、初始运行要求和上传策略 |
+| 任务设置 | `TaskEdit` | 用 [`configure_task`](../design/task-management.md#改一项设置) 提交的一项变更 |
 | 添加回执 | `AddReceipt` | 首次存盘时的任务编号、控制版本、修订号和事件位置 |
 | 任务 | `Task` | 用户想下载的一个目标。编号不重复使用 |
 | 任务视图 | `TaskView` | 列表更新或 `client.task_view(task)` 给出的任务记录和状态 |

@@ -4,6 +4,7 @@ mod checkpoint;
 mod metainfo;
 mod pex;
 mod playback;
+mod preferences;
 mod statistics;
 mod swarm;
 mod tracker;

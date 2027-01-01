@@ -3,6 +3,8 @@
 mod host;
 pub use host::HostTaskId;
 mod request;
+mod settings;
+pub use settings::{QueueMove, TaskSetting};
 mod store;
 
 pub use crate::identity::{Authorization, OperationId, PrincipalId};
@@ -75,17 +77,17 @@ pub struct Recheck {
     pub expected: ControlVersion,
 }
 
-/// Change the task's upload policy independently of its writer and network grant.
+/// Change one task setting independently of its writer and network grant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ConfigureSharing {
+pub struct ConfigureTask {
     /// Stable identity retained across retries.
     pub request: RequestId,
-    /// Task that owns the sharing policy.
+    /// Task that owns the setting.
     pub task: TaskId,
     /// Control version observed by the caller.
     pub expected: ControlVersion,
-    /// Canonical requested policy, retained through removal for replay.
-    pub policy: crate::sharing::SharingIntent,
+    /// Canonical operand retained through removal for replay.
+    pub setting: TaskSetting,
 }
 
 /// Request a complete file selection for the current execution. This
@@ -108,7 +110,8 @@ pub trait EngineService {
     type Error: core::error::Error;
 
     /// Return the original receipt on replay, or accept atomically.
-    /// A bare [`Command::Select`] is rejected even on replay.
+    /// Reject any command that [requires an attachment](Command::requires_attachment)
+    /// even on replay.
     fn submit(&self, request: Request) -> Result<Receipt, Self::Error>;
 
     /// Look up acceptance under current authorization, including after expiry.

@@ -1,6 +1,8 @@
 //! Only a current observation of the staged intersection can advance
 //! an eligible writer, even when the final requested limits never change.
 
+mod continuous;
+
 use super::*;
 use ito_ports::network::NetworkStage;
 

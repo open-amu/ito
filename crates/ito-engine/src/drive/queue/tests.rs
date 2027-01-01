@@ -124,3 +124,24 @@ fn a_slow_source_keeps_the_slot_while_payload_arrives_before_the_first_complete_
     assert!(stall.advanced());
     assert_eq!(stall.observe(&task, 0, payload, at(2397)), Stalled);
 }
+
+#[test]
+fn a_settings_only_suffix_preserves_the_original_first_stalled_second() {
+    let task = ready();
+    let previous = task.control_version();
+    let next = task
+        .configure_task(task.execution().task, previous)
+        .expect("settings");
+    let mut stall = Stall::default();
+    assert_eq!(stall.observe(&task, 1, 0, at(7)), Downloading(1));
+    stall.carry_settings(&next, previous);
+    assert_eq!(stall.observe(&next, 1, 0, at(606)), Downloading(1));
+    assert_eq!(stall.observe(&next, 1, 0, at(607)), Stalled);
+    assert!(!stall.advanced());
+
+    let after = next
+        .configure_task(task.execution().task, next.control_version())
+        .expect("again");
+    stall.carry_settings(&after, previous);
+    assert_eq!(stall.observe(&after, 1, 0, at(608)), Downloading(1));
+}

@@ -10,6 +10,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 网络设置、网络预算、网络条件 | `NetworkSettings`, `NetworkLimits`, `NetworkConditions` | Allowed capabilities, finite limits, and conditions that can only narrow them | Zero never means unlimited |
 | 网络预算份数 | `budget_shares`, `configure_shared` | Versioned divisor of the connection and transfer limits before applying each session ceiling | Physical authority still requires confirmation |
 | 会话网络份额 | `NetworkShares`, `budget_shares` | One candidate per eligible binding, combined before changing the managed divisor | A pending withdrawal remains charged |
+| 单个任务的上限 | `TaskLimits` | Optional positive ceilings on connections and on payload bytes per second in each direction. Absent fields inherit the assigned share | Cannot enlarge or enable the profile budget |
+| 任务传输设置 | `TransferSettings`, `NetworkAction::transfer` | Task ceilings, preferred file positions and the earliest control version eligible for a continuous transfer | Never grants a route or selects another file |
 | 对端预算 | `uses_peer_budget`, `supports_route` | A listener or a transport with a peer source can consume the profile budget | The activation transaction checks the aggregate |
 | 网络能力、网络能力集 | `NetworkCapability`, `NetworkCapabilities` | A behaviour and its canonical set with fixed durable bits | Compiled in is not authorized |
 | 来源属性、网络约束、有效网络能力、拒绝原因 | `SourcePrivacy`, `NetworkContext`, `EffectiveNetwork`, `NetworkDenial`, `TaskStatus.network` | Intersection for one task and environment, with reasons per capability | Actual effect needs a session readback |
@@ -29,6 +31,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 网络连接计数、下发进度 | `NetworkConnections`, `NetworkProgress` | Totals by protocol, family and origin, and the visible scope from all readbacks | Visible scope is not a send right |
 | 网络等待原因 | `NetworkHold` | Why a verified-closed session is blocked locally and when to sample again | Differs from a policy denial, missing proof or an unavailable driver |
 | 地址范围、地址规则 | `AddressScope`, `AddressRule` | Scope from one registry. Only IPv4-mapped addresses inherit IPv4 rules | A class is not a connection grant |
+| 已连接的对端 | `ConnectedPeer`, `connected_peers` | Bounded on-demand sample of completed handshakes for the current transfer. Endpoint, client name, progress and payload rates | Never stored, logged or sent to a subscriber |
 | 对端来源 | `PeerOrigin` | The one counted origin chosen from a candidate's valid evidence | WebSeed and inbound handshakes are separate |
 | 公网候选对端 | `PublicCandidates`, `reoffer` | Up to 128 addresses and origins remembered by one verified public writer until its proxy changes or it retires | Separate from the native roster of one grant |
 | 只连出的 IPv6 | `outbound_ipv6` | Direct TCP grant for IPv6 peers without a bound listener | No incoming socket, proxy permission or new source |
@@ -75,7 +78,10 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 跟踪器信任配置不可用 | `ito_wintrust_sys::TrustUnavailable`, `TrackerError::TrustUnavailable`, `DiscoveryIssue::Trust`, `TaskAction::CheckTrust` | Check platform trust and reopen before retrying HTTPS | Neither a site failure nor a policy exclusion |
 | 公告路径不可用 | `TrackerError::RouteUnavailable` | A local outage or an unconfirmed private timeout. Retry on the same route | No permission to replace a private site |
 | 客户端满载 | `TrackerError::Busy` | Local announcement capacity is occupied. Retry on the same site | No evidence of tracker failure |
-| 跟踪器协议 | `TrackerProtocol`, `TrackerProtocol::capability`, `Vault::tracker_protocols` | Authenticated transport of each tracker slot in one batch | No endpoint disclosure or permission to send |
+| 跟踪器写法 | `TrackerSpelling`, `tracker_site` | Effective port, ranges into the caller's original input and fixed request punctuation. The vault combines these with the protocol to group equivalent targets | No stored host, query or credential in the offsets |
+| 公告间隔、站点标识 | `TrackerKey`, `TrackerTiming`, `tracker_timing` | Per-writer timing follows authenticated public initial trackers across ordinal changes. Other slots keep their batch and ordinal. Inspect the last definite result and wait without reserving a send | No key, URL, address or identifier in public diagnostics |
+| 修改跟踪器、跟踪器域名 | `TrackerEdit`, `TrackerSite`, `TrackerBatch`, `TrackerStatus`, `edit_trackers`, `tracker_sites` | Add to a public initial batch, replace a slot or remove it at the observed version. The status call authenticates all sources before returning DNS names | Never disclose a literal address or credential, or repurpose a private site |
+| 跟踪器协议 | `TrackerProtocol`, `TrackerProtocol::capability`, `Vault::tracker_sites` | Authenticated transport of each tracker slot in one batch | No permission to send |
 | 公告目标、公告、公告结果 | `TrackerTarget`, `Announce`, `TrackerReply`, `AnnounceProgress` | Binding and slot pick the target. The host sees only progress and interval | Never returns an address, URL or remote message |
 | 最短公告间隔、等待重新公告 | `TrackerReply::min_interval`, `AnnounceProgress::WaitingForInterval`, `Discovery::Waiting` | A replacement route with no peers must respect a delay before requesting fresh candidates | Neither a failed site nor an ordinary periodic deferral |
 | 公告状态、公告失败 | `AnnounceStatus`, `DiscoveryIssue::Site` | The latest definite results by slot on this route contain failures and no success. Locked keys take precedence until authenticated again | A deferred or cancelled attempt proves neither success nor failure |

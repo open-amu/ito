@@ -17,7 +17,9 @@ pub(in crate::backend::transfer) enum Route {
         verified: bool,
         replaceable: bool,
     },
-    Inhibited(NetworkSequence),
+    // Retain the last installed control facts, never the ability to
+    // activate them. A withdrawal does not reset the control version.
+    Inhibited(NetworkSequence, Option<Box<NetworkAction>>),
 }
 
 impl Route {
@@ -25,20 +27,39 @@ impl Route {
         match self {
             Self::Vacant => true,
             Self::Installed { action, .. } => sequence > action.sequence,
-            Self::Inhibited(last) => sequence > *last,
+            Self::Inhibited(last, _) => sequence > *last,
+        }
+    }
+
+    pub(super) fn accepts_preparation(&self, next: &NetworkAction) -> bool {
+        match self {
+            Self::Vacant | Self::Inhibited(_, None) => true,
+            Self::Installed { action, .. } | Self::Inhibited(_, Some(action)) => {
+                next.control_version.get() > action.control_version.get()
+                    || (next.control_version == action.control_version
+                        && next.transfer == action.transfer)
+            }
         }
     }
 
     pub(super) fn permits(&self, next: &NetworkAction) -> bool {
         let Self::Installed {
-            action, verified, ..
+            action,
+            verified,
+            replaceable,
         } = self
         else {
             return false;
         };
-        if next.control_version != action.control_version
-            || next.revision.get() < action.revision.get()
-        {
+        if next.control_version != action.control_version {
+            // The store may carry a published grant only through a run
+            // of task settings edits. Its exact range must also have been
+            // observed locally and granted in full for this preparation.
+            return *verified
+                && next.settings() == action.settings()
+                && next.continuous_with(action);
+        }
+        if next.transfer != action.transfer || next.revision.get() < action.revision.get() {
             return false;
         }
         match next.stage {
@@ -51,6 +72,7 @@ impl Route {
             }
             NetworkStage::Activate(parent) => {
                 *verified
+                    && (action.settings() != NetworkSettings::CLOSED || *replaceable)
                     && parent == action.sequence
                     && action.needs_activation()
                     && next.policy == action.policy
@@ -97,7 +119,7 @@ impl Route {
         .then_some(caps)
     }
 
-    pub(super) fn authorizes(&self, expected: &NetworkAction) -> bool {
+    pub(in crate::backend::transfer) fn authorizes(&self, expected: &NetworkAction) -> bool {
         matches!(self, Self::Installed { action, verified: true, .. }
             if action.as_ref() == expected && !action.needs_activation())
     }
@@ -131,17 +153,23 @@ impl Route {
     }
 
     pub(super) fn fence(&mut self, sequence: NetworkSequence) {
-        *self = Self::Inhibited(sequence);
+        let previous = match core::mem::take(self) {
+            Self::Vacant => None,
+            Self::Installed { action, .. } => Some(action),
+            Self::Inhibited(_, previous) => previous,
+        };
+        *self = Self::Inhibited(sequence, previous);
     }
 
     pub(super) fn inhibit(&mut self) -> bool {
         match self {
             Self::Vacant => false,
             Self::Installed { action, .. } => {
-                *self = Self::Inhibited(action.sequence);
+                let sequence = action.sequence;
+                self.fence(sequence);
                 true
             }
-            Self::Inhibited(_) => true,
+            Self::Inhibited(..) => true,
         }
     }
 }

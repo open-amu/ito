@@ -25,7 +25,10 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
     let projection = Projection::from_task(plan.next(), sequence);
     let kind = match plan.write() {
         Write::Create(..) => "create",
-        Write::ConfigureSharing(..) => "configure_sharing",
+        Write::ConfigureTask(_, ito_ports::acceptance::TaskSetting::Sharing(_)) => {
+            "configure_sharing"
+        }
+        Write::ConfigureTask(..) => "configure_task",
         Write::Recheck(_) => "recheck",
         Write::FinishRecheck => "rechecked",
         Write::ReplaceMissing => "replace_missing",
@@ -81,13 +84,13 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         .progress
         .map(crate::projection::completion::encode)
         .transpose()?;
-    let sharing_digest = matches!(plan.write(), Write::ConfigureSharing(..))
-        .then(|| crate::watch::sharing_digest(&projection))
+    let setting_digest = matches!(plan.write(), Write::ConfigureTask(..))
+        .then(|| crate::watch::setting_digest(&projection))
         .transpose()?;
     let inserted = db.execute(
         "INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation,frozen,
                             paused,released,manifest_id,selection_version,selection_status,
-                            latest_selection_version,rejected_version,completion,verified_bytes,wanted_bytes,recheck_requested,sharing_digest)
+                            latest_selection_version,rejected_version,completion,verified_bytes,wanted_bytes,recheck_requested,setting_digest)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
         params![
             seq,
@@ -111,7 +114,7 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
             progress.map(|(_, verified, _)| verified),
             progress.map(|(_, _, wanted)| wanted),
             projection.recheck_requested,
-            sharing_digest,
+            setting_digest,
         ],
     )?;
     if inserted != 1 {

@@ -44,6 +44,30 @@ fn a_tracker_port_must_agree_with_both_the_live_listener_and_route() {
 }
 
 #[test]
+fn a_transport_limit_keeps_its_classification_after_admission() {
+    let t = Trial::new();
+    let policy = setup(&t, SourcePrivacy::Public);
+    let calls = std::cell::Cell::new(0);
+    let client = ClientFn(|_: &Announce, _: &dyn Fn() -> bool| {
+        calls.set(calls.get() + 1);
+        Err(TrackerError::Limit)
+    });
+    assert_eq!(
+        t.host.network().with_drivers(&t.driver).announce(
+            &policy,
+            target(&t),
+            &client,
+            &Clock(1),
+            false,
+        ),
+        Err(WorkerError::Tracker(TrackerError::Limit))
+    );
+    assert_eq!(calls.get(), 1);
+    assert_eq!(t.driver.peers.get(), 0);
+    assert_eq!(t.host.scheduler.usage(), Ok(Default::default()));
+}
+
+#[test]
 fn transient_failures_back_off_and_multiple_workers_cannot_double_announce() {
     let t = Trial::new();
     let policy = setup(&t, SourcePrivacy::Public);

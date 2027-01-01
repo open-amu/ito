@@ -38,6 +38,11 @@ pub(crate) fn snapshot(
         claim: projection::claim(db, task.download().output)?,
         next: next_attempt(&task, history),
         recovery_required: !recovery::can_dispatch(db)?,
+        transfer: projection::settings::transfer(
+            db,
+            task.execution().task,
+            task.control_version(),
+        )?,
         sharing_due: crate::checkpoint::sharing_due(db, history, &task)?,
         displaced: crate::selection::displaced(db, &task)?,
         task,

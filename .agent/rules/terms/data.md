@@ -25,6 +25,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 磁盘序号 | `diskseq` | Linux sequence assigned to a disk attachment, shared by its partitions | Comparable only within a boot |
 | 磁盘标识 | `DiskIdentity` | Complete ordered set of filesystem device numbers and their disks' sequence numbers | A Btrfs subvolume's synthetic device number cannot identify its disks |
 | 创建私有目录 | `create_private_directory` | Create one empty directory for application state or a future managed root | No owner seal or registration |
+| 保存目录组、默认保存目录 | `OutputRoots`, `OutputRoot`, `RootInspection`, `InspectedRoot`, `ProfileOptions::additional_roots`, `AddOptions::output` | One default and up to seven additional private download directories. Bind each new task to one registered root by its manifest identity | Never route an existing task by current order or by a path alone |
+| 清单头、占用的根 | `ManifestHeader`, `manifest_header`, `Registration::Downloads`, `check_claimed_roots` | Root token and target count for routing and admission. Every live claim needs its original registered root | No permission to read or write |
 | 受管根、对象令牌 | `FileRoot`, `FileIdentity` | A directory the host may manage, and the durable object token | Verify a token with volume, object and ownership stamp |
 | 容器、清单、目标、产物 | `Container`, `Manifest`, `Target`, `Artifact` | The private directory and every file one execution may touch | |
 | 文件占用、写租约 | `Files`, `WriteLease` | Reserve the group per execution and hold handles while authorized | |
@@ -53,6 +55,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 派发前改选 | `replace_before_dispatch`, `superseded` | A paused task can replace an explicit choice before the first dispatch. Earlier versions keep their own receipts and claims but cannot receive priority readback | Neither a rejection nor a confirmation |
 | 待放回的文件 | `DeliverySnapshot::displaced`, `displaced_files`, `dispatch_returned` | Last choice refused before a send for missing files. A successor with no newer choice can inherit it after the files return | No grant for the previous execution |
 | 继承选集 | `Stage::Inherited` | A retired writer's files remain the default for its unsent successor. Its first explicit choice or first dispatch fixes the new execution's initial version | No new user command or priority readback |
+| 文件先后、先下载 | `FilePreference`, `prefer_files`, `inspect_preferences` | Raise the baseline for pieces of a subset of the current selection, below playback deadlines | Never changes selection, completion or access |
 | 选集状态 | `SelectionStatus`, `SelectionKey` | Pending or confirmed. The key is manifest ID plus version | A `Select` control only sets priorities and cannot open the payload barrier |
 | 选集历史、选集拒绝 | `SelectionHistory`, `SelectionRejection` | Last accepted version and the still valid confirmation. A rejection only withdraws the pending choice | An unknown result is not a rejection |
 | 选集受理 | `SelectionStore`, `SelectionAdmission` | `Files::select` verifies choice and receipt at the claim boundary | The header alone is not admissible |
@@ -126,7 +129,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 分享策略、分享动作、分享应答 | `SharingPolicy`, `SharingAction`, `SharingReply` | Eligibility per execution, durable grant, and verification of the original action | Pause, reselection and shutdown all revoke |
 | 分享规则、分享指令、分享授权状态 | `SharingRule`, `SharingDirective`, `SharingStatus` | Combined goals, the policy or grant write, and its durable fact | Matched by history, binding, choice and checkpoint serial |
 | 分享驱动、分享存储 | `SharingDriver`, `SharingStore` | Carry the grant to the real writer and verify it, and keep policy and grants | Do not infer the end of sharing from a finished download |
-| 设置分享策略 | `ConfigureSharing`, `configure_sharing` | A versioned application command. No writer or network permission required | A host checkpoint setting cannot override it |
+| 设置分享策略 | `TaskEdit::Sharing`, `TaskSetting::Sharing`, `Checkpoints::configure_sharing` | A managed settings command can change policy before dispatch. An independent host can still configure a checkpoint | A host checkpoint setting cannot override an accepted task policy |
 | 分享策略意图 | `SharingIntent` | Canonical fixed-width command value retained across reopens and backup activation | Never a send right |
 | 任务详情 | `TaskDetails` | Bounded join of a task title and applicable sharing record at a listed revision | No grant |
 | 分享视图、上传状态 | `SharingView`, `UploadState` | The policy at this revision, observed counters and the reason for sending or waiting | No guarantee of drain |

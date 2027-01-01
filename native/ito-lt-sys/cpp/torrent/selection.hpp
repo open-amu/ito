@@ -37,6 +37,7 @@ class Selection {
 public:
     bool pending() const { return proof_ == Proof::pending; }
     bool confirmed() const { return proof_ == Proof::notified || proof_ == Proof::surveyed; }
+    Priorities const& expected() const { return expected_; }
     uint32_t evidence() const
     {
         return proof_ == Proof::withdrawn ? 0u : static_cast<uint32_t>(proof_);

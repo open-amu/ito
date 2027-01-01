@@ -1,6 +1,10 @@
 //! Keep file reservations and replay inputs attached to the right command.
 //! An existing receipt never authorizes substituting another selection.
 
+mod settings;
+mod trackers;
+pub(crate) use trackers::{accept_trackers, prepare_trackers};
+
 use ito_ports::{
     acceptance::{Admission, Command, Receipt, Request},
     clock::Clock,
@@ -69,6 +73,7 @@ enum Input<'a> {
     Create(Option<ManagedFiles<'a>>),
     Selection(&'a SelectionInput, &'a [Payload]),
     Deletion(deletion::Consent),
+    Trackers(Option<&'a SealedSources>),
     Intent,
 }
 
@@ -94,11 +99,11 @@ pub(crate) fn accept_with_files(
             Input::Create(files)
         }
         Command::Pause(_)
-        | Command::ConfigureSharing(_)
+        | Command::ConfigureTask(_)
         | Command::Recheck(_)
         | Command::Resume(_)
         | Command::Remove(_)
-            if files.is_none() =>
+            if files.is_none() && !request.command.requires_attachment() =>
         {
             Input::Intent
         }
@@ -175,6 +180,7 @@ fn commit(
                     admission::verify(db, request, plan)?;
                     deletion::replay(db, request.scope, receipt, files)?;
                 }
+                Input::Trackers(_) => admission::verify(db, request, plan)?,
                 Input::Intent => {}
             }
             return Ok(receipt);
@@ -242,17 +248,14 @@ fn commit(
                 return Err(StoreError::Corrupt);
             }
         }
-        Input::Intent => {
-            if let Write::ConfigureSharing(_, policy) = plan.write() {
-                crate::checkpoint::sharing::save_intent(
-                    db,
-                    request.scope.principal,
-                    receipt,
-                    *policy,
-                )?;
-            }
+        Input::Intent if matches!(plan.write(), Write::ConfigureTask(..)) => {
+            settings::persist(db, request.scope, receipt, plan)?;
         }
-        Input::Create(None) => {}
+        Input::Trackers(batch) => {
+            settings::persist(db, request.scope, receipt, plan)?;
+            sources::edit_trackers(db, request.scope, receipt, batch)?;
+        }
+        Input::Intent | Input::Create(None) => {}
     }
     event::append(db, plan, seq)?;
     Ok(receipt)

@@ -52,6 +52,7 @@ fn interrupt(activate: bool) {
         policy: policy.policy().clone(),
         context: context(),
         revision: task.revision(),
+        transfer: Default::default(),
         control_version: task.control_version(),
         sequence: NetworkSequence::new(1).expect("first send"),
         stage: NetworkStage::Prepare(CLOSED),

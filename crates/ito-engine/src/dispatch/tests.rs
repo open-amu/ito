@@ -86,6 +86,7 @@ fn recovery_schedules_a_paused_check_only_while_dispatch_remains_possible() {
         task: bound,
         recovery_required: false,
         sharing_due: false,
+        transfer: Default::default(),
         displaced: None,
     };
     assert_eq!(classify(&reply), RecoveryState::SelectionPending);
@@ -112,6 +113,7 @@ fn recovery_schedules_a_paused_check_only_while_dispatch_remains_possible() {
             task,
             recovery_required: false,
             sharing_due: false,
+            transfer: Default::default(),
             displaced: None,
         };
         let expected = if eligible {

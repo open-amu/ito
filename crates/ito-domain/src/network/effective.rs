@@ -150,6 +150,13 @@ impl NetworkPolicy {
 }
 
 impl EffectiveNetwork {
+    /// Intersect task intent with the already divided share. This preserves
+    /// every denial and never opens a closed transport.
+    pub fn limited_by(mut self, limits: super::TaskLimits) -> Self {
+        self.limits = self.limits.map(|share| limits.constrain(share));
+        self
+    }
+
     /// Version of the host policy that supplied these permissions.
     pub const fn network_version(&self) -> NetworkVersion {
         self.network_version

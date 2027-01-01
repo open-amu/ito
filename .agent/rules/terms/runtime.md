@@ -11,10 +11,13 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 联网配置参数、确认结果 | `NetworkInputs`, `NetworkReceipt` | Checked network settings and the host's single confirmed network snapshot across the language boundary | No additional networking policy |
 | 移动目标 | `mobile`, `Mobile` | Cross-compile a verified arm64 bridge against the selected NDK or Apple SDK | No hardware approval or independent exit evidence |
 | 分享目标参数 | `SharingInputs` | Owned condition lists for the same checked sharing goals at the language boundary | No policy or session state |
-| 打开配置的参数 | `OpenInputs` | Data-only parameters for the default profile providers across a language boundary | No foreign service implementations |
+| 单任务上限参数 | `LimitInputs` | Foreign input for optional connection, download and upload ceilings | Validate every present field with `TaskLimits` |
+| 打开配置的参数 | `OpenInputs` | Database, default download root, additional roots and opening options for the platform providers across the language boundary | No foreign service implementations |
 | 配置客户端 | `ProfileClient` | One principal's entry to an open managed profile | The tracker client serves a different role |
 | 引擎信息 | `EngineInfo`, `info` | Version, included backends and capabilities of this managed build | No current permission to use a capability |
 | 配置错误的处理 | `ErrorAction`, `ProfileError::action` | Next step for a failed call, preserving an unknown outcome | A task obstacle has a separate TaskAction |
+| 修改任务设置 | `ConfigureTask`, `TaskEdit`, `TaskSetting`, `configure_task` | One versioned command for queue position, limits, file preference, sharing or the public tracker batch. Retain the original operand for receipt lookup | No change of selection or desired state |
+| 调整顺序 | `QueueMove`, `QueueRank`, `queue_rank` | Move to the front, back or before another task of the same principal. Verify the rank and the latest move before admission | Cannot displace a running writer |
 | 每位用户的任务上限 | `set_task_limit` | Limit output claims per principal, including draining removals | Independent of identity reservation limits |
 | 受管配置选项、配置错误 | `ProfileOptions`, `ProfileError` | Host directories, key provider, resolver and the outcome of one blocking call | No session or epoch allocation by the application |
 | 等待预算 | `wait_budget`, `call_until` | One deadline across all retries of a definite refusal. An explicit timeout replaces the default | No deadline authorizes a second uncertain write |
@@ -31,7 +34,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 流量、流量观测 | `Traffic`, `Flow` | Sampled rates and a live peer count. Flow retains the sample behind them | Cumulative bytes belong to the sharing view |
 | 当前任务、当前投影 | `Watch::current`, `WatchStore::current` | The caller's authorized task and its public projection at the same committed revision, including that revision's sequence and selection refusal | Never a replay cursor |
 | 损坏的传输 | `Transfer::Damaged` | A failed piece readback requires a new writer and a paused recheck | Settle issued controls and drain readers before retirement. Removal still uses stop |
-| 连续损坏、连续健康观测 | `DamageWindow`, `Healthy`, `Parked::Damaged`, `TaskBlocker::Damaged` | The third damaged writer suspends automatic retries for this intent unless a replacement has stayed healthy for one minute | Count each retired writer once. Checking and repairing do not count as healthy time. A changed download intent or profile reopen clears the count. Sharing edits alone preserve it |
+| 连续损坏、连续健康观测 | `DamageWindow`, `Healthy`, `Parked::Damaged`, `TaskBlocker::Damaged` | The third damaged writer suspends automatic retries for this intent unless a replacement has stayed healthy for one minute | Count each retired writer once. Checking and repairing do not count as healthy time. A changed download intent or profile reopen clears the count. Task settings alone preserve it |
 | 会话限制 | `Hold`, `Local` | What the session must resolve before more work, with a space failure scoped to one control version | Independent of the driver's transfer observation |
 | 任务等待安排 | `Parking`, `Parked` | Admission outcome for the current intent or the original worker lost until shutdown | A host-facing reason never drives admission |
 | 联网观察、公告结果汇总 | `RouteFact`, `Review`, `AnnounceResult` | A route can be open, waiting for its writer or restricted. Only an open route supplies discovery results | No permission to send |
@@ -49,7 +52,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 驱动调用时段 | `DriverTurn` | One instance slot for one call, returned between polls | |
 | 冷记录、槽位预留 | cold record, reservation | A task record without a transfer slot, or the act of taking a native slot at registration | Reserved capacity is not a connection |
 | 会话容量 | session capacity | Transfer sessions held at once, with threads, memory and sockets | Cold records do not count |
-| 会话排队 | `SessionQueue`, `QueuePosition` | Settle inherited bindings. Among new work prefer playback, then downloads in arrival order | Never a durable user priority |
+| 会话排队 | `SessionQueue`, `QueuePosition` | Settle inherited bindings. Prefer playback to ordinary waiting work and serve cooling tasks last. Use stored rank only for ordinary ready waiters | A queue move never clears an active cooldown |
 | 让位顺序 | `YieldOrder`, `SlotPressure` | Prefer an idle writer, then a stalled one. Only playback can displace another eligible download | No change of intent |
 | 没有来源、再次排队间隔 | `Stall`, `Cooldown` | No increase in session payload or verified bytes for ten minutes after checking. Delay repeated displacement | Does not bar a free slot |
 | 会话让位、短暂退避 | `YieldSlot`, `WaitReason::Retry` | A withdrawal names one waiting intent until retirement starts. Transient failures have their own retry deadline | A retry never asks another session to yield |

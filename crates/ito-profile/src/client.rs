@@ -2,7 +2,11 @@
 //! key for an addition survives a change of storage history.
 
 mod add;
+mod edit;
+pub use edit::TaskEdit;
 mod intent;
+mod trackers;
+
 #[cfg(test)]
 mod names;
 mod request;

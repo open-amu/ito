@@ -91,7 +91,7 @@ fn long_recheck(pressure: bool, open: bool) {
         let owner = driver(&app, task);
         let controls = Controls::new(store, store.history(), &*owner, &shared.scheduler);
         assert_eq!(
-            controls.drive_selection(binding, &*shared.root().expect("root")),
+            controls.drive_selection(binding, &*shared.output(task).expect("root").root),
             Ok(Progress::Uncertain)
         );
         eventually(|| controls.drive(binding) == Ok(Progress::Applied));

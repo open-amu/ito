@@ -115,7 +115,11 @@ impl ProfileClient {
     pub fn files(&self, task_id: TaskId) -> Result<Vec<FileEntry>, ProfileError> {
         self.shared.call(|| {
             let observe = self.shared.parking.observe(task_id);
-            let root = self.shared.root()?;
+            if self.task(task_id)?.is_released() {
+                return Ok(Vec::new());
+            }
+            let output = self.shared.output(task_id)?;
+            let root = output.root;
             let listing = self
                 .shared
                 .files(&root)
@@ -140,9 +144,9 @@ impl ProfileClient {
                     .and_then(|(_, path)| path)
                     .filter(|path| root.fits_output(path))
                     .map(|path| {
-                        let mut output = self.shared.output.clone();
-                        output.extend(path.split('/'));
-                        output
+                        let mut absolute = output.path.clone();
+                        absolute.extend(path.split('/'));
+                        absolute
                     });
                 files.push(FileEntry {
                     saved_path,

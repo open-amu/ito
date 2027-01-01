@@ -9,6 +9,9 @@
 | 能力 | 真实后端 | 强杀后恢复 | 测试 |
 |---|---|---|---|
 | 添加、暂停、继续、移除、重复提交 | 已测 | 已测 | [restart.rs](../../tests/faults/restart.rs)、[intent.rs](../../tests/contracts/intent.rs) |
+| [多个保存目录与排队顺序](../design/task-management.md) | 已测双目录和八个会话排队，未测热拔盘 | 已测派发前强退和队列提交前后中断 | [目录恢复和排队](../../.agent/evidence/task-management.md) |
+| 单任务上限和文件先后 | 隔离网络测过限速，回环测试中优先文件先写入并完成核验 | 已测设置存盘后、派发前强退 | [传输实测](../../.agent/evidence/task-transfer.md)、[派发前中断](../../crates/ito-profile/src/client/edit/tests/interruption.rs) |
+| 按需查看已连接的对端 | 驱动测过加密回环，受管接口另测授权变更和关停 | 名单不存盘 | [握手和查询](../../.agent/evidence/task-transfer.md#on-demand-peer-observations) |
 | [导出和删除](../design/export-and-delete.md) | 已测 | 本地 APFS 上测过改名前后、隔离和清理中断，未测拔盘 | [八处强退并重开两次](../../.agent/evidence/export-and-delete.md) |
 | 答复丢失后查询，不重复创建 | 已测 | 已测 | [lost_reply.rs](../../tests/faults/lost_reply.rs)、[delivery.rs](../../tests/contracts/delivery.rs) |
 | 程序与后端同时死亡 | 已测，需要[退出证明](../platforms/README.md#进程退出证明) | 已测 | [lost_writer.rs](../../tests/faults/lost_writer.rs)、[offline.rs](../../tests/faults/offline.rs) |
@@ -63,6 +66,7 @@
 | 能力 | 情况 |
 |---|---|
 | 来源加密、重复提交、补充、随任务清除 | 已测，见[files/sources.rs](../../tests/contracts/files/sources.rs) |
+| 修改公开跟踪器和查询状态 | 测过[替换、清空和中断恢复](../../.agent/evidence/task-sources.md)，以及[公告间隔、撤权和关停](../../.agent/evidence/tracker-edits.md)。私有种子的地址修改保持关闭 |
 | 换密钥途中程序被杀 | 已在 macOS 钥匙串和 [Windows DPAPI](../../.agent/evidence/windows-contracts.md#crash-evidence) 上测试，见[faults/keychain.rs](../../tests/faults/keychain.rs) |
 | 各系统的密钥存储 | 见[平台支持](../platforms/README.md) |
 

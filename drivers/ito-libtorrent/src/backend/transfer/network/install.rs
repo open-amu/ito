@@ -1,4 +1,4 @@
-//! Each replacement first retires the old roster and auxiliary leases.
+//! A verified task edit may keep an identical physical installation.
 //! A failed installation consumes its sequence but cannot retain a dial right.
 
 use super::{
@@ -66,7 +66,11 @@ impl<W: ManagedWrite> Live<W> {
         }
         let settings = action.settings();
         let grant = if settings == NetworkSettings::CLOSED {
-            Some(Transport::CLOSED)
+            // A conflicting preparation can only withdraw. Never let its
+            // receipt become the parent of a new activation.
+            self.route
+                .accepts_preparation(&action)
+                .then_some(Transport::CLOSED)
         } else if can_open
             && (settings.capabilities().contains(NetworkCapability::Proxy) == proxy.is_some())
             && (discovery.is_some()
@@ -86,8 +90,44 @@ impl<W: ManagedWrite> Live<W> {
         } else {
             None
         };
+        // Only a full preparation proven continuous by Route::permits can
+        // cross control versions without first closing the transport.
+        let previous = self
+            .route
+            .verified()
+            .filter(|old| old.control_version != action.control_version)
+            .map(|old| old.sequence);
         // Consume the sequence even when native acceptance is uncertain.
         self.route.fence(action.sequence);
+        if grant.is_some() && settings != NetworkSettings::CLOSED {
+            if previous.is_some()
+                && (!super::ingress::same_endpoints(
+                    &action,
+                    listener,
+                    self.ingress.confirmed(),
+                    proxy,
+                    self.proxy,
+                ) || self.discovery.unpublish().is_err()
+                    // Withdrawing an advertised port can retire the shared
+                    // DHT worker. Drop stale addresses before keeping offers.
+                    || self.refresh_candidates().is_err())
+            {
+                let _ = self.withdraw_transport();
+                return;
+            }
+            if self.apply_preference(action.transfer.first).is_err() {
+                let _ = self.withdraw_transport();
+                return;
+            }
+            if let Some(old) = previous {
+                // Even a repeated native configuration withdraws all peers.
+                // Keep the roster and the private slot. A fresh inspection
+                // must still confirm the picker, transport and every lease.
+                self.candidates.retain_offers(old, action.sequence);
+                self.route.install(action, false);
+                return;
+            }
+        }
         self.proxy = proxy.filter(|_| settings != NetworkSettings::CLOSED);
         let mut failure = grant
             .filter(|_| settings != NetworkSettings::CLOSED)

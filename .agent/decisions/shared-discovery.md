@@ -45,7 +45,7 @@ contacts between the two routing tables, shrinking before growing.
 An active family does not stop the other from bootstrapping. Only a
 subscribed, authorized family may make a probe.
 
-ABI 24 distinguishes a full node from a query-only socket and a client.
+The native bridge distinguishes a full node from a query-only socket and a client.
 Both managed modes set the wire read-only bit and ignore incoming
 requests. A private or shared IPv4 source can only query. On a global
 address the client may also send an explicit port after the matching

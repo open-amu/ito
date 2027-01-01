@@ -7,7 +7,7 @@ use ito_domain::{ManifestId, Selection};
 use ito_ports::{
     acceptance::{Command, Select},
     files::{MAX_TARGETS, SelectionInput},
-    sources::SourceError,
+    sources::{MetainfoBytes, SourceError},
     store::StoreFailure,
 };
 
@@ -25,19 +25,23 @@ pub(crate) fn manifest(shared: &crate::Shared, task: &Task) -> Result<ManifestId
     }
 }
 
+pub(super) fn parse_metainfo(bytes: MetainfoBytes) -> Result<Metainfo, ProfileError> {
+    let (info, _) = Metainfo::extract(bytes.bytes())?;
+    if info.metainfo_bytes().content_id() != bytes.content_id() {
+        return Err(StoreFailure::Corrupt.into());
+    }
+    Ok(info)
+}
+
 impl ProfileClient {
     fn metainfo(&self, task_id: TaskId) -> Result<Metainfo, ProfileError> {
-        let root = self.shared.root()?;
+        let root = self.shared.output(task_id)?.root;
         let bytes = self
             .shared
             .files(&root)
             .load_metainfo(self.scope, task_id)?
             .ok_or(ProfileError::Missing)?;
-        let (info, _) = Metainfo::extract(bytes.bytes())?;
-        if info.metainfo_bytes().content_id() != bytes.content_id() {
-            return Err(StoreFailure::Corrupt.into());
-        }
-        Ok(info)
+        parse_metainfo(bytes)
     }
 }
 
@@ -147,7 +151,7 @@ impl ProfileClient {
                     expected,
                 })
             })?;
-            let root = self.shared.root()?;
+            let root = self.shared.output(task)?.root;
             let files = self.shared.files(&root);
             match files.select(request, input) {
                 // A flush or first dispatch changed the facts. Rebuild both

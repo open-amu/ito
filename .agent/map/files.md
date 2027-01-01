@@ -50,8 +50,8 @@ checks the original identity on both audit and writeback reopens.
 
 ## Visible payloads
 
-The managed [startup](../../crates/ito-profile/src/profile/startup.rs) checks the
-[root marker](../../adapters/ito-fs/src/root/owner.rs) before opening an existing store.
+Managed [startup](../../crates/ito-profile/src/profile/startup.rs) checks each registered
+[root marker](../../adapters/ito-fs/src/root/owner.rs) and [claimed identity](task-management.md) before starting workers.
 Keep both root and internal directory pinned. A shared lease survives loss of a task folder.
 [Selection preparation](../../adapters/ito-sqlite/src/selection/saved.rs) returns names for
 missing IDs and prior reservations. Compare both reads before

@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* Compare the linked bridge with this header before any other entry point. */
-enum { ITO_LT_ABI_VERSION = 24 };
+enum { ITO_LT_ABI_VERSION = 25 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */
@@ -266,6 +266,28 @@ typedef struct ito_lt_swarm {
     /* Outgoing peers with an active ticket and negotiated ut_pex. */
     uint32_t pex_peers;
 } ito_lt_swarm;
+/* One optional snapshot of completed handshakes, never the candidate list.
+ * A client name is untrusted display text, empty when absent or too long.
+ * It occupies client_size bytes, without a trailing NUL. Rates count payload
+ * bytes per second. Progress is parts per million of the peer's piece count. */
+enum {
+    ITO_LT_MAX_CONNECTED_PEERS =
+#include "../../../limits/bt_session_connections.inc"
+};
+typedef struct ito_lt_connected_peer {
+    ito_lt_endpoint address;
+    uint32_t progress_ppm;
+    uint32_t download_bytes_per_second;
+    uint32_t upload_bytes_per_second;
+    uint32_t client_size;
+    uint8_t client[64];
+} ito_lt_connected_peer;
+typedef struct ito_lt_connected_peers {
+    uint32_t count;
+    ito_lt_connected_peer rows[ITO_LT_MAX_CONNECTED_PEERS];
+} ito_lt_connected_peers;
+/* BUSY while the transfer gate is closed. Errors leave the page intact. */
+uint32_t ito_lt_torrent_connected_peers(uint64_t session, ito_lt_connected_peers* page) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_open_swarm(uint32_t queue_limit, uint16_t const* ports, uint32_t count,
     uint32_t download_limit, uint32_t upload_limit, uint32_t plaintext, uint64_t* session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_swarm(uint64_t session, ito_lt_swarm* observation) ITO_LT_NOEXCEPT;
@@ -301,6 +323,12 @@ uint32_t ito_lt_torrent_inspect(uint64_t session, ito_lt_snapshot* snapshot, ito
                                 uint32_t capacity) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_select(uint64_t session, uint8_t const* enabled,
                                uint32_t count) ITO_LT_NOEXCEPT;
+/* One 0/1 byte per native file slot. Only selected payloads may be preferred.
+ * The query never mutates the picker. Errors leave matches untouched. */
+uint32_t ito_lt_torrent_prefer_files(uint64_t session, uint8_t const* preferred,
+                                    uint32_t count) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_inspect_preferences(uint64_t session, uint8_t const* preferred,
+                                           uint32_t count, uint32_t* matches) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_pause(uint64_t session, uint32_t paused) ITO_LT_NOEXCEPT;
 /* A suspect piece reports have=0 but cannot be overwritten in the old
  * picker. PIECE_RECHECK_REQUIRED rejects the submission without writing.

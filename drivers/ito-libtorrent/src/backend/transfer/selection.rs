@@ -128,6 +128,11 @@ impl<P: ManagedPayload> Change<P> {
                 if live.disk.has_data() && !snapshot.paused {
                     return Ok(Step::PauseRequired);
                 }
+                // A closed preparation can still carry a delayed activation
+                // for positions in the old choice, even before first use.
+                if matches!(live.route, super::network::Route::Installed { .. }) {
+                    live.withdraw_local()?;
+                }
                 if snapshot.paused && live.installed.is_some() {
                     live.disk
                         .begin_reselection(&self.selection)

@@ -31,7 +31,8 @@ use std::{
 /// without [Self::shutdown] requests an unclean shutdown. The owner
 /// joins one coordinator through one final result slot. It owns at most
 /// eight sessions, four announcement workers and one playback worker per
-/// active session. Shutdown signals cancellation before awaiting their joins.
+/// active session. It holds up to eight private directory registrations
+/// through shutdown. Shutdown signals cancellation before awaiting joins.
 ///
 /// ```
 /// use ito_profile::{ManagedProfile, ProfileId};

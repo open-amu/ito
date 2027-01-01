@@ -17,6 +17,7 @@ from sources import ROOT, require
 
 PHASES = frozenset({"download", "upload", "recheck", "first_piece", "revoke"})
 INTERRUPTIONS = frozenset({"http_cancel", "udp_retry"})
+PLAIN_PHASES = PHASES | INTERRUPTIONS | {"task_limit"}
 TIMINGS = INTERRUPTIONS | {"revoke"}
 MAX_SAMPLES = 256
 MAX_OUTPUT = 256 * 1024
@@ -35,14 +36,15 @@ CONTRACTS = frozenset({"dht_download", "shared_dht", "managed_dht", "v2_discover
                        "slow_handshake", "socks5", "network_switch", "private_listener", "utp_out",
                        "mapping_stop", "mapping_renew", "mapping_close",
                        "mapping_pause", "mapping_flush", "listener_backoff",
-                       "managed_profile", "managed_announce", "managed_reconnect", "managed_upload"})
+                       "managed_profile", "managed_announce", "managed_reconnect", "managed_upload",
+                       "task_limits", "local_edits"})
 LINK = re.compile(PROGRESS + rb"ITO_LINK ([a-z0-9_]{1,24})=passed")
 
 
 # Panic messages can contain credentials. Keep only known source locations.
 LOCATION = re.compile(rb"panicked at (?:[a-zA-Z0-9_./-]+/)?"
                       rb"(wan|crash|switch|gateway|profile|managed|upload|reconnect|peer|discovery|shared|v2|tracker|inbound|"
-                      rb"listening|slots|mapping|replacement|sockets|ipv6_only|announcement|outbound|"
+                      rb"listening|slots|mapping|replacement|sockets|ipv6_only|announcement|outbound|limits|local_edits|"
                       rb"pending|tracker_ipv6|tls|proxy|pex|wire|resume|transfer|interruption|unconfirmed)"
                       rb"\.rs:([1-9][0-9]{0,4}):[0-9]{1,4}:$")
 
@@ -100,13 +102,19 @@ def samples(data: bytes, rows: list[dict], traces: Optional[list[list[dict]]] = 
         require(match is not None, "invalid WAN measurement syntax")
         phase = match[1].decode("ascii")
         count, elapsed = int(match[2]), int(match[3])
-        require(phase in PHASES | INTERRUPTIONS and len(rows) < MAX_SAMPLES, "unexpected WAN measurement")
+        require(phase in PLAIN_PHASES and len(rows) < MAX_SAMPLES, "unexpected WAN measurement")
         require(count < 2**64 and 0 < elapsed < 2**64 and ((count == 0) == (phase in TIMINGS)),
                 "invalid WAN byte or time measurement")
         if phase == "udp_retry":
             require(elapsed >= 15_000_000, "early UDP retransmission")
+        if phase == "task_limit":
+            # Twelve 16 KiB pieces at 24 KiB/s. Allow the two edge ticks
+            # of the scheduler and enforce the existing transfer deadline.
+            require(count == 196608 and 7_000_000 <= elapsed < 15_000_000,
+                    "invalid task limit measurement")
+            require(not any(row["phase"] == phase for row in rows), "duplicate task limit measurement")
         item = {"phase": phase, "bytes": count, "elapsed_us": elapsed}
-        if phase in ("download", "upload"):
+        if phase in ("download", "upload", "task_limit"):
             # Diagnostic only. Neither rehashing nor time to first piece
             # contributes to the measured transfer rate.
             item["mib_per_s"] = round(count * 1_000_000 / elapsed / (1024 * 1024), 6)
@@ -132,13 +140,14 @@ def collect(command: list[str], env: dict, evidence: dict) -> None:
     require(result.returncode == 0, "isolated WAN contract failed" + locations(result.stdout))
     evidence["stage"] = "measurements"
     observed = {row["phase"] for row in rows}
-    expected = PHASES | INTERRUPTIONS if evidence.get("mode") == "plain" else PHASES
+    expected = PLAIN_PHASES if evidence.get("mode") == "plain" else PHASES
     missing = expected - observed
     require(not missing, "missing WAN phases: " + ", ".join(sorted(missing)))
     require(observed == expected, "unexpected WAN phases for the current link")
     confirmed = links(result.stdout, evidence.get("mode") == "plain")
     # Five phases attest one transfer across a process restart. Each
     # interruption and each independently confirmed link attests one test.
+    # The task_limit sample belongs to the task_limits link.
     verified = 1 + len(INTERRUPTIONS & observed) + len(confirmed)
     require(evidence.get("listed_tests") == verified, "unverified WAN test count")
     evidence["verified_tests"] = verified

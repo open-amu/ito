@@ -7,6 +7,7 @@
 #include "torrent/collection_notices.hpp"
 #include "torrent/envelope.hpp"
 #include "torrent/playback.hpp"
+#include "torrent/preferences.hpp"
 #include "torrent/read_health.hpp"
 #include "torrent/receive.hpp"
 #include "torrent/short_pieces.hpp"
@@ -243,6 +244,8 @@ try {
     a_single_outbound_tcp_peer_is_the_only_network_capability();
     outbound_payload_is_blocked();
     downloaded_pieces_do_not_flush_the_group_before_pause();
+    a_lost_preference_reply_requires_the_real_picker();
+    one_preferred_file_finishes_first_on_a_fresh_picker();
     an_unavailable_v2_piece_layer_leaves_no_pending_verification();
     only_exact_topics_can_authorize_metadata();
     loss_requires_survey();

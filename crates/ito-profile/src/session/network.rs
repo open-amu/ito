@@ -28,6 +28,7 @@ type RouteVersion = (NetworkVersion, ControlVersion);
 #[derive(Default)]
 pub(super) struct Route {
     review: Option<(RouteVersion, Review, NetworkContext)>,
+    limits: ito_domain::TaskLimits,
     // Late announcements cannot update a newer route's observation.
     announcements: Arc<AnnounceStatus>,
     started: Option<RouteVersion>,
@@ -38,6 +39,17 @@ pub(super) struct Route {
 }
 
 impl Route {
+    fn record(
+        &mut self,
+        version: RouteVersion,
+        review: Review,
+        context: NetworkContext,
+        limits: ito_domain::TaskLimits,
+    ) {
+        self.limits = limits;
+        self.review = Some((version, review, context));
+    }
+
     fn current(&self, route_version: RouteVersion) -> Option<(Review, NetworkContext)> {
         self.review
             .filter(|(observed, ..)| *observed == route_version)
@@ -98,6 +110,7 @@ impl SessionWorker<'_> {
         let network =
             Network::new(&*shared.store, history, &shared.scheduler).with_drivers(&**self.driver);
         let target = network.prepare(&policy, binding)?;
+        let limits = target.limits_for(task.control_version())?;
         // A closed policy may skip endpoint selection entirely. Forget a
         // refused gateway on host opt-out, even in that case. A temporary
         // hold or a changed budget alone must not reopen the same mapping.
@@ -112,7 +125,7 @@ impl SessionWorker<'_> {
         let owner = scope.is_some() && !shared.closing.load(Ordering::Acquire);
         let mut requested = self.route_context(owner)?;
         let authorised = owner && requested.output_authorized;
-        let effective = policy.policy().evaluate(requested).settings();
+        let effective = target.effective(requested).settings();
         let allowed = effective
             .capabilities()
             .supports_route(settings.capabilities());
@@ -134,15 +147,21 @@ impl SessionWorker<'_> {
                 .driver
                 .intersect(self.driver.route_ceiling(effective));
         }
-        let effective = policy.policy().evaluate(requested).settings();
+        let effective = target.effective(requested).settings();
         let mut context = requested;
         if blocked.is_some() || replacing {
             context.user = NetworkCapabilities::NONE;
         }
         let route_version = (policy.policy().network_version(), task.control_version());
+        // Keep the edit reservation through readback and picker validation.
+        // A required closure must never wait on an unrelated edit.
+        let edit = (target.effective(context).settings() != NetworkSettings::CLOSED)
+            .then(|| shared.exclusive(self.task_id))
+            .transpose()?;
         let progress = match network.drive(&target, context) {
             Err(WorkerError::Storage(StoreFailure::QuotaExceeded)) => {
-                self.network.review = Some((route_version, Review::QuotaExceeded, requested));
+                self.network
+                    .record(route_version, Review::QuotaExceeded, requested, limits);
                 return Ok(DriveOutcome::Retry);
             }
             other => other?,
@@ -155,6 +174,7 @@ impl SessionWorker<'_> {
             }
         }
         if replacing {
+            drop(edit);
             self.network.invalidate();
             if matches!(progress, NetworkProgress::Ready(NetworkSettings::CLOSED)) {
                 return self.replace_endpoint(&policy, task, binding, next);
@@ -183,19 +203,29 @@ impl SessionWorker<'_> {
             NetworkProgress::Ready(_) => Review::Open,
         };
         self.network.prepare_announcements(route_version);
-        // A sibling can lose proof until the next independent review.
-        if action == DriveAction::Network
-            && review == Review::Open
+        let continuing = action == DriveAction::Restrict
+            && self.transfer == Transfer::Active
+            && self
+                .network
+                .continues(&policy, task, requested, progress.settings());
+        if review == Review::Open
             && authorised
             && task.desired() == Desired::Run
             && task.checkpoint_serial().is_some()
+            && (action == DriveAction::Network || continuing)
         {
-            let Some(opened) = self.start_route(task, binding, &policy, scope, effective)? else {
+            let edit = edit.ok_or(StoreFailure::InvalidPlan)?;
+            let Some(opened) = self.start_route(task, binding, &policy)? else {
                 return Ok(DriveOutcome::Retry);
             };
             review = opened;
+            drop(edit);
+            if action == DriveAction::Network && review == Review::Open {
+                self.discover(task, binding, &policy, scope, effective)?;
+            }
         }
-        self.network.review = Some((route_version, review, requested));
+        self.network
+            .record(route_version, review, requested, limits);
         match action {
             DriveAction::Restrict => Ok(DriveOutcome::Done),
             DriveAction::Network => Ok(DriveOutcome::After(Duration::from_secs(1))),

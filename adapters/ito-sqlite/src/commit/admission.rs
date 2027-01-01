@@ -44,7 +44,7 @@ pub(super) fn check(
     match request.command {
         Command::Create(_) => quota::check_claim(db, scope.principal)?,
         Command::Pause(_)
-        | Command::ConfigureSharing(_)
+        | Command::ConfigureTask(_)
         | Command::Recheck(_)
         | Command::Resume(_)
         | Command::Remove(_)
@@ -81,7 +81,7 @@ pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Res
                 claim,
             })
         }
-        Command::ConfigureSharing(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
+        Command::ConfigureTask(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Recheck(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Pause(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Resume(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
@@ -98,8 +98,8 @@ pub(super) fn verify(db: &Connection, input: Request, plan: &CommitPlan) -> Resu
         {
             return allocation::consume(db, input, next);
         }
-        (Command::ConfigureSharing(c), Write::ConfigureSharing(id, policy))
-            if c.policy == *policy && policy.managed() =>
+        (Command::ConfigureTask(c), Write::ConfigureTask(id, setting))
+            if c.setting == *setting && setting.check(c.task).is_ok() =>
         {
             (c.task, c.expected, *id)
         }

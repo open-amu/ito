@@ -62,6 +62,7 @@ fn facts(task: Task) -> DeliverySnapshot {
         next: None,
         recovery_required: false,
         sharing_due: false,
+        transfer: Default::default(),
         displaced: None,
     }
 }

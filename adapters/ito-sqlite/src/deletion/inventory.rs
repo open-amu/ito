@@ -11,16 +11,20 @@ use ito_domain::{Desired, Task, TaskId};
 use ito_ports::{
     acceptance::{Receipt, Scope},
     deletion::{DeletionMember, DeletionPhase},
-    files::{MAX_SLOTS, Payload},
+    files::{FileIdentity, MAX_SLOTS, Payload},
     store::{Claim, CommitPlan},
 };
 use rusqlite::Connection;
 
-pub(super) fn review(db: &Connection, scope: Scope, task: TaskId) -> Result<(Task, Vec<Payload>)> {
+pub(super) fn review(
+    db: &Connection,
+    scope: Scope,
+    task: TaskId,
+) -> Result<(Task, FileIdentity, Vec<Payload>)> {
     let current = eligible(db, scope, task)?;
-    let (_, items) =
+    let (base, items) =
         selection::saved::locations(db, &current, MAX_SLOTS)?.ok_or(StoreError::Corrupt)?;
-    Ok((current, items))
+    Ok((current, base.root, items))
 }
 
 fn eligible(db: &Connection, scope: Scope, task: TaskId) -> Result<Task> {

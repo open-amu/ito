@@ -22,8 +22,9 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - A receipt confirms committed acceptance only. A timeout or missing receipt gives no proof about an external action.
 - A managed call retries only definite refusals within one budget. After admission a streaming export budgets each verified read and store operation separately. Exhaustion returns `Busy` without acceptance. Report an [action](../decisions/host-feedback.md) that distinguishes refusal from an uncertain result.
 - For an unknown outcome look up the receipt or replay the identical request and window. Shutdown cannot turn it into a refusal.
-- Authorization is checked on every access, before replay. Only the host supplies the caller. Task limits count claims through release and never grant access.
-- [Add](../decisions/host-task-id.md) commits the key, first intent including uploads, metainfo, sources, names, pinned choice and receipt together. Match the original even after release or restore.
+- Authorization is checked on every access, before replay. Only the host supplies the caller. Task quotas count claims through release and never grant access.
+- [Add](../decisions/host-task-id.md) commits the key, first intent including uploads, chosen root, metainfo, sources, names, pinned choice and receipt together. Match the original even after release or restore.
+- [Task settings](../decisions/task-management.md) replay the original operand and any tracker attachment, including an explicit clear. Never reapply a move or a positional edit against later state.
 - Creation checks the original info-hashes, both for hybrid torrents, or recorded absence for independent hosts. A later supply leaves that request intact.
 
 ### External actions
@@ -35,14 +36,13 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 ### Files
 
-- Writing needs all of: an authorized root, exclusive ownership across processes, a claim on every output, the
-  current generation, and a driver confined to the output. If one is unknown, no new writer is admitted.
+- Writing requires an authorized root, exclusive ownership across processes, a claim on every output, the current generation and a driver confined to the output. If one is unknown, no new writer is admitted.
+- Register every claimed root before consuming recovery evidence. Resolve existing tasks by their manifest root even if the default changes.
 - Names from torrents, servers and backends are untrusted input. Only cleaned names may be displayed or used as components.
-- Before dispatch or restart, the registered content must match the task, including absence. Refusal consumes
-  no writer attempt. Release erases the stored envelope and file names while retaining the identity and title.
+- Before dispatch or restart, the registered content must match the task, including absence. Refusal consumes no writer attempt. Release erases the stored envelope and file names while retaining the identity and title.
 - A verified metainfo layout can reserve a choice before dispatch. Keep it pending through restart until priority readback.
-- A paused unfrozen writer can accept and verify priorities without resuming. Removal takes precedence.
-  Allow authorized replacement while paused before dispatch. After dispatch wait for the pending result.
+- A paused unfrozen writer can accept and verify priorities without resuming. Removal takes precedence. Allow authorized replacement while paused before dispatch. After dispatch wait for the pending result.
+- A file preference cannot change membership, completion or playback deadlines. Accepting a new selection clears the preference even if application later fails.
 - Never overwrite files. [Export](../map/export-and-delete.md) needs a verified member, one durable rename grant and independent readback. Ordinary removal keeps payloads. Require separate owner consent for the version and all allocations, including deselected files, before deleting payloads. Clean only recognized members under exclusive custody after release. Only an [explicit check](../decisions/requested-recheck.md) permits replacing missing selected files under exclusive custody after writer closure.
 - Create visible files exclusively under the pinned root, separate from internal files. Managed open refuses old layouts.
   A rename requires the original stamped parent, file and native identity. Live pins retain their exact paths.
@@ -55,16 +55,16 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 ### Restart
 
 - Opening starts no transfer. Resolve open questions first. Reconfirm managed network settings and conditions on every open. Missing exit proof can block network expansion and clean shutdown.
-- Use durable requests and receipts for managed commands. Blockers are transient. Check an explicit version before any no-op. Coalesce equal intent, files, upload policy and pending checks. Pause cancels a requested check even while paused. A running retry can lift only its own local suspension.
+- Use durable requests and receipts for managed commands. Blockers are transient. Check an explicit version before any no-op. Coalesce equal intent, files, settings and pending checks. Pause cancels a requested check even while paused. A running retry can lift only its own local suspension.
+- Admit ordinary waiters in creation commit order as amended by authorized moves. Recheck the order before admission. A move never displaces a writer, outranks playback or resets a delay.
 - A managed list starts or rebuilds at one position. Each pull confirms the prior update. Live observations cannot precede replay of their revision.
 - A concurrent pull or read on the same managed handle returns `Busy`. Shutdown takes precedence, rejects calls, wakes waiters with `Closed` and stops announcements.
 - `cancel` is repeatable, returns immediately and wakes callers waiting for events or playback replies. A queued or running database read must finish, even on a stalled disk.
   An interrupted pull or read returns `Cancelled` without a list update, cursor change or buffer change. A buffer copy already started finishes normally. Cancelling an export after issue can leave `OutcomeUnknown`.
 - Backups use a dedicated connection in turn. Shutdown callers share one result. Each deadline covers both readers. Timeout retains ownership for retry. Drop cannot certify shutdown.
 - The same driver resumes with a new session epoch, and only after the old writer is proven to have stopped.
-- Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full
-  claim to an unsent execution. Preserve the user's latest effective choice. Every replacement writer
-  verifies the priorities and rechecks all selected pieces. Retirement never releases files or grants a create.
+- Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full claim to an unsent execution. Preserve the user's latest effective choice.
+  Every replacement writer verifies the priorities and rechecks all selected pieces. Retirement never releases files or grants a create.
   During a recheck, a managed profile can retire its own paused writer after flushing and verifying closure. Discard the partial scan. Never save it as a checkpoint or require a separate process exit.
   Flush the installed picker before carrying unsent choices or pauses. Never infer a user pause.
   Grants need a result or independent exit. Wait for the root. Missing or changed paths and an interrupted
@@ -72,9 +72,8 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - Only pieces verified by the new session count as present. A task with registered metainfo hashes its whole selection after every restart.
   Without it, the same driver format and an unchanged choice, hash every saved piece inside the selection.
   A changed format or a replacement choice before the successor's first seal requires hashing the whole selection.
-- A task predating metainfo storage requires a one-time supply matching its confirmed layout. After supply,
-  recheck the whole selection even with the same driver format. If it contains data and no selected piece
-  verifies, keep the writer paused and the files claimed. The host must report the failure to the user.
+- A task predating metainfo storage requires a one-time supply matching its confirmed layout. After supply, recheck the whole selection even with the same driver format.
+  If it contains data and no selected piece verifies, keep the writer paused and the files claimed. The host must report the failure to the user.
 - Commit bounded checkpoints, counters, serial, selection progress and event together. Seal fresh completion promptly. Publish any external checkpoint durably before referencing it.
 - Restore rotates the store epoch and invalidates old grants and requests. [Confirmation](../decisions/recovery-reviews.md) requires independent proof of exit or a complete restore inventory at the same watermark.
 - Leaving the program never changes the user's long-term intent.
@@ -84,8 +83,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - Count only verified intersections for individual files. Deliver only verified, readable ranges. Never fill holes with zeros or expose bytes of neighbouring files.
 - Successful copies renew the lease. After 30 idle seconds release the guard. A managed read needs a fresh grant under the same intent.
 - With a writer, require a successful `read_piece_alert`. A finished piece alone never proves readability.
-- Without a writer, require an unsent successor, a sealed complete inherited choice, a live grant and
-  shared custody excluding writes and drain. A pause never enables transfer.
+- Without a writer, require an unsent successor, a sealed complete inherited choice, a live grant and shared custody excluding writes and drain. A pause never enables transfer.
 - Only pending playback for a selected file may displace a progressing download. Protect incomplete readers and outstanding grants. Recheck both intents before retirement.
 - Verify whole pieces against stored metainfo before caching or cutting. Recheck authority and source at delivery.
 - Revoke inherited completion and emit its event atomically on verified damage. Path failures alone never revoke it. Repair needs released pins and run intent.
@@ -102,12 +100,14 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 - Network capabilities default to off. Reject unsupported managed settings in full. Reading saved settings never confirms them. Intersect build, driver, source, host and user policy. Never use system DNS through a proxy or count its failure as a private site failure.
 - Keep disk work bounded independently of the connection grant. A deferred receive cannot lose bytes, replay a message or revive a stopped peer.
-- Managed network shares follow eligible sessions. Version each new divisor. Require all withdrawals and readbacks before expansion. [Replace a listener](../decisions/listener-replacement.md) only on a final verified closure. A duplicate cannot choose a different endpoint. Keep [ports](../decisions/managed-listening.md) through driver join. Publish only the matching readback. Limit managed [NAT-PMP](../decisions/managed-listening.md) to one observed same-link gateway. After a lease request require confirmed deletion before reuse.
+- Managed network shares follow eligible sessions. Version each new divisor. A task can only reduce its share. Require all withdrawals and readbacks before expansion. Retain a route across edits only with [continuous proof](../decisions/task-management.md#transport-and-the-picker).
+- [Replace a listener](../decisions/listener-replacement.md) only on a final verified closure. A duplicate cannot choose a different endpoint. Keep [ports](../decisions/managed-listening.md) through driver join. Publish only the matching readback. Limit managed [NAT-PMP](../decisions/managed-listening.md) to one observed same-link gateway. After a lease request require confirmed deletion before reuse.
 - A private torrent uses one of its own HTTPS trackers at a time. Only failure permits a switch. Disconnect peers and discard queued candidates before contacting the replacement.
 - Use v1 for discovery when present, otherwise the first 20 bytes of v2. Only public writers may share DHT. Advertise only a verified listener on the same global IP. Return each lookup and port grant on withdrawal and reject late replies. Keep grant evidence separate from service health.
 - A public writer may retain up to 128 distinct public candidates in memory. Discard them when the proxy changes. Recheck the [origin and address](../map/driver.md) under the new grant. Without a listener, IPv6 needs direct TCP and grants no inbound socket.
 - A working source wins. Report `Discovery::Waiting` during bootstrap or a prior minimum interval, and `Discovery::Failed` only on definite failure with no usable source.
 - Policy exclusions, deferrals, local contention and stale work supply no tracker result. Keep unverified protocols hidden even when another source works.
+- Refuse private tracker edits. Preserve the site's minimum interval across public edits on the same writer. Authenticate the full batch before exposing domains. Keep authorized live peer samples out of events, storage and subscriptions.
 - Publish a fresh encryption slot only after confirmed insertion. Never recreate a lost replay key or replace existing slots. Errors and logs carry no paths, addresses, tracker URLs or keys.
 
 ## Scenario numbers

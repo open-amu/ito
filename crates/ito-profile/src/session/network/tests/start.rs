@@ -193,7 +193,7 @@ fn writer<T>(
     let task = app.task(task_id).expect("queued");
     let store = &*shared.store;
     let history = store.history();
-    let root = shared.root().expect("root");
+    let root = shared.output(task_id).expect("root").root;
     let session = task.execution().session;
     shared.lock.register(session).expect("register");
     let driver = Arc::new(

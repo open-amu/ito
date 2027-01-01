@@ -55,7 +55,7 @@ fn unguarded_task_or_event_byte_changes_conflict_even_with_the_same_completion()
     f.seal_verified(1, vec![false; 3])?;
     for (table, guard) in [
         ("tasks", "guard_completion"),
-        ("events", "protect_completion_event_with_sharing"),
+        ("events", "protect_completion_event_with_settings"),
     ] {
         for edit in ["verified_bytes=1", "wanted_bytes=5"] {
             let tx = f.db.unchecked_transaction()?;
@@ -99,7 +99,7 @@ fn task_and_event_constraints_bind_both_counts_to_the_completion() -> Result<()>
     let f = Fixture::new()?;
     f.seal_verified(1, vec![false; 3])?;
     f.db.execute_batch(
-        "DROP TRIGGER guard_completion; DROP TRIGGER protect_completion_event_with_sharing;",
+        "DROP TRIGGER guard_completion; DROP TRIGGER protect_completion_event_with_settings;",
     )?;
     for table in ["tasks", "events"] {
         for edit in [

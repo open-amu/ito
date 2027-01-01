@@ -185,11 +185,13 @@ fn pruned() -> (Trial, Request) {
     let mut t = installed();
     let goal = SharingGoal::any(&[UploadedBytes(20), ActiveMillis(30)]).expect("alternatives");
     let mut request = t.request(3);
-    request.command = Command::ConfigureSharing(ConfigureSharing {
+    request.command = Command::ConfigureTask(ConfigureTask {
         task: t.binding.attempt.execution.task,
         expected: t.snapshot().control_version(),
         request: request.command.id(),
-        policy: SharingIntent::new(&DuringDownload(goal)),
+        setting: ito_ports::acceptance::TaskSetting::Sharing(SharingIntent::new(&DuringDownload(
+            goal,
+        ))),
     });
     let receipt = t.host.service.submit(request).expect("configure");
     let d = Observer::new(&t);

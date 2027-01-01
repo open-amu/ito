@@ -48,7 +48,7 @@ impl Write {
 
         match self {
             Self::Create(..)
-            | Self::ConfigureSharing(..)
+            | Self::ConfigureTask(..)
             | Self::Select(..)
             | Self::Pause(_)
             | Self::Resume(_)

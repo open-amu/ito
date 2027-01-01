@@ -1,40 +1,51 @@
-//! A policy edit preserves delivery, restore and suspension duties.
+//! Setting edits preserve delivery, restore and suspension duties.
 
-use super::plan_configure_sharing;
+use super::plan_configure_task;
 use crate::{
     PlanError,
     fixtures::{ASSIGNMENT, live_tasks, ready},
 };
-use ito_domain::{DomainError, RequestId, SharingGoal, SharingPolicy, Task, TaskId};
+use ito_domain::{DomainError, RequestId, SharingGoal, SharingPolicy, Task, TaskId, TaskLimits};
 use ito_ports::{
-    acceptance::{Command, ConfigureSharing},
+    acceptance::{Command, ConfigureTask, QueueMove, TaskSetting},
     sharing::SharingIntent,
+    sources::TrackerBatch,
     store::{Claim, Write},
 };
 
-fn configure(task: &Task, policy: SharingPolicy) -> ConfigureSharing {
-    ConfigureSharing {
-        request: RequestId::new(41).expect("policy"),
+fn sharing(policy: SharingPolicy) -> TaskSetting {
+    TaskSetting::Sharing(SharingIntent::new(&policy))
+}
+
+fn configure(task: &Task, setting: TaskSetting) -> ConfigureTask {
+    ConfigureTask {
+        request: RequestId::new(41).expect("edit"),
         task: ASSIGNMENT.task,
         expected: task.control_version(),
-        policy: SharingIntent::new(&policy),
+        setting,
     }
 }
 
 #[test]
-fn every_live_delivery_can_set_a_policy_without_changing_the_writer_or_run_intent() {
+fn each_live_delivery_preserves_the_writer_and_run_intent_across_settings() {
     for running in live_tasks() {
         let paused = running
             .pause(ASSIGNMENT.task, running.control_version())
             .expect("pause");
         for current in [&running, &paused] {
-            for policy in [
-                SharingPolicy::Disabled,
-                SharingPolicy::DuringDownload(SharingGoal::CONTINUOUS),
+            for setting in [
+                sharing(SharingPolicy::Disabled),
+                sharing(SharingPolicy::DuringDownload(SharingGoal::CONTINUOUS)),
+                TaskSetting::Queue(QueueMove::Front),
+                TaskSetting::Queue(QueueMove::Back),
+                TaskSetting::Queue(QueueMove::Before(TaskId::new(42).expect("anchor"))),
+                TaskSetting::Limits(TaskLimits::new(Some(1), Some(1024), None).expect("limit")),
+                TaskSetting::Trackers(TrackerBatch::new(1, [4; 32]).expect("tag")),
+                TaskSetting::Trackers(TrackerBatch::of(None)),
             ] {
-                let command = configure(current, policy);
-                assert_eq!(Command::ConfigureSharing(command).id(), command.request);
-                let plan = plan_configure_sharing(command, Some(current)).expect("policy");
+                let command = configure(current, setting);
+                assert_eq!(Command::ConfigureTask(command).id(), command.request);
+                let plan = plan_configure_task(command, Some(current)).expect("edit");
                 let claim = Claim::held_by(current);
                 assert!(plan.matches(Some(current), claim));
                 assert!(!plan.matches(Some(current), Claim::Free(current.download().output)));
@@ -42,7 +53,7 @@ fn every_live_delivery_can_set_a_policy_without_changing_the_writer_or_run_inten
                 assert_eq!(plan.reconciliation_keys().count(), 0);
                 assert_eq!(
                     plan.write(),
-                    &Write::ConfigureSharing(command.request, command.policy)
+                    &Write::ConfigureTask(command.request, command.setting)
                 );
                 let next = plan.next();
                 assert_eq!(
@@ -51,13 +62,16 @@ fn every_live_delivery_can_set_a_policy_without_changing_the_writer_or_run_inten
                 );
                 assert_eq!(next.revision().get(), current.revision().get() + 1);
                 assert_eq!(next.writers(), current.writers());
+                assert_eq!(next.execution(), current.execution());
+                assert_eq!(next.download(), current.download());
+                assert_eq!(next.checkpoint_serial(), current.checkpoint_serial());
                 assert_eq!(next.desired(), current.desired());
                 assert_eq!(next.selection(), current.selection());
                 assert_eq!(next.creation(), current.creation());
                 assert_eq!(next.is_frozen(), current.is_frozen());
                 assert!(!plan.matches(Some(next), claim));
                 assert_eq!(
-                    plan_configure_sharing(command, Some(next)),
+                    plan_configure_task(command, Some(next)),
                     Err(DomainError::VersionConflict {
                         expected: command.expected,
                         actual: next.control_version(),
@@ -70,8 +84,8 @@ fn every_live_delivery_can_set_a_policy_without_changing_the_writer_or_run_inten
                 .expect("remove")
                 .0;
             assert_eq!(
-                plan_configure_sharing(
-                    configure(&removed, SharingPolicy::Disabled),
+                plan_configure_task(
+                    configure(&removed, sharing(SharingPolicy::Disabled)),
                     Some(&removed)
                 ),
                 Err(DomainError::AlreadyRemoved.into())
@@ -83,17 +97,17 @@ fn every_live_delivery_can_set_a_policy_without_changing_the_writer_or_run_inten
 #[test]
 fn admission_requires_a_visible_target_and_refuses_every_completed_seed_policy() {
     let current = ready();
-    let command = configure(&current, SharingPolicy::Disabled);
+    let command = configure(&current, sharing(SharingPolicy::Disabled));
     assert_eq!(
-        plan_configure_sharing(command, None),
+        plan_configure_task(command, None),
         Err(PlanError::TaskNotFound)
     );
-    let foreign = ConfigureSharing {
+    let foreign = ConfigureTask {
         task: TaskId::new(42).expect("foreign"),
         ..command
     };
     assert_eq!(
-        plan_configure_sharing(foreign, Some(&current)),
+        plan_configure_task(foreign, Some(&current)),
         Err(DomainError::TaskMismatch.into())
     );
     for policy in [
@@ -101,8 +115,21 @@ fn admission_requires_a_visible_target_and_refuses_every_completed_seed_policy()
         SharingPolicy::Always(SharingGoal::MANUAL_STOP),
     ] {
         assert_eq!(
-            plan_configure_sharing(configure(&current, policy), Some(&current)),
+            plan_configure_task(configure(&current, sharing(policy)), Some(&current)),
             Err(DomainError::InvalidSharingGoal.into())
         );
     }
+}
+
+#[test]
+fn a_queue_move_never_anchors_on_its_own_task() {
+    let current = ready();
+    let command = configure(
+        &current,
+        TaskSetting::Queue(QueueMove::Before(ASSIGNMENT.task)),
+    );
+    assert_eq!(
+        plan_configure_task(command, Some(&current)),
+        Err(DomainError::TaskMismatch.into())
+    );
 }

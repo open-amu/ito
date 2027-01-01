@@ -15,6 +15,7 @@ pub(crate) enum AnnounceResult {
 }
 use ito_domain::{NetworkCapabilities, NetworkCapability};
 use ito_ports::network::{TrackerError, TrackerProtocol};
+use ito_ports::sources::TrackerBatch;
 use ito_runtime::WorkerError;
 use std::{
     sync::{Mutex, PoisonError},
@@ -28,6 +29,7 @@ pub(crate) struct AnnounceStatus(Mutex<Report>);
 struct Report {
     keys_locked: bool,
     source: Option<NetworkCapabilities>,
+    initial: Option<TrackerBatch>,
     // At most MAX_SOURCES distinct ordinals per authenticated batch.
     slots: Vec<(TrackerSlot, Response)>,
 }
@@ -69,11 +71,23 @@ impl AnnounceStatus {
         (report.source, report.result())
     }
 
-    pub(super) fn authenticated(&self, slots: &[(TrackerSlot, TrackerProtocol)]) {
+    pub(super) fn authenticated(
+        &self,
+        initial: Option<TrackerBatch>,
+        protocols: impl IntoIterator<Item = TrackerProtocol>,
+    ) {
         let source = std::iter::once(NetworkCapability::OutboundTcp)
-            .chain(slots.iter().map(|(_, protocol)| protocol.capability()))
+            .chain(protocols.into_iter().map(TrackerProtocol::capability))
             .collect();
         let mut report = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if report.initial != initial {
+            // A reused ordinal can now denote a different tracker. Only
+            // the immutable metadata batch still owns its observations.
+            report
+                .slots
+                .retain(|(slot, _)| matches!(slot, TrackerSlot::Metadata(_)));
+            report.initial = initial;
+        }
         report.source = Some(source);
         report.keys_locked = false;
     }

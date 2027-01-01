@@ -205,7 +205,7 @@ fn a_stale_result_cannot_excuse_an_unanswered_create() {
     let shared = &client.shared;
     let store = &*shared.store;
     let history = store.history();
-    let root = shared.root().expect("root");
+    let root = shared.output(row.task).expect("root").root;
     let current = shared.delivery_snapshot(row.task).expect("ready");
     shared
         .lock

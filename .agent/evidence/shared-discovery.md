@@ -31,12 +31,12 @@ neither public reachability nor sustained throughput.
   failures and two errors in 25 tests, then three failures in 27 for votes.
   At `eb759960` and `b5bfbb4e` all 27 checks and seven checks against the
   pinned upstream source passed. No vendor edit was needed.
-- The [projection](../../tools/native/dht_transactions.py) now checks a
-  16-byte read-only transaction and the remote endpoint. The checked
-  32-bit serial cannot repeat within a manager. The remaining 96 random
-  bits reduce accidental reuse after reopening. Announcements keep two
-  bytes. Revoked observers abort on reply, timeout processing or a report
-  of an unreachable endpoint without counting cancellation as node failure.
+- The [projection](../../tools/native/dht_transactions.py) checks the remote endpoint
+  and a 16-byte transaction ID for read-only queries and [client announcements](dht-announcements.md).
+  Only node mode keeps two bytes. A 32-bit serial prevents reuse within a manager.
+  The other 96 random bits reduce accidental reuse after reopening.
+  Revoked observers abort on reply, timeout processing or a report of an
+  unreachable endpoint without counting cancellation as node failure.
   The [wire test](../../native/ito-lt-sys/examples/discovery/node/revocation.rs)
   rejected old lengths, an altered suffix with a matching prefix, a late
   reply and duplicates. Invalid votes left the live node ID unchanged.

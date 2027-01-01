@@ -78,7 +78,8 @@ fn oversized_review_fields_are_refused_before_a_removal_can_enter_the_writer() -
     let store = SqliteStore::open(&dir.path().join("profile.db"), mode, FixedClock)?;
     let (request, plan) = prepare(&store, request, create)?;
     let task = plan.next().execution().task;
-    let (prior, files) = store.deletion_review(request.scope, task).expect("review");
+    let (prior, root, files) = store.deletion_review(request.scope, task).expect("review");
+    assert_eq!(root, managed().root);
     let oversized = "a".repeat(MAX_PATH_BYTES + 1);
     for index in 0..4 {
         let mut wrong = files.clone();
@@ -106,7 +107,8 @@ fn a_single_consent_covers_every_reserved_member_including_deselected_ones() -> 
     let (request, plan) = prepare(&store, request, create)?;
     let scope = request.scope;
     let task = plan.next().execution().task;
-    let (prior, files) = store.deletion_review(scope, task).expect("review");
+    let (prior, root, files) = store.deletion_review(scope, task).expect("review");
+    assert_eq!(root, managed().root);
     assert_eq!(plan.expected(), Some(&prior));
     assert!(files == [payload(1, "Album/bonus/a"), payload(3, "Album/c")]);
     let other = store.authorize(PrincipalId::new(51).expect("other"))?;
@@ -232,7 +234,7 @@ fn ordinary_removal_cannot_be_upgraded_to_delete_user_files_on_replay() -> Resul
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let (request, plan) = prepare(&store, request, create)?;
     let task = plan.next().execution().task;
-    let (_, files) = store.deletion_review(request.scope, task).expect("review");
+    let (_, _, files) = store.deletion_review(request.scope, task).expect("review");
     let receipt = store.commit(request, plan.clone()).expect("plain removal");
     assert_eq!(
         store.commit_deletion(request, plan.clone(), &files),

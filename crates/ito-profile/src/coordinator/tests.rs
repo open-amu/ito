@@ -49,8 +49,9 @@ fn eight_paused_incomplete_writers_allow_a_ninth_task_and_resume_after_recheck()
     let first = paused[0].0.execution().task;
     let pin = app
         .shared
-        .root()
+        .output(first)
         .expect("root")
+        .root
         .guard_payloads(&paused[0].1)
         .expect("delay retirement");
     let ninth = add(&app, 2).task;
@@ -200,8 +201,9 @@ fn a_completed_session_yields_its_slot_to_the_ninth_task_without_losing_its_file
     let group = store.manifest(store.history(), second).expect("group");
     let pin = app
         .shared
-        .root()
+        .output(second)
         .expect("root")
+        .root
         .guard_payloads(&group)
         .expect("delay release");
     app.remove(second, Some(control_version))
@@ -296,8 +298,9 @@ fn a_stopped_writer_can_release_after_its_lease_returns_without_an_exit_survey()
     // observe the original binding's stop acknowledgement.
     let pin = app
         .shared
-        .root()
+        .output(row.task)
         .expect("root")
+        .root
         .guard_payloads(&group)
         .expect("hold drain");
     app.remove(row.task, Some(row.control_version))

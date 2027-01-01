@@ -8,7 +8,7 @@ use ito_domain::{Desired, Task, TaskId};
 use ito_ports::{
     acceptance::{Command, Receipt, Request, Scope},
     deletion::{DeletionKey, DeletionPhase, DeletionStore},
-    files::{MAX_SLOTS, Payload},
+    files::{FileIdentity, MAX_SLOTS, Payload},
     store::{History, StoreFailure},
 };
 
@@ -50,14 +50,18 @@ impl<'a, S: DeletionStore> Deletion<'a, S> {
     }
 
     /// Collect the entire registered set in file order under current authority.
-    pub fn review(&self, scope: Scope, task: TaskId) -> Result<(Task, Vec<Payload>), StoreFailure> {
+    pub fn review(
+        &self,
+        scope: Scope,
+        task: TaskId,
+    ) -> Result<(Task, FileIdentity, Vec<Payload>), StoreFailure> {
         self.check(scope)?;
         let _workspace = self.scheduler.admit_metainfo()?;
-        let (current, files) = self.store.deletion_review(scope, task)?;
+        let (current, root, files) = self.store.deletion_review(scope, task)?;
         if files.is_empty() || files.iter().any(|file| file.saved.is_none()) {
             return Err(StoreFailure::InvalidPlan);
         }
-        Ok((current, files))
+        Ok((current, root, files))
     }
 
     /// Reuse removal planning and the ordinary stop path. The separate store

@@ -41,6 +41,20 @@ impl NetworkSequence {
     }
 }
 
+/// Independent restrictions from the task's accepted control version.
+/// Neither a preferred file nor a positive rate grants network access.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TransferSettings {
+    /// Individual ceilings after profile allocation.
+    pub limits: ito_domain::TaskLimits,
+    /// Files to request first within the accepted selection.
+    pub first: crate::files::FilePreference,
+    /// Later of the last nonlocal change and the penultimate limits
+    /// command. Two unseen limits could hide an intervening restriction.
+    /// Only queue, preference and limit edits can carry this bound.
+    pub continuous_from: Option<ControlVersion>,
+}
+
 /// Facts used to select the absolute policy for one writer. A copy is a
 /// correlation key only. Only the successful issuer may send this setting.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -61,6 +75,8 @@ pub struct NetworkAction {
     pub policy: NetworkPolicy,
     /// Immutable evidence used to reconstruct every denial.
     pub context: NetworkContext,
+    /// Immutable task settings at issue.
+    pub transfer: TransferSettings,
 }
 
 impl NetworkAction {
@@ -68,9 +84,10 @@ impl NetworkAction {
     /// [Self::settings] for the actual send and any physical readback.
     pub fn effective(&self) -> EffectiveNetwork {
         match self.stage {
-            NetworkStage::Prepare(_) | NetworkStage::Activate(_) => {
-                self.policy.evaluate(self.context)
-            }
+            NetworkStage::Prepare(_) | NetworkStage::Activate(_) => self
+                .policy
+                .evaluate(self.context)
+                .limited_by(self.transfer.limits),
             NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
                 self.policy.evaluate_historical(self.context)
             }
@@ -170,7 +187,8 @@ impl NetworkAction {
     pub fn permitted(&self, facts: &DeliverySnapshot) -> bool {
         let task = &facts.task;
         let binding = self.binding;
-        if task.execution() != binding.attempt.execution
+        if self.transfer != facts.transfer
+            || task.execution() != binding.attempt.execution
             || task.control_version() != self.control_version
             || task.revision().get() < self.revision.get()
             || task.is_released()

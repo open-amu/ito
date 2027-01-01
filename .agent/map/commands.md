@@ -13,7 +13,11 @@
   admission before changing [claim limits](../../adapters/ito-sqlite/src/quota.rs).
   Check the limit for new claims through commit. A replay with current
   authorization costs no additional claim. Count removal until release.
-- [Upload edits](sharing.md) match the original canonical policy on replay.
+- [Task settings](task-management.md), including [upload edits](sharing.md),
+  compare each original operand on replay. [Submission](../../crates/ito-profile/src/client/edit/submit.rs)
+  resolves an uncertain tracker change by exact replay lookup. Encrypted tracker changes require
+  [the attachment](../../crates/ito-runtime/src/service/trackers.rs)
+  even for a repeated clear.
   Keep completion, selection, run intent and suspension. The explicit
   recheck owns its version through cancellation or completion.
 - [Local changes](../../crates/ito-profile/src/client/intent.rs) validate any supplied version first.

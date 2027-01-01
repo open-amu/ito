@@ -3,9 +3,11 @@
 
 mod discovery;
 mod model;
+mod peers;
 mod reason;
 mod recent;
 mod sharing;
+mod trackers;
 #[cfg(test)]
 pub(crate) use TaskBlocker::*;
 pub use model::{
@@ -16,6 +18,7 @@ pub use model::{
 pub(crate) use reason::network;
 pub(crate) use recent::{Latest, Recent};
 pub use sharing::{SharingView, UploadState};
+pub use trackers::TrackerStatus;
 #[cfg(test)]
 pub(crate) fn reported(shared: &crate::Shared, task: &crate::Task) -> Activity {
     reason::status(task, shared.parking.get(task), std::time::Instant::now()).activity

@@ -38,7 +38,9 @@ pub(super) fn assign(
         slots.forget(shared, task_id);
         return Ok(None);
     }
-    if slots.retrying(task_id, task.control_version(), Instant::now()) {
+    if super::observed(slots.carry_settings(shared, task))?.is_none()
+        || slots.retrying(task_id, task.control_version(), Instant::now())
+    {
         return Ok(None);
     }
     // The task and restore barrier came from one transaction. Completing a
@@ -69,7 +71,7 @@ pub(super) fn assign(
             let Some(report) = super::observed(
                 shared
                     .parking
-                    .carry_sharing(&shared.store, task)
+                    .carry_settings(&shared.store, task)
                     .map_err(Into::into),
             )?
             else {
@@ -173,9 +175,14 @@ pub(super) fn assign(
     let pressure = match pass {
         Admission::Rank(scan) => {
             let playback = shared.demand.reader_pending(task, shared.demand.now());
+            let rank = if priority.is_none() && !playback {
+                Some(shared.store.queue_rank(history, task_id)?)
+            } else {
+                None
+            };
             slots
                 .queue
-                .offer(scan, task, priority, playback, shared.queue_time());
+                .offer(scan, task, priority, playback, rank, shared.queue_time());
             return Ok(slots.full().then_some(Parked::Capacity));
         }
         Admission::Reserve(waiter) => Some(waiter),
@@ -199,7 +206,9 @@ fn start(
     let task_id = task.execution().task;
     // Looking up metainfo or probing the inherited files can outlast
     // the slot wait. Claim that request before starting a costly scan.
-    if pressure.is_some_and(|waiter| !waiter.same_intent(task)) {
+    if let Some(waiter) = pressure
+        && (!waiter.same_intent(task) || !waiter.same_order(shared)?)
+    {
         return Ok(());
     }
     let admitted = shared.demand.admitted(task);
@@ -219,7 +228,7 @@ fn start(
 
 fn release(slots: &mut Slots, shared: &Shared, task: &Task) -> Result<(), ProfileError> {
     let task_id = task.execution().task;
-    let root = shared.root()?;
+    let root = shared.output(task_id)?.root;
     match shared.files(&root).release(task_id) {
         Ok(true) => slots.forget(shared, task_id),
         Ok(false) => slots.defer(shared, task, Parked::Files),

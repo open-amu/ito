@@ -15,4 +15,4 @@ pub use backend::{
     LoopbackSwarm, Observation, OwnerTurns, PieceState, TransferSnapshot, TransferWaiter,
 };
 #[cfg(feature = "native")]
-pub use ito_lt_sys::{DiskStats, MAX_DHT_BOOTSTRAP, SwarmStatus};
+pub use ito_lt_sys::{ConnectedPeer, DiskStats, MAX_DHT_BOOTSTRAP, SwarmStatus};

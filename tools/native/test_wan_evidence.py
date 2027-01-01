@@ -43,9 +43,12 @@ CONTRACTS = [b"ITO_LINK dht_download=passed", b"ITO_LINK shared_dht=passed",
              b"ITO_LINK mapping_pause=passed", b"ITO_LINK mapping_flush=passed",
              b"ITO_LINK listener_backoff=passed", b"ITO_LINK managed_profile=passed",
              b"ITO_LINK managed_announce=passed", b"ITO_LINK managed_reconnect=passed",
-             b"ITO_LINK managed_upload=passed"]
+             b"ITO_LINK managed_upload=passed", b"ITO_LINK task_limits=passed",
+             b"ITO_LINK local_edits=passed"]
 
 
+LIMIT = b"ITO_WAN phase=task_limit bytes=196608 elapsed_us=8000000"
+PLAIN = ROWS + FAULTS + [LIMIT] + LINKS + CONTRACTS
 PLAIN_TESTS = 1 + len(FAULTS) + len(LINKS) + len(CONTRACTS)
 
 
@@ -99,9 +102,23 @@ class EvidenceTests(unittest.TestCase):
                   self.assertRaisesRegex(ValueError, "missing WAN phases")):
                 evidence.collect(["fixture"], {}, {})
 
-    def test_plain_link_requires_actual_fault_observations_even_when_all_transfers_pass(self):
-        for omit in FAULTS:
-            data = b"\n".join([*ROWS, *(row for row in FAULTS if row != omit)])
+    def test_task_limit_has_one_bounded_payload_measurement_on_plain_only(self):
+        rows = []
+        evidence.samples(LIMIT, rows)
+        self.assertEqual(rows, [{"phase": "task_limit", "bytes": 196608,
+                                 "elapsed_us": 8000000, "mib_per_s": 0.023438}])
+        for invalid in (LIMIT.replace(b"196608", b"196607"), LIMIT.replace(b"8000000", b"6999999"),
+                        LIMIT.replace(b"8000000", b"15000000"), LIMIT + b"\n" + LIMIT):
+            with self.subTest(line=invalid), self.assertRaises(ValueError):
+                evidence.samples(invalid, [])
+        raw = b"\n".join(ROWS + [LIMIT])
+        with (patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, raw)),
+              self.assertRaisesRegex(ValueError, "unexpected WAN phases")):
+            evidence.collect(["fixture"], {}, {"mode": "netem", "listed_tests": 1})
+
+    def test_plain_link_requires_actual_fault_and_task_observations_even_when_all_transfers_pass(self):
+        for omit in FAULTS + [LIMIT]:
+            data = b"\n".join(row for row in PLAIN if row != omit)
             result = subprocess.CompletedProcess([], 0, data)
             with (self.subTest(omit=omit), patch.object(subprocess, "run", return_value=result),
                   self.assertRaisesRegex(ValueError, "missing WAN phases")):
@@ -114,7 +131,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_missing_plain_contracts_fail_even_if_libtest_exits_successfully(self):
         for omitted in (CONTRACTS, *([row] for row in CONTRACTS)):
-            data = b"\n".join(row for row in ROWS + FAULTS + LINKS + CONTRACTS if row not in omitted)
+            data = b"\n".join(row for row in PLAIN if row not in omitted)
             data += b"\nITO_WIRE request=4 reply=4"
             result = subprocess.CompletedProcess([], 0, data)
             with (self.subTest(omitted=omitted), patch.object(subprocess, "run", return_value=result),
@@ -123,7 +140,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_an_older_binary_cannot_omit_shared_dht_even_if_every_listed_test_passes(self):
         contracts = [row for row in CONTRACTS if row != b"ITO_LINK shared_dht=passed"]
-        result = subprocess.CompletedProcess([], 0, b"\n".join(ROWS + FAULTS + LINKS + contracts))
+        result = subprocess.CompletedProcess([], 0, b"\n".join(ROWS + FAULTS + [LIMIT] + LINKS + contracts))
         count = 1 + len(FAULTS) + len(LINKS) + len(contracts)
         report = {"mode": "plain", "listed_tests": count}
         with (patch.object(subprocess, "run", return_value=result), patch("builtins.print"),
@@ -132,7 +149,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertNotIn("verified_tests", report)
 
     def test_every_listed_test_needs_evidence_from_the_current_namespace(self):
-        for mode, output, count in (("netem", ROWS, 1), ("plain", ROWS + FAULTS + LINKS + CONTRACTS, PLAIN_TESTS)):
+        for mode, output, count in (("netem", ROWS, 1), ("plain", PLAIN, PLAIN_TESTS)):
             result = subprocess.CompletedProcess([], 0, b"\n".join(output))
             with patch.object(subprocess, "run", return_value=result):
                 for listed in (None, count - 1, count + 1):
@@ -142,6 +159,8 @@ class EvidenceTests(unittest.TestCase):
     def test_failure_exposes_only_known_source_locations(self):
         self.assertEqual(evidence.locations(b"panicked at wan/managed.rs:12:1:"), " at managed.rs:12")
         self.assertEqual(evidence.locations(b"panicked at managed/upload.rs:23:1:"), " at upload.rs:23")
+        self.assertEqual(evidence.locations(b"panicked at managed/limits.rs:87:1:"), " at limits.rs:87")
+        self.assertEqual(evidence.locations(b"panicked at managed/local_edits.rs:80:9:"), " at local_edits.rs:80")
         self.assertEqual(evidence.locations(b"panicked at wan/discovery/shared.rs:30:1:"), " at shared.rs:30")
         self.assertEqual(evidence.locations(b"panicked at wan/discovery/announcement.rs:80:1:"),
                          " at announcement.rs:80")
@@ -171,7 +190,7 @@ class EvidenceTests(unittest.TestCase):
         for status in ("passed", "failed", "timeout"):
             raw = b"\n".join([b"tracker http://private/passkey", *traces])
             if status == "passed":
-                raw += b"\n" + b"\n".join(ROWS + FAULTS + LINKS + CONTRACTS)
+                raw += b"\n" + b"\n".join(PLAIN)
             else:
                 # The out-of-range request must survive the peer's panic.
                 raw += b" request=4294967295\nthread 'secret' panicked at wire.rs:12:1:\n"
@@ -257,7 +276,7 @@ class EvidenceTests(unittest.TestCase):
               patch.object(subprocess, "run") as run,
               patch("builtins.print"),
               patch.dict(os.environ, ImageVersion="http://11.0.0.1")):
-            run.return_value = subprocess.CompletedProcess([], 0, b"\n".join(ROWS + FAULTS + LINKS + CONTRACTS))
+            run.return_value = subprocess.CompletedProcess([], 0, b"\n".join(PLAIN))
             wan.check(False, True)
             run.return_value = subprocess.CompletedProcess([], 0, b"")
             with self.assertRaisesRegex(ValueError, "missing WAN phases"):

@@ -97,9 +97,9 @@ preparation with the safe overlap, then an activation after every participant co
 - A stored policy, a sent action and a visible scope are three facts. Only a physical readback confirms one.
 - A send right exists once per sequence. After that, inspect only.
 - Restrictions apply at once. Widening waits for every participating binding.
-- [Budget shares](../decisions/network-budget-shares.md) follow the policy version into both
-  send slots. The [activation transaction](../../adapters/ito-sqlite/src/network/session/budget.rs)
-  still checks aggregate limits before granting a listener or peer discovery.
+- [Task limits](task-management.md) intersect the versioned [share](../decisions/network-budget-shares.md) for both send slots at the action's control version.
+  [Activation](../../adapters/ito-sqlite/src/network/session/budget.rs) still checks aggregate grants.
+  [Route reuse](../../drivers/ito-libtorrent/src/backend/transfer/network/route.rs) requires continuous authority and unchanged effective settings.
 - Switching between direct and proxy routing passes through a fully closed network.
 - Private torrents use one [site tracker](sources-and-trackers.md) at a time. A switch
   fences the previous action and requires a fresh route. No DHT, PEX or local discovery.

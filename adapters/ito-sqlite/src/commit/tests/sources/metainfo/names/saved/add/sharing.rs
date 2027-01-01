@@ -8,7 +8,7 @@ mod interruption;
 use super::*;
 use crate::checkpoint::sharing::{intent, policy};
 use ito_domain::{ControlVersion, SharingGoal, SharingPolicy};
-use ito_ports::{acceptance::ConfigureSharing, sharing::SharingIntent};
+use ito_ports::{acceptance::ConfigureTask, sharing::SharingIntent};
 
 fn enabled() -> SharingIntent {
     SharingIntent::new(&SharingPolicy::DuringDownload(SharingGoal::CONTINUOUS))
@@ -22,18 +22,18 @@ fn uploading() -> InitialSelection {
 }
 
 fn edit(base: Request, task: &Task, number: u64, policy: SharingIntent) -> (Request, CommitPlan) {
-    let command = ConfigureSharing {
+    let command = ConfigureTask {
         request: RequestId::new(number).expect("id"),
         task: task.execution().task,
         expected: task.control_version(),
-        policy,
+        setting: ito_ports::acceptance::TaskSetting::Sharing(policy),
     };
     (
         Request {
-            command: Command::ConfigureSharing(command),
+            command: Command::ConfigureTask(command),
             ..base
         },
-        CommitPlan::configure_sharing_intent(task, command).expect("sharing command"),
+        CommitPlan::configure_task(task, command).expect("sharing command"),
     )
 }
 
@@ -74,11 +74,11 @@ fn sharing_intents_replay_the_exact_historical_policy_after_selection_and_restor
     assert_eq!(accepted.revision.get(), 2);
     assert_eq!(accepted.sequence.get(), 2);
     assert_eq!(
-        store.sharing_edits(history, disable.next(), task.control_version()),
+        store.setting_edits(history, disable.next(), task.control_version()),
         Ok(true)
     );
     assert_eq!(
-        store.sharing_edits(history, &task, task.control_version()),
+        store.setting_edits(history, &task, task.control_version()),
         Err(StoreFailure::StalePlan)
     );
     assert_eq!(
@@ -109,11 +109,11 @@ fn sharing_intents_replay_the_exact_historical_policy_after_selection_and_restor
     assert_eq!(fresh.revision.get(), 4);
     assert_eq!(store.commit(loser, late), Err(StoreFailure::StalePlan));
     assert_eq!(
-        store.sharing_edits(history, enable.next(), accepted.control_version),
+        store.setting_edits(history, enable.next(), accepted.control_version),
         Ok(false)
     );
     assert_eq!(
-        store.sharing_edits(history, enable.next(), changed.control_version),
+        store.setting_edits(history, enable.next(), changed.control_version),
         Ok(true)
     );
     for (v, value) in [(1, enabled()), (2, off), (3, off), (4, manual)] {
@@ -151,7 +151,7 @@ fn sharing_intents_replay_the_exact_historical_policy_after_selection_and_restor
     let restored = SqliteStore::restore(&path, &copy, None, FixedClock)?;
     assert_eq!(restored.prepare(request_off), Err(StoreFailure::WrongEpoch));
     assert_eq!(
-        restored.sharing_edits(history, enable.next(), changed.control_version),
+        restored.setting_edits(history, enable.next(), changed.control_version),
         Err(StoreFailure::WrongEpoch)
     );
     let scope = restored.authorize(request.scope.principal)?;

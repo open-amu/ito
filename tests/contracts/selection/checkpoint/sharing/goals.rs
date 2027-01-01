@@ -5,16 +5,16 @@
 mod proof;
 
 use super::*;
-use ito_ports::{acceptance::ConfigureSharing, sharing::SharingIntent};
+use ito_ports::{acceptance::ConfigureTask, sharing::SharingIntent};
 
 fn configure(t: &Trial, number: u64, policy: &SharingPolicy) {
     let task = t.snapshot();
     let mut request = t.request(number);
-    request.command = Command::ConfigureSharing(ConfigureSharing {
+    request.command = Command::ConfigureTask(ConfigureTask {
         task: task.execution().task,
         expected: task.control_version(),
         request: request.command.id(),
-        policy: SharingIntent::new(policy),
+        setting: ito_ports::acceptance::TaskSetting::Sharing(SharingIntent::new(policy)),
     });
     let receipt = t.host.service.submit(request).expect("configure");
     assert_eq!(t.host.service.submit(request), Ok(receipt));

@@ -1,5 +1,8 @@
 //! Ranking is provisional until admission claims the live request.
 
+mod edits;
+mod managed;
+
 use super::*;
 use crate::{
     coordinator::{Coordinator, finish},
@@ -81,6 +84,7 @@ fn a_free_slot_preserves_the_stall_backoff_until_new_data_or_new_intent() {
             task,
             None,
             playback,
+            None,
             Duration::from_secs(seconds),
         );
         scan.waiting().next().expect("place").position
@@ -143,7 +147,7 @@ fn eight_failed_probes_cannot_hide_the_next_waiter_when_all_retries_are_due() {
         for task in &tasks {
             slots
                 .queue
-                .offer(&mut scan, task, None, false, Duration::ZERO);
+                .offer(&mut scan, task, None, false, None, Duration::ZERO);
         }
         scan.waiting()
             .map(|entry| entry.task.get())

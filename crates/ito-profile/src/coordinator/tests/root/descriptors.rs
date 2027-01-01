@@ -275,7 +275,7 @@ fn a_worker_refused_before_dispatch_allows_clean_close_and_reopen() {
             // Let close reach the already scheduled worker before it reads
             // the root. No dispatch or native load can have begun yet.
             let mut slots = Slots::default();
-            let gate = shared.root.lock().expect("hold first read");
+            let gate = shared.roots.lock().expect("hold first read");
             slots.spawn(shared, task).expect("start");
             let mut held = exhaust();
             held.truncate(held.len().checked_sub(3).expect("descriptor budget"));

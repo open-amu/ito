@@ -9,7 +9,7 @@
 - [Version publication](../../crates/ito-profile/src/shared/keys.rs) and [reservation](../../adapters/ito-sqlite/src/keys.rs)
   under the same [admission](../../crates/ito-runtime/src/scheduler/metainfo.rs) as [add](../../crates/ito-runtime/src/files/add.rs)
 - Vault: [sources.rs](../../adapters/ito-credentials/src/sources.rs) (`Vault`), [keys.rs](../../adapters/ito-credentials/src/keys.rs) (`KeyStore`), one file per platform store
-- Transport handoff: [trackers.rs](../../adapters/ito-credentials/src/trackers.rs) (`Vault::tracker_protocols`, `Trackers::announce`)
+- Transport handoff: [trackers.rs](../../adapters/ito-credentials/src/trackers.rs) (`Vault::tracker_sites`, `Trackers::announce`)
 - Managed announcements: [slot rotation](../../crates/ito-profile/src/announce.rs), [bounded workers](../../crates/ito-profile/src/announce/pool.rs), [shutdown checks](../../crates/ito-profile/src/announce/current.rs)
 - Private handoff: [per-writer tracker](../../drivers/ito-libtorrent/src/backend/transfer/network/tracker/private.rs), [failure classification](../../crates/ito-engine/src/network/tracker.rs)
 - Client: [ito-tracker](../../adapters/ito-tracker/src/lib.rs) (`Client::announce`)
@@ -18,19 +18,31 @@
 - Discovery: DHT in [backend/discovery.rs](../../drivers/ito-libtorrent/src/backend/discovery.rs), local peers in [backend/local.rs](../../drivers/ito-libtorrent/src/backend/local.rs), NAT-PMP in [backend/mapping.rs](../../drivers/ito-libtorrent/src/backend/mapping.rs)
 - [Probe and leases](../../drivers/ito-libtorrent/src/backend/mapping/exchange.rs) share the authorized socket. [Measurement](../../drivers/ito-libtorrent/src/backend/transfer/network/measurement.rs) withdraws a refused mapping. [Managed fallback](../../crates/ito-profile/src/session/network/listening.rs) requires confirmed closure.
 
+- [Task edits](task-management.md) connect the [credential batch writer](../../adapters/ito-credentials/src/sources/edit.rs),
+  the [effective SQLite reader](../../adapters/ito-sqlite/src/sources/trackers.rs)
+  and [authenticated status](../../crates/ito-profile/src/status/trackers.rs).
+
 ## Owns
 
-Sealing tracker URLs before they reach the database, decrypting exactly one of them for one
-request, the outbound tracker client, and peers found by DHT, PEX or local discovery.
+Seal tracker URLs before persistence, authenticate the batch and hand one target to the
+concrete client per request. Route peers found by trackers, DHT, PEX or local discovery.
 
 ## Must not break
 
-- Only the credentials adapter sees plaintext, and hands it straight to the concrete client. No URL, passkey, address or remote text leaves the call.
+- Keep decrypted addresses in the vault and concrete client. The status call exposes
+  only the authenticated domain. No URL, passkey, numeric address or reply text may escape.
 - [Managed announcement status](../../crates/ito-profile/src/announce/status.rs) belongs to one
   [network and control version](../../crates/ito-profile/src/session/network.rs).
   [Renewing the owner's grant](../../crates/ito-profile/src/announce/tests/authorization.rs)
-  may change neither version. Check that grant again before publishing lookup or tracker results. Keep the last
-  definite result per authenticated slot, including its source batch. Locked keys take precedence.
+  may change neither version. Check that grant again before publishing lookup or tracker results.
+  Locked keys take precedence.
+- [Timing](../../crates/ito-runtime/src/scheduler/tracker.rs) belongs to a writer.
+  For public initial trackers the vault keys the last definite result and the interval by
+  [request spelling](../../adapters/ito-tracker/src/endpoint/site.rs). A different ordinal
+  or encryption slot cannot shorten the interval. Keep fixed batch and slot identities
+  for private and metadata sources. A full table defers new work before any send.
+- Clear the initial batch explicitly. Never fall back to creation addresses after a clear.
+  Use the observed version for slot changes. Wait for outstanding announcements to settle.
 - [Route renewal](../decisions/tracker-renewal.md) requires a newer grant and zero connections
   observed during [inspection](../../crates/ito-runtime/src/network/session/inspection.rs).
   Recheck the [wire identity](../../crates/ito-runtime/src/network/discovery/request.rs)
@@ -93,6 +105,9 @@ Limits: 128 sources of 4 KiB, 128 peers per reply, 4 concurrent announces per cl
 per announce, 8 seconds for the first TCP hop, 64 KiB per body.
 
 ## Tests
+
+- [Authenticated names and edit timing](../evidence/tracker-edits.md)
+  and [preservation of the original input](../evidence/task-sources.md)
 
 - [Shared DHT and PEX](../evidence/shared-discovery.md), [interrupted confirmation](../../tests/faults/profile/network.rs)
   and [late bootstrap](../../crates/ito-profile/src/profile/network/tests/dht/late.rs)

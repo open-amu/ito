@@ -13,10 +13,12 @@ pub use metainfo::{
 };
 pub use names::{FileListing, FileName, TaskTitle, TorrentNames};
 mod sealed;
+mod trackers;
+pub use trackers::TrackerBatch;
 #[cfg(test)]
 mod tests;
 
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
 use core::num::NonZeroU64;
 use ito_domain::{ManifestId, SourceId, TaskId};
 
@@ -163,7 +165,8 @@ pub trait SourceVault {
     }
 }
 
-/// File-backed creation with an immutable attachment in the same transaction.
+/// File-backed creation and subsequent edits to the effective tracker batch.
+/// The vault authenticates the attachment before it reaches this port.
 pub trait SourceStore: FileStore {
     /// Check ownership, reserve identity, and reject replays missing sources.
     fn prepare_sourced_files(
@@ -181,6 +184,21 @@ pub trait SourceStore: FileStore {
         manifest: Manifest,
         sources: SealedSources,
         metainfo: Option<MetainfoBytes>,
+    ) -> Result<Receipt, StoreFailure>;
+    /// Check the replacement owner, count and tag, even on replay.
+    /// None is an explicit clear that still needs this entry point.
+    fn prepare_trackers(
+        &self,
+        request: Request,
+        batch: Option<Arc<SealedSources>>,
+    ) -> Result<Admission, StoreFailure>;
+    /// Recheck admission, replace the encrypted batch and record its
+    /// command in one transaction. Preserve the original add identity.
+    fn commit_trackers(
+        &self,
+        request: Request,
+        plan: CommitPlan,
+        batch: Option<Arc<SealedSources>>,
     ) -> Result<Receipt, StoreFailure>;
     /// Compare immutable replay evidence under current authority. A released
     /// task retains only this evidence and no longer has any envelopes.

@@ -51,7 +51,7 @@ fn change_before_restart(
     let task = selected.task;
     let store = &*shared.store;
     let history = store.history();
-    let root = shared.root().expect("root");
+    let root = shared.output(task).expect("root").root;
     let queued = client.task(task).expect("queued");
     let session = queued.execution().session;
     shared.lock.register(session).expect("original session");

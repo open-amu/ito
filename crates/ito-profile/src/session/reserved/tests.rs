@@ -20,7 +20,7 @@ fn a_busy_edit_keeps_the_successor_registered_until_the_changed_intent_is_visibl
         ..old
     };
     let key = crate::fixture::window(&client);
-    let root = shared.root().expect("root");
+    let root = shared.output(row.task).expect("root").root;
     let edit = shared.exclusive(row.task).expect("editing");
     let (retained, outcome) = thread::scope(|scope| {
         let worker = scope.spawn(|| settle(shared, &task, session, &root));

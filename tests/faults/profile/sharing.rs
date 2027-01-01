@@ -2,7 +2,9 @@
 //! or activating a backup retains intent without reviving an upload grant.
 
 use super::*;
-use ito_profile::{Filter, ListUpdate, SharingCondition, SharingGoal, SharingPolicy, UploadState};
+use ito_profile::{
+    Filter, ListUpdate, SharingCondition, SharingGoal, SharingPolicy, TaskEdit, UploadState,
+};
 
 const CUT: &str = "profile::faults::sharing::a_kill_before_the_first_grant_preserves_the_policy_and_original_receipt";
 
@@ -34,18 +36,22 @@ fn edit(database: &Path, root: &Path, key: HostTaskId) -> ! {
         .expect("paused");
     let task = first.task;
     let next = app
-        .configure_sharing(task, SharingPolicy::Disabled, Some(first.control_version))
+        .configure_task(
+            task,
+            TaskEdit::Sharing(SharingPolicy::Disabled),
+            Some(first.control_version),
+        )
         .expect("withdraw");
     let last = SharingPolicy::DuringDownload(SharingGoal::CONTINUOUS);
     let current = app
-        .configure_sharing(task, last.clone(), None)
+        .configure_task(task, TaskEdit::Sharing(last.clone()), None)
         .expect("request");
     assert_eq!(
-        app.configure_sharing(task, last.clone(), Some(current)),
+        app.configure_task(task, TaskEdit::Sharing(last.clone()), Some(current)),
         Ok(current)
     );
     assert_eq!(
-        app.configure_sharing(task, last.clone(), Some(next))
+        app.configure_task(task, TaskEdit::Sharing(last.clone()), Some(next))
             .expect_err("obsolete")
             .action(),
         ito_profile::ErrorAction::Refresh
@@ -131,12 +137,12 @@ fn a_kill_before_the_first_grant_preserves_the_policy_and_original_receipt() {
             Err(StoreFailure::RequestConflict.into())
         );
         assert_eq!(
-            app.configure_sharing(task, policy_now.clone(), None),
+            app.configure_task(task, TaskEdit::Sharing(policy_now.clone()), None),
             Ok(view.record.control_version)
         );
         if pass == 1 {
             host.backup(&backup).expect("backup");
-            app.configure_sharing(task, SharingPolicy::Disabled, None)
+            app.configure_task(task, TaskEdit::Sharing(SharingPolicy::Disabled), None)
                 .expect("displaced");
         }
         assert_eq!(
@@ -144,7 +150,7 @@ fn a_kill_before_the_first_grant_preserves_the_policy_and_original_receipt() {
             Ok(ShutdownState::Clean)
         );
         assert_eq!(
-            app.configure_sharing(task, policy_now.clone(), None),
+            app.configure_task(task, TaskEdit::Sharing(policy_now.clone()), None),
             Err(ProfileError::Closed)
         );
         if pass == 0 {

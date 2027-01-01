@@ -1,6 +1,10 @@
 //! The host supplies trusted directories and capabilities before opening.
 //! No file, socket or key is touched while constructing these options.
 
+pub(crate) mod roots;
+#[cfg(test)]
+mod tests;
+
 use crate::{
     KeyStore, ProfileError, ProfileId, Resolver, SESSIONS, SourceError, StoreFailure,
     resolver::bootstrap::Bootstrap,
@@ -30,6 +34,7 @@ pub struct ProfileOptions {
     pub(crate) wait_budget: Duration,
     pub(crate) database: PathBuf,
     pub(crate) root: PathBuf,
+    pub(crate) additional: Vec<PathBuf>,
     pub(crate) expected: Option<ProfileId>,
     pub(crate) first_port: Option<u16>,
     pub(crate) keys: Option<Provider>,
@@ -50,6 +55,7 @@ impl ProfileOptions {
             wait_budget: Duration::from_secs(10),
             database: database.into(),
             root: root.into(),
+            additional: Vec::new(),
             expected: None,
             first_port: None,
             keys: None,

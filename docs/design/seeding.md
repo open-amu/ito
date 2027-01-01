@@ -7,7 +7,7 @@ Ito 默认不上传。受管配置可以边下边传，选中的文件一旦下�
 添加时把策略传给 `AddOptions::sharing`。例如，允许在下载期间上传，累计发出 64 MiB 后停止。
 
 ```rust
-use ito_profile::{AddOptions, SharingCondition, SharingGoal, SharingPolicy};
+use ito_profile::{AddOptions, SharingCondition, SharingGoal, SharingPolicy, TaskEdit};
 
 let goal = SharingGoal::any(&[SharingCondition::UploadedBytes(64 << 20)])?;
 let options = AddOptions::default().sharing(SharingPolicy::DuringDownload(goal));
@@ -20,9 +20,9 @@ let receipt = client.add(key, &torrent, options)?;
 
 ```rust
 let view = client.task_view(receipt.task)?;
-let version = client.configure_sharing(
+let version = client.configure_task(
     receipt.task,
-    SharingPolicy::Disabled,
+    TaskEdit::Sharing(SharingPolicy::Disabled),
     Some(view.record.control_version),
 )?;
 ```
@@ -87,4 +87,4 @@ Ito 按采样判断，两次检查之间可能多传一些。界面可以先显�
 
 修改设置后立即调用 `drive_sharing`。进度或用户意图变化时也要调用，另需定期调用并继续封存检查点。返回 `Active` 表示已打开，`Pending` 表示仍在切换或发送，`Stopped` 才表示已经关闭且没有残留发送。答复丢失时先核对原动作。文件暂时不可用时用 `check_transfer_files` 核对，恢复后再调用 `drive_sharing`。
 
-相关实现见[受管入口](../../crates/ito-profile/src/client/sharing.rs)、[停止条件](../../crates/ito-domain/src/sharing/goal.rs)和[上传读取](../../native/ito-lt-sys/cpp/disk/upload.cpp)。速度测量见[性能数据](../reference/performance.md#做种)。
+相关实现见[受管入口](../../crates/ito-profile/src/client/edit/submit.rs)、[停止条件](../../crates/ito-domain/src/sharing/goal.rs)和[上传读取](../../native/ito-lt-sys/cpp/disk/upload.cpp)。速度测量见[性能数据](../reference/performance.md#做种)。

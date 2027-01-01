@@ -9,6 +9,34 @@ use ito_domain::{NetworkCapability, SelectionKey};
 /// Candidate cap per announce. Enforce separate limits on the whole wire reply.
 pub const MAX_TRACKER_PEERS: usize = 128;
 
+/// Opaque, profile-keyed correspondence for a single task and address.
+/// Keep in memory only. It never replaces source or route authentication.
+///
+/// ```
+/// use ito_ports::network::TrackerKey;
+/// let first = TrackerKey::new([1; 32]);
+/// assert!(first == first);
+/// ```
+/// ```compile_fail
+/// use ito_ports::network::TrackerKey;
+/// let first = TrackerKey::new([1; 32]);
+/// let _ = first.0;
+/// ```
+/// ```compile_fail
+/// use ito_ports::network::TrackerKey;
+/// let _ = format!("{:?}", TrackerKey::new([1; 32]));
+/// ```
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct TrackerKey([u8; 32]);
+
+impl TrackerKey {
+    /// Wrap the trusted vault's address tag. Never use a source ordinal,
+    /// the batch commitment, or a public digest of the tracker URL.
+    pub const fn new(tag: [u8; 32]) -> Self {
+        Self(tag)
+    }
+}
+
 /// One-based position in a single writer's authenticated batch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TrackerSlot {
@@ -194,6 +222,13 @@ pub enum TrackerSources<'a> {
 
 /// Trusted host transport. No plaintext endpoint crosses this port.
 pub trait TrackerClient {
+    /// Bind scheduling for an editable public tracker to its authenticated
+    /// address. The client must reject a different batch before sending.
+    /// Immutable sources and private writers retain their original slots.
+    fn tracker_key(&self) -> Option<TrackerKey> {
+        None
+    }
+
     /// Non-blocking withdrawal before I/O or peer handoff. Cannot authorize delivery.
     fn is_cancelled(&self) -> bool {
         false

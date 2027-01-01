@@ -9,7 +9,10 @@ use ito_domain::{
     RequestId, Selection, Task,
 };
 use ito_ports::{
-    acceptance::{Assignment, ConfigureSharing, Create, Pause, Resume, Select},
+    acceptance::{
+        Assignment, ConfigureTask, Create, Pause, QueueMove, Resume, Select, TaskSetting,
+    },
+    sources::TrackerBatch,
     store::{CommitPlan, WriteAuthority, WriteAuthority::*},
 };
 
@@ -85,17 +88,23 @@ fn every_intent_change_requires_scoped_acceptance() -> Result<(), DomainError> {
         },
     )?;
     let removal = CommitPlan::remove(&task, remove(&task))?;
-    let policy = CommitPlan::configure_sharing_intent(
-        &task,
-        ConfigureSharing {
+    for plan in [create, pause, resume, removal] {
+        check(&plan, &[Acceptance], None);
+    }
+    for setting in [
+        TaskSetting::Sharing(Default::default()),
+        TaskSetting::Queue(QueueMove::Back),
+        TaskSetting::Limits(Default::default()),
+        TaskSetting::Trackers(TrackerBatch::of(None)),
+    ] {
+        let command = ConfigureTask {
             request: RequestId::new(5).expect("request"),
             task: owner.task,
             expected: task.control_version(),
-            policy: Default::default(),
-        },
-    )?;
-    for plan in [create, pause, resume, removal, policy] {
-        check(&plan, &[Acceptance], None);
+            setting,
+        };
+        let edit = CommitPlan::configure_task(&task, command)?;
+        check(&edit, &[Acceptance], None);
     }
     Ok(())
 }
@@ -119,6 +128,24 @@ fn selection_and_readback_require_distinct_authorities() -> Result<(), DomainErr
     let readback = choice.confirm(&manifest, choice.selection_version(), &[true])?;
     let confirmed = CommitPlan::selection_confirmed(select.next(), binding, &readback)?
         .expect("first confirmation");
+    let selected = confirmed.next();
+    let preference = CommitPlan::configure_task(
+        selected,
+        ConfigureTask {
+            request: RequestId::new(4).expect("setting"),
+            task: selected.execution().task,
+            expected: selected.control_version(),
+            setting: TaskSetting::Files {
+                execution: selected.execution().id,
+                selection: choice.key(),
+                first: ito_ports::files::FilePreference::new(choice.files(), &[file_id])
+                    .expect("preferred"),
+            },
+        },
+    )?;
+    check(&preference, &[Acceptance], None);
+    assert_eq!(preference.next().selection(), selected.selection());
+    assert_eq!(preference.next().binding_action(binding), None);
     let rejection = |reason| {
         CommitPlan::selection_rejected(select.next(), binding, choice.key(), reason)
             .expect("matching writer")

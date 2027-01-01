@@ -36,7 +36,11 @@ fn isolated_wan_managed_upload_stops_at_its_byte_goal_and_rejects_after_reopen()
         ready(&app, accepted);
         tracker.quiet();
         assert_eq!(
-            app.configure_sharing(accepted.task, policy(), Some(accepted.control_version)),
+            app.configure_task(
+                accepted.task,
+                ito_profile::TaskEdit::Sharing(policy()),
+                Some(accepted.control_version)
+            ),
             Ok(accepted.control_version)
         );
         profile
@@ -209,7 +213,11 @@ fn complete(options: ProfileOptions, accepted: AddReceipt, tracker: &Tracker) {
     let term = SharingCondition::WantedComplete;
     let finish = SharingPolicy::DuringDownload(SharingGoal::any(&[term]).expect("completion"));
     let version = app
-        .configure_sharing(task, finish.clone(), Some(accepted.control_version))
+        .configure_task(
+            task,
+            ito_profile::TaskEdit::Sharing(finish.clone()),
+            Some(accepted.control_version),
+        )
         .expect("new goal");
     assert_ne!(version, accepted.control_version);
     let seed = Peer::seed();

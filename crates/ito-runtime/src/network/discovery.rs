@@ -83,6 +83,7 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
             clock,
             &grant.action,
             target.slot,
+            client.tracker_key(),
             target.protocol,
             stop,
         )? {
@@ -115,14 +116,15 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
             return Ok(wait);
         }
         attempt.start(identity.key);
+        let current = || {
+            let session = binding.attempt.execution.session;
+            let Ok(_call) = permit.driver_turn(session.instance) else {
+                return false;
+            };
+            permit.check_open().is_ok() && grant.current(self, driver).is_ok()
+        };
         let reply = client
-            .announce(batch.sources(), ordinal, &request, &|| {
-                let session = binding.attempt.execution.session;
-                let Ok(_call) = permit.driver_turn(session.instance) else {
-                    return false;
-                };
-                permit.check_open().is_ok() && grant.current(self, driver).is_ok()
-            })
+            .announce(batch.sources(), ordinal, &request, &current)
             .and_then(|reply| {
                 if reply.interval == 0 {
                     return Err(TrackerError::Malformed);
@@ -140,24 +142,27 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
             Err(mut error) => {
                 // The driver and scheduler can report similar errors. Only
                 // the authorized transport can establish a tracker failure.
-                if private
-                    && !stop
-                    && ito_engine::network::tracker_failed(error)
-                    && !client.is_cancelled()
-                {
-                    grant.with_driver(self, driver, &mut permit, |_| {
-                        if client.is_cancelled() {
-                            return Err(TrackerError::Cancelled);
-                        }
-                        if matches!(error, TrackerError::Timeout | TrackerError::ConnectTimeout)
-                            && !attempt.repeat_timeout(grant.action.sequence)
-                        {
-                            error = TrackerError::RouteUnavailable;
-                        } else {
-                            driver.private_tracker_failed(&grant.action, target.slot);
-                        }
-                        Ok(())
-                    })?;
+                if !stop && ito_engine::network::tracker_failed(error) && !client.is_cancelled() {
+                    if private {
+                        grant.with_driver(self, driver, &mut permit, |_| {
+                            if client.is_cancelled() {
+                                return Err(TrackerError::Cancelled);
+                            }
+                            if matches!(error, TrackerError::Timeout | TrackerError::ConnectTimeout)
+                                && !attempt.repeat_timeout(grant.action.sequence)
+                            {
+                                error = TrackerError::RouteUnavailable;
+                            } else {
+                                driver.private_tracker_failed(&grant.action, target.slot);
+                            }
+                            Ok(())
+                        })?;
+                    } else if !current() {
+                        return Err(TrackerError::Cancelled.into());
+                    }
+                    if !client.is_cancelled() {
+                        attempt.record(Err(error));
+                    }
                 }
                 return Err(error.into());
             }
@@ -190,6 +195,9 @@ impl<S: NetworkSessionStore + MetadataStore, R: DriverResolver<Driver: TrackerDr
                     )
                 },
             )?;
+        }
+        if !client.is_cancelled() {
+            attempt.record(Ok(()));
         }
         Ok(AnnounceProgress::Sent {
             event: request.event,

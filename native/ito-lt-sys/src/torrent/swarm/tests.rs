@@ -32,10 +32,12 @@ fn admitting_a_hash_alone_keeps_upload_closed() {
     let status = session.swarm().expect("observe limits");
     assert_eq!((status.download_limit, status.upload_limit), (12345, 1234));
     assert!(!status.upload_enabled && !status.eligible);
+    assert_eq!(session.connected_peers(), Err(NativeError::Busy));
     assert_eq!(session.set_upload(true), Err(NativeError::Busy));
     session.set_upload(false).expect("no-op");
     session.close().expect("retire");
     assert_eq!(session.disk_stats(), Err(NativeError::Stale));
     assert_eq!(session.swarm(), Err(NativeError::Stale));
+    assert_eq!(session.connected_peers(), Err(NativeError::Stale));
     assert_eq!(session.set_upload(true), Err(NativeError::Stale));
 }

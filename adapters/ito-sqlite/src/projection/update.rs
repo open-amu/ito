@@ -31,7 +31,7 @@ impl Change {
             Write::Dispatch(_) => Self::Dispatch,
             Write::RestoreVerified => Self::Verification,
             Write::ObservedPause(..) => Self::PauseObservation,
-            Write::Recheck(_) | Write::ConfigureSharing(..) => Self::OtherRequest,
+            Write::Recheck(_) | Write::ConfigureTask(..) => Self::OtherRequest,
             Write::FinishRecheck | Write::ReplaceMissing => Self::RecheckObservation,
             Write::Pause(_) => Self::PauseRequest,
             Write::Resume(_) => Self::ResumeRequest,

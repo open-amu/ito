@@ -93,7 +93,6 @@ impl ExportDestination for Destination<'_> {
         let token = ExportTarget::new_token()?;
         let mut stage = match grant.source {
             PlaybackSource::Direct(_) => {
-                let root = app.shared.root()?;
                 // The same bulk workspace as a file listing. Acquire it only
                 // after opening the reader and release it before reading. A
                 // direct reader may itself need to load metainfo to renew.
@@ -101,9 +100,11 @@ impl ExportDestination for Destination<'_> {
                     let admission = app.shared.scheduler.admit_metainfo()?;
                     Ok((admission, app.shared.store.direct_files(app.scope, grant)?))
                 })?;
+                let roots = app.shared.roots()?;
+                let root = &roots.by_token(base.root)?.root;
                 self.target.stage_from(
                     token,
-                    &root,
+                    root,
                     &base,
                     &group,
                     grant.file.file_id(),

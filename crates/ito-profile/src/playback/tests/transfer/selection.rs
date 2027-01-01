@@ -54,8 +54,12 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
     let (choice, base, payloads) = store
         .selection_files(history, binding, before.latest_selection().expect("choice"))
         .expect("files");
-    let lease =
-        PayloadLease::acquire(&*app.shared.root().expect("root"), base, payloads).expect("lease");
+    let lease = PayloadLease::acquire(
+        &*app.shared.output(task).expect("root").root,
+        base,
+        payloads,
+    )
+    .expect("lease");
     let action = store
         .begin_selection(history, proposal, &lease)
         .expect("grant");

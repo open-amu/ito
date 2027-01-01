@@ -3,8 +3,10 @@
 
 mod network;
 mod sharing;
+mod task;
 pub use network::{NetworkInputs, NetworkReceipt};
 pub use sharing::SharingInputs;
+pub use task::LimitInputs;
 #[cfg(test)]
 mod tests;
 
@@ -56,6 +58,8 @@ pub struct OpenInputs {
     pub database: PathBuf,
     /// Absolute path to the private download root.
     pub root: PathBuf,
+    /// Other private directories. Include every outstanding claim.
+    pub additional: Vec<PathBuf>,
     /// Optional identity to verify on opening an existing profile.
     pub expected: Option<ProfileId>,
     /// Omit to use the ordinary profile wait budget.
@@ -66,11 +70,15 @@ uniffi::custom_type!(ProfileOptions, OpenInputs, {
     lower: |options| OpenInputs {
         database: options.database,
         root: options.root,
+        additional: options.additional,
         expected: options.expected,
         wait_budget: Some(options.wait_budget),
     },
     try_lift: |input| {
         let mut options = ProfileOptions::new(input.database, input.root);
+        if !input.additional.is_empty() {
+            options = options.additional_roots(&input.additional)?;
+        }
         if let Some(profile) = input.expected {
             options = options.expected(profile);
         }

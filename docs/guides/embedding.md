@@ -10,13 +10,13 @@
 cargo run --locked -p ito-profile --no-default-features --features native --example managed_profile
 ```
 
-示例在临时目录里新建配置，全程离线。一次提交种子、选集和上传策略，用订阅核对结果，再关闭上传、打开读者，确认读取超时后缓冲区保持原样。正常关闭后会清理目录。`./tools/check.sh native` 也会运行这个示例。
+示例在临时目录里新建配置，全程离线。一次提交种子、选集和上传策略，用订阅核对结果，再关闭上传、设置单任务上限和文件先后、打开读者，确认读取超时后缓冲区保持原样。正常关闭后会清理目录。`./tools/check.sh native` 也会运行这个示例。
 
 ## 打开受管配置
 
 应用分别持有受管配置 `ManagedProfile`、配置客户端 `ProfileClient`、配置订阅 `Subscription` 和播放读者 `PlaybackReader`。这四个对象互不借用，都满足 `Send + Sync + 'static`，实例方法用 `&self`。可把对象交给工作线程，或用 `Arc` 在多个线程间共享。会阻塞的调用要放在界面线程之外。
 
-1. 准备数据库和保存目录的绝对路径。数据库要放在保存目录之外。第一次用的保存目录必须专用。可以传入尚不存在的最后一级，由 Ito 创建。已有目录必须私有且为空，见[登记目录](../design/file-ownership.md#登记目录)。
+1. 准备数据库和保存目录的绝对路径。数据库要放在保存目录之外。一次可以登记[多个保存目录](../design/task-management.md#保存目录)，添加时用 `AddOptions::output` 选择。只有新建配置时可以让 Ito 创建最后一级目录。打开和还原的要求见[登记目录](../design/file-ownership.md#登记目录)。
 2. 调用 `ProfileOptions::new(database, downloads)`。默认使用[系统解析和密钥库](../design/sources-and-credentials.md#受管配置的默认能力)。macOS 要明确指定钥匙串。用 `keys` 或 `resolver` 可以换成应用自己的实现。换密钥用 `profile.rotate_key()?`，保留所有仍在用的旧版本。启用分布式哈希表（DHT）后，Ito 自动选择本机地址，使用两个默认引导节点。只有要替换节点时才调用 [`options.dht_bootstrap(&nodes)?`](../../crates/ito-profile/src/options.rs)，提供 1 至 16 个不同的公网 IPv4 地址、带方括号的公网 IPv6 地址或域名，每项附上 1024 至 65535 之间的端口。
 3. 新配置调用 `ManagedProfile::create(options)`，日常启动调用 `ManagedProfile::open(options)`。找不到数据库时 `open` 会报错。配置编号和存储世代由数据库保管，也可用 `options.expected(profile_id)` 核对指定的配置编号。
 4. 用 `ito_profile::info()` 查看版本、后端和联网能力，用 `profile.network_settings()?` 读回保存的设置。每次启动或网络变化后，调用 `profile.configure_network(settings, conditions)?` 确认[联网条件](../design/networking.md)。确认前只做本地工作，离线可传 `NetworkSettings::CLOSED`。并发确认以最后成功提交的策略为准。用 `NetworkLimits` 设置总额。公开的 v1、v2 和混合种子可在 `NetworkCapability::OutboundTcp` 基础上按需启用跟踪器、`Dht` 和 `Pex`。同时打开 `Ipv6` 可连接 IPv6 对端。再加上 `Listen` 可以接收入站连接，启用 `Utp` 或 `PortMapping` 都需要同时允许监听。网卡、网关和[端口](../design/networking.md#监听和端口映射)由 Ito 选择。DHT 会在核对监听地址后[登记端口](../design/networking.md#发现别人)，对端交换（PEX）通过已有连接接收候选地址。两项默认关闭，私有种子始终不用，见[发现别人](../design/networking.md#发现别人)。
@@ -35,7 +35,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 1. 用 `Torrent::parse(&bytes)?` 解析完整种子。用 `torrent.title()` 和 `torrent.files()` 显示[标题和可选文件](../design/file-selection.md#标题和文件名)。缺少必需的分片层时解析失败。
 2. `AddOptions::default()` 表示全选并开始下载。选择部分文件用 `AddOptions::new(FileChoice::Only(files))`，其中 `files` 是完整的文件编号列表。一次最多选择 256 个文件。用 `.paused()` 保持暂停，用 [`.sharing(policy)`](../design/seeding.md#设置受管任务) 允许边下边传，默认不上传。
 3. 调用 `client.add(key, &torrent, options)?`。返回的 `AddReceipt.task` 是后续调用的任务编号。选集、运行意图和上传策略已经一起存盘。用 `client.task_view(task)?` 查看进展，再用 `client.files(task)?` 查看文件。**添加结果不确定时，原样再调一次**。即使任务已经改选或移除，返回的仍是首次回执。移除后重下要用新的应用任务编号。
-4. 调用 `client.pause(task, None)?`、`client.resume(task, None)?`、`client.remove(task, None)?`、`client.select(task, None, &files)?` 或 `client.configure_sharing(task, policy, None)?`。参数 `None` 表示按最新状态执行。传入 `Some(view.record.control_version)` 可防止覆盖后来的操作。状态已符合要求时返回当前控制版本。暂停还会取消待处理的主动复检，即便任务已暂停，这次取消也会推进控制版本。移除后要等写者停止、读者关闭才放开文件。普通移除保留原件。要[导出副本或确认删除](../design/export-and-delete.md)，请在移除前办理。
+4. 调用 `client.pause(task, None)?`、`client.resume(task, None)?`、`client.remove(task, None)?`、`client.select(task, None, &files)?` 或 [`client.configure_task(task, edit, None)?`](../design/task-management.md#改一项设置)。参数 `None` 表示按最新状态执行，替换或删除跟踪器时必须指定版本。传入 `Some(view.record.control_version)` 可防止覆盖后来的操作。状态已符合要求时返回当前控制版本。暂停还会取消待处理的主动复检，即便任务已暂停，这次取消也会推进控制版本。移除后要等写者停止、读者关闭才放开文件。普通移除保留原件。要[导出副本或确认删除](../design/export-and-delete.md)，请在移除前办理。
 
 怀疑文件损坏或确定要补回缺失文件时，调用 [`client.recheck(task)?`](../design/task-lifecycle.md#主动复检)，看 `record.recheck_requested` 和 `Activity::Checking`。要中断可再点暂停。正常下载时要先确认暂停再[改选](../design/file-selection.md#改选)。新执行尚未派发时，可在暂停中[多次改选](../design/file-selection.md#排队时选择)，写者只会收到最后一组文件。
 
@@ -59,7 +59,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 
 ## 备份和关闭
 
-`profile.backup(destination)` 使用打开配置时预留的[备份连接](../design/storage.md#备份和还原)。多个备份依次进行，查询、订阅和播放可继续。从备份还原调用 `ManagedProfile::restore(options, backup)`。还原时联网重置为全部关闭，任务上限和受管上传策略取备份时的值。要沿用后来的上限，在重新授权前设置。旧授权和内部请求失效，须重新授权并订阅。备份里的应用任务编号仍然有效，备份之后添加的编号可重新使用。本次还原中用 [`profile.restore_review()?`](../design/crash-recovery.md#从备份还原) 取得清点结果，用户核实后交给 `profile.verify_restore(&review)?`。证据不全时保持冻结。
+`profile.backup(destination)` 使用打开配置时预留的[备份连接](../design/storage.md#备份和还原)。多个备份依次进行，查询、订阅和播放可继续。从备份还原调用 `ManagedProfile::restore(options, backup)`。还原时联网重置为全部关闭，任务数量上限、排队顺序和任务设置取备份时的值。要沿用后来的上限，在重新授权前设置。旧授权和内部请求失效，须重新授权并订阅。备份里的应用任务编号仍然有效，备份之后添加的编号可重新使用。本次还原中用 [`profile.restore_review()?`](../design/crash-recovery.md#从备份还原) 取得清点结果，用户核实后交给 `profile.verify_restore(&review)?`。证据不全时保持冻结。
 
 退出前调用 [`profile.shutdown(timeout)`](../design/running-and-shutdown.md#正常关闭)。多线程可同时等待，各用自己的时限。关停也要等备份完成。多个会话一起退役时，Ito 在排空名额归还后唤醒等待的写者，应用无需逐个暂停任务。到期仍未关停时，Ito 返回 `TimedOut` 并保留配置锁。请保留原对象，稍后再次调用。只有 `ShutdownState::Clean` 表示已正常关闭。无需先丢弃客户端、订阅或读者。关停后，旧对象提交操作、拉取或读取都会得到 `ProfileError::Closed`。直接丢弃未关停的配置，下次打开时需要[核对上次的状态](../design/crash-recovery.md)。
 

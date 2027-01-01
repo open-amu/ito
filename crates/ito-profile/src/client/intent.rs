@@ -88,7 +88,7 @@ impl ProfileClient {
                     match self
                         .shared
                         .parking
-                        .carry_sharing(&self.shared.store, &current)
+                        .carry_settings(&self.shared.store, &current)
                     {
                         Err(StoreFailure::StalePlan) => return Err(StoreFailure::Busy.into()),
                         result => result?,
@@ -148,7 +148,7 @@ impl ProfileClient {
                     }
                     (
                         Command::Pause(_)
-                        | Command::ConfigureSharing(_)
+                        | Command::ConfigureTask(_)
                         | Command::Recheck(_)
                         | Command::Resume(_)
                         | Command::Remove(_),

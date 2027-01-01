@@ -49,6 +49,9 @@ pub(super) struct Live<W: ManagedWrite> {
     reads: playback::Requests,
     sharing: sharing::Grant,
     route: network::Route,
+    // Native ranks survive transport withdrawal but not reselection.
+    // Only the owner compares them with a new network installation.
+    preference: Option<(SelectionKey, ito_ports::files::FilePreference)>,
     candidates: network::PublicCandidates,
     private_tracker: network::PrivateTracker,
     cooldown: network::Cooldown,
@@ -76,6 +79,7 @@ impl<W: ManagedWrite> Live<W> {
             reads: playback::Requests::default(),
             sharing: sharing::Grant::default(),
             route: network::Route::default(),
+            preference: None,
             candidates: network::PublicCandidates::default(),
             private_tracker: network::PrivateTracker::default(),
             cooldown: network::Cooldown::default(),

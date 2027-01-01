@@ -1,4 +1,4 @@
-//! A retained policy edit must replay its own exact task state. At the
+//! A retained edit must replay its own exact task state. At the
 //! retention boundary neither neighbour is guaranteed to exist.
 
 use super::{Desired, Projection, Result, SelectionStatus, StoreError, encode_stage};
@@ -7,12 +7,12 @@ use sha2::{Digest, Sha256};
 
 // Use the public projection at acceptance. Exclude only the retention
 // timestamp which the writer assigns separately. No enum discriminants.
-pub(crate) fn sharing_digest(row: &Projection) -> Result<[u8; 32]> {
+pub(crate) fn setting_digest(row: &Projection) -> Result<[u8; 32]> {
     if row.released || row.recheck_requested || row.selection_rejection.is_some() {
         return Err(StoreError::Corrupt);
     }
     let mut hash = Sha256::new();
-    hash.update(b"ito/sharing-event/1");
+    hash.update(b"ito/setting-event/1");
     for field in [
         row.sequence.get(),
         row.task.get(),
@@ -55,10 +55,10 @@ pub(crate) fn sharing_digest(row: &Projection) -> Result<[u8; 32]> {
     Ok(hash.finalize().into())
 }
 
-pub(crate) fn validate_sharing_events(db: &Connection) -> Result<()> {
+pub(crate) fn validate_setting_events(db: &Connection) -> Result<()> {
     let mut events = db.prepare(
         "SELECT e.*,NULL AS declined,NULL AS refusal FROM watch_events e
-         WHERE kind='configure_sharing' OR sharing_digest IS NOT NULL OR sharing_command",
+         WHERE kind IN ('configure_sharing','configure_task') OR setting_digest IS NOT NULL OR setting_command IS NOT NULL",
     )?;
     let mut rows = events.query([])?;
     while let Some(row) = rows.next()? {

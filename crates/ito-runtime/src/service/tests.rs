@@ -10,7 +10,7 @@ use ito_domain::{
     SharingGoal, SharingPolicy, SourceId,
 };
 use ito_ports::{
-    acceptance::{Authorization, ConfigureSharing, OperationId, PrincipalId, WindowId},
+    acceptance::{Authorization, ConfigureTask, OperationId, PrincipalId, WindowId},
     sharing::SharingIntent,
     store::{CommitPlan, ProfileId, StoreEpoch, Write},
 };
@@ -51,16 +51,18 @@ fn setup() -> (Arc<Store>, Service<Store>) {
             output: OutputId::new(10).expect("output"),
         },
     );
-    let edit = ConfigureSharing {
+    let edit = ConfigureTask {
         request: RequestId::new(11).expect("request"),
         task: task.execution().task,
         expected: task.control_version(),
-        policy: SharingIntent::new(&SharingPolicy::DuringDownload(SharingGoal::CONTINUOUS)),
+        setting: ito_ports::acceptance::TaskSetting::Sharing(SharingIntent::new(
+            &SharingPolicy::DuringDownload(SharingGoal::CONTINUOUS),
+        )),
     };
     let request = Request {
         scope,
         window,
-        command: Command::ConfigureSharing(edit),
+        command: Command::ConfigureTask(edit),
     };
     let committed = Receipt {
         request: edit.request,
@@ -111,13 +113,13 @@ impl AcceptanceStore for Store {
 
     fn commit(&self, request: Request, plan: CommitPlan) -> Result<Receipt, StoreFailure> {
         assert_eq!(request, self.request);
-        let Command::ConfigureSharing(edit) = request.command else {
+        let Command::ConfigureTask(edit) = request.command else {
             panic!("wrong command")
         };
         assert_eq!(plan.expected(), Some(&self.task));
         assert_eq!(
             plan.write(),
-            &Write::ConfigureSharing(edit.request, edit.policy)
+            &Write::ConfigureTask(edit.request, edit.setting)
         );
         assert_eq!(plan.next().revision(), self.committed.revision);
         assert_eq!(
@@ -183,4 +185,32 @@ fn cancelled_or_sealed_sharing_commands_return_every_byte_without_admission() {
     assert_eq!(store.prepares.load(SeqCst), 0);
     assert_eq!(store.commits.load(SeqCst), 0);
     assert_eq!(service.scheduler.usage(), Ok(Capacity::default()));
+}
+
+#[test]
+fn a_tracker_header_cannot_reserve_a_queued_slot_or_replay_without_its_batch() {
+    use ito_ports::{acceptance::TaskSetting, sources::TrackerBatch};
+    let (store, service) = setup();
+    let before = service.scheduler.usage().expect("usage");
+    for batch in [
+        TrackerBatch::of(None),
+        TrackerBatch::new(1, [1; 32]).expect("sealed"),
+    ] {
+        let mut request = store.request;
+        let Command::ConfigureTask(command) = &mut request.command else {
+            unreachable!()
+        };
+        command.setting = TaskSetting::Trackers(batch);
+        assert!(matches!(
+            service.enqueue(request),
+            Err(ServiceError::Storage(StoreFailure::InvalidPlan))
+        ));
+        assert_eq!(
+            service.submit(request),
+            Err(ServiceError::Storage(StoreFailure::InvalidPlan))
+        );
+    }
+    assert_eq!(store.prepares.load(SeqCst), 0);
+    assert_eq!(store.commits.load(SeqCst), 0);
+    assert_eq!(service.scheduler.usage(), Ok(before));
 }

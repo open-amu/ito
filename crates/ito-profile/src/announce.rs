@@ -3,6 +3,7 @@
 
 mod current;
 mod pool;
+mod sites;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -11,13 +12,15 @@ use crate::{Driver, ProfileError, Shared};
 use current::Current;
 use ito_domain::{Binding, SourcePrivacy};
 use ito_ports::{
-    network::{NetworkDriver, TrackerError, TrackerProtocol, TrackerSources},
-    sources::{MetadataStore, SourceError, SourceKind, SourceStore},
+    network::{NetworkDriver, TrackerError, TrackerProtocol},
+    sources::SourceError,
+    store::StoreFailure,
 };
 use ito_runtime::{
     AnnounceProgress, Network, NetworkSnapshot, TrackerSlot, TrackerTarget, WorkerError,
 };
 pub(crate) use pool::Announcers;
+pub(crate) use sites::tracker_sites;
 pub(crate) use status::{AnnounceResult, AnnounceStatus};
 use std::sync::{
     Arc,
@@ -34,13 +37,15 @@ impl Announcers {
         status: &Arc<AnnounceStatus>,
     ) -> Result<(), ProfileError> {
         shared.ensure_open()?;
+        let task = binding.attempt.execution.task;
+        let _edit = shared.exclusive(task)?;
         // A queued job cannot extend a session lifetime. Stop sees the
         // running entry before the worker can upgrade either reference.
         let shared = Arc::downgrade(shared);
         let driver = Arc::downgrade(driver);
         let policy = policy.clone();
         let status = status.clone();
-        self.enqueue(binding.attempt.execution.task, move |cancel, mut cursor| {
+        self.enqueue(task, move |cancel, mut cursor| {
             let (Some(shared), Some(driver)) = (shared.upgrade(), driver.upgrade()) else {
                 return cursor;
             };
@@ -83,75 +88,64 @@ fn announce(
     };
     // Reauthorization need not change the policy or control version.
     // Neither a warning nor a successful lookup may cross that boundary.
-    let current = || -> Result<bool, ProfileError> {
+    let current = || -> Result<(), ProfileError> {
         if !running() {
-            return Ok(false);
+            return Err(ProfileError::Cancelled);
         }
-        Ok(store.owner_scope(policy.history(), task)? == Some(scope) && running())
+        if store.owner_scope(policy.history(), task)? != Some(scope) || !running() {
+            return Err(ProfileError::Cancelled);
+        }
+        Ok(())
     };
-    let protocols = |batch: TrackerSources<'_>| -> Result<_, ProfileError> {
-        let result = shared
-            .vault()
-            .and_then(|vault| vault.tracker_protocols(batch));
-        if matches!(result, Err(SourceError::KeyUnavailable)) && current()? {
+    let mut sites = tracker_sites(shared, scope, task, current).inspect_err(|error| {
+        if matches!(error, ProfileError::Source(SourceError::KeyUnavailable)) {
             status.locked();
         }
-        Ok(result?)
-    };
-    let mut slots = Vec::new();
-    // Authenticate one batch at a time. No sealed batch survives into the
-    // runtime call, which reloads the exact source under its own budget.
-    if let Some(batch) = store.load_sources(scope, task)?
-        && batch
-            .entries()
-            .iter()
-            .any(|entry| entry.kind() == SourceKind::Tracker)
-    {
-        for (ordinal, protocol) in protocols(TrackerSources::Initial(&batch))? {
-            slots.push((TrackerSlot::Initial(ordinal), protocol));
-        }
-    }
-    if !running() {
-        return Ok(());
-    }
-    if let Some(batch) = store.load_metadata_sources(scope, task)?
-        && batch
-            .sources()
-            .entries()
-            .iter()
-            .any(|entry| entry.kind() == SourceKind::Tracker)
-    {
-        for (ordinal, protocol) in protocols(TrackerSources::Metadata(&batch))? {
-            slots.push((TrackerSlot::Metadata(ordinal), protocol));
-        }
-    }
+    })?;
     let private = driver.accepts_network_source(SourcePrivacy::Private);
     if private {
-        slots.retain(|(_, protocol)| *protocol == TrackerProtocol::Https);
+        sites
+            .slots
+            .retain(|(_, site)| site.protocol == TrackerProtocol::Https);
     }
-    if !current()? {
+    current()?;
+    status.authenticated(
+        sites.initial,
+        sites.slots.iter().map(|(_, site)| site.protocol),
+    );
+    let count = sites.slots.len();
+    if count == 0 {
         return Ok(());
     }
-    // Authentication can clear a key warning before the transport returns.
-    // It cannot clear an earlier announcement failure.
-    status.authenticated(&slots);
-    if slots.is_empty() {
-        return Ok(());
-    }
-    let index = *cursor % slots.len();
-    let (slot, protocol) = slots[index];
+    let index = *cursor % count;
+    let (slot, site) = &sites.slots[index];
+    let slot = *slot;
+    let selected = match slot {
+        TrackerSlot::Initial(position)
+            if !private && driver.accepts_network_source(SourcePrivacy::Public) =>
+        {
+            Some((
+                sites.initial.ok_or(StoreFailure::Corrupt)?,
+                site.key,
+                position,
+            ))
+        }
+        TrackerSlot::Initial(_) | TrackerSlot::Metadata(_) => None,
+    };
     let target = TrackerTarget {
         scope,
         binding,
         slot,
-        protocol,
+        protocol: site.protocol,
     };
+    drop(sites);
     let vault = shared.vault()?;
     let transport = vault.trackers(&shared.tracker);
     let client = Current {
         transport: &transport,
         closing: &shared.closing,
         cancelled,
+        selected,
     };
     let result = Network::new(store, policy.history(), &shared.scheduler)
         .with_drivers(driver)
@@ -159,12 +153,12 @@ fn announce(
     if running() {
         // Only tracker responses can update observations. Propagate local
         // failures, especially terminal store errors, without another read.
-        if matches!(result, Ok(_) | Err(WorkerError::Tracker(_))) && !current()? {
-            return Ok(());
+        if matches!(result, Ok(_) | Err(WorkerError::Tracker(_))) {
+            current()?;
         }
         status.record(slot, &result);
         if rotate(private, &result) {
-            *cursor = (index + 1) % slots.len();
+            *cursor = (index + 1) % count;
         }
     }
     result?;
