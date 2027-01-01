@@ -12,10 +12,10 @@ const CANONICAL_VERSION: i64 = 1;
 
 // This covers the command header only. Managed files and selections also
 // compare their immutable inputs before returning any replay.
-fn canonical(command: Command) -> [u8; 17] {
+fn canonical(command: Command, deleting: bool) -> [u8; 17] {
     let (tag, first, second) = match command {
         Command::Create(c) => (1, c.download.source.get(), c.download.output.get()),
-        Command::Remove(c) => (2, c.task.get(), c.expected.get()),
+        Command::Remove(c) => (if deleting { 8 } else { 2 }, c.task.get(), c.expected.get()),
         Command::ConfigureSharing(c) => (7, c.task.get(), c.expected.get()),
         Command::Recheck(c) => (6, c.task.get(), c.expected.get()),
         Command::Pause(c) => (3, c.task.get(), c.expected.get()),
@@ -32,7 +32,7 @@ pub(super) fn lookup(
     db: &Connection,
     scope: Scope,
     request: RequestId,
-    replay: Option<Request>,
+    replay: Option<(Request, bool)>,
 ) -> Result<Option<Receipt>> {
     let mut query = db.prepare_cached(
         "SELECT window_id, store_epoch, canonical_version, fingerprint, operation_id,
@@ -57,9 +57,9 @@ pub(super) fn lookup(
     if row.get::<_, i64>("canonical_version")? != CANONICAL_VERSION {
         return Err(StoreError::UnsupportedFormat);
     }
-    if let Some(input) = replay
+    if let Some((input, deleting)) = replay
         && (window != input.window
-            || row.get::<_, [u8; 17]>("fingerprint")? != canonical(input.command))
+            || row.get::<_, [u8; 17]>("fingerprint")? != canonical(input.command, deleting))
     {
         return Err(StoreError::RequestConflict);
     }
@@ -74,7 +74,7 @@ pub(super) fn lookup(
         revision: Revision::new(row.get("revision")?).ok_or(StoreError::Corrupt)?,
         sequence: row.get("seq")?,
     };
-    if let Some(Command::ConfigureSharing(command)) = replay.map(|request| request.command)
+    if let Some(Command::ConfigureSharing(command)) = replay.map(|(request, _)| request.command)
         && crate::checkpoint::sharing::original(db, receipt)? != command.policy
     {
         return Err(StoreError::RequestConflict);
@@ -88,6 +88,7 @@ pub(super) fn save(
     next: &Task,
     sequence: i64,
     expires: i64,
+    deleting: bool,
 ) -> Result<Receipt> {
     let scope = input.scope;
     let task = next.execution().task;
@@ -128,7 +129,7 @@ pub(super) fn save(
             scope.epoch.get(),
             expires,
             CANONICAL_VERSION,
-            canonical(input.command),
+            canonical(input.command, deleting),
             operation,
             task.get(),
             receipt.control_version.get(),

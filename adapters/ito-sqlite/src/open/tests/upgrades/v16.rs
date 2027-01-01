@@ -25,6 +25,9 @@ fn upgrading_a_parked_task_does_not_invalidate_its_inherited_selection() -> Resu
             "recheck_requests",
             "exit_reviews",
             "sharing_intents",
+            "exports",
+            "deletion_grants",
+            "deletions",
         ] {
             assert!(db.table_exists(Some("main"), table)?);
             assert!(!db.prepare(&format!("SELECT 1 FROM {table}"))?.exists([])?);
@@ -75,6 +78,22 @@ fn a_v16_metadata_set_prevents_replay_provisioning_after_upgrade_and_restore() -
     );
     assert!(!restored.reserve_key().expect("restored").can_provision());
     restored.close()
+}
+
+#[test]
+fn a_failed_export_upgrade_preserves_the_backup_without_manufacturing_a_publication() -> Result<()>
+{
+    failed_upgrade("guard_export", "exports")
+}
+
+#[test]
+fn a_failed_deletion_upgrade_keeps_the_original_without_any_grant() -> Result<()> {
+    failed_upgrade("guard_deletion_grant", "deletion_grants")
+}
+
+#[test]
+fn a_failed_internal_cleanup_upgrade_cannot_create_a_work_queue() -> Result<()> {
+    failed_upgrade("guard_deletion", "deletions")
 }
 
 #[test]

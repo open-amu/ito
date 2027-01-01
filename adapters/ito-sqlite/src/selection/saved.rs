@@ -3,7 +3,7 @@
 
 mod inventory;
 mod replacement;
-pub(crate) use inventory::{locations, retire, validate};
+pub(crate) use inventory::{locations, retire, validate, visit};
 pub(crate) use replacement::{replace_missing, replacement_files};
 
 use crate::{Result, StoreError, columns, sources::metainfo};
@@ -96,6 +96,7 @@ fn reservations(db: &Connection, owner: Execution) -> Result<(Option<String>, Ve
         if let Some(saved) = item.saved {
             reserved.push(Sha256::digest(saved.path.as_bytes()).into());
         }
+        Ok(())
     })?;
     reserved.sort_unstable();
     Ok((first, reserved))

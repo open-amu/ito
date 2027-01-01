@@ -31,7 +31,7 @@ pub(crate) fn span(
         .map_err(|_| StoreError::Corrupt)
 }
 
-pub(super) fn existing(
+pub(crate) fn existing(
     db: &Connection,
     execution: ExecutionId,
     files: &[FileId],

@@ -12,7 +12,7 @@ use rusqlite::Connection;
 
 use super::{CheckedWrite, add, admission, event, receipt};
 use crate::{
-    Result, StoreError, files, selection,
+    Result, StoreError, deletion, files, selection,
     sources::{self, SourceMode, metainfo},
 };
 
@@ -68,6 +68,7 @@ pub(crate) struct ManagedFiles<'a> {
 enum Input<'a> {
     Create(Option<ManagedFiles<'a>>),
     Selection(&'a SelectionInput, &'a [Payload]),
+    Deletion(deletion::Consent),
     Intent,
 }
 
@@ -120,6 +121,20 @@ pub(crate) fn accept_selection(
     commit(db, clock, request, plan, Input::Selection(input, payloads))
 }
 
+pub(crate) fn accept_deletion(
+    db: &Connection,
+    clock: &dyn Clock,
+    request: Request,
+    plan: &CommitPlan,
+    files: deletion::Consent,
+) -> Result<Receipt> {
+    if !matches!(request.command, Command::Remove(_)) || !matches!(plan.write(), Write::Remove(..))
+    {
+        return Err(StoreError::InvalidPlan);
+    }
+    commit(db, clock, request, plan, Input::Deletion(files))
+}
+
 fn commit(
     db: &Connection,
     clock: &dyn Clock,
@@ -127,7 +142,8 @@ fn commit(
     plan: &CommitPlan,
     input: Input<'_>,
 ) -> Result<Receipt> {
-    let expires = match admission::check(db, clock, request)? {
+    let deleting = matches!(input, Input::Deletion(_));
+    let expires = match admission::check(db, clock, request, deleting)? {
         admission::Decision::Replay(receipt) => {
             match input {
                 Input::Create(group) => {
@@ -155,6 +171,10 @@ fn commit(
                     sources::check_replay(db, receipt.task, group.and_then(|files| files.sources))?;
                 }
                 Input::Selection(attached, _) => selection::check_replay(db, receipt, attached)?,
+                Input::Deletion(files) => {
+                    admission::verify(db, request, plan)?;
+                    deletion::replay(db, request.scope, receipt, files)?;
+                }
                 Input::Intent => {}
             }
             return Ok(receipt);
@@ -168,8 +188,11 @@ fn commit(
     {
         return Err(StoreError::InvalidPlan);
     }
+    if let Input::Deletion(files) = input {
+        deletion::check(db, request.scope, plan, files)?;
+    }
     let seq = write.apply(db)?;
-    let receipt = receipt::save(db, request, plan.next(), seq, expires)?;
+    let receipt = receipt::save(db, request, plan.next(), seq, expires, deleting)?;
     match input {
         Input::Create(Some(group)) => {
             if let Some(set) = group.sources {
@@ -192,6 +215,14 @@ fn commit(
         Input::Selection(input, payloads) => {
             selection::persist(db, request.scope.history(), plan, input, payloads, receipt)?
         }
+        Input::Deletion(files) => deletion::insert(db, request.scope, receipt, plan.next(), files)?,
+        Input::Intent if matches!(plan.write(), Write::Remove(..)) => deletion::insert(
+            db,
+            request.scope,
+            receipt,
+            plan.next(),
+            deletion::Consent::default(),
+        )?,
         Input::Intent if matches!(plan.write(), Write::Recheck(_)) => {
             let task = plan.next();
             if task.selection().is_none() && selection::displaced_choice(db, task)?.is_none() {

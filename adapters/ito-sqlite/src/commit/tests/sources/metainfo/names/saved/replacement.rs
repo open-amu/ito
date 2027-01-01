@@ -4,7 +4,7 @@
 use super::*;
 use ito_ports::acceptance::Recheck;
 use ito_ports::files::ReplacementStore;
-mod pins;
+pub(super) mod pins;
 
 #[test]
 fn every_current_saved_object_has_an_independent_physical_token() -> Result<()> {

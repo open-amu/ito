@@ -200,6 +200,8 @@ const SCHEMA: &[Migration] = &[
             include_str!("../../../migrations/046_replacement.sql"),
             include_str!("../../../migrations/047_exit_reviews.sql"),
             include_str!("../../../migrations/048_sharing_intents.sql"),
+            include_str!("../../../migrations/049_exports.sql"),
+            include_str!("../../../migrations/050_deletions.sql"),
         ],
         before: None,
         after: Some(|db, _| {
@@ -219,6 +221,8 @@ fn validate_current(db: &Connection) -> Result<()> {
     crate::checkpoint::sharing::validate_intents(db)?;
     crate::sources::metainfo::validate_names(db)?;
     crate::selection::validate_add(db)?;
+    crate::export::validate(db)?;
+    crate::deletion::validate(db)?;
     crate::selection::saved::validate(db)
 }
 

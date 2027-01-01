@@ -7,7 +7,11 @@ use ito_ports::files::{
 };
 use std::result::Result as StdResult;
 
-pub(super) struct Probe(ProfileId, Vec<Payload>);
+pub(in super::super) struct Probe(ProfileId, Vec<Payload>);
+
+pub(in super::super) fn drain(profile: ProfileId, group: Manifest) -> DrainLease<Probe> {
+    DrainLease::acquire(&Probe(profile, Vec::new()), group).expect("exclusive")
+}
 
 pub(super) fn lease(
     profile: ProfileId,
