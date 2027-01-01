@@ -112,14 +112,14 @@ expected none. For two consecutive ceiling changes require the exact
 prior version on each. All six share contracts passed in 1.90 s.
 
 On isolated Linux arm64, a private loopback-only network with Btrfs,
-Python 3.11.16 and Rust 1.99.1, the release run with local changes
-on `94319db2` measured 196,608 payload bytes in 8,083,501 microseconds
-at a 24 KiB/s task ceiling. The same writer and session held across the
-change. The [local edits](../../tests/contracts/libtorrent_peer/wan/managed/local_edits.rs)
-also retained the original peer socket through four edits before the
-first response. `./tools/check.sh network wan --unshaped --release`
-required both link markers and one task sample. The new link checks
-also passed in debug. No other test ran during release transfer.
+Python 3.11.16 and Rust 1.99.1, the first release run on local changes
+over `94319db2` took 8,083,501 microseconds. The repeat on 2027-01-01
+(`571e8aa6` code) checked the prefix and owner before connecting the new
+peer to avoid accruing credit during those queries. It took 7,092,999
+microseconds. Both kept the writer and session. [Four local edits](../../tests/contracts/libtorrent_peer/wan/managed/local_edits.rs)
+also kept the original socket. `./tools/check.sh network wan --unshaped --release`
+required both link markers and one task sample. Both links also passed
+in debug. No other test ran during either release transfer.
 
 ## Reproduction and limits
 

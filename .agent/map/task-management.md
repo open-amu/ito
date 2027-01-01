@@ -3,7 +3,7 @@
 ## Entry
 
 - [Profile options](../../crates/ito-profile/src/options/roots.rs)
-  describe the roots inspected at [startup](../../crates/ito-profile/src/profile/startup.rs).
+  use [bounded names](../../crates/ito-profile/src/options/roots/paths.rs) at [startup](../../crates/ito-profile/src/profile/startup.rs).
   [Add](../../crates/ito-profile/src/client/add.rs) chooses a registered root.
   [Manifest headers and active claims](../../adapters/ito-sqlite/src/files/roots.rs)
   identify it independently of the configured order.

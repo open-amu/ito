@@ -26,7 +26,10 @@ root lists and tracker ordinals. Nine conversion tests passed, including
 rejection of duplicate roots, an empty output, oversized rates and zero
 slots. Both compilers still checked 19 methods. The Swift object measured
 719,648 bytes and the Kotlin jar 327,036 bytes with six redundant nullable
-markers. The generated input can hold a sensitive address. Never log it.
+markers. On 2027-01-01 local build `0baeb9d6` repeated the checks after
+root integration. Swift measured 719,648 bytes and Kotlin 327,042 bytes.
+The iOS simulator also passed shutdown, forced exit and two reopens.
+The generated input can hold a sensitive address. Never log it.
 
 ## Cross builds
 

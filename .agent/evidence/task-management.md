@@ -5,6 +5,18 @@
 `94319db2`, including the [step seven file owners](export-and-delete.md).
 See the [path through the engine](../map/task-management.md).
 
+The short IDs in these measurements are local builds before grouping
+the step for review. Start from the corresponding published changes
+below to inspect the code. The final PR includes all intervening fixes.
+
+| Local build | Corresponding change in the review |
+|---|---|
+| `9592ff42` on `3154e586` | Manifest checks in `00c68e0d` on `66ca0fcc` |
+| `9045868a`, `bf397808` | Selection in `b9b4be9d`, restore in `56d18a5d` including the truncation fix |
+| `3318c3a0`, `98a52e2b` | Source batches in `95238568`, bridge in `34743497` |
+| `94319db2` | Same as `34743497` except for the truncation fix and its test |
+| Local edits measured on these builds | Claim checks in `e3b2da5b`, root routing in `729075a9`, tracker timing in `92d311c4` and settings in `571e8aa6` |
+
 ## Registered roots
 
 - The first damaged header returned zero targets instead of Corrupt.
@@ -29,6 +41,20 @@ See the [path through the engine](../map/task-management.md).
   checked the physical main file before journal recovery. A separate
   [test](../../adapters/ito-sqlite/src/open/restore/displaced/tests.rs)
   covers missing bytes, a missing whole page and a missing signature.
+- [Claims after backup](../../adapters/ito-sqlite/src/commit/tests/sources/roots/startup/displaced.rs)
+  first failed four of five refusals on local build `0baeb9d6`. A missing
+  build record table, a damaged owner page, a lost application marker
+  or an unknown WAL version hid readable claims. Check the exact claim
+  tables independently of whole-store validation. The fifth case forces
+  all pages into WAL before truncation. All five passed on macOS. The
+  Linux arm64 Btrfs run passed 41 restore and root tests in 73.99 s.
+  See `e3b2da5b`. Only complete stores can support a review.
+- The existing repeated-separator contract failed with Storage(OutOfRange)
+  before registration. Desktop Unix now [bounds the retained components](../../crates/ito-profile/src/options/roots/paths.rs).
+  A run of 8,192 separators in either root no longer multiplies the path.
+  Keep Windows and mobile spelling checks. On macOS, 17 root and option
+  tests and eight saved-file contracts passed, including the 4,096 byte
+  boundary and its successor. See `729075a9`.
 - The [options](../../crates/ito-profile/src/options/tests.rs) tests first
   failed to compile without `additional_roots`. They cover the eighth
   and ninth root, overlapping trees and lock contention. A profile

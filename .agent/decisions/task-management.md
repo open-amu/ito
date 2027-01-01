@@ -31,8 +31,8 @@ A WAL can reconstruct even the first page of a truncated main file.
 Before SQLite opens the inspection copy, require a full main header and
 the exact number of whole pages it declares for an independent survey.
 This is an additional condition on the [restore review](recovery-reviews.md).
-Any readable owner, epoch floor or missing directory still constrains
-replacement. A successful journal replay alone cannot authorize release.
+Validate the claim tables independently. Any readable owner, epoch
+floor or missing directory still constrains replacement. A successful journal replay alone cannot authorize release.
 
 A task keeps its queue place across suspension and writer replacement.
 Use creation commit order. A reserved number can precede an earlier
