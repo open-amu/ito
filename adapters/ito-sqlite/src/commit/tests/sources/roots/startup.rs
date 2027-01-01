@@ -1,6 +1,8 @@
 //! A missing registration must leave the former owner and the only
 //! independent restore inventory available for a corrected opening.
 
+mod displaced;
+
 use super::*;
 use crate::{ProcessLock, Registration};
 use ito_ports::shutdown::ShutdownStore;
@@ -48,6 +50,55 @@ fn missing_a_claimed_root_cannot_consume_the_clean_handoff() -> Result<()> {
 #[test]
 fn a_claim_created_after_backup_still_vetoes_replacement() -> Result<()> {
     replacement(false, false)
+}
+
+#[test]
+fn a_lost_claim_cannot_hide_a_second_root_during_restore() -> Result<()> {
+    damaged_claim("DELETE FROM claims WHERE task_id=?1")
+}
+
+#[test]
+fn an_inactive_claim_cannot_hide_a_second_root_during_restore() -> Result<()> {
+    damaged_claim("UPDATE executions SET active=0 WHERE task_id=?1")
+}
+
+fn damaged_claim(damage: &str) -> Result<()> {
+    let (directory, _, request, plan) = example();
+    let path = directory.path().join("profile.db");
+    let backup = directory.path().join("backup.db");
+    let (store, lock) = ProcessLock::open(&path, None, FixedClock)?;
+    store.backup(&backup)?;
+    let first = store
+        .commit_files(request, plan.clone(), manifest(), None)
+        .expect("first group");
+    let other = FileIdentity::new(u128::MAX).expect("second root");
+    second_claim(&store, request, &plan, other);
+    finish(&store, &lock)?;
+    assert_eq!(
+        Connection::open(&path)?.execute(damage, [first.task.get()])?,
+        1
+    );
+    let original = std::fs::read(&path)?;
+    let owner = std::fs::read(path.with_extension("db.ito-life"))?;
+    let both = [root(), other];
+    assert!(matches!(
+        ProcessLock::open(&path, downloads(&both), FixedClock),
+        Err(StoreError::Corrupt)
+    ));
+    let refused = ProcessLock::restore(&path, &backup, downloads(&[root()]), FixedClock)
+        .map(drop)
+        .expect_err("the second root was omitted");
+    assert!(matches!(refused, StoreError::Unauthorized));
+    assert_eq!(std::fs::read(&path)?, original);
+    assert_eq!(std::fs::read(path.with_extension("db.ito-life"))?, owner);
+    assert!(!path.with_extension("db.ito-old").exists());
+    assert!(!path.with_extension("db.before-3").exists());
+
+    let (restored, guard) = ProcessLock::restore(&path, &backup, downloads(&both), FixedClock)?;
+    assert_eq!(std::fs::read(path.with_extension("db.before-3"))?, original);
+    assert!(guard.restore_inventory(restored.history())?.is_none());
+    restored.close()?;
+    guard.cancel_startup()
 }
 
 #[test]

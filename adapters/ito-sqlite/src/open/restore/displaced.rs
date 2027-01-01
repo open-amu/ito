@@ -75,12 +75,14 @@ pub(super) fn inspect_original(
         }
     }
     let result = file::inspect_copy(&copy).and_then(|db| {
-        let result = identity::read(&db, profile)?;
-        if intact && let Registration::Downloads { roots, .. } = registration {
+        let result = match identity::read(&db, profile) {
+            Err(StoreError::Database(error)) if unreadable(&error) => None,
+            other => other?,
+        };
+        if let Registration::Downloads { roots, .. } = registration {
             // A readable omitted claim can veto replacement even if damage
             // elsewhere rules out a survey. Keep any known epoch floor.
-            let checked = schema::read_version(&db, false)
-                .and_then(|version| schema::check_definitions(&db, version))
+            let checked = schema::check_claim_tables(&db)
                 .and_then(|()| files::check_claimed_roots(&db, roots));
             match checked {
                 Ok(()) => {}

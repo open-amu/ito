@@ -59,17 +59,12 @@ fn a_damaged_header_cannot_set_the_admission_budget() -> Result<()> {
     store.close()
 }
 
-#[test]
-fn every_claim_needs_its_own_registered_root_through_release() -> Result<()> {
-    let (directory, mode, request, plan) = example();
-    let path = directory.path().join("profile.db");
-    let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let history = store.history();
-    let other = FileIdentity::new(u128::MAX).expect("second root");
-    assert_eq!(check(&store, history, &[]), Ok(()));
-    let receipt = store
-        .commit_files(request, plan.clone(), manifest(), None)
-        .expect("first root");
+fn second_claim(
+    store: &SqliteStore,
+    request: Request,
+    plan: &CommitPlan,
+    other: FileIdentity,
+) -> TaskId {
     let command = Create {
         request: RequestId::new(5).expect("second request"),
         download: Download {
@@ -109,6 +104,21 @@ fn every_claim_needs_its_own_registered_root_through_release() -> Result<()> {
     store
         .commit_files(second, CommitPlan::create(command, assignment), group, None)
         .expect("second root");
+    task
+}
+
+#[test]
+fn every_claim_needs_its_own_registered_root_through_release() -> Result<()> {
+    let (directory, mode, request, plan) = example();
+    let path = directory.path().join("profile.db");
+    let store = SqliteStore::open(&path, mode, FixedClock)?;
+    let history = store.history();
+    let other = FileIdentity::new(u128::MAX).expect("second root");
+    assert_eq!(check(&store, history, &[]), Ok(()));
+    let receipt = store
+        .commit_files(request, plan.clone(), manifest(), None)
+        .expect("first root");
+    let task = second_claim(&store, request, &plan, other);
     assert_eq!(
         store.manifest_header(history, task),
         Ok(ManifestHeader {

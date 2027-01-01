@@ -59,14 +59,18 @@ pub(super) fn preflight(db: &Connection, mode: OpenMode) -> Result<i32> {
 }
 
 pub(super) fn check_objects(db: &Connection, schema_version: i32) -> Result<()> {
-    check_definitions(db, schema_version)?;
+    check_definitions(db, schema_version, |_, _| true)?;
     catalog::validate(db, schema_version)
 }
 
 // A version number alone cannot establish that a required index, CHECK or
 // trigger is still present. Compare the persisted objects to the frozen DDL,
 // ignoring additional objects and differences in checkout line endings.
-pub(super) fn check_definitions(db: &Connection, schema_version: i32) -> Result<()> {
+fn check_definitions(
+    db: &Connection,
+    schema_version: i32,
+    required: impl Fn(&str, &str) -> bool,
+) -> Result<()> {
     let reference = catalog::reference(schema_version)?;
     let mut expected = reference.prepare(
         "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
@@ -76,6 +80,9 @@ pub(super) fn check_definitions(db: &Connection, schema_version: i32) -> Result<
     while let Some(row) = rows.next()? {
         let kind: String = row.get(0)?;
         let name: String = row.get(1)?;
+        if !required(&kind, &name) {
+            continue;
+        }
         let definition: String = row.get(2)?;
         let actual: String = current
             .query_row([kind, name], |r| r.get(0))
@@ -86,6 +93,19 @@ pub(super) fn check_definitions(db: &Connection, schema_version: i32) -> Result<
         }
     }
     Ok(())
+}
+
+// A veto only needs the tables read by check_claimed_roots. An unrelated
+// missing trigger or application marker must not hide a later claim.
+// This check can never authorize activation or a restore inventory.
+pub(super) fn check_claim_tables(db: &Connection) -> Result<()> {
+    let version: i32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if !(1..=CURRENT).contains(&version) {
+        return Err(StoreError::UnsupportedFormat);
+    }
+    check_definitions(db, version, |kind, name| {
+        kind == "table" && matches!(name, "claims" | "executions" | "tasks" | "file_manifests")
+    })
 }
 
 pub(crate) fn activate(db: &Transaction<'_>, mode: OpenMode, schema_version: i32) -> Result<()> {
