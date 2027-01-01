@@ -70,6 +70,19 @@ class GateTests(unittest.TestCase):
         needs.pop("core_replay", None)
         self.assertEqual(problems(needs, *PR), ["core_replay: expected success, got None"])
 
+    def test_native_jobs_need_android_and_both_ios_engine_checks(self):
+        for native in (True, False):
+            scope = dict.fromkeys(SCOPES, True)
+            scope.update(native=native, platform=False)
+            jobs, sections = requirements(scope, *PR)
+            self.assertIs(jobs.get("android"), native)
+            for name in ("device_engine", "sim_engine"):
+                self.assertIs(sections.get(name), native)
+                needs = planned(scope)
+                needs["macos"]["outputs"].pop(name, None)
+                self.assertEqual(problems(needs, *PR),
+                                 [f"macos.{name}: expected {'success' if native else 'skipped'}, got None"])
+
     def test_windows_core_cannot_be_skipped_even_when_all_optional_jobs_are_skipped(self):
         needs = planned(dict.fromkeys(SCOPES, False))
         needs["windows_core"]["result"] = "skipped"

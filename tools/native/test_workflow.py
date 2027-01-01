@@ -235,6 +235,14 @@ class LayoutTests(unittest.TestCase):
                     checks.append(step)
                 self.assertCountEqual([step for step in steps(job) if "tools/check.py" in step], checks)
 
+    def test_engine_mobile_builds_use_the_native_plan_and_only_exercise_the_simulator(self):
+        self.assertIn("    if: needs.plan.outputs.native == 'true'\n", section("android"))
+        self.required_step("android", "uses: ./.github/actions/prepare-native")
+        self.required_step("android", "run: ./tools/check.sh mobile aarch64-linux-android")
+        for suffix in ("", "-sim --exercise"):
+            self.required_step("macos", f"run: ./tools/check.sh mobile aarch64-apple-ios{suffix}",
+                               condition="${{ !cancelled() && needs.plan.outputs.native == 'true' }}")
+
     def test_every_platform_target_is_exercised(self):
         self.required_step("platforms", 'run: ./tools/check.sh platform "${{ matrix.target }}" --exercise',
                            condition="runner.os != 'Windows'")

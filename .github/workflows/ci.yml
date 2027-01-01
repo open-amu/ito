@@ -211,6 +211,23 @@ jobs:
         if: always()
         run: ccache --show-stats
 
+  android:
+    name: Mobile engine (Android arm64)
+    needs: plan
+    if: needs.plan.outputs.native == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-native
+      - name: Prepare the arm64 toolchain
+        run: |
+          rustup target add aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;27.2.12479018'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Link and inspect the Android engine
+        run: ./tools/check.sh mobile aarch64-linux-android
+
   platforms:
     name: Platform ${{ matrix.target }} (release)
     needs: plan
@@ -341,6 +358,8 @@ jobs:
       darwin: ${{ steps.darwin.outcome }}
       ios: ${{ steps.ios.outcome }}
       simulator: ${{ steps.simulator.outcome }}
+      device_engine: ${{ steps.device_engine.outcome }}
+      sim_engine: ${{ steps.sim_engine.outcome }}
       core: ${{ steps.core.outcome }}
       debug: ${{ steps.debug.outcome }}
       release: ${{ steps.release.outcome }}
@@ -381,13 +400,21 @@ jobs:
         id: release
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' && needs.plan.outputs.macos_release == 'true' }}
         run: ./tools/check.sh native --release
+      - name: Link and inspect the iOS engine
+        id: device_engine
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+        run: ./tools/check.sh mobile aarch64-apple-ios
+      - name: Load and reopen the engine in a disposable simulator
+        id: sim_engine
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+        run: ./tools/check.sh mobile aarch64-apple-ios-sim --exercise
       - name: Report native object reuse
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
         run: ccache --show-stats
 
   result:
     name: CI result
-    needs: [plan, core, core_replay, windows_core, native, network, platforms, windows_release, windows_address, macos]
+    needs: [plan, core, core_replay, windows_core, native, network, platforms, android, windows_release, windows_address, macos]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

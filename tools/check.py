@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = {
     "baseline": ("-m", "bench.baseline.run"),
     "native": ("tools/native/check.py",),
+    "bindings": ("tools/native/bindings.py",),
+    "mobile": ("tools/native/mobile.py",),
     "network": ("tools/native/network.py",),
     "platform": ("tools/network/platforms.py",),
     "windows-writeback": ("-m", "bench.file_io.stalls"),

@@ -18,6 +18,8 @@ import check
 class EntryTests(unittest.TestCase):
     def test_dispatch_forwards_arguments_and_never_enters_core(self):
         for args, script in (
+            (["bindings"], ["tools/native/bindings.py"]),
+            (["mobile", "aarch64-apple-ios-sim"], ["tools/native/mobile.py"]),
             (["native", "--mounted-data"], ["tools/native/check.py"]),
             (["platform", "x86_64-pc-windows-msvc", "--exercise"], ["tools/network/platforms.py"]),
             (["windows-writeback", "--run"], ["-m", "bench.file_io.stalls"]),
