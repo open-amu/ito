@@ -7,17 +7,10 @@ use std::fmt::Write;
 
 pub(super) fn encode(origin: &Endpoint<'_>, request: &Announce) -> Result<String> {
     let mut wire = String::from("GET ");
-    if !origin.target.starts_with('/') {
-        wire.push('/');
-    }
+    let (prefix, suffix) = crate::endpoint::http_target(origin.target);
+    wire.push_str(prefix);
     wire.push_str(origin.target);
-    if let Some((_, query)) = origin.target.split_once('?') {
-        if !query.is_empty() && !query.ends_with('&') {
-            wire.push('&');
-        }
-    } else {
-        wire.push('?');
-    }
+    wire.push_str(suffix);
     for (name, digest) in [
         ("info_hash=", request.info_hash),
         ("&peer_id=", request.peer_id),

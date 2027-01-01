@@ -28,7 +28,7 @@ use ito_ports::network::{
 
 use deadline::Deadline;
 use endpoint::Endpoint;
-pub use endpoint::{MAX_DNS_ANSWERS, Resolver};
+pub use endpoint::{MAX_DNS_ANSWERS, Resolver, TrackerSpelling, check_tracker_edit, tracker_site};
 
 type Result<T> = std::result::Result<T, TrackerError>;
 const MAX_CALLS: usize = 4;

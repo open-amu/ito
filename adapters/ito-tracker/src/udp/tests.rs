@@ -36,6 +36,16 @@ fn each_message_has_a_separate_transaction_and_uses_network_byte_order() {
 }
 
 #[test]
+fn only_the_default_udp_targets_omit_url_data() {
+    let packet = |target| wire::announce(&sample(Udp), target, 7).expect("announce");
+    let default = packet("");
+    assert!(default == packet("/announce"));
+    assert!(default != packet("/"));
+    assert!(default != packet("/Announce"));
+    assert!(default != packet("/announce?opaque=One"));
+}
+
+#[test]
 fn transfer_port_is_big_endian_and_never_displaces_url_data() {
     for port in [0, 1024, 51413, u16::MAX] {
         let mut request = sample(Udp);

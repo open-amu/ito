@@ -1,9 +1,11 @@
 //! Validate the exact origin before connecting. DNS answers are checked as
 //! a set, then one numeric destination is pinned for the whole transaction.
 
+mod site;
+pub use site::{TrackerSpelling, check_tracker_edit, tracker_site};
+
 use super::{Result, TrackerError, TrackerProtocol};
 use ito_domain::AddressScope;
-use ito_ports::sources::{MAX_SOURCE_BYTES, SourceKind};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 
 /// Upper bound for a complete trusted IPv4 answer, before deduplication.
@@ -28,24 +30,32 @@ pub(super) struct Endpoint<'a> {
     port: u16,
 }
 
+// The address clock and both encoders must agree about bytes added to
+// or omitted from the supplied request target.
+pub(super) fn http_target(target: &str) -> (&'static str, &'static str) {
+    let prefix = if target.starts_with('/') { "" } else { "/" };
+    let suffix = match target.split_once('?') {
+        None => "?",
+        Some((_, query)) if !query.is_empty() && !query.ends_with('&') => "&",
+        Some(_) => "",
+    };
+    (prefix, suffix)
+}
+
+pub(super) fn udp_target(target: &str) -> &str {
+    if target == "/announce" { "" } else { target }
+}
+
 impl<'a> Endpoint<'a> {
     pub(super) fn parse(url: &'a str, protocol: TrackerProtocol) -> Result<Self> {
-        if url.len() > MAX_SOURCE_BYTES {
-            return Err(TrackerError::Limit);
-        }
-        if !SourceKind::Tracker.accepts_endpoint(url) {
-            return Err(TrackerError::Invalid);
-        }
-        let (scheme, rest) = url.split_once("://").ok_or(TrackerError::Invalid)?;
-        let name = match protocol {
-            TrackerProtocol::Http => "http",
-            TrackerProtocol::Https => "https",
-            TrackerProtocol::Udp => "udp",
-        };
-        if !scheme.eq_ignore_ascii_case(name) {
+        let (actual, authority, target) = site::split(url)?;
+        if actual != protocol {
             return Err(TrackerError::Forbidden);
         }
-        let (authority, target) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+        Self::origin(protocol, authority, target)
+    }
+
+    fn origin(protocol: TrackerProtocol, authority: &'a str, target: &'a str) -> Result<Self> {
         if authority.starts_with('[') {
             return Err(TrackerError::Forbidden);
         }
