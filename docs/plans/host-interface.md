@@ -88,7 +88,7 @@
 
 [复检提速](../../.agent/evidence/engine-recheck.md)已完成。[换容器接手未封存任务](host-interface/reopening.md#容器重启)已在 Linux arm64 的 Btrfs 和 Linux x64 的三种文件系统上验证。Windows 11 x64 在本地 NTFS 上的[实测范围](../../.agent/evidence/windows-exit-proof.md)单独记录。公开种子还能通过[共用的 DHT 和 PEX](host-interface/network.md)找人。
 
-应用已经可以持有并共享四个对象。Ito 负责在时限内重试短暂的拒绝，空闲后再读时重新核对权限和文件。配置订阅从完整列表开始，每次拉取都确认上一份更新。[应用提交任务](../guides/embedding.md#提交操作)时指定最初的选集，暂停、继续、改选和移除可以按目标状态重复调用。[主动复检](host-interface/unblocking.md#主动重新核对)保留运行或暂停意图。
+应用可以跨线程共享配置、客户端、订阅、播放读者和[导出请求](../design/export-and-delete.md)。Ito 负责在时限内重试短暂的拒绝，空闲后再读时重新核对权限和文件。配置订阅从完整列表开始，每次拉取都确认上一份更新。[应用提交任务](../guides/embedding.md#提交操作)时指定最初的选集，暂停、继续、改选和移除可以按目标状态重复调用。[主动复检](host-interface/unblocking.md#主动重新核对)保留运行或暂停意图。
 
 2026-12-29 完成可行性研究后，维护者确定了以下四项安排。
 

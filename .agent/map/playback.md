@@ -89,7 +89,8 @@ and returns `Closed` to waiting readers.
   if the original pins passed audit at failure. [Parking](../../crates/ito-profile/src/coordinator/parking.rs)
   delays retries for one and two seconds, then suspends this intent after a third damaged
   retirement. Only one minute of healthy, complete samples from the same writer clears
-  earlier failures. Slow checks and repairs do not count. A new intent or reopen resets the limit.
+  earlier failures. Slow checks and repairs do not count. A new download intent or reopen resets the limit.
+  [Sharing edits alone](../../crates/ito-profile/src/coordinator/parking/tests/sharing.rs) preserve the count.
 - Never fill holes with zeros and never expose neighbouring files.
 - [Owned delivery](../../crates/ito-runtime/src/playback/owned.rs) transfers the window's reservation
   with the bytes. Recheck the original grant in storage, then check cancellation immediately

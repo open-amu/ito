@@ -25,7 +25,7 @@ decided, why, and what would justify opening it again.
 | [saved-files](saved-files.md) | Keep private support files and pinned visible names under one root and one claim |
 | [torrent-names](torrent-names.md) | Bind portable names to native slots and retain only the title on release |
 | [list-updates](list-updates.md) | One managed list position through paging, pruning and transient observations |
-| [managed-waits](managed-waits.md) | One deadline per managed call, renewable custody only on verified delivery |
+| [managed-waits](managed-waits.md) | One deadline per admission, renewable custody only on verified delivery |
 | [no-direct-reads](no-direct-reads.md) | Read alerts for live writers and verified, pinned groups after retirement |
 | [reads-through-own-handles](reads-through-own-handles.md) | All driver I/O goes through file handles that Ito verified |
 | [playback-decision-reuse](playback-decision-reuse.md) | One successful authorization is reused while the store is unchanged |

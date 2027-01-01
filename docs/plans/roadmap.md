@@ -43,7 +43,7 @@
 - [x] [Windows 移植](windows-port.md)，支持 Windows 11 x64 的本地 NTFS。
 - [x] [受管配置](managed-profile.md)已能自行推动任务，公开种子断开后可以重新连接已知对端。
 - [x] [任务状态](task-status.md)保留上次存盘的选集进度，也能显示实时进度、速度和等待原因。
-- [ ] [宿主接口](host-interface.md)：一次添加、自动重试和续期、用正常的名字保存文件、受阻后能解开、DHT 和 PEX，以及更快的重新打开
+- [x] [宿主接口](host-interface.md)已接入一次添加、自动重试和续期、可读文件名、解除阻塞、DHT 和 PEX。已标记的方法能生成 Kotlin 和 Swift 代码并通过编译。
 - [ ] [会话、排队和做种](sessions-and-seeding.md)：下完就能播放，没有来源的任务让位，一个会话给很多种子做种
 - [ ] [任务管理](task-management.md)：多个保存目录、排队顺序、单任务限速和跟踪器管理
 - [x] [边下边播时的重复下载](playback-cancels.md)，已测量受管宿主首次读取和拖动后的等待时间，以及多收的字节数。是否调整调度留给维护者决定。

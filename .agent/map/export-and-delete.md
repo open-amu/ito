@@ -10,6 +10,7 @@ from the [managed claim](files.md) to the last cleanup result. See the
    task, file and absolute spelling. Only `run` opens files. The
    [scheduler](../../crates/ito-runtime/src/scheduler/permit.rs) admits one copy or
    inspection per profile and keeps the permit until the target closes.
+   A refused target open returns the slot before the next attempt.
 2. [The reader](../../crates/ito-profile/src/playback/reader/export.rs) checks
    completion for that member, the selection, execution and version. Keep the
    original grant through delivery and renew physical custody even at empty EOF.

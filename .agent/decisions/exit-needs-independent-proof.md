@@ -91,7 +91,7 @@ independently of exclusion.
 
 **Coverage.** Linux lock format v3 adds a checksum-covered digest of the ordered device and sequence
 pairs. Fixed size keeps in-place publication possible as membership changes. A zero digest means
-unavailable. Older records grant no proof. The database stays at v16 and macOS keeps lock format v2.
+unavailable. Older records grant no proof. This lock change needed no migration beyond v16. macOS keeps lock format v2.
 [Windows v1](../../adapters/ito-sqlite/src/process_lock/file/record/windows.rs) has 100 bytes.
 The 56-byte common prefix holds the floor, random mark and binding. Append a 32-bit PID and
 64-bit creation FILETIME, both big-endian. Zero both on release. SHA-256 covers the domain

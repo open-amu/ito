@@ -43,7 +43,7 @@ separately from local checks.
 
 ## Native prerequisites
 
-CMake 3.20 or newer, Python 3.9 or newer, a C++17 compiler, and the Rust toolchain from
+CMake 3.20 or newer, Python 3.11, a C++17 compiler, and the Rust toolchain from
 [rust-toolchain.toml](../../rust-toolchain.toml). Fetch everything once while online:
 
 ```sh

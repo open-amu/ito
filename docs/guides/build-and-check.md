@@ -4,7 +4,7 @@
 
 ## 只编译核心部分
 
-不需要 libtorrent。准备好 rustup、C 编译器和 Python 3.9 以上，然后：
+不需要 libtorrent。准备好 rustup、C 编译器和 Python 3.11，然后：
 
 ```sh
 rustup toolchain install

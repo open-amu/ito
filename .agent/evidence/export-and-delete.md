@@ -116,6 +116,12 @@ covers seven phases, four observations and both acknowledgement states.
   `6366b520` all 33 slot tests passed. The old binding, claim and two
   network shares survived the failed shutdown.
 
+At `e83759ab` in the combined tree, an [exclusive parent lock](../../crates/ito-profile/src/export/tests.rs)
+forced target admission to wait. The first competing reservation saw the
+only slot still in use. Opening the target under the same retry deadline
+as the copy slot released that slot before sleeping. All 12 export tests
+passed with the new check on macOS arm64 APFS.
+
 ## Limits
 
 Windows received MSVC cross-compilation checks only. These results do not

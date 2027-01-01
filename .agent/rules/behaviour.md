@@ -20,7 +20,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - Only explicit creation mints a profile. Discovery refuses missing data and a mismatched expected owner.
   Restore preserves the displaced database and advances past both known storage epochs. Preserve unsent sessions and advance the same instance after dispatch.
 - A receipt confirms committed acceptance only. A timeout or missing receipt gives no proof about an external action.
-- A managed call retries only definite refusals within one budget. Exhaustion returns `Busy` without acceptance. Report an [action](../decisions/host-feedback.md) that distinguishes refusal from an uncertain result.
+- A managed call retries only definite refusals within one budget. After admission a streaming export budgets each verified read and store operation separately. Exhaustion returns `Busy` without acceptance. Report an [action](../decisions/host-feedback.md) that distinguishes refusal from an uncertain result.
 - For an unknown outcome look up the receipt or replay the identical request and window. Shutdown cannot turn it into a refusal.
 - Authorization is checked on every access, before replay. Only the host supplies the caller. Task limits count claims through release and never grant access.
 - [Add](../decisions/host-task-id.md) commits the key, first intent including uploads, metainfo, sources, names, pinned choice and receipt together. Match the original even after release or restore.
@@ -59,7 +59,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - A managed list starts or rebuilds at one position. Each pull confirms the prior update. Live observations cannot precede replay of their revision.
 - A concurrent pull or read on the same managed handle returns `Busy`. Shutdown takes precedence, rejects calls, wakes waiters with `Closed` and stops announcements.
 - `cancel` is repeatable, returns immediately and wakes callers waiting for events or playback replies. A queued or running database read must finish, even on a stalled disk.
-  The interrupted call returns `Cancelled` without delivering a list update, moving the cursor or changing the buffer. A copy already started finishes normally.
+  An interrupted pull or read returns `Cancelled` without a list update, cursor change or buffer change. A buffer copy already started finishes normally. Cancelling an export after issue can leave `OutcomeUnknown`.
 - Backups use a dedicated connection in turn. Shutdown callers share one result. Each deadline covers both readers. Timeout retains ownership for retry. Drop cannot certify shutdown.
 - The same driver resumes with a new session epoch, and only after the old writer is proven to have stopped.
 - Retirement requires a verified close or independent exit, plus exclusive custody. Transfer the full

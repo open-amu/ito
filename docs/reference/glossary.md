@@ -11,7 +11,7 @@
 | 受管配置 | `ManagedProfile` | 管理数据库、保存目录、任务线程和关闭流程的入口 |
 | 配置客户端 | `ProfileClient` | 一位已授权用户操作配置的入口 |
 | 配置订阅 | `Subscription` | 应用持有的一条[订阅](../design/subscriptions.md)，每次拉取都会确认上一份更新 |
-| 主动取消 | `cancel`、`ProfileError::Cancelled` | 结束一条订阅或一个播放读者，唤醒正在等待的调用 |
+| 主动取消 | `cancel`、`ProfileError::Cancelled` | 结束一次订阅、读取或导出。已发出改名许可时需按原路径核对结果 |
 | 受管配置关停 | `ManagedProfile::shutdown` | 停止整个配置。等待中的读取和拉取收到 `ProfileError::Closed` |
 | 应用任务编号 | `HostTaskId` | 应用为一次添加起的 UUID，同一配置和用户下唯一 |
 | 添加选项、文件选择 | `AddOptions`、`FileChoice` | 要下载的完整集合、初始运行要求和上传策略 |
