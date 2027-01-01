@@ -1,6 +1,8 @@
 //! A queued policy may be cancelled. An uncertain receipt still belongs
 //! to the original request, even after its caller drops the reply.
 
+mod deletion;
+
 use super::*;
 use crate::scheduler::{Capacity, Limits};
 use ito_domain::{

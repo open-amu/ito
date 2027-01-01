@@ -96,17 +96,9 @@ impl<'a, S: DeletionStore> Deletion<'a, S> {
             &current
         };
         let plan = ito_engine::plan_remove(remove, Some(snapshot))?;
-        match self.store.commit_deletion(request, plan, files) {
-            Ok(receipt) => Ok(receipt),
-            Err(StoreFailure::OutcomeUnknown) => self
-                .store
-                .receipt(request.scope, remove.request)
-                .ok()
-                .flatten()
-                .filter(|r| r.task == remove.task && r.window == request.window)
-                .ok_or_else(|| StoreFailure::OutcomeUnknown.into()),
-            Err(error) => Err(error.into()),
-        }
+        // Only an exact replay can compare the consent tag and all members.
+        // A generic receipt for the same task and window is insufficient.
+        Ok(self.store.commit_deletion(request, plan, files)?)
     }
 
     /// Current per-member results. A removal receipt alone proves no erase.
