@@ -39,7 +39,10 @@ impl ProfileClient {
         }
         Ok(info)
     }
+}
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
+impl ProfileClient {
     /// Request this complete set of files. A duplicate choice, including
     /// one still waiting for readback, leaves the control version unchanged.
     pub fn select(
@@ -63,7 +66,9 @@ impl ProfileClient {
     pub fn recheck(&self, task: TaskId) -> Result<ControlVersion, ProfileError> {
         self.selection(task, None, None)
     }
+}
 
+impl ProfileClient {
     fn request_recheck(
         &self,
         submission: &mut Submission,

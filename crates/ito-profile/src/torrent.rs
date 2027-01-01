@@ -19,6 +19,7 @@ use std::sync::Arc;
 /// use ito_profile::Torrent;
 /// fn change(t: &mut Torrent, other: Torrent) { t.info = other.info; }
 /// ```
+#[cfg_attr(feature = "bindings", derive(uniffi::Object))]
 pub struct Torrent {
     pub(crate) info: Original,
     pub(crate) sources: SourceList,
@@ -57,8 +58,10 @@ impl std::fmt::Debug for Torrent {
     }
 }
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
 impl Torrent {
     /// Reject incomplete v2 proof material before asking the host to select files.
+    #[cfg_attr(feature = "bindings", uniffi::constructor)]
     pub fn parse(input: &[u8]) -> Result<Self, ProfileError> {
         let (info, sources) = Metainfo::extract(input)?;
         let (bytes, layout) = info.for_manifest(FIRST)?;
@@ -69,7 +72,9 @@ impl Torrent {
             names,
         })
     }
+}
 
+impl Torrent {
     /// Cleaned name, at most 255 UTF-8 bytes.
     pub fn title(&self) -> &str {
         self.names.title()
@@ -84,6 +89,7 @@ impl Torrent {
 /// The caller owns these names. A selection or byte count cannot grant
 /// playback. Read through the profile to verify pieces before delivery.
 #[derive(Clone, Eq, PartialEq)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 pub struct FileEntry {
     /// One-based slot from the torrent, excluding padding from the list.
     pub file_id: FileId,
@@ -102,6 +108,7 @@ pub struct FileEntry {
     pub verified_bytes: Option<u64>,
 }
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
 impl ProfileClient {
     /// List the authorized files at one revision. An empty list after
     /// release is final. A later request cannot restore erased names.

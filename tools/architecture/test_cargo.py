@@ -157,6 +157,15 @@ class CargoArchitectureTests(unittest.TestCase):
                            "ito-fs", "ito-libtorrent", "ito-aria2", "ito-gopeed"):
                 self.check_edge(host, target, allowed=False)
 
+    def test_only_the_profile_uses_the_binding_adapter_and_ffi_only_reexports_it(self):
+        self.check_edge("ito-profile", "ito-uniffi", allowed=True)
+        self.check_edge("ito-uniffi", "ito-profile", allowed=False)
+        for crate in ("ito-domain", "ito-ports", "ito-engine", "ito-runtime", "ito-ffi"):
+            self.check_edge(crate, "ito-uniffi", allowed=False)
+            self.check_edge("ito-uniffi", crate, allowed=False)
+        for crate in ("ito-domain", "ito-ports", "ito-engine"):
+            self.check_edge("ito-ffi", crate, allowed=False)
+
     def test_the_vault_stays_outside_storage_runtime_and_transfer_drivers(self):
         self.check_edge("ito-credentials", "ito-ports", allowed=True)
         for peer in ["ito-sqlite", "ito-fs", "ito-runtime", "ito-libtorrent", "ito-lt-sys"]:

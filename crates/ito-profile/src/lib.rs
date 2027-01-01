@@ -5,6 +5,15 @@
 #![forbid(unsafe_code)]
 #![cfg(feature = "native")]
 
+#[cfg(feature = "bindings")]
+extern crate ito_uniffi as uniffi;
+#[cfg(feature = "bindings")]
+uniffi::setup_scaffolding!();
+#[cfg(feature = "bindings")]
+mod bindings;
+#[cfg(feature = "bindings")]
+pub use bindings::{NetworkInputs, NetworkReceipt, OpenInputs, SharingInputs};
+
 mod announce;
 mod client;
 mod coordinator;

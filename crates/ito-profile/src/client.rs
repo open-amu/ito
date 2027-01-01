@@ -29,6 +29,7 @@ use std::sync::Arc;
 /// fn replace(client: &mut ProfileClient, other: &ProfileClient) { client.scope = other.scope(); }
 /// ```
 #[derive(Clone)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Object))]
 pub struct ProfileClient {
     pub(crate) shared: Arc<Shared>,
     pub(crate) scope: Scope,

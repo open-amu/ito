@@ -1,0 +1,19 @@
+[package]
+name = "ito-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[features]
+default = []
+bindings = ["dep:ito-profile"]
+
+[dependencies]
+ito-profile = { workspace = true, features = ["bindings"], optional = true }

@@ -19,6 +19,7 @@ pub(super) fn managed(policy: &SharingPolicy) -> Result<SharingIntent, ProfileEr
         .ok_or(ProfileError::UnsupportedSharing)
 }
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
 impl ProfileClient {
     /// Set the upload policy, even while queued or paused. This commits the
     /// intent only. Observe the upload state separately in the task view.

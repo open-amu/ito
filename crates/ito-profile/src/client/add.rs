@@ -11,6 +11,7 @@ use std::num::NonZeroU64;
 
 /// Choose all payloads or a nonempty set of their IDs. Padding cannot be selected.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Enum))]
 pub enum FileChoice {
     /// All payloads. The same admission limit applies as for an explicit list.
     All,
@@ -25,6 +26,7 @@ pub enum FileChoice {
 /// let options = AddOptions::new(FileChoice::All).paused();
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 pub struct AddOptions {
     files: FileChoice,
     start: Start,
@@ -94,6 +96,7 @@ impl AddOptions {
 
 /// The original committed addition, independent of the task's current state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 pub struct AddReceipt {
     /// Use this task ID for subsequent calls.
     pub task: TaskId,
@@ -105,6 +108,7 @@ pub struct AddReceipt {
     pub sequence: NonZeroU64,
 }
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
 impl ProfileClient {
     /// Add a torrent in one transaction. Save your application key before
     /// calling. Retry with the same key, torrent and options after interruption.

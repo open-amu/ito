@@ -1,0 +1,22 @@
+[package]
+name = "ito-uniffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+bindings = ["dep:uniffi", "uniffi/macro-scaffolding"]
+generate = ["dep:uniffi", "uniffi/cli"]
+
+[dependencies]
+uniffi = { workspace = true, optional = true }
+
+[[bin]]
+name = "ito-bindgen"
+path = "src/generate.rs"
+required-features = ["generate"]

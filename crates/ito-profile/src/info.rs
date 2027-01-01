@@ -6,6 +6,7 @@ use crate::{Driver, NetworkCapabilities};
 /// Build information available before opening any profile. Actual network
 /// eligibility also depends on the task, conditions and available sources.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "bindings", derive(uniffi::Record))]
 pub struct EngineInfo {
     /// Version of the managed engine package.
     pub engine_version: String,
@@ -16,6 +17,7 @@ pub struct EngineInfo {
 }
 
 /// Inspect this build without acquiring a profile, keys or network resources.
+#[cfg_attr(feature = "bindings", uniffi::export)]
 pub fn info() -> EngineInfo {
     EngineInfo {
         engine_version: env!("CARGO_PKG_VERSION").into(),

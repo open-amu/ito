@@ -41,6 +41,7 @@ use std::{
 /// use ito_profile::ManagedProfile;
 /// fn detach(profile: ManagedProfile) { drop(profile.coordinator); }
 /// ```
+#[cfg_attr(feature = "bindings", derive(uniffi::Object))]
 pub struct ManagedProfile {
     shared: Arc<Shared>,
     coordinator: Mutex<CoordinatorState>,
@@ -84,7 +85,10 @@ impl ManagedProfile {
             changed: Condvar::new(),
         })
     }
+}
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
+impl ManagedProfile {
     /// Identity to compare with an optional expected value on later opens.
     pub fn profile_id(&self) -> ProfileId {
         self.shared.store.history().profile
@@ -106,7 +110,9 @@ impl ManagedProfile {
     pub fn revoke(&self, principal: PrincipalId) -> Result<(), ProfileError> {
         self.shared.call(|| self.shared.revoke(principal))
     }
+}
 
+impl ManagedProfile {
     /// Initialize the profile keys or replace the encryption key for future
     /// additions. Keep every old slot for current tasks and backups. A failed
     /// insertion may leave an unused key. Never remove or reuse that slot.
