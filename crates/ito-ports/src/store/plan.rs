@@ -4,6 +4,8 @@ mod authority;
 mod checkpoint;
 mod commands;
 mod creation;
+mod deletion;
+mod export;
 mod host;
 mod metadata;
 mod metainfo;
@@ -13,6 +15,7 @@ mod session;
 mod sharing;
 
 pub use authority::WriteAuthority;
+pub use export::ExportGuard;
 pub use metadata::MetadataGuard;
 pub use metainfo::MetainfoGuard;
 pub use session::SessionGuard;

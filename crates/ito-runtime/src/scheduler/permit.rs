@@ -198,3 +198,35 @@ impl Drop for DrainSlot<'_> {
         self.0.drained.notify_all();
     }
 }
+
+/// A profile has one external directory walk and one copy buffer at a time.
+/// The ordinary permit makes shutdown wait through inspection, including
+/// when the source has already been released.
+pub(crate) struct ExportSlot(Permit);
+
+impl Scheduler {
+    pub(crate) fn export_slot(&self) -> Result<ExportSlot, StoreFailure> {
+        // Two 64 KiB blocks plus the directory walk and publication record.
+        // Charge clone admission separately for its brief layout lookup.
+        // A retained layout reservation would starve the direct reader.
+        let permit = self.ordinary(256 * 1024)?;
+        let mut ledger = self.ledger()?;
+        if ledger.exporting {
+            return Err(StoreFailure::Busy);
+        }
+        ledger.exporting = true;
+        Ok(ExportSlot(permit))
+    }
+}
+
+impl Drop for ExportSlot {
+    fn drop(&mut self) {
+        self.0
+            .scheduler
+            .0
+            .ledger
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .exporting = false;
+    }
+}

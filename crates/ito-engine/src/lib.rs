@@ -23,9 +23,11 @@
 pub mod checkpoint;
 mod commands;
 pub mod control;
+pub mod deletion;
 mod dispatch;
 pub mod drive;
 mod error;
+pub mod export;
 pub mod network;
 pub mod playback;
 mod reconcile;

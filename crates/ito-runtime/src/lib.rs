@@ -22,7 +22,11 @@ pub use checkpoint::{
 };
 mod clock;
 mod control;
+mod deletion;
+pub use deletion::Deletion;
 mod delivery;
+mod export;
+pub use export::Export;
 mod files;
 mod network;
 pub mod playback;

@@ -12,6 +12,7 @@ use super::{Capacity, Limits};
 pub(super) struct Ledger {
     pub(super) sealed: bool,
     pub(super) file_drain: bool,
+    pub(super) exporting: bool,
     pub(super) admissions: super::admission::Admissions,
     pub(super) sending: Vec<Binding>,
     ordinary: Capacity,
