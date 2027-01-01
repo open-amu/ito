@@ -3,6 +3,7 @@
 
 pub(crate) mod backup;
 mod commands;
+pub(crate) mod interruption;
 pub(crate) use commands::{
     host_id, next_window, receipt, reselect_writer, selection_receipt, unselected, window,
 };

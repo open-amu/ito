@@ -72,7 +72,13 @@ fn a_sparse_choice_audits_the_last_selected_file_under_its_own_grant() {
     let first = app
         .shared
         .playback
-        .enqueue(&app.shared, group, files[2], Instant::now() + TIMEOUT, None)
+        .enqueue(
+            &app.shared,
+            group,
+            ReaderFile::Playback(files[2]),
+            Instant::now() + TIMEOUT,
+            None,
+        )
         .expect("join current worker");
     let (second, resume) = gate(&app);
     release.send(()).expect("open and scan another piece");
@@ -83,7 +89,7 @@ fn a_sparse_choice_audits_the_last_selected_file_under_its_own_grant() {
         .expect("reply")
         .expect("open");
     assert!(Arc::ptr_eq(&lease.wake, &wake));
-    let reader = PlaybackReader::new(&app.shared, group, files[2], lease);
+    let reader = PlaybackReader::new(&app.shared, group, ReaderFile::Playback(files[2]), lease);
     let (copied, wait) = sync_channel(1);
     *wake.after_reply.lock().expect("before scan") = Some(Box::new(move || {
         wait.recv_timeout(TIMEOUT).expect("copy complete");

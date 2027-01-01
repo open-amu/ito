@@ -2,12 +2,11 @@
 //! Only the worker's current lease can authorize a read.
 
 mod delivery;
+mod export;
 mod requests;
 pub(super) use requests::{ReadRequest, Requests};
 
-use super::{
-    FileId, Group, PlaybackWake, ProfileClient, ProfileError, Shared, StoreFailure, wake::Interrupt,
-};
+use super::{Group, PlaybackWake, ProfileError, ReaderFile, Shared, StoreFailure, wake::Interrupt};
 use ito_runtime::playback::PlaybackBuffer;
 use std::{
     sync::{
@@ -38,26 +37,6 @@ struct ReaderLease {
     renewal: Option<Arc<()>>,
 }
 
-// Keep admission closed through authorization and delivery, even after
-// the worker has dropped its sender. No lock spans either operation.
-struct ReadCall<'a>(&'a PlaybackReader);
-
-impl Drop for ReadCall<'_> {
-    fn drop(&mut self) {
-        if let Some(current) = self
-            .0
-            .requests
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_mut()
-        {
-            current.renewal = None;
-            current.waiting = None;
-        }
-        self.0.reading.store(false, Ordering::Release);
-    }
-}
-
 /// One file under one grant and intent. A successful delivery renews the
 /// lease for thirty seconds. After idle expiry a read acquires a fresh
 /// lease. Cancel or drop to wake a waiting caller. The worker releases
@@ -76,7 +55,7 @@ impl Drop for ReadCall<'_> {
 pub struct PlaybackReader {
     shared: Weak<Shared>,
     group: Group,
-    file: FileId,
+    file: ReaderFile,
     reading: AtomicBool,
     cancelled: Arc<AtomicBool>,
     requests: Mutex<Option<ReaderLease>>,
@@ -86,7 +65,7 @@ impl PlaybackReader {
     pub(super) fn new(
         shared: &Arc<Shared>,
         group: Group,
-        file: FileId,
+        file: ReaderFile,
         lease: Arc<Requests>,
     ) -> Self {
         Self {
@@ -116,23 +95,14 @@ impl PlaybackReader {
     ) -> Result<ReadStatus, ProfileError> {
         let shared = self.shared.upgrade().ok_or(ProfileError::Closed)?;
         shared.check_admission()?;
-        if self.reading.swap(true, Ordering::Acquire) {
-            return Err(StoreFailure::Busy.into());
-        }
-        let _call = ReadCall(self);
+        let _call = self.begin_read()?;
         let deadline = Instant::now()
             .checked_add(timeout)
             .ok_or(StoreFailure::OutOfRange)?;
         let result = shared.call_until(deadline, || {
             let mut lease = self.current(|current| Arc::clone(&current.lease))?;
             if lease.expired()? {
-                let client = ProfileClient {
-                    shared: Arc::clone(&shared),
-                    scope: self.group.scope,
-                };
-                let (_, next) = client.acquire(self.group.task, self.file, deadline, Some(self))?;
-                self.current(|current| current.lease = Arc::clone(&next))?;
-                lease = next;
+                lease = self.renew(&shared, deadline)?;
             }
             if timeout.is_zero() {
                 return Ok(ReadStatus::TimedOut);

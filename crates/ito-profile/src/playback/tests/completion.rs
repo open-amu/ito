@@ -4,6 +4,7 @@
 mod cancellation;
 mod direct;
 mod expiry;
+mod export;
 #[cfg(unix)]
 mod handoff;
 mod pressure;

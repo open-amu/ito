@@ -32,6 +32,23 @@ struct Group {
     direct: bool,
 }
 
+// Playback may renew the same file under a new writer. An export can
+// renew only under its exact original grant, even after a repair.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ReaderFile {
+    Playback(FileId),
+    Export(ito_ports::playback::PlaybackGrant),
+}
+
+impl ReaderFile {
+    fn file_id(self) -> FileId {
+        match self {
+            Self::Playback(file) => file,
+            Self::Export(grant) => grant.file.file_id(),
+        }
+    }
+}
+
 struct PlaybackWorker {
     group: Group,
     wake: Arc<PlaybackWake>,

@@ -4,6 +4,9 @@
 use super::*;
 use ito_ports::network::NetworkDriver;
 
+#[cfg(test)]
+mod tests;
+
 impl SessionWorker<'_> {
     // Use the binding only as a lookup key. A live control snapshot already
     // includes current intent, ownership and any earlier delivery in flight.
@@ -103,8 +106,43 @@ impl SessionWorker<'_> {
             }
             // Before the dispatch grant there is no writer to retire.
             // A fresh snapshot decides whether dispatch is still allowed.
-            ProfileError::Storage(StoreFailure::Unavailable) if action == DriveAction::Dispatch => {
-                self.hold_files(binding);
+            ProfileError::Storage(StoreFailure::Unavailable | StoreFailure::Unauthorized)
+                if action == DriveAction::Dispatch =>
+            {
+                // Restoring a backup can expose a missing checkpoint or a
+                // foreign replacement under the old name. A storage failure
+                // after the actual grant belongs to creation recovery.
+                #[cfg(test)]
+                {
+                    let gate = self
+                        .shared
+                        .refused_dispatch
+                        .lock()
+                        .expect("dispatch")
+                        .take();
+                    if let Some(gate) = gate {
+                        gate();
+                    }
+                }
+                let latest = reread(self.shared, || self.shared.task(self.task_id))?;
+                if latest.execution() != task.execution()
+                    || latest.last_attempt() != task.last_attempt()
+                    || binding.is_some()
+                    || !latest.writers().is_empty()
+                {
+                    return Err(error);
+                }
+                match latest.creation() {
+                    // A removal can win during the failed open. Replan the
+                    // new intent even when this worker now owns shutdown.
+                    Creation::Ready | Creation::Superseded
+                        if latest.control_version() != task.control_version() =>
+                    {
+                        return Ok(DriveOutcome::Done);
+                    }
+                    Creation::Ready => self.hold_files(None),
+                    _ => return Err(error),
+                }
             }
             // A stopped binding or superseded create only needs the
             // exclusive drain. During close no coordinator can retry it.

@@ -2,16 +2,59 @@
 //! Decide whether to deliver only after the caller receives its own reply.
 
 use super::{PlaybackReader, ProfileError, ReadStatus, Reply, Requests, Shared, StoreFailure};
+use crate::ProfileClient;
 use ito_runtime::WorkerError;
 use std::{
     sync::{
+        Arc, PoisonError,
         atomic::Ordering,
         mpsc::{Receiver, RecvTimeoutError},
     },
     time::Instant,
 };
 
+// Keep admission closed through authorization and delivery, even after
+// the worker has dropped its sender. No lock spans either operation.
+pub(super) struct ReadCall<'a>(&'a PlaybackReader);
+
+impl Drop for ReadCall<'_> {
+    fn drop(&mut self) {
+        if let Some(current) = self
+            .0
+            .requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            current.renewal = None;
+            current.waiting = None;
+        }
+        self.0.reading.store(false, Ordering::Release);
+    }
+}
+
 impl PlaybackReader {
+    pub(super) fn begin_read(&self) -> Result<ReadCall<'_>, ProfileError> {
+        if self.reading.swap(true, Ordering::Acquire) {
+            return Err(StoreFailure::Busy.into());
+        }
+        Ok(ReadCall(self))
+    }
+
+    pub(super) fn renew(
+        &self,
+        shared: &Arc<Shared>,
+        deadline: Instant,
+    ) -> Result<Arc<Requests>, ProfileError> {
+        let client = ProfileClient {
+            shared: Arc::clone(shared),
+            scope: self.group.scope,
+        };
+        let (_, next) = client.acquire(self.group.task, self.file, deadline, Some(self))?;
+        self.current(|current| current.lease = Arc::clone(&next))?;
+        Ok(next)
+    }
+
     pub(super) fn receive(
         &self,
         shared: &Shared,

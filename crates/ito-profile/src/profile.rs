@@ -1,6 +1,8 @@
 //! The coordinator owns shutdown across all caller deadlines. Only the
 //! final watermark releases the process lock. Drop signals abandonment.
 
+mod deletion;
+pub use deletion::DeletionReview;
 mod network;
 mod quota;
 mod restore;

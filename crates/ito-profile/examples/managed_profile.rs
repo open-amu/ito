@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let options = ProfileOptions::new(database.join("tasks.db"), downloads)
         .wait_budget(Duration::from_secs(10));
     let profile = ManagedProfile::create(options)?;
-    let operation = add_download(&profile, &database);
+    let operation = add_download(&profile, &database, &workspace.path().join("copies"));
 
     // Drain even after a failed command. A timeout leaves this profile in charge.
     let shutdown = profile.shutdown(Duration::from_secs(20));
@@ -52,7 +52,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn Error>> {
+fn add_download(
+    profile: &ManagedProfile,
+    database: &Path,
+    copies: &Path,
+) -> Result<(), Box<dyn Error>> {
     // Set shared limits at each open. Keep this example offline.
     assert_eq!(profile.network_settings()?, NetworkSettings::CLOSED);
     let budget = NetworkSettings::new(
@@ -165,6 +169,13 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
     }
     reader.cancel();
 
+    // A request for an unfinished file must not create a destination.
+    create_private_directory(copies)?;
+    let destination = copies.join("saved");
+    let copy = client.export(receipt.task, file.file_id, &destination)?;
+    assert_eq!(copy.run(), Err(ProfileError::ReaderClosed));
+    assert!(!destination.try_exists()?);
+
     // Recheck only if the user accepts replacement of missing files.
     let accepted = client.recheck(receipt.task)?;
     let check = client.task_view(receipt.task)?;
@@ -189,6 +200,14 @@ fn add_download(profile: &ManagedProfile, database: &Path) -> Result<(), Box<dyn
         task.status.verified,
         task.record.completion()
     );
+
+    // Show the owner every allocation. Without explicit consent to delete
+    // these originals, ordinary removal keeps them.
+    let review = client.deletion_review(receipt.task)?;
+    for (id, path) in review.files() {
+        println!("Allocated file {} at {path}", id.get());
+    }
+    client.remove(review.task(), Some(review.control_version()))?;
     Ok(())
 }
 

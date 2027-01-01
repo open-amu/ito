@@ -6,6 +6,7 @@ mod intent;
 #[cfg(test)]
 mod names;
 mod request;
+pub(crate) use request::Submission;
 mod selection;
 mod sharing;
 pub use add::{AddOptions, AddReceipt, FileChoice};
