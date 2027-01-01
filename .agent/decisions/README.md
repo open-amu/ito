@@ -8,6 +8,9 @@ decided, why, and what would justify opening it again.
 | [linux-replays](linux-replays.md) | Give each core replay its own runner and overlap independent native suites within a mount |
 | [exit-needs-independent-proof](exit-needs-independent-proof.md) | Only a qualified process-lifetime lock can replace the independent process survey for an in-process writer |
 | [recorded-completion](recorded-completion.md) | Record the last seal for the effective choice and carry it only across a valid handoff |
+| [export-and-delete](export-and-delete.md) | Issue a rename once and delete only reviewed allocations after release |
+| [mobile-storage](mobile-storage.md) | Start at private app parents, retain volume checks and withhold exit proof |
+| [language-bindings](language-bindings.md) | Generate direct calls with an optional adapter and no second host |
 | [requested-recheck](requested-recheck.md) | A receipt requests fresh evidence for the current selection without changing download intent |
 | [replacing-missing-files](replacing-missing-files.md) | Preserve physical custody until a missing member has a fresh durable identity |
 | [recovery-reviews](recovery-reviews.md) | A managed caller may return reviewed facts only with independent verification |

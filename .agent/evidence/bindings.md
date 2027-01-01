@@ -1,0 +1,60 @@
+# Generated bindings and mobile engine probes
+
+2027-01-01, macOS arm64, focused debug checks during development
+of `9e93cbd2` and `1248a60e`. These checks cover the [managed bindings](../map/bindings.md),
+not an SDK, a published archive or a physical phone.
+
+## Compile the generated languages
+
+Set `KOTLINC` to the compiler, `JAVA_HOME` to its runtime and `JNA` to the
+5.18.1 jar. Run `./tools/check.sh bindings` after preparing locked native
+sources. [The command](../../tools/native/bindings.py) checks the jar digest,
+tests the checked conversions, generates from the compiled library in a new
+directory and checks all 19 method names in each language before compiling.
+
+UniFFI 0.33.0, Swift 6.4.4, Kotlin 2.4 and JBR 25. Seven Rust conversion
+tests passed. The first compiled Swift object was 636,864 bytes and the Kotlin
+jar 279,367 bytes. Kotlin emitted five redundant nullable marker warnings.
+A non-Unicode native path crosses as absent, never a substituted path.
+No generated source was edited. Borrowed playback buffers did not pass the
+Swift protocol check in the initial fixture. See [scope](../decisions/language-bindings.md).
+
+## Cross builds
+
+With the standard libraries installed, run `./tools/check.sh mobile TARGET`
+for each target. Android uses `ANDROID_NDK_HOME` for r27c, API 24. Apple
+uses the Xcode SDK. CI checks the [platform and exported symbols](../../tools/native/mobile.py).
+
+| Target | Observation |
+|---|---|
+| `aarch64-linux-android` | The first link included libc and had 4 KiB load segments. Searching the API directory first and linking for 16 KiB pages gave four 16 KiB segments and dynamic system libc, libm and libdl |
+| `aarch64-apple-ios` | SDK 27.3 rejected the original libc++ minimum. Built for iOS 15.0, device platform |
+| `aarch64-apple-ios-sim` | Separate arm64 simulator library, minimum 15.0. Linking the executable needed SystemConfiguration in addition to Security and libc++ |
+
+Add `--exercise` only for the iOS simulator. The [Swift probe](../../tools/native/mobile_ios.swift)
+created a profile, added a paused task, shut down cleanly, reopened, resumed and
+was terminated with a checkpoint and an active writer. The [runner](../../tools/native/mobile_ios.py)
+moved its own payload aside, terminated the app after removal, restored the
+file and reopened twice. Both runs refused to certify shutdown. One original
+binding and claim remained, with no exit record. Only the intent advanced
+from version 2 to 3. This does not model background suspension.
+
+In a separate Android TV API 36 arm64 experiment, a disposable instrumentation
+app without permissions loaded a single engine, checked the UniFFI ABI and
+method checksums and called `info`. The initial ready check failed. On a fresh
+emulator creation and two opens in separate processes returned
+`Storage(VerifyFiles)`, no handle and an empty output directory. A database
+was created. Locks excluded another opener and were available again.
+An independent ext4 UUID query in the same private directory returned
+`EACCES`, as did opening the filesystem root and the data ancestor. This
+was an adjacent observation, not tracing the engine. No Android download or
+shutdown was established. The disposable app is not part of this repository.
+
+## Storage boundary
+
+[SQLite tests](../../adapters/ito-sqlite/src/open/file/tests.rs) first observed
+extra lock permissions and an accepted hard link to a displaced database
+lock. The new tests passed under the ordinary umask and 0002 after giving
+the temporary fixture an explicitly private parent. The adapter keeps
+[volume identity and exit checks](../decisions/mobile-storage.md) in force.
+No mobile storage qualification follows from a successful build.

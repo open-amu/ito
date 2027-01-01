@@ -52,7 +52,7 @@
 - [x] **受阻后能解开。** 应用可以请求重新核实旧程序、清点原地还原的配置，也可以主动核对任务并补回缺失文件。证据不足时仍保留占用或冻结，见[受阻之后](host-interface/unblocking.md)。
 - [ ] **PEX 和 DHT。** 八个任务共用一套 DHT 服务，应用只打开开关，见[找到对端](host-interface/network.md)。
 - [ ] **纯 v2 种子能找到对端。** 公告、DHT 查询和握手[使用同一个标识](host-interface/network.md#pex-和纯-v2-种子)。
-- [ ] **跨语言导出。** 在 `ito-profile` 里用可选的编译开关加上导出标记，`ito-ffi` 只负责转出和打包。同时按实际接口改写 [Kotlin 接口](kotlin-sdk/api.md)。
+- [x] **跨语言导出。** `ito-profile` 可选 `bindings` 开关，`ito-ffi` 只负责转出和打包。[已标记的方法](../../.agent/map/bindings.md)生成 Kotlin、Swift 并实际编译。[Kotlin 接口](kotlin-sdk/api.md)仍属单独的 SDK 计划。
 
 每一步在同一次改动里更新[接入宿主](../guides/embedding.md)、示例程序和受影响的说明页。
 
@@ -97,4 +97,4 @@
 3. 任务移除并放开文件后仍保留标题，不保留文件名。
 4. 从受管配置里删掉 `supply_metainfo`。它只服务旧格式的任务。
 
-2026-12-30 又确定：下载的文件用正常的名字保存。接口的形状用 UniFFI 0.33.0 单独编译验证过，没有接入 Ito 的代码。
+2026-12-30 又确定：下载的文件用正常的名字保存。UniFFI 0.33.0 已能从受管配置生成代码。订阅、任务视图、播放、备份、导出副本和删除确认等仍只在 Rust 提供。

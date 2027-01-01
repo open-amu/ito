@@ -2,6 +2,7 @@
 
 ## Entry
 
+- See [export and deletion](export-and-delete.md) for copy authority before release and per-member custody after it.
 - Port: [files.rs](../../crates/ito-ports/src/files.rs) (`FileRoot`, `ManagedDriver`, `FileStore`), [files/lease.rs](../../crates/ito-ports/src/files/lease.rs), [files/managed.rs](../../crates/ito-ports/src/files/managed.rs) (`ManagedWrite`)
 - [PayloadRoot::read_group](../../crates/ito-ports/src/files/payload.rs) returns a [ManagedRead](../../crates/ito-ports/src/files/read.rs) for exact reads under a shared lock.
 - [Files](../../crates/ito-runtime/src/files.rs) owns release and [creation](../../crates/ito-runtime/src/files/creation.rs). [Files::playback](../../crates/ito-runtime/src/files/reader.rs) groups verified reads by caller, task and selection.

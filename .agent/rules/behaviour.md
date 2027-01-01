@@ -43,7 +43,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - A verified metainfo layout can reserve a choice before dispatch. Keep it pending through restart until priority readback.
 - A paused unfrozen writer can accept and verify priorities without resuming. Removal takes precedence.
   Allow authorized replacement while paused before dispatch. After dispatch wait for the pending result.
-- Never overwrite existing files. Removal keeps them. Only an [explicit check](../decisions/requested-recheck.md) permits replacing missing selected files under exclusive custody after writer closure.
+- Never overwrite files. [Export](../map/export-and-delete.md) needs a verified member, one durable rename grant and independent readback. Ordinary removal keeps payloads. Require separate owner consent for the version and all allocations, including deselected files, before deleting payloads. Clean only recognized members under exclusive custody after release. Only an [explicit check](../decisions/requested-recheck.md) permits replacing missing selected files under exclusive custody after writer closure.
 - Create visible files exclusively under the pinned root, separate from internal files. Managed open refuses old layouts.
   A rename requires the original stamped parent, file and native identity. Live pins retain their exact paths.
 - Keep a named choice refused before a send visible without a fallback. After return and retirement only a fresh
@@ -121,7 +121,7 @@ Tests and benchmarks name the scenario they cover. "None" means that no test may
 | T03 | Create against remove, before and after dispatch, and a wrong stop notice | `tests/faults/restart.rs` |
 | T04 | Notifications out of order: old session, old generation, duplicates, reused native IDs | `tests/contracts/delivery/notifications.rs` |
 | T05 | Paths and processes: aliases, swapped links, competing profiles, surviving writer, inherited locks | `tests/faults/managed.rs`, `tests/platform/`, `adapters/ito-sqlite/src/process_lock/file/tests/reopen/handoff.rs` |
-| T06 | Publishing a file and resuming HTTP, killed around the rename | None |
+| T06 | Publishing a file, resuming HTTP, cleaning released files, killed around rename and erase | [Export and deletion kills](../evidence/export-and-delete.md). HTTP untested |
 | T07 | Restored backup. Switching drivers or machines | `tests/contracts/restore.rs`, the switch: none |
 | T08 | Views: concurrent update, lost wakeup, repeated event, narrowed permission, kill | `tests/contracts/watch.rs`, `tests/faults/profile/subscription.rs`, `tests/contracts/libtorrent/profile/reader.rs` |
 | T09 | Pieces and sharing: failed selection, boundary piece, two readers, seek, counter reset | `tests/contracts/selection/`, `tests/contracts/libtorrent_peer/` |

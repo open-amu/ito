@@ -48,10 +48,10 @@
 - [ ] [任务管理](task-management.md)：多个保存目录、排队顺序、单任务限速和跟踪器管理
 - [x] [边下边播时的重复下载](playback-cancels.md)，已测量受管宿主首次读取和拖动后的等待时间，以及多收的字节数。是否调整调度留给维护者决定。
 - [ ] [监听、uTP 和 IPv6](listening-and-ipv6.md)：让别人能连进来，在只有 IPv6 的网络里也能下载
-- [ ] [移动端引擎](mobile-engine.md)：在 Android 和 iOS 上编译、保存和恢复
+- [ ] [移动端引擎](mobile-engine.md)：已交叉编译，私有路径、挂起和恢复仍待真机核对
 - [ ] [各平台待验收项目](mobile-and-desktop-checks.md)
 - [ ] [磁盘支持](volume-support.md)：exFAT、FAT32 和网络共享
-- [ ] [导出和删除文件](export-and-delete.md)
+- [ ] [导出和删除文件](export-and-delete.md)，另存副本和确认删除已接入。还要核实拔盘、锁的回收和 HTTP 改名
 - [ ] [Kotlin SDK](kotlin-sdk.md)：Android、iOS 和桌面应用接入。放在单独的仓库里，暂不开始
 - [ ] [HTTP 下载和更多后端](http-downloads.md)：aria2、Gopeed，以及更换后端
 - [ ] [后台程序和远程管理](background-and-remote.md)：桌面后台程序、手机管理、多台设备

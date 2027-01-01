@@ -7,6 +7,11 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
 | 配置、受管配置 | profile, `ManagedProfile`, `ito-profile` | One store, its files, credentials and download sessions assembled and driven by Ito | Network settings belong to an individual profile |
+| 语言绑定 | `bindings`, `ito-uniffi`, `ito-bindgen`, `ito-ffi` | Optional ABI conversion and code generation adapter, packaging the managed types and methods directly | No independent facade, queue or SDK |
+| 联网配置参数、确认结果 | `NetworkInputs`, `NetworkReceipt` | Checked network settings and the host's single confirmed network snapshot across the language boundary | No additional networking policy |
+| 移动目标 | `mobile`, `Mobile` | Cross-compile a verified arm64 bridge against the selected NDK or Apple SDK | No hardware approval or independent exit evidence |
+| 分享目标参数 | `SharingInputs` | Owned condition lists for the same checked sharing goals at the language boundary | No policy or session state |
+| 打开配置的参数 | `OpenInputs` | Data-only parameters for the default profile providers across a language boundary | No foreign service implementations |
 | 配置客户端 | `ProfileClient` | One principal's entry to an open managed profile | The tracker client serves a different role |
 | 引擎信息 | `EngineInfo`, `info` | Version, included backends and capabilities of this managed build | No current permission to use a capability |
 | 配置错误的处理 | `ErrorAction`, `ProfileError::action` | Next step for a failed call, preserving an unknown outcome | A task obstacle has a separate TaskAction |

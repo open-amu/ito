@@ -35,7 +35,7 @@ macOS 桌面应用应在启动时检查本进程的文件描述符软上限（`R
 1. 用 `Torrent::parse(&bytes)?` 解析完整种子。用 `torrent.title()` 和 `torrent.files()` 显示[标题和可选文件](../design/file-selection.md#标题和文件名)。缺少必需的分片层时解析失败。
 2. `AddOptions::default()` 表示全选并开始下载。选择部分文件用 `AddOptions::new(FileChoice::Only(files))`，其中 `files` 是完整的文件编号列表。一次最多选择 256 个文件。用 `.paused()` 保持暂停，用 [`.sharing(policy)`](../design/seeding.md#设置受管任务) 允许边下边传，默认不上传。
 3. 调用 `client.add(key, &torrent, options)?`。返回的 `AddReceipt.task` 是后续调用的任务编号。选集、运行意图和上传策略已经一起存盘。用 `client.task_view(task)?` 查看进展，再用 `client.files(task)?` 查看文件。**添加结果不确定时，原样再调一次**。即使任务已经改选或移除，返回的仍是首次回执。移除后重下要用新的应用任务编号。
-4. 调用 `client.pause(task, None)?`、`client.resume(task, None)?`、`client.remove(task, None)?`、`client.select(task, None, &files)?` 或 `client.configure_sharing(task, policy, None)?`。参数 `None` 表示按最新状态执行。传入 `Some(view.record.control_version)` 可防止覆盖后来的操作。状态已符合要求时返回当前控制版本。暂停还会取消待处理的主动复检，即便任务已暂停，这次取消也会推进控制版本。移除后要等写者停止、读者关闭才放开文件，保留磁盘上的内容。
+4. 调用 `client.pause(task, None)?`、`client.resume(task, None)?`、`client.remove(task, None)?`、`client.select(task, None, &files)?` 或 `client.configure_sharing(task, policy, None)?`。参数 `None` 表示按最新状态执行。传入 `Some(view.record.control_version)` 可防止覆盖后来的操作。状态已符合要求时返回当前控制版本。暂停还会取消待处理的主动复检，即便任务已暂停，这次取消也会推进控制版本。移除后要等写者停止、读者关闭才放开文件。普通移除保留原件。要[导出副本或确认删除](../design/export-and-delete.md)，请在移除前办理。
 
 怀疑文件损坏或确定要补回缺失文件时，调用 [`client.recheck(task)?`](../design/task-lifecycle.md#主动复检)，看 `record.recheck_requested` 和 `Activity::Checking`。要中断可再点暂停。正常下载时要先确认暂停再[改选](../design/file-selection.md#改选)。新执行尚未派发时，可在暂停中[多次改选](../design/file-selection.md#排队时选择)，写者只会收到最后一组文件。
 
