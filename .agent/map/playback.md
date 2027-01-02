@@ -96,9 +96,9 @@ and returns `Closed` to waiting readers.
   before copying a queued reply. A copy already in progress finishes.
 - The session retains its transfer waiter. It notifies the playback worker after observation and
   joins it before reclaiming the driver. Idle readers must give up their guards on expiry or closure.
-- The [registration](../../crates/ito-profile/src/playback.rs) reports an ordinary worker error
-  once on the next open. A normal join lets removal or shutdown drain the original driver even
-  when a playback cancellation failed. A panic blocks replacement and clean retirement.
+- [Worker retirement](../../crates/ito-profile/src/playback/retirement.rs) reports an ordinary error once on
+  reopening the live writer. A direct successor checks its own grant after joining. A panic or terminal
+  store error blocks direct replacement. A normal join lets removal or shutdown drain the original driver.
 - A waiting open protects its confirmation deadline. An active reader of a completed file
   can reacquire directly after retirement, under the same intent and original file.
   [Reader demand](../../crates/ito-profile/src/playback/demand.rs) can reschedule a task after it

@@ -112,7 +112,13 @@ impl Review<'_> {
         }
         #[cfg(test)]
         {
-            let hook = shared.playback.1.lock().expect("recheck gate").take();
+            let hook = shared
+                .playback
+                .1
+                .after_hash
+                .lock()
+                .expect("recheck gate")
+                .take();
             if let Some(hook) = hook {
                 hook();
             }

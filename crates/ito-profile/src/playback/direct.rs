@@ -2,8 +2,8 @@
 //! harvests completed owners and joins every outstanding one at shutdown.
 
 use super::{
-    BTreeMap, PlaybackRegistration, PoisonError, ProfileError, Readers, Shared, StoreFailure,
-    TaskId, WorkerSlot,
+    BTreeMap, PlaybackRegistration, PoisonError, ProfileError, Readers, StoreFailure, TaskId,
+    WorkerSlot,
 };
 
 impl Readers {
@@ -48,7 +48,15 @@ impl Readers {
     }
 
     pub(crate) fn reap_direct(&self) -> Result<(), ProfileError> {
-        self.finish_direct(false)
+        self.finish_direct(false)?;
+        #[cfg(test)]
+        {
+            let hook = self.1.after_sweep.lock().expect("sweep gate").take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn join_direct(&self) -> Result<(), ProfileError> {
@@ -72,14 +80,8 @@ impl Readers {
         drop(sessions);
         let mut failure = None;
         for worker in direct {
-            match worker.join() {
-                Err(error) => {
-                    failure.get_or_insert(error);
-                }
-                Ok(Err(error)) if Shared::terminal(&error) => {
-                    failure.get_or_insert(error);
-                }
-                Ok(_) => {}
+            if let Err(error) = worker.retire() {
+                failure.get_or_insert(error);
             }
         }
         failure.map_or(Ok(()), Err)
