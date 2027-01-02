@@ -116,7 +116,10 @@ pub(super) fn assign(
                 }
                 return Ok(None);
             }
-            if shared.playback.reading_direct(task_id) {
+            // A parked completion already has its source. An unfinished
+            // download stays in normal queue order during direct reads.
+            let reading = shared.playback.reading_direct(task_id);
+            if reading && (complete || task.inherited_coverage().is_none()) {
                 return Ok(None);
             }
             if matches!(
@@ -144,10 +147,17 @@ pub(super) fn assign(
                     }
                     priority = Some(QueuePosition::Probe);
                 }
-                if !matches!(pass, Admission::Rank(_))
+                // The group's read locks exclude this temporary probe.
+                // Registration joins that group before dispatch takes
+                // exclusive custody and independently audits the pins.
+                if !reading
+                    && !matches!(pass, Admission::Rank(_))
                     && !slots.full()
                     && !inherited::available(shared, task, report.files(), displaced)?
                 {
+                    if shared.playback.reading_direct(task_id) {
+                        return Ok(None);
+                    }
                     slots.defer(shared, task, Parked::Files);
                     return Ok(None);
                 }

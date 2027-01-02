@@ -62,7 +62,7 @@ fn main() {
         "idle" => return profile::idle(),
         #[cfg(target_os = "linux")]
         mode @ ("manual" | "managed" | "limited" | "control" | "linear" | "seek"
-        | "connections") => {
+        | "connections" | "pieces") => {
             return profile::download::run(mode);
         }
         "direct" => false,

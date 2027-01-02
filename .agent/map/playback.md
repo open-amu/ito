@@ -20,12 +20,11 @@ ticket before replacing it. One reader has one replaceable request slot and one 
 `poll` checks the grant, asks for missing pieces, collects replies, then checks the grant
 again before it lends bytes. For a live writer the driver keeps the layout verified by its last full
 readback. A light collection is used while that readback is still valid, otherwise the owner
-runs the full readback in the same job. Piece data comes from libtorrent's read alert,
-which re-enters the managed disk and rehashes the whole piece before delivery.
+runs the full readback in the same job. A small piece uses a read alert. A [streamed request](../../native/ito-lt-sys/cpp/torrent/stream.hpp) checks possession around a disk job that verifies the piece and reads the requested blocks again. All three readers share [block verification](../../native/ito-lt-sys/cpp/disk/block_proof.hpp).
 
 ## A sealed selection without a writer
 
-[The grant](../../adapters/ito-sqlite/src/playback/direct.rs) requires a complete inherited default in
+[The grant](../../adapters/ito-sqlite/src/playback/direct.rs) requires inherited coverage for every piece of the requested file in
 an unsent execution, not just version one. The [same opener](../../crates/ito-runtime/src/files/reader.rs)
 takes a [writer or direct input](../../crates/ito-runtime/src/playback/input.rs), the latter with the [direct verifier](../../drivers/ito-libtorrent/src/sources/pieces.rs).
 [Direct playback](../../crates/ito-runtime/src/playback/direct.rs) acquires the shared
@@ -73,9 +72,9 @@ and returns `Closed` to waiting readers.
 
 ## Must not break
 
-- Live writers require `read_piece_alert`. For writerless delivery follow [behaviour](../rules/behaviour.md#playback). See [no-direct-reads](../decisions/no-direct-reads.md).
+- Live writers require a read alert or a possession-fenced stream. For writerless delivery follow [behaviour](../rules/behaviour.md#playback). See [no-direct-reads](../decisions/no-direct-reads.md).
 - A missing piece gets an unflagged deadline. Reset it and restore the [file priority](task-management.md) on
-  cancellation or possession. A held piece uses exactly one explicit read alert.
+  cancellation or possession. A held piece uses one read slot until delivery or retirement.
 - Every delivery rechecks caller, grant, source, control version, selection and file.
 - Reused authorization needs the same even writer generation, the same `data_version` in the same read snapshot, and the same scope and coordinates.
 - A cancelled read keeps its native slot until a matching reply, or a full readback proves that the disk drained.
@@ -106,6 +105,7 @@ and returns `Closed` to waiting readers.
   yields or after a [restart](../../crates/ito-profile/src/playback/tests/completion.rs).
   Before registering [priority](scheduler.md), recheck the caller, exact task,
   [effective selection](../../adapters/ito-sqlite/src/playback.rs) and current claim.
+  A rechecking binding may request priority only on a registered local writer.
   The inherited default alone refers to predecessor members. A replacement choice
   can reuse version one. A retained file by itself confers no priority.
   Check the [parked report](../../crates/ito-profile/src/coordinator/parking.rs) before registering demand.
@@ -119,8 +119,8 @@ and returns `Closed` to waiting readers.
   [Unusable writers](../../crates/ito-profile/src/coordinator/parking/tests/reader.rs) must still yield.
   Recorded completion alone never authorizes delivery. Every new writer must recheck.
 
-Limits: 8 MiB and 1,024 pieces per window, 4 MiB per piece, 64 MiB of delivery buffers per
-profile including proof tables and direct caches, 8 direct workers per profile, 8 native requests and 8 MiB per session, 30 idle seconds per reader lease.
+Limits: 8 MiB and 1,024 pieces per window, whole copies up to 4 MiB, 64 MiB of delivery buffers per
+profile plus a shared 100 MiB for large proof tables, 8 direct workers per profile, 8 native requests and 8 MiB per session, 30 idle seconds per reader lease.
 
 ## Tests
 

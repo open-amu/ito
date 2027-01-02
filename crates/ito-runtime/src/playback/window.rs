@@ -1,4 +1,4 @@
-//! Only whole, correlated piece replies may fill a cut. The output stays
+//! Only fully covered, correlated replies may fill a cut. The output stays
 //! private until every cut is present and the host rechecks the grant.
 
 #[cfg(test)]
@@ -90,7 +90,12 @@ impl Window {
         false
     }
 
-    pub(super) fn accept(&mut self, index: u32, bytes: &[u8]) -> Result<(), StoreFailure> {
+    pub(super) fn accept(
+        &mut self,
+        index: u32,
+        range: Option<ByteRange>,
+        bytes: &[u8],
+    ) -> Result<(), StoreFailure> {
         if !self.wants(index) {
             return Ok(());
         }
@@ -100,12 +105,17 @@ impl Window {
             .enumerate()
             .find(|(_, cut)| cut.piece_index() == u64::from(index))
             .ok_or(StoreFailure::InvalidPlan)?;
-        if usize::try_from(cut.piece_length()) != Ok(bytes.len()) {
+        let (base, limit) = range.map_or((0, cut.piece_length()), |r| (r.start(), r.end()));
+        if limit > cut.piece_length() || usize::try_from(limit - base) != Ok(bytes.len()) {
             return Err(StoreFailure::UnmatchedReply);
         }
         let src = cut.piece_range();
-        let from = usize::try_from(src.start()).map_err(|_| StoreFailure::OutOfRange)?;
-        let to = usize::try_from(src.end()).map_err(|_| StoreFailure::OutOfRange)?;
+        if src.start() < base || src.end() > limit {
+            // A sibling requested another slice of the same large piece.
+            return Ok(());
+        }
+        let from = usize::try_from(src.start() - base).map_err(|_| StoreFailure::OutOfRange)?;
+        let to = usize::try_from(src.end() - base).map_err(|_| StoreFailure::OutOfRange)?;
         let offset = cut.file_range().start() - self.plan.file_range().start();
         let start = usize::try_from(offset).map_err(|_| StoreFailure::OutOfRange)?;
         let end = start

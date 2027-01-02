@@ -88,14 +88,17 @@ impl Limits {
 
 impl Default for Limits {
     fn default() -> Self {
+        // A checkpoint can retain one saved picker while collecting and
+        // decoding another. Keep 5 MiB for layout, control and stop reserve.
+        let bytes = (5 << 20) + 3 * ito_ports::checkpoint::MAX_PIECES;
         Self {
             total: Capacity {
                 messages: 1024,
-                bytes: 8 * 1024 * 1024,
+                bytes,
             },
             ordinary: Capacity {
                 messages: 1024 - 64,
-                bytes: (8 * 1024 - 512) * 1024,
+                bytes: bytes - 512 * 1024,
             },
             per_instance: 32,
         }

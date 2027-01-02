@@ -11,6 +11,8 @@ mod custody;
 mod layers;
 #[path = "direct/repair.rs"]
 mod repair;
+#[path = "direct/stream.rs"]
+mod stream;
 
 use super::*;
 use ito_contracts::Totals;

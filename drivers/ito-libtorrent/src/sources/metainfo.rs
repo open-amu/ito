@@ -31,7 +31,7 @@ pub struct Metainfo {
 }
 
 impl Metainfo {
-    /// Accept a single canonical bencoded root up to 4 MiB. A usable
+    /// Accept one canonical bencoded root up to [ito_ports::sources::MAX_METAINFO_BYTES]. A usable
     /// announce list supersedes the fallback tracker. Preserve tier order.
     /// Reject invalid layouts before admission, without reserving a session.
     /// Missing v2 piece layers leave the identity intact. Loading a file

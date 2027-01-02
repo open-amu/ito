@@ -9,7 +9,12 @@ namespace contract::disk {
 inline lt::file_storage sized(int piece_length, int piece_count)
 {
     lt::file_storage layout;
-    layout.add_file("large", int64_t{piece_length} * piece_count);
+    int64_t remaining = int64_t{piece_length} * piece_count;
+    for (int n = 0; remaining; ++n) {
+        auto const size = std::min(remaining, lt::file_storage::max_file_size);
+        layout.add_file("large/" + std::to_string(n), size);
+        remaining -= size;
+    }
     layout.set_piece_length(piece_length);
     layout.set_num_pieces(piece_count);
     return layout;
@@ -17,16 +22,21 @@ inline lt::file_storage sized(int piece_length, int piece_count)
 
 inline void the_final_byte_of_the_maximum_layout_keeps_its_full_offset()
 {
-    Fixture f(sized(ITO_LT_MAX_PIECE, ITO_LT_MAX_PIECES));
+    // The file storage also bounds absolute offsets to 48 bits.
+    constexpr int width = 64 << 20;
+    Fixture f(sized(width, ITO_LT_MAX_PIECES));
     auto const piece = lt::piece_index_t{ITO_LT_MAX_PIECES - 1};
-    f.disk->async_read(f.storage, {piece, ITO_LT_MAX_PIECE - 1, 1},
+    f.disk->async_read(f.storage, {piece, width - 1, 1},
         [](auto buffer, auto const& error) {
-            verify(!error && buffer && buffer.data()[0] == 'z', "4 TiB tail read");
+            verify(!error && buffer && buffer.data()[0] == 'z', "maximum tail read");
         });
-    f.supply(uint64_t{ITO_LT_MAX_PIECE} * ITO_LT_MAX_PIECES - 1, "z");
+    f.supply(uint64_t{width} * ITO_LT_MAX_PIECES - 1, "z");
     f.next();
-    for (auto layout : {sized(ITO_LT_MAX_PIECE + block, 1), sized(block, ITO_LT_MAX_PIECES + 1),
-                        sized(block - 1, 1), sized(block + 1, 1)}) {
+    for (int width : {1, block - 1, block + 1, int(ITO_LT_MAX_PIECE)}) {
+        Fixture allowed(sized(width, 2));
+        verify(!allowed.host.failed() && allowed.host.checked(), "odd v1 refused");
+    }
+    for (auto layout : {sized(ITO_LT_MAX_PIECE + block, 1), sized(block, ITO_LT_MAX_PIECES + 1)}) {
         Fixture denied(layout, false);
         verify(denied.host.failed() && !denied.host.checked(), "invalid piece geometry accepted");
     }

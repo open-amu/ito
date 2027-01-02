@@ -2,7 +2,7 @@
 //! its starting position, even if another run settled earlier this turn.
 
 use super::super::{RecheckPage, RecheckScan, RecheckStop, Selection};
-use super::{DiskWaiter, Duration, Instant, Live, ManagedWrite, Restart, StoreFailure, failure};
+use super::{DiskWaiter, Duration, Instant, Live, ManagedWrite, StoreFailure, Submission, failure};
 
 const TURN: Duration = Duration::from_millis(10);
 
@@ -36,11 +36,24 @@ impl<W: ManagedWrite> Live<W> {
                 Ok(Some(Verdict { last, missing })) => {
                     // Both bounds follow from the installed manifest.
                     page.next = last.checked_add(1).ok_or(StoreFailure::OutOfRange)?;
+                    if scan.priority.is_some() && index > self.restart.cursor.start {
+                        self.restart.cursor.settle_priority(index..page.next)?;
+                    } else {
+                        self.restart.cursor.start = page.next;
+                    }
+                    self.restart.cursor.pending = None;
                     page.missing_bytes = page
                         .missing_bytes
                         .checked_add(missing)
                         .ok_or(StoreFailure::OutOfRange)?;
-                    self.restart = Restart::Settled {
+                    if missing == 0 {
+                        let verified = &mut self.restart.verified;
+                        if verified.is_empty() {
+                            verified.resize(scan.candidates.len().div_ceil(64), 0);
+                        }
+                        verified[last as usize / 64] |= 1 << (last % 64);
+                    }
+                    self.restart.submission = Submission::Settled {
                         index: last,
                         missing: missing != 0,
                     };
@@ -86,24 +99,33 @@ impl<W: ManagedWrite> Live<W> {
                 },
             }))
         };
-        match self.restart {
-            Restart::Retired => return Err(StoreFailure::StalePlan),
-            Restart::Hashing(previous) | Restart::Cleared(previous) => {
+        // Omitting the priority fence on a late poll or replay must not
+        // move the normal prefix past unchecked earlier candidates.
+        if scan.priority.is_none()
+            && (self.restart.cursor.prioritized(index)
+                || (self.restart.cursor.pending == Some(index)
+                    && index > self.restart.cursor.start))
+        {
+            return Err(StoreFailure::StalePlan);
+        }
+        match self.restart.submission {
+            Submission::Retired => return Err(StoreFailure::StalePlan),
+            Submission::Hashing(previous) | Submission::Cleared(previous) => {
                 if previous != index {
                     return Err(StoreFailure::StalePlan);
                 }
             }
-            Restart::Settled {
+            Submission::Settled {
                 index: last,
                 missing,
-            } if index <= last => {
-                if index != last {
-                    return Err(StoreFailure::StalePlan);
-                }
+            } if index == last => {
                 self.inspect_selection(true)?;
                 return single(!missing);
             }
-            Restart::Fresh | Restart::Settled { .. } => {
+            Submission::Fresh | Submission::Settled { .. } => {
+                if index < self.restart.cursor.start || self.restart.cursor.prioritized(index) {
+                    return Err(StoreFailure::StalePlan);
+                }
                 if !self.inspect_selection(true)?.idle {
                     return Err(StoreFailure::Busy);
                 }
@@ -113,6 +135,10 @@ impl<W: ManagedWrite> Live<W> {
                 if !self.submit_candidate(index)? {
                     return single(false);
                 }
+                if scan.priority.is_none() {
+                    self.restart.cursor.start = index;
+                }
+                self.restart.cursor.pending = Some(index);
                 if Instant::now() >= deadline {
                     return Ok(None);
                 }
@@ -135,7 +161,9 @@ impl<W: ManagedWrite> Live<W> {
         let mut missing = logical_bytes(choice, first)?;
         while Instant::now() < deadline {
             let next = last.checked_add(1).ok_or(StoreFailure::OutOfRange)?;
-            if scan.candidates.get(next as usize) != Some(&true)
+            if scan.priority.is_some_and(|end| next >= end)
+                || self.restart.cursor.prioritized(next)
+                || scan.candidates.get(next as usize) != Some(&true)
                 || !self.disk.candidate_ends_early(next)?
             {
                 break;

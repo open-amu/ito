@@ -214,8 +214,9 @@ fn add_download(
     if client.task_view(receipt.task)?.status.activity == Activity::Waiting(WaitReason::Capacity) {
         println!("Waiting for a download session");
     }
-    // A completed selection is readable offline. This new task lacks its
-    // only byte, so the read must time out without changing the buffer.
+    // Use the same reader for a finished episode while its siblings are
+    // still queued or paused. Ito checks the shared edge pieces too.
+    // This new task lacks its only byte, so a timeout must leave it alone.
     let reader = client.open_reader(receipt.task, file.file_id, Duration::from_secs(10))?;
     let mut byte = [7];
     if reader.read_at(0, &mut byte, Duration::from_millis(20))? != ReadStatus::TimedOut

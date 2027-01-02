@@ -145,18 +145,59 @@ fn a_cached_grant_cannot_hide_a_lost_boundary_claim() -> Result<()> {
 }
 
 #[test]
+fn a_verified_piece_of_an_unfinished_file_cannot_explain_withdrawal() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("profile.db");
+    let bytes = MetainfoBytes::new([1], ContentId::V1([0; 20])).expect("bounded");
+    let (store, f, scope) = sealed(
+        &path,
+        Some(&metainfo::Record::new(bytes)),
+        true,
+        vec![true, true, false],
+    )?;
+    let task = f.task()?;
+    let grant = |file| {
+        store.playback_grant(
+            scope,
+            task.execution().task,
+            task.latest_selection().expect("choice"),
+            FileId::new(file).expect("file"),
+        )
+    };
+    let finished = grant(11).expect("piece zero");
+    assert_eq!(grant(12), Err(StoreFailure::StalePlan));
+    assert_eq!(
+        store.invalidate_completion(scope, finished, damage_plan(&task, 0)),
+        Ok(())
+    );
+    store.close()?;
+    // Both bits are set. Only piece zero intersects a finished file.
+    refuse_tampering(
+        &path,
+        f,
+        scope,
+        "protect_piece_invalidation_update",
+        "UPDATE completion_invalidations SET piece_index=1",
+    )
+}
+
+#[test]
 fn preflight_refuses_changed_damage_or_revival_of_an_invalidated_seal() -> Result<()> {
     for (trigger, damage) in [
         (
-            "protect_invalidation_update",
+            "protect_piece_invalidation_update",
             "UPDATE completion_invalidations SET piece_index=3",
         ),
         (
-            "protect_invalidation_update",
+            "protect_piece_invalidation_update",
+            "UPDATE completion_invalidations SET piece_index=0",
+        ),
+        (
+            "protect_piece_invalidation_update",
             "UPDATE completion_invalidations SET revision=revision-1",
         ),
         (
-            "protect_invalidation_update",
+            "protect_piece_invalidation_update",
             "UPDATE completion_invalidations SET event_seq=event_seq-1",
         ),
         (
@@ -174,30 +215,41 @@ fn preflight_refuses_changed_damage_or_revival_of_an_invalidated_seal() -> Resul
             Ok(())
         );
         store.close()?;
-        f.db.execute("DELETE FROM events", [])?;
-        crate::watch::validate_log(&f.db)?;
-        assert!(
-            f.db.execute("DELETE FROM completion_invalidations", [])
-                .is_err()
-        );
-        assert!(f.db.execute(damage, []).is_err());
-        let ddl: String = f.db.query_row(
-            "SELECT sql FROM sqlite_schema WHERE name=?1",
-            [trigger],
-            |row| row.get(0),
-        )?;
-        f.db.execute_batch(&format!("DROP TRIGGER {trigger}"))?;
-        assert_eq!(f.db.execute(damage, [])?, 1);
-        f.db.execute_batch(&ddl)?;
-        drop(f);
-        let mode = OpenMode::Existing {
-            profile: scope.profile,
-            epoch: scope.epoch,
-        };
-        assert!(
-            matches!(open::writer(&path, mode), Err(StoreError::Corrupt)),
-            "{damage}"
-        );
+        refuse_tampering(&path, f, scope, trigger, damage)?;
     }
+    Ok(())
+}
+
+fn refuse_tampering(
+    path: &Path,
+    f: Fixture,
+    scope: Scope,
+    trigger: &str,
+    damage: &str,
+) -> Result<()> {
+    f.db.execute("DELETE FROM events", [])?;
+    crate::watch::validate_log(&f.db)?;
+    assert!(
+        f.db.execute("DELETE FROM completion_invalidations", [])
+            .is_err()
+    );
+    assert!(f.db.execute(damage, []).is_err());
+    let ddl: String = f.db.query_row(
+        "SELECT sql FROM sqlite_schema WHERE name=?1",
+        [trigger],
+        |row| row.get(0),
+    )?;
+    f.db.execute_batch(&format!("DROP TRIGGER {trigger}"))?;
+    assert_eq!(f.db.execute(damage, [])?, 1);
+    f.db.execute_batch(&ddl)?;
+    drop(f);
+    let mode = OpenMode::Existing {
+        profile: scope.profile,
+        epoch: scope.epoch,
+    };
+    assert!(
+        matches!(open::writer(path, mode), Err(StoreError::Corrupt)),
+        "{damage}"
+    );
     Ok(())
 }

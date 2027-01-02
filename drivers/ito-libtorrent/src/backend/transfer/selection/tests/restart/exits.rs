@@ -2,7 +2,7 @@
 //! must not hide a leaked exemption for the next write of the same piece.
 
 use super::*;
-use crate::backend::transfer::checkpoint::Restart;
+use crate::backend::transfer::checkpoint::Submission;
 use std::sync::atomic::Ordering;
 
 fn outstanding(byte: u8, installs: usize) -> (Libtorrent<Writer>, Action, Selection, Arc<Gate>) {
@@ -43,6 +43,32 @@ fn a_failed_hash_clears_the_exemption_before_the_host_polls() {
         driver.recheck(pause.history, pause.binding, &choice, &scan()),
         Ok(MISSING)
     );
+    driver.close().expect("close");
+}
+
+#[test]
+fn clearing_a_settled_piece_revokes_its_files_even_after_an_old_page_is_polled() {
+    let (driver, pause, choice, _) = outstanding(b'a', 1);
+    let binding = pause.binding;
+    let file = choice.files()[0];
+    let check = || driver.recheck(pause.history, binding, &choice, &scan());
+    assert_eq!(check(), Ok(VERIFIED));
+    let evidence = |clear| {
+        driver
+            .call(move |owner| {
+                let live = owner.lifetime.access(binding).expect("paused picker");
+                if clear {
+                    assert!(live.scanned(0));
+                    live.restart.admit(file, 0..1);
+                    live.restart.clear(0);
+                }
+                (live.scanned(0), live.restart.opened(file))
+            })
+            .expect("owner")
+    };
+    assert_eq!(evidence(true), (false, false));
+    assert_eq!(check(), Ok(MISSING));
+    assert_eq!(evidence(false), (false, false));
     driver.close().expect("close");
 }
 
@@ -112,7 +138,12 @@ fn starting_transfer_alone_retires_the_exemption_before_the_first_write_ticket()
     // Isolate the transfer gate from the independent resume guard.
     driver
         .call(move |owner| {
-            owner.lifetime.access(binding).expect("live").restart = Restart::Hashing(0);
+            owner
+                .lifetime
+                .access(binding)
+                .expect("live")
+                .restart
+                .submission = Submission::Hashing(0);
         })
         .expect("owner");
     driver.submit_piece(&task, 0, vec![b'a']).expect("transfer");
@@ -162,7 +193,7 @@ fn retirement_revokes_an_unpolled_candidate_before_releasing_the_writer() {
         .call(move |owner| {
             let live = owner.lifetime.access(binding).expect("live");
             live.stop_activity().expect("stop");
-            assert!(matches!(live.restart, Restart::Retired));
+            assert!(matches!(live.restart.submission, Submission::Retired));
         })
         .expect("owner");
     assert_eq!(gate.writes.load(Ordering::Acquire), 0);

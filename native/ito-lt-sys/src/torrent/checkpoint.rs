@@ -4,7 +4,7 @@
 use super::{NativeError, TorrentSession};
 
 impl TorrentSession {
-    /// Return an owned vector of at most 1,048,576 possession flags for
+    /// Return an owned vector of at most 2,097,152 possession flags for
     /// the current picker. As with [Self::have], suspect pieces are false.
     /// Service outstanding work and inspect again on [NativeError::Busy].
     /// Revalidate before publishing a checkpoint, and rehash after restart.
@@ -22,8 +22,8 @@ impl TorrentSession {
 
     /// Rehash one candidate from the same authorized physical files under
     /// the initial selection. Requires a new paused session before network
-    /// transfer. Offer whole pieces (including zero padding) in increasing
-    /// index order. Service disk work until idle and check [Self::have].
+    /// transfer. Offer whole pieces (including zero padding) once each in
+    /// any order. Service disk work until idle and check [Self::have].
     /// A failed hash or missing v2 proof consumes its index and reports
     /// [super::Ingest::Rejected]. Resuming ends the scan and
     /// closing cancels it. Retry only on [NativeError::Busy].

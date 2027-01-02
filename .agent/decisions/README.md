@@ -21,6 +21,7 @@ decided, why, and what would justify opening it again.
 | [managed-keys](managed-keys.md) | Publish a profile write version only after a confirmed insertion |
 | [system-dns](system-dns.md) | Query absolute names off the announcement path, keep pending lookups out of site failover |
 | [host-task-id](host-task-id.md) | One scoped application key and immutable receipt for an addition with a pending first choice |
+| [import-limits](import-limits.md) | Page or queue large inputs while preserving independent verification of delivered bytes |
 | [metainfo-with-claim](metainfo-with-claim.md) | Admit routing-free metainfo with the files and bind future writers to the recorded content |
 | [retire-changed-paths](retire-changed-paths.md) | Changed names can deny a seal without keeping a joined writer alive |
 | [saved-files](saved-files.md) | Keep private support files and pinned visible names under one root and one claim |

@@ -73,7 +73,7 @@ impl Scheduler {
     }
 
     /// Outstanding messages and ordinary/urgent bytes. Metainfo has a
-    /// separate 4 MiB profile budget and never consumes the urgent reserve.
+    /// separate 100 MiB profile budget and never consumes the urgent reserve.
     pub fn usage(&self) -> Result<Capacity, StoreFailure> {
         Ok(self.ledger()?.used())
     }

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "read_reply.hpp"
+#include "stream.hpp"
 #include "ito_lt.h"
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/torrent_info.hpp>
@@ -33,6 +34,9 @@ class Reads {
         lt::piece_index_t piece;
         uint32_t length;
         std::variant<Waiting, Reading, Draining, ReadReply> phase;
+        uint32_t start = 0;
+        bool sliced = false;
+        std::shared_ptr<Stream> stream{};
     };
 
     // At most eight reservations totalling 8 MiB, including retired I/O.
@@ -42,6 +46,8 @@ class Reads {
     std::vector<Slot> slots_;
     // Only for an active preference. At most one bit per torrent piece.
     std::vector<bool> preferred_;
+    // One authenticated digest table, reused only by the same picker.
+    std::shared_ptr<Stream> retained_;
     uint64_t latest_ = 0;
     bool borrowed_ = false;
 
@@ -70,21 +76,27 @@ public:
 
     disk::PlaybackStats& statistics() { return stats_; }
     ReadHealth const& health() const { return health_; }
-    void reset_health() { health_ = {}; }
+    void reset_health() { health_ = {}; retained_.reset(); }
     void invalidate(lt::piece_index_t piece, int count)
     {
+        retained_.reset();
         health_.invalidate(piece, count);
     }
 
     uint32_t request(lt::torrent_handle const& handle, uint64_t request,
-                     lt::piece_index_t piece, uint32_t length, int deadline)
+                     lt::piece_index_t piece, uint32_t logical, int deadline,
+                     uint32_t start = 0, uint32_t count = 0)
     {
+        if (count > ITO_LT_MAX_READ_BYTES || start > logical || count > logical - start
+            || (!count && (start || logical > ITO_LT_CACHED_PIECE))) return ITO_LT_INVALID;
+        auto const length = count ? count : logical;
         uint32_t remaining = ITO_LT_MAX_READ_BYTES;
         bool occupied = false;
         for (auto& slot : slots_) {
             if (slot.request == request) {
                 if (draining(slot)) return ITO_LT_STALE;
-                if (slot.piece != piece) return ITO_LT_INVALID;
+                if (slot.piece != piece || slot.start != start || slot.length != length
+                    || slot.sliced != bool(count)) return ITO_LT_INVALID;
                 if (auto* pending = std::get_if<Waiting>(&slot.phase)) {
                     if (!handle.have_piece(piece)) {
                         handle.set_piece_deadline(piece, deadline);
@@ -102,15 +114,15 @@ public:
         if (health_.suspect(piece)) {
             // A fresh request gets its own terminal result. Never issue
             // more I/O against a piece the old picker still claims to own.
-            slots_.push_back({request, piece, length, ReadReply::failed()});
+            slots_.push_back({request, piece, length, ReadReply::failed(), start, bool(count)});
             latest_ = request;
             return ITO_LT_OK;
         }
         // Only a deadline can preempt requests already in the peer queue.
         // An unflagged deadline never posts an unsolicited read on completion.
         bool const missing = !handle.have_piece(piece);
-        if (missing || borrowed_) {
-            slots_.push_back({request, piece, length, Waiting{missing}});
+        if (missing || borrowed_ || count) {
+            slots_.push_back({request, piece, length, Waiting{missing}, start, bool(count)});
             if (missing) handle.set_piece_deadline(piece, deadline);
         } else {
             slots_.push_back({request, piece, length, Reading{}});
@@ -120,12 +132,24 @@ public:
         return ITO_LT_OK;
     }
 
-    void advance(lt::torrent_handle const& handle)
+    void advance(lt::torrent_handle const& handle, lt::session& session,
+                 std::shared_ptr<lt::torrent_info const> const& metadata, ManagedDisk const& disk)
     {
         for (auto& slot : slots_) {
             auto* pending = std::get_if<Waiting>(&slot.phase);
             if (!pending || borrowed_ || !handle.have_piece(slot.piece)) continue;
             pending->restore(handle, slot.piece, baseline(slot.piece));
+            if (slot.sliced) {
+                auto const epoch = disk.clear_epoch();
+                auto const reuse = retained_ && retained_->piece == slot.piece
+                    && retained_->epoch == epoch && !health_.suspect(slot.piece);
+                slot.stream = std::make_shared<Stream>(slot.piece, slot.start, slot.length,
+                    epoch, reuse ? retained_->proof : nullptr);
+                retained_.reset();
+                Stream::issue(slot.stream, session, handle, metadata);
+                slot.phase = Reading{};
+                continue;
+            }
             // Request one read_piece_alert. Losing the piece between this
             // check and the read must not install a time-critical deadline.
             handle.read_piece(slot.piece);
@@ -135,6 +159,7 @@ public:
 
     void cancel(lt::torrent_handle const& handle, uint64_t request = 0)
     {
+        retained_.reset();
         for (auto it = slots_.begin(); it != slots_.end();) {
             if (request && it->request != request) {
                 ++it;
@@ -142,6 +167,7 @@ public:
             }
             if (auto* pending = std::get_if<Waiting>(&it->phase))
                 pending->restore(handle, it->piece, baseline(it->piece));
+            if (it->stream) it->stream->cancel();
             if (std::holds_alternative<Reading>(it->phase)) it->phase = Draining{stats_.retire()};
             if (draining(*it)) ++it;
             else it = slots_.erase(it);
@@ -159,6 +185,7 @@ public:
         borrowed_ = true;
         for (auto& slot : slots_) {
             if (slot.piece != reply.piece) continue;
+            if (slot.sliced) return false;
             if (auto* retired = std::get_if<Draining>(&slot.phase)) {
                 if (retired->replied) return false;
                 retired->replied = true;
@@ -173,7 +200,9 @@ public:
 
     bool pending() const
     {
-        return awaiting_reply() || std::any_of(slots_.begin(), slots_.end(), draining);
+        return std::any_of(slots_.begin(), slots_.end(), [](Slot const& slot) {
+            return draining(slot) || std::holds_alternative<Reading>(slot.phase);
+        });
     }
 
     bool needs_advance() const
@@ -185,7 +214,7 @@ public:
     bool awaiting_reply() const
     {
         return std::any_of(slots_.begin(), slots_.end(), [](Slot const& slot) {
-            return std::holds_alternative<Reading>(slot.phase);
+            return !slot.sliced && std::holds_alternative<Reading>(slot.phase);
         });
     }
 
@@ -196,14 +225,33 @@ public:
     {
         slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [&](Slot const& slot) {
             auto const* retired = std::get_if<Draining>(&slot.phase);
-            if (!retired || (!retired->replied && !settled)) return false;
+            if (!retired) return false;
+            if (slot.stream ? !slot.stream->done() : (!retired->replied && !settled)) return false;
             stats_.drained(retired->start);
             return true;
         }), slots_.end());
     }
 
+    void complete(ManagedDisk const& disk, int pieces)
+    {
+        for (auto& slot : slots_) {
+            auto const& stream = slot.stream;
+            if (!stream || !std::holds_alternative<Reading>(slot.phase) || !stream->done()) continue;
+            if (!stream->present() || stream->epoch != disk.clear_epoch()) {
+                slot.phase = Waiting{false};
+                slot.stream.reset();
+            } else if (!stream->verified()) {
+                invalidate(slot.piece, pieces);
+                slot.phase = ReadReply::failed();
+            } else {
+                slot.phase = ReadReply::slice(stream->release());
+                retained_ = stream;
+            }
+        }
+    }
+
     uint32_t poll(uint64_t request, uint8_t* bytes, uint32_t capacity, uint32_t& length,
-                  disk::Upload const& upload)
+                  ManagedDisk const& disk, lt::torrent_handle const& handle)
     {
         for (auto it = slots_.begin(); it != slots_.end(); ++it) {
             if (it->request != request || draining(*it)) continue;
@@ -213,7 +261,13 @@ public:
                 length = 0;
                 return ITO_LT_OK;
             }
-            auto const status = reply->poll(it->piece, it->length, health_, upload, bytes, capacity, length);
+            if (it->stream && !health_.suspect(it->piece)
+                && (it->stream->epoch != disk.clear_epoch() || !handle.have_piece(it->piece))) {
+                it->phase = Waiting{false};
+                it->stream.reset();
+                return ITO_LT_BUSY;
+            }
+            auto const status = reply->poll(it->piece, it->length, health_, disk.upload(), bytes, capacity, length);
             if (status == ITO_LT_PIECE_RECHECK_REQUIRED || (status == ITO_LT_OK && bytes))
                 slots_.erase(it);
             return status;

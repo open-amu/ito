@@ -300,7 +300,10 @@ pub(super) fn replace(
     let mut worker = trial.host.checkpoints(&trial.driver);
     let started = Instant::now();
     poll("recheck prior checkpoint", || {
-        worker.recheck(binding).expect("recheck").then_some(())
+        worker
+            .recheck(binding, None)
+            .expect("recheck")
+            .then_some(())
     });
     let report = worker.recheck_progress().expect("report");
     assert_eq!(report.checked_bytes, report.wanted_bytes);

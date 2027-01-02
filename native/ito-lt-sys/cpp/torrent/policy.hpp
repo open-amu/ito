@@ -56,8 +56,10 @@ inline bool safe_layout(lt::torrent_info const& metadata)
 {
     auto const& files = metadata.files();
     if (!metadata.is_valid() || files.num_files() < 1 || files.num_files() > ITO_LT_MAX_FILES
-        || metadata.piece_length() < ITO_LT_BLOCK || metadata.piece_length() > ITO_LT_MAX_PIECE
-        || metadata.piece_length() % ITO_LT_BLOCK != 0 || metadata.num_pieces() < 1
+        || metadata.piece_length() <= 0 || metadata.piece_length() > ITO_LT_MAX_PIECE
+        || (metadata.info_hashes().has_v2() && (metadata.piece_length() < ITO_LT_BLOCK
+            || (metadata.piece_length() & (metadata.piece_length() - 1)) != 0))
+        || metadata.num_pieces() < 1
         || metadata.num_pieces() > ITO_LT_MAX_PIECES || metadata.is_i2p()
         || !metadata.trackers().empty() || !metadata.web_seeds().empty() || !metadata.nodes().empty())
         return false;

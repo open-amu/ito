@@ -8,8 +8,10 @@ use ito_domain::{ByteRange, FileSpan, PieceMap};
 pub const WINDOW_BYTES: u64 = 8 << 20;
 /// Bound bookkeeping separately for unusually small pieces.
 pub const WINDOW_PIECES: u64 = 1024;
+/// Small pieces can be retained whole after a single verification pass.
+pub const CACHE_BYTES: u64 = 4 << 20;
 /// Largest logical piece supported by the managed disk bridge.
-pub const PIECE_BYTES: u64 = 4 << 20;
+pub const PIECE_BYTES: u64 = ito_ports::checkpoint::MAX_PIECE_BYTES as u64;
 
 /// Permanent size failures. Shrink a window or choose a backend that
 /// supports the native piece size. Waiting for a free slot cannot help.

@@ -87,11 +87,11 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             }
             state.check_source(grant)?;
             state.cached = None;
-            state.verify(self.store, self.scope, grant, index)?;
+            state.verify(self.store, self.scope, grant, index, None)?;
             self.store.recheck_playback(self.scope, grant)?;
             scan.bytes = scan
                 .bytes
-                .checked_add(state.bytes.len() as u64)
+                .checked_add(state.routes.piece(index)?.byte_count() as u64)
                 .ok_or(StoreFailure::OutOfRange)?;
             scan.from = index.checked_add(1).ok_or(StoreFailure::OutOfRange)?;
             next = state.routes.next_selected_piece(scan.from)?;

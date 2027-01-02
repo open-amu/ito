@@ -91,6 +91,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 种子元信息、内容标识核对 | `TorrentMetainfo`, `TorrentHashes`, `inspect_metainfo` | Native file layout and full info-hashes without creating a session | A tracker topic alone is not a v2 identity |
 | 必需的分片层 | `has_required_piece_layers` | Offline loading requires a piece layer for each v2 file spanning multiple pieces | Missing layers leave the content identity intact |
 | 受管种子会话、种子布局 | `TorrentSession`, `TorrentLayout` | One native session per known metadata, read back after setting priorities | Torrent paths never reach the file system |
+| 分块证明 | `BlockProof`, `PieceRead` | The synchronous read supplies bytes for SHA-256 block digests from a complete, successful piece verification | Re-read every overlapping block before copying a slice |
 | 磁盘请求、受管磁盘 | `DiskRequest`, `ManagedDisk` | Take native disk requests in order, run them on pinned handles, return the result | Coverage is separate from verification |
 | 等待暂停刷盘 | `TicketPolicy::Pause`, `service_with_flush_retry` | Keep the original data-free flush ticket while an issued pause awaits a successful sync | Never resend a control or retain a data buffer |
 | 重验磁盘请求 | `RecheckTickets`, `service_with_recheck_retry`, `pending_ticket` | The paused picker can wait on one outstanding read, write or flush through the installed pins | Never replay a completed ticket, an uncertain operation or the piece submission |

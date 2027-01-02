@@ -28,7 +28,7 @@ fn stalled_reader(
         &app.shared,
         group,
         ReaderFile::Playback(FileId::new(1).expect("file")),
-        lease.clone(),
+        reader::ReaderLease::new(lease.clone(), false),
     );
     (reader, lease)
 }

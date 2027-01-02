@@ -103,9 +103,11 @@ fn run(
                 } else {
                     // Consume demand here, before a late reply can displace
                     // a successor's request. Exports have no such demand.
-                    shared
-                        .demand
-                        .reader_opened(group.task, group.control_version);
+                    shared.demand.reader_opened(
+                        group.task,
+                        group.control_version,
+                        open.file.file_id(),
+                    );
                 }
                 Ok(reader)
             });

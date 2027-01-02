@@ -40,7 +40,7 @@ inline void failed_read_is_consumed_without_overwriting_caller_memory()
     ito_lt_disk_stats stats{};
     verify(ito_lt_torrent_disk_stats(session, &stats) == ITO_LT_OK, "enable diagnostics");
     test.host.disk[1] ^= 1;
-    verify(ito_lt_torrent_request_read(session, 1, 0, 0) == ITO_LT_OK, "submit read");
+    verify(ito_lt_torrent_request_read(session, 1, 0, 0, 0, 0) == ITO_LT_OK, "submit read");
     auto const observed = test.wait();
     verify(observed.checked && observed.needs_recheck == 1 && !test.have(),
            "inspect must report damage before a reader polls");
@@ -55,7 +55,7 @@ inline void failed_read_is_consumed_without_overwriting_caller_memory()
            && ito_lt_torrent_poll_read(session, 1, nullptr, 0, &length) == ITO_LT_STALE
            && length == 77 && out == std::array<uint8_t, 3>{1, 2, 3}, "failed slot wrote bytes");
     auto const reads = test.host.reads;
-    verify(ito_lt_torrent_request_read(session, 2, 0, 0) == ITO_LT_OK
+    verify(ito_lt_torrent_request_read(session, 2, 0, 0, 0, 0) == ITO_LT_OK
            && ito_lt_torrent_cancel_read(session, 2) == ITO_LT_OK
            && ito_lt_torrent_poll_read(session, 2, nullptr, 0, &length) == ITO_LT_STALE
            && ito_lt_torrent_pause(session, 1) == ITO_LT_OK && test.wait().paused

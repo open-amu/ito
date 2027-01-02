@@ -11,10 +11,14 @@ use ito_ports::files::FileStore;
 const PIECE: usize = 16_384;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-// Four independent v2 files. Each holds one full piece of 'A' bytes.
 pub(super) fn four_files() -> crate::Torrent {
+    one_piece_files(b"abcd")
+}
+
+// Independent v2 files. Each holds one full piece of 'A' bytes.
+pub(super) fn one_piece_files(names: &[u8]) -> crate::Torrent {
     let mut torrent = b"d4:infod9:file treed".to_vec();
-    for name in b"abcd" {
+    for name in names {
         torrent.extend([b'1', b':', *name]);
         torrent.extend(
             b"d0:d6:lengthi16384e11:pieces root32:\
@@ -23,7 +27,7 @@ pub(super) fn four_files() -> crate::Torrent {
         );
     }
     torrent.extend(b"e12:meta versioni2e4:name1:x12:piece lengthi16384ee12:piece layersdee");
-    crate::Torrent::parse(&torrent).expect("four files")
+    crate::Torrent::parse(&torrent).expect("one piece per file")
 }
 
 fn queue(app: &ProfileClient) -> TaskId {

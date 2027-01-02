@@ -18,6 +18,7 @@ fn a_short_run_audits_once_after_all_lengths_and_retries_from_its_start_on_failu
     let request = RecheckScan {
         candidates: [true; 4].into(),
         start: 0,
+        priority: None,
         budget: Duration::from_millis(10),
     };
     let check = || driver.recheck(history, binding, &choice, &request);
@@ -25,7 +26,10 @@ fn a_short_run_audits_once_after_all_lengths_and_retries_from_its_start_on_failu
     assert_eq!(check(), Err(StoreFailure::Unavailable));
     assert_eq!(gate.audits() - audits, 1);
     assert_eq!(gate.lengths.load(Ordering::Acquire), 4);
-    assert_eq!(driver.restart_cursor(history, binding, &choice), Ok(0));
+    assert_eq!(
+        driver.restart_cursor(history, binding, &choice),
+        Ok(0.into())
+    );
     gate.release();
     assert_eq!(
         check(),
@@ -39,6 +43,9 @@ fn a_short_run_audits_once_after_all_lengths_and_retries_from_its_start_on_failu
     assert_eq!(gate.lengths.load(Ordering::Acquire), 8);
     assert_eq!(gate.reads.load(Ordering::Acquire), 0);
     assert_eq!(gate.writes.load(Ordering::Acquire), 0);
-    assert_eq!(driver.restart_cursor(history, binding, &choice), Ok(4));
+    assert_eq!(
+        driver.restart_cursor(history, binding, &choice),
+        Ok(4.into())
+    );
     driver.close().expect("release");
 }

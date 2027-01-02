@@ -27,9 +27,13 @@ public:
         return available(Work::write) && available(Work::hash) && count(Work::clear) < writes;
     }
 
-    bool take(Work kind)
+    bool take(Work kind, unsigned offline_blocks = 0)
     {
-        if (!available(kind)) return false;
+        // add_piece synchronously hands the disk an entire offline or
+        // restart piece before the first callback can return. The picker
+        // allows one such submission only while idle, with peers closed.
+        if (!available(kind) && (kind != Work::write || count(kind) >= offline_blocks))
+            return false;
         ++pending_[static_cast<unsigned>(kind)];
         return true;
     }

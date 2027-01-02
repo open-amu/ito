@@ -136,7 +136,12 @@ impl CheckpointDriver for Sessions<'_> {
             needs_recheck: false,
         })
     }
-    fn restart_cursor(&self, _: History, _: Binding, _: &Selection) -> Result<u32, StoreFailure> {
+    fn restart_cursor(
+        &self,
+        _: History,
+        _: Binding,
+        _: &Selection,
+    ) -> Result<ito_ports::checkpoint::RecheckCursor, StoreFailure> {
         panic!("no restart")
     }
     fn recheck(

@@ -1,7 +1,8 @@
 // Playback and peer requests compare the exact same bytes before exposure.
-// Never validate a file and fetch its data a second time for delivery.
+// A second fetch must match its previously authenticated block digest.
 #pragma once
 
+#include "block_proof.hpp"
 #include "read_proof.hpp"
 #include <libtorrent/torrent_info.hpp>
 
@@ -14,6 +15,18 @@ inline bool matches_v1(char const* bytes, int size, lt::sha1_hash const& expecte
 inline bool zero_padding(char const* bytes, int length, int size)
 {
     return std::all_of(bytes + length, bytes + size, [](char byte) { return byte == 0; });
+}
+
+template <class Read>
+bool authenticate(BlockProof& blocks, lt::torrent_info const& metadata, ReadProof const& proof,
+                  lt::piece_index_t piece, Read read)
+{
+    auto const hashes = metadata.info_hashes();
+    auto const v1 = hashes.has_v1() ? metadata.hash_for_piece(piece) : lt::sha1_hash{};
+    auto const payload = hashes.has_v2() ? metadata.files().piece_size2(piece) : 0;
+    if (hashes.has_v2() && payload <= 0) return false;
+    return blocks.scan(metadata.piece_size(piece), payload, hashes.has_v1() ? &v1 : nullptr,
+        [&](auto leaves) { return proof.matches(piece, leaves); }, read);
 }
 
 inline bool verified(lt::torrent_info const& metadata, ReadProof const& proof,

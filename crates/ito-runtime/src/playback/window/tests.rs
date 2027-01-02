@@ -36,13 +36,13 @@ fn exactly_at_timeout_the_remaining_file_gap_is_stable_and_late_data_is_ignored(
     let mut early = window(now);
     let mut late = window(now + Duration::from_secs(2));
     for w in [&mut early, &mut late] {
-        w.accept(0, b"Xabc").expect("first");
+        w.accept(0, None, b"Xabc").expect("first");
         assert!(!w.expire(now - Duration::from_nanos(1)));
     }
     assert!(early.expire(now));
     assert!(!late.expire(now));
     for w in [&mut early, &mut late] {
-        w.accept(1, b"defg").expect("last");
+        w.accept(1, None, b"defg").expect("last");
     }
     assert!(matches!(early.contents, Contents::TimedOut(_)));
     assert_eq!(
@@ -75,4 +75,20 @@ fn damage_in_the_same_batch_takes_precedence_over_a_lost_reply() {
         );
         assert_eq!(Window::report(&mut slot), Err(StoreFailure::StalePlan));
     }
+}
+
+#[test]
+fn a_sibling_slice_cannot_complete_an_uncovered_range() {
+    let mut w = window(Instant::now() + Duration::from_secs(1));
+    let partial = Some(ByteRange::new(0, 3).expect("prefix"));
+    w.accept(0, partial, b"Xab").expect("sibling");
+    assert!(w.wants(0));
+    let covering = Some(ByteRange::new(1, 4).expect("suffix"));
+    assert_eq!(
+        w.accept(0, covering, b"ab"),
+        Err(StoreFailure::UnmatchedReply)
+    );
+    w.accept(0, covering, b"abc").expect("payload");
+    assert!(!w.wants(0));
+    assert!(w.wants(1));
 }

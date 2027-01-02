@@ -11,6 +11,7 @@ from check import require
 from workload import payload
 
 LENGTH = 32 << 20
+SUSTAINED = 1 << 30
 BLOCK = 16384
 RATE = 4 << 20
 GAP_NS = BLOCK * 1_000_000_000 // RATE
@@ -26,7 +27,7 @@ def _block(offset):
 
 def _pieces(piece_size, length=None):
     length = LENGTH if length is None else length
-    require(length in (LENGTH, 128 << 20), "unexpected length")
+    require(length in (LENGTH, 128 << 20, SUSTAINED), "unexpected length")
     require(piece_size in (256 << 10, 1 << 20, 4 << 20), "unexpected piece size")
     return length // piece_size
 

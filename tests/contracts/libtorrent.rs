@@ -11,6 +11,8 @@ mod checkpoint;
 mod control;
 #[path = "libtorrent/formats.rs"]
 mod formats;
+#[path = "libtorrent/import_limits.rs"]
+mod import_limits;
 #[cfg(any(target_os = "macos", windows))]
 #[path = "../faults/keychain.rs"]
 mod keychain;

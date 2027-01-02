@@ -11,6 +11,10 @@ use core::num::NonZeroU64;
 use ito_domain::{Binding, SelectionKey};
 pub use store::{PlaybackGrant, PlaybackSource, PlaybackStore};
 
+/// Fill the whole slice synchronously at a piece-relative offset through
+/// the current read guard. No callback outlives that guard.
+pub type PieceRead<'a> = dyn FnMut(u32, &mut [u8]) -> Result<(), StoreFailure> + 'a;
+
 /// An immutable proof source for a single manifest. A writerless playback
 /// owner charges the retained proof table for the lifetime of this verifier.
 pub trait PieceVerifier: Send + 'static {
@@ -25,6 +29,21 @@ pub trait PieceVerifier: Send + 'static {
     /// Check one whole logical piece including virtual padding. Only a failed
     /// content check may return PieceRecheckRequired for this piece.
     fn verify(&self, piece: u32, bytes: &[u8]) -> Result<(), StoreFailure>;
+
+    /// Check every block synchronously through the current pinned reader.
+    /// Replace any prior proof. Keep only the authenticated digests of this
+    /// piece until a read failure, a new scan or release of this owner.
+    fn scan(&mut self, piece: u32, read: &mut PieceRead<'_>) -> Result<(), StoreFailure>;
+
+    /// Recheck complete overlapping blocks through the same pins. The
+    /// offset is relative to the piece. Leave output untouched on error.
+    fn copy(
+        &mut self,
+        piece: u32,
+        offset: u32,
+        output: &mut [u8],
+        read: &mut PieceRead<'_>,
+    ) -> Result<(), StoreFailure>;
 }
 
 /// Monotonic number of one native piece read, independent of reader IDs
@@ -73,10 +92,15 @@ pub struct PieceRequest {
     pub binding: Binding,
     /// Currently installed and confirmed choice.
     pub selection: SelectionKey,
+    /// Member that initiated this read. During a restart, a different
+    /// member sharing the piece cannot borrow this file's admission.
+    pub file: ito_domain::FileId,
     /// Host-issued, strictly increasing on first submission.
     pub read_id: ReadId,
     /// Zero-based manifest piece, including any padding.
     pub index: u32,
+    /// A bounded slice in piece coordinates, or the whole cacheable piece.
+    pub range: Option<ito_domain::ByteRange>,
 }
 
 /// Host-only, nonblocking reads. Each outstanding request owns bounded
@@ -84,6 +108,13 @@ pub struct PieceRequest {
 /// Losing visibility, changing selection or pausing fences old completions.
 /// A lookup or cancellation cannot authorize a new transfer.
 pub trait PlaybackDriver: DriverSession {
+    /// During restart only, confirm every overlapping piece on this
+    /// installed picker. No inherited bitmap is evidence of possession.
+    /// Drivers without this capability must wait for normal transfer.
+    fn check_recheck(&self, _grant: PlaybackGrant) -> Result<(), StoreFailure> {
+        Err(StoreFailure::Busy)
+    }
+
     /// Set the remaining deadline, or update an existing request in place.
     /// Busy leaves a new request unaccepted. Never issue duplicate reads.
     fn request_piece(&self, request: PieceRequest, deadline_ms: u32) -> Result<(), StoreFailure>;

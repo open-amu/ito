@@ -35,7 +35,7 @@ pub struct TorrentMetainfo {
     pub v2_roots: Vec<[u8; 32]>,
 }
 
-/// Validate up to 4 MiB of routing-free metainfo and copy the native layout.
+/// Validate routing-free metainfo and copy the native layout.
 /// This synchronous call starts no session. Missing v2 piece layers do not
 /// affect identity but may prevent offline loading by [super::TorrentSlot].
 pub fn inspect_metainfo(input: &[u8]) -> Result<TorrentMetainfo, NativeError> {

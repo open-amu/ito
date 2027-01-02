@@ -148,9 +148,9 @@ impl CheckpointDriver for Picker<'_> {
         history: History,
         binding: Binding,
         selection: &Selection,
-    ) -> Result<u32, StoreFailure> {
+    ) -> Result<ito_ports::checkpoint::RecheckCursor, StoreFailure> {
         self.check(history, binding, selection);
-        Ok(self.pending.get().unwrap_or(self.next.get()))
+        Ok(self.pending.get().unwrap_or(self.next.get()).into())
     }
 
     fn recheck(

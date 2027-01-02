@@ -54,13 +54,13 @@ fn preferences_change_only_selected_pieces_and_reset_on_a_new_choice() {
         assert_eq!(t.inspect_preferences(&second), Ok(true));
     }
     assert_eq!(settle(&mut t), before);
-    assert_eq!(t.request_read(1, 2, 0), Err(NativeError::Invalid));
+    assert_eq!(t.request_read(1, 2, None, 0), Err(NativeError::Invalid));
     t.select(&[false, true, true]).expect("new choice");
     settle(&mut t);
     assert_eq!(t.inspect_preferences(&ordinary), Ok(true));
     assert_eq!(t.inspect_preferences(&second), Ok(false));
-    assert_eq!(t.request_read(1, 0, 0), Err(NativeError::Invalid));
-    t.request_read(1, 1, 0).expect("boundary");
+    assert_eq!(t.request_read(1, 0, None, 0), Err(NativeError::Invalid));
+    t.request_read(1, 1, None, 0).expect("boundary");
     t.close().expect("join with pending deadline");
 }
 
@@ -69,7 +69,7 @@ fn preferences_keep_a_deadline_and_restore_the_latest_baseline_after_cancel() {
     let mut t = files();
     t.select(&[true, true, false]).expect("selection");
     let before = settle(&mut t);
-    t.request_read(1, 1, 0).expect("deadline");
+    t.request_read(1, 1, None, 0).expect("deadline");
     for flags in [[1, 0, 0], [0, 0, 0], [0, 1, 0], [0, 1, 0]] {
         t.prefer_files(&flags).expect("reorder");
         assert_eq!(t.inspect_preferences(&flags), Ok(true));

@@ -12,7 +12,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         }
         let (_, end) =
             Self::validate_write(&self.mapping, self.manifest.piece_length(), offset, bytes)?;
-        self.coverage.grant(offset / BLOCK..end.div_ceil(BLOCK));
+        self.coverage.grant(offset..end, true);
         Ok(())
     }
 
@@ -24,10 +24,8 @@ impl<W: ManagedWrite> ManagedDisk<W> {
     pub(crate) fn write(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
         let (routes, end) =
             Self::validate_write(&self.mapping, self.manifest.piece_length(), offset, bytes)?;
-        let mut written = offset / BLOCK;
         for slice in routes.request(offset, bytes.len())?.slices() {
-            let touched = slice.absolute.end.div_ceil(BLOCK);
-            self.coverage.revoke(written..touched);
+            self.coverage.revoke(slice.absolute.clone());
             let source = &bytes[slice.buffer];
             match slice.destination {
                 Destination::Padding => {}
@@ -41,12 +39,8 @@ impl<W: ManagedWrite> ManagedDisk<W> {
                 }
             }
             // A block shared with the next file waits for that file too.
-            let complete = match slice.absolute.end {
-                last if last == end => touched,
-                last => last / BLOCK,
-            };
-            self.coverage.grant(written..complete);
-            written = complete;
+            let last = slice.absolute.end == end;
+            self.coverage.grant(slice.absolute, last);
         }
         Ok(())
     }

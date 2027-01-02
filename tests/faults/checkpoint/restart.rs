@@ -104,7 +104,7 @@ fn install(
         trial
             .driver
             .restart_cursor(trial.host.history, trial.binding, &choice),
-        Ok(0)
+        Ok(0.into())
     );
     (choice, source.binding())
 }
@@ -129,12 +129,13 @@ pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
                 .driver
                 .restart_cursor(trial.host.history, trial.binding, &choice)
                 .expect("cursor")
+                .start
         };
-        assert_eq!(worker.recheck(trial.binding), Ok(false));
+        assert_eq!(worker.recheck(trial.binding, None), Ok(false));
         assert_eq!(cursor(), FIRST_AVAILABLE);
         if matches!(cut, Cut::Verified) {
             poll("settled candidate", || {
-                assert_eq!(worker.recheck(trial.binding), Ok(false));
+                assert_eq!(worker.recheck(trial.binding, None), Ok(false));
                 (cursor() == FIRST_AVAILABLE + 1).then_some(())
             });
             assert_eq!(trial.driver.have(trial.binding, FIRST_AVAILABLE), Ok(true));
@@ -163,7 +164,7 @@ pub(super) fn restart(launch: Launch<'_>, cut: Option<Cut>) {
     }
     poll("checkpoint candidates", || {
         worker
-            .recheck(trial.binding)
+            .recheck(trial.binding, None)
             .expect("recheck")
             .then_some(())
     });

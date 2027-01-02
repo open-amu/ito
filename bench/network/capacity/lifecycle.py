@@ -74,6 +74,9 @@ def main():
     elif sys.argv[1:] in (["download"], ["shares"]) and sys.platform == "linux":
         from download import compare
         compare(bench, shares=sys.argv[1] == "shares")
+    elif sys.argv[1:] in (["pieces"], ["pieces-control"]) and sys.platform == "linux":
+        from pieces import compare
+        compare(bench, control=sys.argv[1] == "pieces-control")
     elif sys.argv[1:] == ["connections"] and sys.platform == "linux":
         from connections import compare
         compare(bench)

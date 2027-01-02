@@ -166,7 +166,7 @@ fn recheck(trial: &Trial) -> u128 {
     assert_eq!(trial.control(), Progress::Applied);
     let mut worker = trial.host.checkpoints(&trial.driver);
     poll("recheck", || {
-        worker.recheck(binding).expect("hash").then_some(())
+        worker.recheck(binding, None).expect("hash").then_some(())
     });
     let report = worker.recheck_progress().expect("sealed");
     assert_eq!(report.phase, RecheckState::Complete);

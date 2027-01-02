@@ -107,7 +107,7 @@ impl Drop for TorrentSlot {
 }
 
 impl TorrentSession {
-    /// Check the ABI and parse up to 4 MiB of metainfo. Choose a queue
+    /// Check the ABI and parse up to 100 MiB of metainfo. Choose a queue
     /// threshold in 1..=1024. On failure no usable session remains.
     pub fn open(queue_limit: usize, metadata: &[u8]) -> Result<Self, NativeError> {
         TorrentSlot::reserve(queue_limit)?.load(metadata)

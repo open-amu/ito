@@ -115,7 +115,7 @@ inline void one_preferred_file_finishes_first_on_a_fresh_picker()
         && observed == 9, "preference input or output accepted");
     lt::settings_pack before;
     CollectionProbe::upstream(s, [&](auto& backend) { before = backend.get_settings(); });
-    verify(ito_lt_torrent_request_read(s, 1, ordinary, 0) == ITO_LT_OK
+    verify(ito_lt_torrent_request_read(s, 1, ordinary, 0, 0, 0) == ITO_LT_OK
         && ito_lt_torrent_prefer_files(s, second, 3) == ITO_LT_OK
         && ito_lt_torrent_inspect_preferences(s, second, 3, &observed) == ITO_LT_OK && observed,
         "preference not installed");

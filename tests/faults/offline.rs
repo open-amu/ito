@@ -238,6 +238,7 @@ fn recover(case: &str, lose_successor: bool) {
         );
     }
     let stale = PieceRequest {
+        file: sample(case).1,
         binding,
         selection: Selection::new(
             &trial.manifest,
@@ -246,6 +247,7 @@ fn recover(case: &str, lose_successor: bool) {
         )
         .expect("first selection")
         .key(),
+        range: None,
         read_id: ReadId::new(1).expect("first request"),
         index: 0,
     };

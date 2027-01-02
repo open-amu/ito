@@ -39,7 +39,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         };
         Ok(PayloadExchange::Ready(Box::new(move || {
             install();
-            *coverage = Default::default();
+            coverage.reset();
             *mapping = next;
         })))
     }

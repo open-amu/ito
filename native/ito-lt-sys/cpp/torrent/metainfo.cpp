@@ -6,6 +6,7 @@
 #include <libtorrent/aux_/merkle.hpp>
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <vector>
 
 using ito::native::disjoint;
@@ -53,14 +54,50 @@ try {
     return ITO_LT_FAILED;
 }
 
+namespace {
+bool valid(ito_lt_piece_hashes const& expected, uint32_t length)
+{
+    return length && length <= ITO_LT_MAX_PIECE && expected.has_v1 <= 1
+        && (expected.has_v1 || expected.payload) && expected.payload <= length
+        && expected.payload <= expected.width && expected.width <= ITO_LT_MAX_PIECE
+        && (expected.payload || !expected.width);
+}
+
+bool matches_root(ito_lt_piece_hashes const& expected, lt::span<lt::sha256_hash const> leaves)
+{
+    // A short file rounds up to a power of two. A short last piece of
+    // a larger file keeps the width of its siblings in the piece layer.
+    int const blocks = (static_cast<int>(expected.width) + ITO_LT_BLOCK - 1) / ITO_LT_BLOCK;
+    std::vector<lt::sha256_hash> scratch;
+    auto const root = lt::merkle_root_scratch(leaves, lt::merkle_num_leafs(blocks), {}, scratch);
+    return root == lt::sha256_hash(reinterpret_cast<char const*>(expected.v2));
+}
+
+// A host read failure supplies no evidence of damage.
+struct Reader {
+    ito_lt_piece_read read;
+    void* context;
+    bool failed = false;
+    bool operator()(int at, int length, char* buffer)
+    {
+        failed = read(context, static_cast<uint32_t>(at), reinterpret_cast<uint8_t*>(buffer),
+                      static_cast<uint32_t>(length)) != 1;
+        return !failed;
+    }
+};
+
+bool dimensions(uint32_t length, uint32_t payload, uint32_t count)
+{
+    return length && length <= ITO_LT_MAX_PIECE && payload <= length
+        && count == ((payload ? payload : length) + ITO_LT_BLOCK - 1) / ITO_LT_BLOCK;
+}
+}
+
 extern "C" uint32_t ito_lt_torrent_verify_piece(ito_lt_piece_hashes const* expected,
     uint8_t const* bytes, uint32_t length) noexcept
 try {
     namespace disk = ito::native::disk;
-    if (!length || length > ITO_LT_MAX_PIECE || !disjoint(expected, bytes, length)
-        || expected->has_v1 > 1 || (!expected->has_v1 && !expected->payload)
-        || expected->payload > length || expected->payload > expected->width
-        || expected->width > ITO_LT_MAX_PIECE || (!expected->payload && expected->width))
+    if (!disjoint(expected, bytes, length) || !valid(*expected, length))
         return ITO_LT_INVALID;
     if (!ito_lt_library_version()) return ITO_LT_FAILED;
     auto const* data = reinterpret_cast<char const*>(bytes);
@@ -76,13 +113,49 @@ try {
     leaves.reserve((expected->payload + ITO_LT_BLOCK - 1) / ITO_LT_BLOCK);
     if (!disk::read_leaves(data, payload, nullptr,
         [&](lt::sha256_hash const& leaf) { leaves.push_back(leaf); })) return ITO_LT_FAILED;
-    // A short file rounds up to a power of two. A short last piece of
-    // a larger file keeps the width of its siblings in the piece layer.
-    int const blocks = (static_cast<int>(expected->width) + ITO_LT_BLOCK - 1) / ITO_LT_BLOCK;
-    std::vector<lt::sha256_hash> scratch;
-    auto const root = lt::merkle_root_scratch(leaves, lt::merkle_num_leafs(blocks), {}, scratch);
-    return root == lt::sha256_hash(reinterpret_cast<char const*>(expected->v2))
-        ? ITO_LT_OK : ITO_LT_PIECE_RECHECK_REQUIRED;
+    return matches_root(*expected, leaves) ? ITO_LT_OK : ITO_LT_PIECE_RECHECK_REQUIRED;
+} catch (...) {
+    return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_torrent_scan_piece(ito_lt_piece_hashes const* expected, uint32_t length,
+    ito_lt_piece_read read, void* context, uint8_t* leaves, uint32_t count) noexcept
+try {
+    if (!read || !context || !ito::native::aligned(expected) || !valid(*expected, length)
+        || !dimensions(length, expected->payload, count) || !disjoint(expected, leaves, count * 32))
+        return ITO_LT_INVALID;
+    if (!ito_lt_library_version()) return ITO_LT_FAILED;
+    auto const hashes = *expected;
+    auto const v1 = lt::sha1_hash(reinterpret_cast<char const*>(hashes.v1));
+    Reader reader{read, context};
+    ito::native::disk::BlockProof proof;
+    if (!proof.scan(static_cast<int>(length), static_cast<int>(hashes.payload),
+                    hashes.has_v1 ? &v1 : nullptr,
+                    [&](auto data) { return matches_root(hashes, data); }, std::ref(reader)))
+        return reader.failed || proof.failed() ? ITO_LT_FAILED : ITO_LT_PIECE_RECHECK_REQUIRED;
+    if (proof.size() != static_cast<int>(count)) return ITO_LT_FAILED;
+    proof.export_leaves(leaves);
+    return ITO_LT_OK;
+} catch (...) {
+    return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_torrent_copy_piece(uint32_t length, uint32_t payload,
+    uint8_t const* leaves, uint32_t count, ito_lt_piece_read read, void* context,
+    uint32_t offset, uint8_t* output, uint32_t size) noexcept
+try {
+    if (!read || !context || !dimensions(length, payload, count)
+        || !size || size > ITO_LT_MAX_READ_BYTES || size > length || offset > length - size
+        || !disjoint(leaves, count * 32, output, size)) return ITO_LT_INVALID;
+    if (!ito_lt_library_version()) return ITO_LT_FAILED;
+    auto proof = ito::native::disk::BlockProof::from_leaves(
+        static_cast<int>(length), static_cast<int>(payload), leaves, static_cast<int>(count));
+    Reader reader{read, context};
+    std::vector<char> cut;
+    if (!proof.copy(static_cast<int>(offset), static_cast<int>(size), std::ref(reader), cut))
+        return reader.failed || proof.failed() ? ITO_LT_FAILED : ITO_LT_PIECE_RECHECK_REQUIRED;
+    std::copy(cut.begin(), cut.end(), output);
+    return ITO_LT_OK;
 } catch (...) {
     return ITO_LT_FAILED;
 }

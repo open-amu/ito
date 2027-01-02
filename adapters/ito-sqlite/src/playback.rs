@@ -37,7 +37,7 @@ impl PlaybackStore for SqliteStore {
             {
                 return Ok((grant, None));
             }
-            let (grant, _, _) = Self::resolve_playback(&self.spans, db, scope, task, key, file)?;
+            let (grant, _, _, _) = Self::resolve_playback(&self.spans, db, scope, task, key, file)?;
             Ok((grant, version))
         })?;
         if let Some(stamp) = publish {
@@ -53,7 +53,7 @@ impl PlaybackStore for SqliteStore {
     ) -> std::result::Result<(Selection, Manifest, Vec<Payload>), StoreFailure> {
         self.read(|db| {
             let current = authorized(db, scope, grant.execution().task)?;
-            direct::check(db, &current, grant)
+            direct::check(db, scope.history(), &current, grant)
         })
         .map_err(Into::into)
     }
@@ -67,7 +67,7 @@ impl PlaybackStore for SqliteStore {
         self.writer
             .transact(move |db| {
                 let current = authorized(db, scope, grant.execution().task)?;
-                direct::check(db, &current, grant)?;
+                direct::check(db, scope.history(), &current, grant)?;
                 crate::commit::finish_recheck(db, &current, &plan)
             })
             .map_err(Into::into)
@@ -84,7 +84,7 @@ impl PlaybackStore for SqliteStore {
                 false,
                 move |db| {
                     let current = authorized(db, scope, grant.execution().task)?;
-                    direct::check(db, &current, grant)?;
+                    direct::check(db, scope.history(), &current, grant)?;
                     crate::commit::invalidation::record(db, &current, grant.file, &plan)
                 },
                 Some(crate::commit::invalidation::CHECK),
@@ -125,7 +125,7 @@ impl SqliteStore {
         task: TaskId,
         key: SelectionKey,
         file: FileId,
-    ) -> Result<(PlaybackGrant, ExecutionId, SelectionVersion)> {
+    ) -> Result<(PlaybackGrant, ExecutionId, SelectionVersion, Task)> {
         let current = authorized(db, scope, task)?;
         let owner = current.execution();
         let (source, layout, selected) = if current.creation() == Creation::Ready {
@@ -133,7 +133,7 @@ impl SqliteStore {
             let (_, layout, selected) = crate::selection::inherited_base(db, &current)?;
             (PlaybackSource::Direct(owner), layout, selected)
         } else {
-            if current.rechecking()
+            if current.recheck_requested()
                 || current.desired() != Desired::Run
                 || current.selection() != Some(SelectionStatus::Confirmed(key))
                 || !matches!(current.creation(), Creation::Bound(..))
@@ -147,7 +147,10 @@ impl SqliteStore {
                 .ok_or(StoreError::Corrupt)?;
             // A late pause can still land after the user has requested resume.
             // Run intent plus the last observation does not fence that call.
-            if current.writers().binding_paused(binding) != Some(false)
+            // A restart keeps its replacement paused. This authorizes a
+            // picker check only. Opening must prove this entire file on
+            // that binding, and each read must re-establish possession.
+            if current.writers().binding_paused(binding) != Some(current.rechecking())
                 || control::pending(db, scope.history(), binding)?.is_some()
             {
                 return Err(StoreError::StalePlan);
@@ -168,7 +171,10 @@ impl SqliteStore {
             file: spans.resolve(db, layout, key.manifest_id, file)?,
             control_version: current.control_version(),
         };
-        Ok((grant, layout, selected))
+        if matches!(source, PlaybackSource::Direct(_)) {
+            direct::check_coverage(db, scope.history(), &current, grant.file)?;
+        }
+        Ok((grant, layout, selected, current))
     }
 }
 

@@ -17,7 +17,7 @@ inline void eight_full_peer_buffers_can_finish_four_maximum_pieces_during_playba
 {
     constexpr int peers = 8;
     constexpr int receive = 2 * 1024 * 1024;
-    constexpr int width = ITO_LT_MAX_PIECE;
+    constexpr int width = ITO_LT_CACHED_PIECE;
     constexpr int playback = ITO_LT_MAX_READ_BYTES;
     constexpr int pieces = peers * receive / width;
     static_assert(receive == 128 * block && width == 2 * receive && playback == 2 * width);

@@ -46,7 +46,7 @@ impl<'a> Review<'a> {
     fn files(&self, report: Report) {
         if let Ok(task) = self.shared.task(self.group.task)
             && task.control_version() == self.group.control_version
-            && task.direct_playback() == Some(self.group.selection)
+            && task.inherited_coverage() == Some(self.group.selection)
             && (report != Report::Idle || !task.recheck_requested())
         {
             self.shared.parking.set(&task, report);

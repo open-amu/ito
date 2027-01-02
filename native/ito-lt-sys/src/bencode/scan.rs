@@ -18,7 +18,7 @@ enum Frame<'a> {
 }
 
 pub(super) fn validate(mut input: &[u8]) -> Result<(), BencodeError> {
-    if input.len() > 4 << 20 {
+    if input.len() > include!("../../../../limits/bt_metainfo_bytes.inc") {
         return Err(Limit);
     }
     let mut stack = [Frame::List; DEPTH];

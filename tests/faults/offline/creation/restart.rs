@@ -97,7 +97,12 @@ fn a_kill_during_the_replacement_create_can_rehash_the_original_checkpoint_after
     assert_eq!(trial.driver.have(binding, 0), Ok(false));
     assert_eq!(read(&trial, &choice), Err(StoreFailure::StalePlan));
     let mut worker = trial.host.checkpoints(&trial.driver);
-    wait(|| worker.recheck(binding).expect("recheck").then_some(()));
+    wait(|| {
+        worker
+            .recheck(binding, None)
+            .expect("recheck")
+            .then_some(())
+    });
     let checked = worker.capture(binding).expect("new seal");
     assert_eq!(checked.selection(), &choice);
     assert_eq!(checked.verified(), [true, false]);

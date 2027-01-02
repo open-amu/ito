@@ -17,7 +17,7 @@ use ito_domain::{ControlVersion, FileId, SelectionKey, TaskId};
 use ito_ports::{acceptance::Scope, store::StoreFailure};
 pub use reader::{PlaybackReader, ReadStatus};
 use std::{
-    collections::{BTreeMap, btree_map::Entry},
+    collections::BTreeMap,
     sync::{Arc, Mutex, PoisonError},
     thread::JoinHandle,
 };
@@ -122,14 +122,34 @@ impl Readers {
 
     pub(crate) fn register(&self, task: TaskId, driver: Arc<Driver>) -> Result<(), ProfileError> {
         let mut sessions = self.0.lock().map_err(|_| ProfileError::Thread)?;
-        let Entry::Vacant(entry) = sessions.entry(task.get()) else {
+        if sessions
+            .get(&task.get())
+            .is_some_and(|entry| entry.driver.is_some())
+        {
             return Err(StoreFailure::Busy.into());
-        };
-        entry.insert(PlaybackRegistration {
-            driver: Some(driver),
-            inhibiting: false,
-            worker: WorkerSlot::Idle,
-        });
+        }
+        // A queued download has won a real slot. Reserve its registration
+        // before waking readers so they cannot race us to a new read group.
+        // No writer can dispatch until the old pins have been released.
+        let previous = sessions.insert(
+            task.get(),
+            PlaybackRegistration {
+                driver: Some(driver),
+                inhibiting: false,
+                worker: WorkerSlot::Idle,
+            },
+        );
+        drop(sessions);
+        if let Some(previous) = previous {
+            if let WorkerSlot::Active(worker) = &previous.worker {
+                worker.wake.finish(StoreFailure::Busy);
+            }
+            if let Err(error) = previous.worker.join()?
+                && Shared::terminal(&error)
+            {
+                return Err(error);
+            }
+        }
         Ok(())
     }
 

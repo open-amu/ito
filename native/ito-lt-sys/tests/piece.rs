@@ -17,7 +17,7 @@ const DIGEST: [u8; 20] = [
 ];
 
 #[test]
-fn offline_verification_checks_all_256_leaves_and_the_exact_input_limit() {
+fn offline_verification_checks_all_256_leaves_and_the_extra_byte() {
     let mut bytes = vec![b'x'; MAX];
     let v2 = V2Piece {
         // Eight levels above a 16 KiB leaf of 'x'.
@@ -39,7 +39,10 @@ fn offline_verification_checks_all_256_leaves_and_the_exact_input_limit() {
         Err(NativeError::PieceRecheckRequired)
     );
     bytes.push(b'x');
-    assert_eq!(verify_piece(&bytes, Some(DIGEST), Some(v2)), invalid);
+    assert_eq!(
+        verify_piece(&bytes, Some(DIGEST), Some(v2)),
+        Err(NativeError::PieceRecheckRequired)
+    );
 }
 
 fn metadata() -> Vec<u8> {
@@ -48,9 +51,10 @@ fn metadata() -> Vec<u8> {
     bytes.extend(DIGEST);
     // An opaque extension of info counts against the same byte budget.
     bytes.extend(b"1:z");
-    let filler = MAX - bytes.len() - 10;
+    let capacity = 100 << 20;
+    let filler = capacity - bytes.len() - 12;
     bytes.extend(format!("{filler}:").bytes());
-    bytes.resize(MAX - 2, b'0');
+    bytes.resize(capacity - 2, b'0');
     bytes.extend(b"ee");
     bytes
 }
@@ -106,7 +110,7 @@ impl Disk {
 }
 
 #[test]
-fn the_largest_piece_and_metadata_fit_and_one_more_byte_is_never_sent() {
+fn the_largest_metadata_fits_and_the_piece_has_to_match_its_layout() {
     let mut meta = metadata();
     meta.push(0);
     assert!(matches!(

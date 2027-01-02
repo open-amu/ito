@@ -137,10 +137,10 @@ fn the_last_legal_depth_and_token_fit_but_one_more_exceeds_the_budget() {
 
 #[test]
 fn the_wire_size_limit_counts_the_string_header_too() {
-    let mut bytes = b"4194296:".to_vec();
-    bytes.resize(4 << 20, b'e');
+    let mut bytes = b"104857590:".to_vec();
+    bytes.resize(100 << 20, b'e');
     assert!(Bencode::parse(&bytes).is_ok());
-    bytes[6] = b'7';
+    bytes[8] = b'1';
     bytes.push(b'e');
     assert_eq!(
         Bencode::parse(&bytes).expect_err("bytes"),

@@ -61,6 +61,15 @@ class Interface final : public lt::disk_interface, public Receive {
     void settings_updated() override {}
 
 public:
+    // Network-thread admission only. Keep no interface pointer in the job.
+    template <class Verify>
+    void playback(lt::storage_index_t storage, Verify verify, Complete done)
+    {
+        jobs_.submit(storage, {Work::read,
+            [state = state_, verify](Exchange& host, Layout const& layout) {
+                return verify(host, layout, state->proof());
+            }, std::move(done), {}});
+    }
     std::weak_ptr<Upload::Preview const> preload(lt::storage_index_t storage,
         Upload::Permission const& held, std::vector<lt::peer_request> const& requests)
     {

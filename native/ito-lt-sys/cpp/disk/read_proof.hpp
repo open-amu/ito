@@ -31,7 +31,7 @@ bool read_leaves(char const* data, int size, PlaybackStats* stats, Consume consu
 }
 
 class ReadProof {
-    // At most 32 MiB of v2 metadata, allocated in 8 KiB pages as touched.
+    // At most 64 MiB of v2 metadata, allocated in 8 KiB pages as touched.
     // Reset is serialized with the disk fence and discards the old layout.
     using Page = std::array<lt::sha256_hash, 256>;
     mutable std::mutex gate_;
@@ -64,6 +64,19 @@ public:
             hash.update(lt::span<char const>{leaf.data(), leaf.size()});
         })) return false;
         if (stats) stats->proof();
+        return matches(piece, hash);
+    }
+
+    bool matches(lt::piece_index_t piece, lt::span<lt::sha256_hash const> leaves) const
+    {
+        lt::hasher256 hash;
+        for (auto const& leaf : leaves) hash.update(lt::span<char const>{leaf.data(), leaf.size()});
+        return matches(piece, hash);
+    }
+
+private:
+    bool matches(lt::piece_index_t piece, lt::hasher256& hash) const
+    {
         auto const proof = hash.final();
         auto const index = static_cast<unsigned>(static_cast<int>(piece));
         std::lock_guard lock(gate_);

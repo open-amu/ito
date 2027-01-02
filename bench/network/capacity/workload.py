@@ -49,7 +49,7 @@ def verify(path, count=COUNT, *, managed=True):
         require(not stream.read(1), "extra file content")
 
 
-def announce(tracker, port, topic):
+def announce(tracker, port, topic, *, receiver=None):
     client, _ = tracker.accept()
     with client:
         client.settimeout(15)
@@ -64,7 +64,9 @@ def announce(tracker, port, topic):
         require(unquote_to_bytes(line[len(prefix):].split(b"&", 1)[0]) == topic, "wrong topic")
         peer = unquote_to_bytes(line.split(b"&peer_id=")[1].split(b"&", 1)[0])
         require(len(peer) == 20, "invalid announced identity")
-        body = b"d8:intervali60e5:peers6:" + bytes([11, 0, 0, 1]) + struct.pack("!H", port) + b"e"
+        ports = (port,) if receiver is None else (port, receiver)
+        peers = b"".join(bytes([11, 0, 0, 1]) + struct.pack("!H", number) for number in ports)
+        body = f"d8:intervali60e5:peers{len(peers)}:".encode() + peers + b"e"
         client.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
                        + body)
         return peer

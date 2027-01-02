@@ -57,7 +57,7 @@
 |---|---|
 | CPU 很高但速度不快 | 自行装配时检查是否连续调用 `pump`，可用 `TransferWaiter` 等待。受管配置可对照[空闲测量](profile-measurements.md#空闲和关闭)排查 |
 | 进度后退 | 某一片读回后发现损坏，需要重新下载。核对磁盘是否正常 |
-| 播放返回 `PlaybackLimit` | 分片超过 4 MiB 或一次读取太多，见[播放](../design/playback.md) |
+| 播放返回 `PlaybackLimit` | 一次读取的字节或分片太多，见[播放](../design/playback.md) |
 | 同一个读者再次调用 `read_at` 得到 `Busy` | 上一次读取可能还在等待或交付。等它返回后再试。需要中断等待时，从其他线程调用 [`reader.cancel()`](../design/playback.md#使用受管配置) |
 | 播放突然失效 | 任务被暂停、改选、移除，[任务设置](../design/task-management.md#改一项设置)发生变化，或授权已撤销。空闲后再次读取时，Ito 会重新申请读租约。先检查任务状态和授权，再打开读者 |
 | `PieceRecheckRequired` | 暂停的已完成任务发现坏片时，先继续任务，再等复检和补片。写者发现坏片时会退役，等缺片补回后重新打开读者 |

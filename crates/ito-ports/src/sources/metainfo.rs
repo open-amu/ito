@@ -11,7 +11,7 @@ use alloc::sync::Arc;
 use ito_domain::{ByteRange, FileManifest, ManifestId, PieceMap, TaskId};
 
 /// Upper bound for one complete, routing-free envelope, including piece layers.
-pub const MAX_METAINFO_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_METAINFO_BYTES: usize = include!("../../../../limits/bt_metainfo_bytes.inc");
 
 /// Full info-hashes of the original encoded info dictionary. A hybrid
 /// must agree on both hashes. A truncated tracker topic is insufficient.
@@ -178,7 +178,7 @@ pub trait MetainfoLayout {
 pub type MetainfoPlan = crate::store::CommitPlan<MetainfoBytes, crate::store::MetainfoGuard>;
 
 /// The writer uses a fixed-size identity. Only an authorized caller
-/// retrieving the original input needs to materialize up to 4 MiB.
+/// retrieving the original input needs to materialize up to [MAX_METAINFO_BYTES].
 pub trait MetainfoStore {
     /// Read the original names and effective selection at one revision.
     /// Missing or invisible IDs are indistinguishable.

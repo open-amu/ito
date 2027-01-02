@@ -16,7 +16,8 @@ use ito_domain::{
 pub enum PlaybackSource {
     /// Only this writer can establish possession through the driver.
     Writer(Binding),
-    /// An inherited, complete selection whose files must be locked and hashed.
+    /// An inherited file covered by its seal. Lock the group and verify
+    /// every requested piece before delivering bytes.
     Direct(Execution),
 }
 

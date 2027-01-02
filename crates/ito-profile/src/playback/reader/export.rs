@@ -33,28 +33,47 @@ impl ProfileClient {
 
     // Use the same picker sample and checkpoint fallback as the file list.
     // Neither an absolute spelling nor a byte count grants read authority.
-    fn finished_file(&self, task: TaskId, file: FileId) -> Result<PlaybackGrant, ProfileError> {
+    pub(in crate::playback) fn covered_file(
+        &self,
+        current: &crate::Task,
+        file: FileId,
+    ) -> Result<bool, ProfileError> {
+        let task = current.execution().task;
         let observe = self.shared.parking.observe(task);
-        if self.task(task)?.is_released() {
-            return Err(ProfileError::ReaderClosed);
-        }
         let root = self.shared.output(task)?.root;
         let listing = self
             .shared
             .files(&root)
             .file_listing(self.scope, task)?
             .ok_or(ProfileError::Missing)?;
-        let current = &listing.task;
-        let selection = current.selection().ok_or(ProfileError::ReaderClosed)?.key();
+        if listing.task != *current {
+            return Err(StoreFailure::Busy.into());
+        }
+        let length = listing
+            .files
+            .iter()
+            .find(|entry| entry.file_id == file)
+            .ok_or(ProfileError::ReaderClosed)?
+            .bytes;
         let selected = observe(current)
             .file_progress(current)
             .unwrap_or(listing.selected);
         let verified = selected
             .iter()
             .find(|entry| entry.file_id == file)
-            .and_then(|entry| entry.verified_bytes)
-            .ok_or(ProfileError::ReaderClosed)?;
-        if current.recheck_requested() {
+            .ok_or(ProfileError::ReaderClosed)?
+            .verified_bytes;
+        Ok(verified == Some(length))
+    }
+
+    fn finished_file(&self, task: TaskId, file: FileId) -> Result<PlaybackGrant, ProfileError> {
+        let current = self.task(task)?;
+        let selection = current.selection().ok_or(ProfileError::ReaderClosed)?.key();
+        if current.is_released()
+            || current.recheck_requested()
+            || (current.rechecking() && current.direct_playback().is_none())
+            || !self.covered_file(&current, file)?
+        {
             return Err(ProfileError::ReaderClosed);
         }
         let grant = self
@@ -64,7 +83,6 @@ impl ProfileClient {
             .map_err(export_error)?;
         if grant.execution() != current.execution()
             || grant.control_version != current.control_version()
-            || verified != grant.file.length()
         {
             return Err(ProfileError::ReaderClosed);
         }

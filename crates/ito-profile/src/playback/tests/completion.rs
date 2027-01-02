@@ -3,6 +3,7 @@
 
 mod cancellation;
 mod direct;
+mod episodes;
 mod expiry;
 mod export;
 #[cfg(unix)]

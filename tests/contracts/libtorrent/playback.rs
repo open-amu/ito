@@ -19,8 +19,10 @@ use ito_ports::{
 
 fn request(t: &Trial, selection: SelectionKey, serial: u64, index: u32) -> PieceRequest {
     PieceRequest {
+        file: file(2),
         binding: t.binding,
         selection,
+        range: None,
         read_id: ReadId::new(serial).expect("one-based request"),
         index,
     }

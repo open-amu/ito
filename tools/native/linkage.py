@@ -190,7 +190,7 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         methods.update({"open_loopback", "open_swarm", "swarm", "connected_peers", "set_upload",
                         "load_magnet", "start",
                         "capture", "restart_piece", "restart_ready"} if managed_peer
-                       else {"open", "load", "inspect_metainfo", "verify_piece", "piece", "post_stats",
+                       else {"open", "load", "inspect_metainfo", "verify_piece", "scan_piece", "copy_piece", "piece", "post_stats",
                              "configure_transport", "inspect_transport", "open_trackers",
                              "tracker_route", "inspect_route", "tracker_identity", "connect_peers",
                              "discard_candidates"})

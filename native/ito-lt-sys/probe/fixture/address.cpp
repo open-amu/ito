@@ -1,11 +1,49 @@
 // Install the generated prefixes on a socket-free session. Return actual
 // decisions only after the session has read back the entire filter.
 #include "../../cpp/session/offline.hpp"
+#include <libtorrent/torrent_info.hpp>
+#include <cstdio>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 namespace {
+// Use the original bytes and qBittorrent's default limits. The span
+// constructor enforces the decoder limits but not the file size limit.
+int inspect()
+{
+#ifdef _WIN32
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1) return 2;
+#endif
+    lt::load_torrent_limits limits;
+    limits.max_buffer_size = 100 * 1024 * 1024;
+    limits.max_decode_tokens = 10000000;
+    if (std::fseek(stdin, 0, SEEK_END) != 0) return 2;
+    auto const size = std::ftell(stdin);
+    if (size < 0 || std::fseek(stdin, 0, SEEK_SET) != 0) return 2;
+    if (size > limits.max_buffer_size) {
+        std::cout << "limit\n";
+        return 0;
+    }
+    std::vector<char> bytes(static_cast<std::size_t>(size));
+    if (std::fread(bytes.data(), 1, bytes.size(), stdin) != bytes.size()) return 2;
+    try {
+        lt::torrent_info const info(bytes, limits, lt::from_span);
+        auto const hashes = info.info_hashes();
+        std::cout << hashes.has_v1() << ' ' << hashes.has_v2() << ' '
+                  << info.piece_length() << ' ' << info.num_pieces() << ' '
+                  << info.num_files() << '\n';
+    } catch (lt::system_error const&) {
+        std::cout << "rejected\n";
+    }
+    return 0;
+}
+
 lt::address address()
 {
     std::string token;
@@ -49,8 +87,10 @@ lt::ip_filter read_rules()
 }
 }
 
-int main()
+int main(int argc, char** argv)
 try {
+    if (argc == 2 && std::string(argv[1]) == "--inspect") return inspect();
+    if (argc != 1) return 2;
     auto const rules = read_rules();
     lt::session session(ito::native::offline_settings(64));
     session.set_ip_filter(rules);

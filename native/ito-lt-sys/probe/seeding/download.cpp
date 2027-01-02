@@ -58,7 +58,7 @@ class Writer {
               "playback target already available");
         row.pieces[read_] = p;
         issued_ = now();
-        check(ito_lt_torrent_request_read(owner_, read_ + 1, p, 0) == ITO_LT_OK,
+        check(ito_lt_torrent_request_read(owner_, read_ + 1, p, 0, 0, 0) == ITO_LT_OK,
               "cannot request playback");
     }
 

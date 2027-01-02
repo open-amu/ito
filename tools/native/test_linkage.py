@@ -132,7 +132,7 @@ class LinkageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_linkage(platform, libraries, symbols, managed=True)
             exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in (
-                "open", "load", "inspect_metainfo", "verify_piece", "close", "inspect", "select", "pause", "piece", "have",
+                "open", "load", "inspect_metainfo", "verify_piece", "scan_piece", "copy_piece", "close", "inspect", "select", "pause", "piece", "have",
                 "poll", "complete", "post_stats", "paused", "reset", "recheck",
                 "request_read", "poll_read", "cancel_read", "collect", "configure_transport",
                 "inspect_transport", "open_trackers", "tracker_route", "inspect_route",
@@ -418,7 +418,8 @@ class WindowsLinkageTests(unittest.TestCase):
             self.check(self.symbols() + tracker.replace(":api.", ":abi."))
         for operation, owner in (("open", "api"), ("discard_candidates", "api"),
                                  ("poll_read", "io_api"), ("poll_pex", "pex_api"),
-                                 ("inspect_metainfo", "metainfo"), ("verify_piece", "metainfo")):
+                                 ("inspect_metainfo", "metainfo"), ("verify_piece", "metainfo"),
+                                 ("scan_piece", "metainfo"), ("copy_piece", "metainfo")):
             entry = (" 0001:00000008       ito_lt_torrent_" + operation
                      + " 0000000140001008 f   ito_lt:" + owner + ".cpp.obj\n")
             self.check(self.symbols() + entry)

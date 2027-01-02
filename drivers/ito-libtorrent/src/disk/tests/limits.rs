@@ -15,8 +15,8 @@ fn rejected(writer: Writer, manifest: &FileManifest, boundary: usize, error: Sto
 }
 
 #[test]
-fn only_whole_block_piece_lengths_and_bounded_piece_counts_admit_a_writer() {
-    for length in [BLOCK, 3 * BLOCK, MAX_PIECE_LENGTH] {
+fn every_v1_piece_width_admits_a_writer_up_to_the_exact_count_and_byte_limits() {
+    for length in [1, BLOCK - 1, BLOCK, BLOCK + 1, 3 * BLOCK, MAX_PIECE_LENGTH] {
         let maximum = length.checked_mul(MAX_PIECES).expect("maximum");
         let valid = layout(length, &[payload(1, maximum)]);
         let mut disk = ManagedDisk::new(Writer::new(), &valid, EDGE).expect("exact limit");
@@ -34,13 +34,7 @@ fn only_whole_block_piece_lengths_and_bounded_piece_counts_admit_a_writer() {
             );
         }
     }
-    for length in [
-        1,
-        BLOCK - 1,
-        BLOCK + 1,
-        MAX_PIECE_LENGTH + 1,
-        MAX_PIECE_LENGTH + BLOCK,
-    ] {
+    for length in [MAX_PIECE_LENGTH + 1, MAX_PIECE_LENGTH + BLOCK] {
         rejected(
             Writer::new(),
             &layout(length, &[payload(1, 1)]),
@@ -176,11 +170,20 @@ fn malformed_or_cross_piece_requests_leave_prior_coverage_and_bytes_intact() {
 }
 
 #[test]
-fn coverage_keeps_word_page_and_four_tebibyte_boundaries_distinct() {
+fn coverage_keeps_word_page_four_tebibyte_and_maximum_boundaries_distinct() {
     let total = MAX_PIECES * MAX_PIECE_LENGTH;
     let mut disk = installed(MAX_PIECE_LENGTH, &[payload(1, total)], &[1]);
     let page = 512 * 64 * BLOCK;
-    let offsets = [total - BLOCK, 0, page, page - BLOCK, 64 * BLOCK, 63 * BLOCK];
+    let offsets = [
+        total - BLOCK,
+        0,
+        page,
+        page - BLOCK,
+        64 * BLOCK,
+        63 * BLOCK,
+        (4 << 40) - BLOCK,
+        4 << 40,
+    ];
     let mut bytes = vec![0; SIZE];
     for (number, offset) in offsets.into_iter().enumerate() {
         denied(&mut disk, offset, 1, StoreFailure::Unavailable);

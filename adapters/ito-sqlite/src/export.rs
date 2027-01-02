@@ -74,9 +74,14 @@ fn source(
 ) -> Result<(ExportSource, Origin)> {
     let owner = grant.execution();
     let file = grant.file.file_id();
-    let (current, execution, version) =
+    let (current, execution, version, task) =
         SqliteStore::resolve_playback(spans, db, scope, owner.task, grant.selection, file)?;
-    if current != grant {
+    // Early playback never authorizes a copy from a paused scan or
+    // the partial predecessor of a queued download.
+    if current != grant
+        || task.recheck_requested()
+        || (task.rechecking() && task.direct_playback().is_none())
+    {
         return Err(StoreError::StalePlan);
     }
     let payload = selection::existing(db, owner.id, &[file])?

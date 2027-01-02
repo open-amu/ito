@@ -6,7 +6,7 @@ mod tests;
 
 use super::{
     FileId, Group, PlaybackReader, ProfileClient, ProfileError, ReaderFile, StoreFailure, TaskId,
-    reader::Requests,
+    reader::ReaderLease,
 };
 use ito_domain::{Creation, Desired, SelectionStatus};
 use ito_ports::{
@@ -15,7 +15,7 @@ use ito_ports::{
     watch::WatchStore,
 };
 use std::{
-    sync::{Arc, mpsc::RecvTimeoutError},
+    sync::mpsc::RecvTimeoutError,
     time::{Duration, Instant},
 };
 
@@ -47,7 +47,7 @@ impl ProfileClient {
         target: ReaderFile,
         deadline: Instant,
         reader: Option<&PlaybackReader>,
-    ) -> Result<(Group, Arc<Requests>), ProfileError> {
+    ) -> Result<(Group, ReaderLease), ProfileError> {
         let shared = &self.shared;
         let file = target.file_id();
         let edit = shared.exclusive(task)?;
@@ -81,12 +81,22 @@ impl ProfileClient {
             return Err(StoreFailure::StalePlan.into());
         }
         let now = shared.demand.now();
-        let direct = if let Some(key) = current.direct_playback()
+        let direct = if let Some(key) = current.inherited_coverage()
             && matches!(
                 shared.store.metainfo_status(shared.store.history(), task)?,
                 MetainfoStatus::Admitted(_) | MetainfoStatus::Supplied(_)
             ) {
-            Some(key)
+            // Direct admission must not register pressure for a download
+            // slot. For an incomplete choice, check this exact span first.
+            match shared.store.playback_grant(self.scope, task, key, file) {
+                Ok(_) => Some(key),
+                Err(StoreFailure::StalePlan) => None,
+                Err(StoreFailure::Unauthorized) => {
+                    self.task(task)?;
+                    return Err(ProfileError::ReaderClosed);
+                }
+                Err(error) => return Err(error.into()),
+            }
         } else {
             None
         };
@@ -97,11 +107,23 @@ impl ProfileClient {
                 .completion()
                 .is_some_and(ito_domain::Completion::wanted_complete);
             let paused = current.desired() == Desired::Paused;
-            if paused && !(complete && matches!(current.creation(), Creation::Bound(..))) {
+            if paused && !matches!(current.creation(), Creation::Bound(..)) {
                 return Err(StoreFailure::StalePlan.into());
             }
+            // A durable recheck can outlive its writer. Only a registered
+            // local picker can prioritize a file or serve an early read.
+            // A ready successor still uses the ordinary queue below.
+            let checking = current.rechecking()
+                && shared
+                    .playback
+                    .0
+                    .lock()
+                    .map_err(|_| ProfileError::Thread)?
+                    .get(&task.get())
+                    .is_some_and(|entry| entry.driver.is_some());
             if matches!(target, ReaderFile::Playback(_))
                 && (paused
+                    || checking
                     || current.creation() == Creation::Ready
                     || shared.demand.reader_pending(&current, now))
             {
@@ -113,9 +135,12 @@ impl ProfileClient {
                     Err(ito_sqlite::StoreError::StalePlan) => return Err(StoreFailure::Busy.into()),
                     Err(error) => return Err(error.into()),
                 }
+                if paused && !complete && !self.covered_file(&current, file)? {
+                    return Err(StoreFailure::StalePlan.into());
+                }
                 let queued = match reader {
                     Some(reader) => reader.queue(shared, &current, now)?,
-                    None => shared.demand.request_reader(&current, now),
+                    None => shared.demand.queue(&current, now, Some(file), None),
                 };
                 if queued {
                     shared.store.wake();
@@ -124,7 +149,10 @@ impl ProfileClient {
                     return Err(StoreFailure::Busy.into());
                 }
             }
-            if shared.demand.waiting_for_writer(&current, now) {
+            let scanning = checking
+                && !current.recheck_requested()
+                && matches!(target, ReaderFile::Playback(_));
+            if !scanning && shared.demand.waiting_for_writer(&current, now) {
                 return Err(StoreFailure::Busy.into());
             }
             let Some(SelectionStatus::Confirmed(selection)) = current.selection() else {
@@ -185,6 +213,9 @@ impl ProfileClient {
         if Instant::now() >= deadline {
             return Err(StoreFailure::Busy.into());
         }
-        Ok((group, lease))
+        Ok((
+            group,
+            ReaderLease::new(lease, !group.direct && current.rechecking()),
+        ))
     }
 }

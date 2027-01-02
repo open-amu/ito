@@ -1,6 +1,7 @@
 // Exercise the production disk implementation with no file handles, paths
 // or network peers. The host controls every reply and cancellation point.
 #include "disk/hash.hpp"
+#include "disk/stream.hpp"
 #include "disk/hash_reuse.hpp"
 #include "disk/leaf.hpp"
 #include "disk/lifecycle.hpp"
@@ -146,6 +147,7 @@ int main(int argc, char* argv[]) try
     playback_and_writes_preempt_a_full_queue_of_maximum_piece_uploads();
     upload_buffers_count_until_the_peer_releases_them();
     no_stale_or_suspect_bytes_can_reach_a_peer();
+    large_uploads_reread_the_block_on_every_hit();
     the_final_byte_of_the_maximum_layout_keeps_its_full_offset();
     the_layout_limit_counts_padding_and_empty_files();
     malformed_replies_preserve_the_original_ticket_and_owned_bytes();
@@ -154,6 +156,8 @@ int main(int argc, char* argv[]) try
     denied_host_reads_never_return_a_buffer();
     invalid_leaf_inputs_leave_the_previous_output_untouched();
     full_and_short_leaves_match_upstream_at_unaligned_offsets();
+    a_verified_piece_still_requires_the_full_reread_blocks();
+    odd_v1_blocks_reject_missing_duplicate_and_cancelled_bytes();
     hybrid_hashes_include_padding_only_for_v1();
     v2_only_and_hash2_read_the_unpadded_file_range();
     v1_final_piece_has_no_implicit_tail();

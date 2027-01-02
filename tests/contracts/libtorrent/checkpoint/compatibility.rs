@@ -150,7 +150,12 @@ pub(super) fn handoff(
     let before = trial.snapshot();
     let trial = start_scan(trial, session);
     let mut worker = trial.host.checkpoints(&trial.driver);
-    wait(|| worker.recheck(trial.binding).expect("rehash").then_some(()));
+    wait(|| {
+        worker
+            .recheck(trial.binding, None)
+            .expect("rehash")
+            .then_some(())
+    });
     let sealed = trial.snapshot();
     assert!(!sealed.rechecking());
     assert_eq!(sealed.control_version(), before.control_version());
@@ -201,8 +206,9 @@ fn retirement_during_native_recheck_drains_the_writer_without_sealing_a_partial_
     assert_eq!(
         trial
             .driver
-            .restart_cursor(host.history, trial.binding, &choice),
-        Ok(0)
+            .restart_cursor(host.history, trial.binding, &choice)
+            .map(|position| (position.start, position.pending)),
+        Ok((0, Some(0)))
     );
     assert_eq!(trial.snapshot(), prior);
     let mut shutdown = host
@@ -302,7 +308,7 @@ fn a_foreign_empty_picker_rechecks_the_selected_boundary_and_skips_unrelated_pie
         trial
             .driver
             .restart_cursor(trial.host.history, trial.binding, &choice),
-        Ok(1)
+        Ok(1.into())
     );
     trial.driver.close().expect("close");
 }

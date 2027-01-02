@@ -90,8 +90,8 @@ fn full_scan() -> (Trial, Checkpoint, Binding) {
 }
 
 fn settle(worker: &mut Checkpoints<'_, SqliteStore, Picker<'_>>, binding: Binding) {
-    assert_eq!(worker.recheck(binding), Ok(false));
-    assert_eq!(worker.recheck(binding), Ok(false));
+    assert_eq!(worker.recheck(binding, None), Ok(false));
+    assert_eq!(worker.recheck(binding, None), Ok(false));
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn missing_bytes_survive_an_intent_edit_that_drops_the_scan_cursor() {
         )
         .expect("pause");
     assert_eq!(
-        worker.recheck(binding),
+        worker.recheck(binding, None),
         Err(WorkerError::Storage(StoreFailure::StalePlan))
     );
     assert_eq!(trial.host.scheduler.usage(), Ok(Capacity::default()));
@@ -175,7 +175,7 @@ fn a_single_missing_piece_disproves_a_complete_seal_even_during_a_full_scan() {
     for _ in 0..3 {
         settle(&mut worker, binding);
     }
-    assert_eq!(worker.recheck(binding), Ok(true));
+    assert_eq!(worker.recheck(binding, None), Ok(true));
     drop(worker);
     let complete =
         SelectionProgress::new(Completion::WantedOnly, 9, 9).expect("all selected pieces");

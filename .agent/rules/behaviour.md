@@ -25,7 +25,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - Authorization is checked on every access, before replay. Only the host supplies the caller. Task quotas count claims through release and never grant access.
 - [Add](../decisions/host-task-id.md) commits the key, first intent including uploads, chosen root, metainfo, sources, names, pinned choice and receipt together. Match the original even after release or restore.
 - [Task settings](../decisions/task-management.md) replay the original operand and any tracker attachment, including an explicit clear. Never reapply a move or a positional edit against later state.
-- Creation checks the original info-hashes, both for hybrid torrents, or recorded absence for independent hosts. A later supply leaves that request intact.
+- Accept the [default qBittorrent range](../decisions/import-limits.md) without size or shape refusals. Creation checks original info-hashes, both for hybrids, or recorded absence for independent hosts. A later supply leaves that request intact.
 
 ### External actions
 
@@ -82,10 +82,10 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 
 - Count only verified intersections for individual files. Deliver only verified, readable ranges. Never fill holes with zeros or expose bytes of neighbouring files.
 - Successful copies renew the lease. After 30 idle seconds release the guard. A managed read needs a fresh grant under the same intent.
-- With a writer, require a successful `read_piece_alert`. A finished piece alone never proves readability.
-- Without a writer, require an unsent successor, a sealed complete inherited choice, a live grant and shared custody excluding writes and drain. A pause never enables transfer.
+- With a writer, require a successful `read_piece_alert` or a fenced read in the same disk queue with possession checked at both ends. During restart recheck, prioritize the requested file. Only its verified pieces may be read before the full seal.
+- Without a writer, require an unsent successor, sealed coverage of every piece of the requested file, a live grant and shared custody excluding writes and drain. Pause never enables transfer. Hand off queued playback when a writer starts.
 - Only pending playback for a selected file may displace a progressing download. Protect incomplete readers and outstanding grants. Recheck both intents before retirement.
-- Verify whole pieces against stored metainfo before caching or cutting. Recheck authority and source at delivery.
+- Verify whole pieces before caching or cutting. Verify reread blocks against those digests and recheck authority and source at delivery. Absent pieces are not damage.
 - Revoke inherited completion and emit its event atomically on verified damage. Path failures alone never revoke it. Repair needs released pins and run intent.
 - Seeking ends the old window. Late data never wakes a reader of the old window.
 - Cancelling one reader withdraws only its demand. Other readers, download and sharing continue.

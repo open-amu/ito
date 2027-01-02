@@ -131,11 +131,11 @@ fn a_refused_restart_rechecks_the_new_choice_even_outside_the_saved_candidates()
         worker.capture(fresh),
         Err(WorkerError::CheckpointRecheckRequired(fresh))
     );
-    assert_eq!(worker.recheck(fresh), Ok(false));
-    assert_eq!(worker.recheck(fresh), Ok(false));
+    assert_eq!(worker.recheck(fresh, None), Ok(false));
+    assert_eq!(worker.recheck(fresh, None), Ok(false));
     assert_eq!(trial.snapshot(), confirmed);
     assert_eq!(&*picker.submitted.borrow(), &[5]);
-    assert_eq!(worker.recheck(fresh), Ok(true));
+    assert_eq!(worker.recheck(fresh, None), Ok(true));
     let sealed = host
         .store
         .checkpoint(host.history, &trial.snapshot())
@@ -217,7 +217,7 @@ fn a_proven_absent_grant_retries_locally_or_transfers_to_a_new_session() {
         );
         let mut worker = host.checkpoints(&driver);
         for _ in 0..8 {
-            if worker.recheck(binding).expect("drive recheck") {
+            if worker.recheck(binding, None).expect("drive recheck") {
                 break;
             }
         }
