@@ -100,14 +100,18 @@ public:
             return false;
         int const end = start + length;
         std::vector<char> result(length);
+        std::size_t filled = 0;
         if (!walk(start / block * block, std::min(size_, (end + block - 1) / block * block), read,
             [&](int at, char const* data, int count, lt::sha256_hash const* leaf) {
                 if (leaf && *leaf != leaves_[at / block]) return false;
-                auto const first = std::max(start, at);
-                auto const last = std::min(end, at + count);
-                std::copy_n(data + (first - at), last - first, result.data() + (first - start));
+                int const skip = std::max(start - at, 0);
+                if (skip >= count || at + skip != start + static_cast<int>(filled)
+                    || filled >= result.size()) return false;
+                auto const take = std::min(result.size() - filled, static_cast<std::size_t>(count - skip));
+                std::copy_n(data + skip, take, result.data() + filled);
+                filled += take;
                 return true;
-            })) {
+            }) || filled != result.size()) {
             bool const failure = failed_;
             *this = {};
             failed_ = failure;

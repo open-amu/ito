@@ -14,9 +14,13 @@ inline void a_verified_piece_still_requires_the_full_reread_blocks()
     auto const payload = 8 * 1024 * 1024 + 57;
     auto const size = payload + block - 57;
     std::vector<char> data(size, 'i');
+    // Distinguish repeated or misplaced chunks from a complete copy.
+    for (int at = 0; at < payload - block; at += block) {
+        data[at] = static_cast<char>(at / block % 127);
+    }
     std::fill(data.begin() + payload, data.end(), 0);
     auto const expected = lt::hasher(data.data(), size).final();
-    auto const last = lt::hasher256(data.data() + payload - 57, 57).final();
+    auto const tail_digest = lt::hasher256(data.data() + payload - 57, 57).final();
     int read_bytes = 0;
     auto const read = [&](int start, int count, char* out) {
         verify(start >= 0 && start <= size - count && count > 0 && count <= ITO_LT_MAX_TRANSFER,
@@ -26,12 +30,19 @@ inline void a_verified_piece_still_requires_the_full_reread_blocks()
         return true;
     };
     auto const v2 = [&](auto leaves) {
-        return leaves.size() == size / block && leaves.back() == last;
+        return leaves.size() == size / block && leaves.back() == tail_digest;
     };
     BlockProof proof;
     verify(proof.scan(size, payload, &expected, v2, read) && read_bytes == size
            && proof.size() == size / block, "missing whole piece proof");
     std::vector<char> result;
+    int const slice_start = block - 1;
+    int const length = ITO_LT_MAX_TRANSFER + 3;
+    verify(proof.copy(slice_start, length, read, result)
+           && std::equal(result.begin(), result.end(), data.begin() + slice_start, data.begin() + slice_start + length),
+           "cross-chunk delivery changed length or order");
+    verify(proof.copy(size - 2, 2, read, result) && result == std::vector<char>(2, 0),
+           "last two pad bytes");
     int const cut = size - block - 3;
     read_bytes = 0;
     verify(proof.copy(cut, 5, read, result) && result == std::vector<char>(5, 'i')

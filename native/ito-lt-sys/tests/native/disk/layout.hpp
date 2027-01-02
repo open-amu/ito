@@ -32,8 +32,8 @@ inline void the_final_byte_of_the_maximum_layout_keeps_its_full_offset()
         });
     f.supply(uint64_t{width} * ITO_LT_MAX_PIECES - 1, "z");
     f.next();
-    for (int width : {1, block - 1, block + 1, int(ITO_LT_MAX_PIECE)}) {
-        Fixture allowed(sized(width, 2));
+    for (int piece_bytes : {1, block - 1, block + 1, int(ITO_LT_MAX_PIECE)}) {
+        Fixture allowed(sized(piece_bytes, 2));
         verify(!allowed.host.failed() && allowed.host.checked(), "odd v1 refused");
     }
     for (auto layout : {sized(ITO_LT_MAX_PIECE + block, 1), sized(block, ITO_LT_MAX_PIECES + 1)}) {
