@@ -4,10 +4,7 @@
 use super::include;
 use crate::{Result, StoreError, columns};
 use ito_domain::{FileId, TaskId};
-use ito_ports::{
-    files::MAX_SLOTS,
-    sources::{FileName, TaskTitle, TorrentNames},
-};
+use ito_ports::sources::{FileName, TaskTitle, TorrentNames};
 use rusqlite::{Connection, Row};
 use sha2::{Digest, Sha256};
 
@@ -57,27 +54,30 @@ pub(super) fn scan(
     let name = title(header)?;
     let multi = columns::flag(header.get("multi_file")?)?;
     let count: usize = header.get("file_count")?;
-    if !(1..=MAX_SLOTS).contains(&count) {
+    if count == 0 {
         return Err(StoreError::Corrupt);
     }
     let stored: [u8; 32] = columns::fixed(header, "file_digest")?;
-    let mut query = db.prepare_cached(
-        "SELECT file_id,path,bytes FROM task_file_names WHERE task_id=?1 ORDER BY file_id",
-    )?;
-    let mut rows = query.query([task.get()])?;
     let mut hash = Sha256::new();
     hash.update([u8::from(multi)]);
     let mut left = count;
-    while let Some(row) = rows.next()? {
-        left = left.checked_sub(1).ok_or(StoreError::Corrupt)?;
-        let file = FileName {
-            file_id: FileId::new(row.get(0)?).ok_or(StoreError::Corrupt)?,
-            path: columns::path(row)?,
-            bytes: row.get(2)?,
-        };
-        include(&mut hash, &file);
-        accept(file)?;
-    }
+    crate::member_pages::scan(
+        db,
+        "SELECT file_id,path,bytes FROM task_file_names WHERE task_id=?1 AND file_id>?2 ORDER BY file_id LIMIT ?3",
+        &[task.get()],
+        |row| {
+            left = left.checked_sub(1).ok_or(StoreError::Corrupt)?;
+            let file = FileName {
+                file_id: FileId::new(row.get(0)?).ok_or(StoreError::Corrupt)?,
+                path: columns::path(row)?,
+                bytes: row.get(2)?,
+            };
+            include(&mut hash, &file);
+            let id = file.file_id.get();
+            accept(file)?;
+            Ok(id)
+        },
+    )?;
     if left != 0 || <[u8; 32]>::from(hash.finalize()) != stored {
         return Err(StoreError::Corrupt);
     }

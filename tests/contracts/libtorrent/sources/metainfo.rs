@@ -85,10 +85,9 @@ fn invalid_seed_bytes_are_counted_before_deduplication_and_never_become_endpoint
         assert_eq!(list.discarded(), count);
     }
     for (count, bytes) in [(MAX_SOURCES + 1, 0), (1, MAX_SOURCE_BYTES + 1)] {
-        assert_eq!(
-            Metainfo::extract(input(count, bytes).as_bytes()).err(),
-            Some(SourceError::Limit)
-        );
+        let (_, list) = Metainfo::extract(input(count, bytes).as_bytes()).expect("drop excess");
+        assert_eq!(list.discarded(), count);
+        assert!(list.entries().is_empty());
     }
 }
 
@@ -115,19 +114,14 @@ fn binary_sections_and_the_private_flag_have_one_identity() {
 }
 
 #[test]
-fn malformed_tiers_duplicate_keys_and_ambiguous_private_flags_do_not_fall_back() {
+fn duplicates_remain_ambiguous_but_noncanonical_privacy_never_means_public() {
     let fields = INFO.strip_suffix('e').expect("open dictionary");
     for raw in [
         format!("d4:info{INFO}4:info{INFO}e"),
         format!("d4:info{fields}7:privatei1e7:privatei0eee"),
-        format!("d4:info{fields}7:private1:1ee"),
-        format!("d4:info{fields}7:privatei2eee"),
-        format!("d4:infod8:announce1:a{}e", &INFO[1..]),
+        format!("d4:info{fields}7:privatei1e1:zi0e7:privatei0eee"),
         format!("d4:info{INFO}etrailing"),
-        format!("d8:announcei3e4:info{INFO}e"),
-        format!("d13:announce-listl1:ae4:info{INFO}e"),
-        format!("d4:info{INFO}8:url-listli0eee"),
-        format!("d9:httpseedsli0ee4:info{INFO}e"),
+        format!("d4:info{INFO}1:zd1:bi0e1:ai1e1:bi0eee"),
         format!("d4:info{INFO}12:piece layersd1:a1:bee"),
     ] {
         assert_eq!(
@@ -135,18 +129,34 @@ fn malformed_tiers_duplicate_keys_and_ambiguous_private_flags_do_not_fall_back()
             Some(SourceError::Invalid)
         );
     }
+    for flag in ["1:1", "i2e", "i-0e", "i00e", "de"] {
+        let input = format!("d4:info{fields}7:private{flag}ee");
+        let (info, _) = Metainfo::extract(input.as_bytes()).expect("noncanonical privacy");
+        assert!(info.is_private());
+        assert_eq!(info.into_bytes(), input.as_bytes());
+    }
+    for (raw, discarded) in [
+        (format!("d4:infod8:announce1:a{}e", &INFO[1..]), 0),
+        (format!("d8:announcei3e4:info{INFO}e"), 1),
+        (format!("d13:announce-listl1:ae4:info{INFO}e"), 0),
+        (format!("d4:info{INFO}8:url-listli0eee"), 1),
+        (format!("d9:httpseedsli0ee4:info{INFO}e"), 1),
+    ] {
+        let (_, list) = Metainfo::extract(raw.as_bytes()).expect("ignored routing field");
+        assert_eq!(list.discarded(), discarded);
+        assert!(list.entries().is_empty());
+    }
 }
 
 #[test]
-fn tracker_tiers_are_limited_before_duplicate_elimination() {
+fn duplicate_tiers_do_not_fill_the_retained_endpoint_budget() {
     let group = format!("l{}e", string(TRACKER));
     let input = |n| format!("d13:announce-listl{}e4:info{INFO}e", group.repeat(n));
     let (_, list) = Metainfo::extract(input(MAX_SOURCES).as_bytes()).expect("maximum");
     assert_eq!(list.entries().len(), 1);
-    assert_eq!(
-        Metainfo::extract(input(MAX_SOURCES + 1).as_bytes()).err(),
-        Some(SourceError::Limit)
-    );
+    let (_, more) = Metainfo::extract(input(MAX_SOURCES + 1).as_bytes()).expect("duplicates");
+    assert_eq!(more.discarded(), 0);
+    assert_eq!(authenticated(&list), authenticated(&more));
 }
 
 #[test]

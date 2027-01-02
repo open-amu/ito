@@ -95,9 +95,16 @@ impl<W: ManagedWrite> Live<W> {
         if !mode.ready(&before) {
             return Err(StoreFailure::Busy);
         }
-        if mode != Mode::Observe {
-            self.flush_transfer().map_err(flush_error)?;
+        // A running seal only covers changes since the preceding seal.
+        // A pause or handoff also needs the whole group's current names,
+        // including untouched members. Flush first so a missing path can
+        // never hide a pending write failure.
+        match mode {
+            Mode::Observe => Ok(()),
+            Mode::Running => self.flush_transfer(),
+            Mode::Paused => self.flush_transfer().and_then(|()| self.disk.check_pins()),
         }
+        .map_err(flush_error)?;
         // Capture can replace the native readback even on a busy result.
         self.authority = None;
         let verified = self

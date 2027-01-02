@@ -42,9 +42,12 @@ impl<S: SourceStore> Service<S> {
         }
         let _permit = self.scheduler.request(&request, bytes)?;
         self.accept_with(
-            request,
-            || self.store.prepare_trackers(request, batch.clone()),
-            |plan| self.store.commit_trackers(request, plan, batch.clone()),
+            request.clone(),
+            || self.store.prepare_trackers(request.clone(), batch.clone()),
+            |plan| {
+                self.store
+                    .commit_trackers(request.clone(), plan, batch.clone())
+            },
         )
     }
 }

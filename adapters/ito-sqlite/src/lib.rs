@@ -25,6 +25,7 @@ mod files;
 #[cfg(test)]
 mod fixture;
 mod keys;
+mod member_pages;
 mod network;
 mod open;
 mod playback;

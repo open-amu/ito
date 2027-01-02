@@ -32,7 +32,7 @@ fn a_bare_create_cannot_consume_an_add_plan_without_the_pinned_selection() -> Re
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let plan = create.with_initial(first()).expect("initial plan");
     assert_eq!(
-        store.commit(request, plan.clone()),
+        store.commit(request.clone(), plan.clone()),
         Err(StoreFailure::InvalidPlan)
     );
     assert_eq!(
@@ -77,7 +77,7 @@ fn submit(db: &Connection, request: Request, plan: &CommitPlan) -> Result<Receip
     let group = ManagedFiles {
         manifest: &manifest(),
         payloads: Some(&[payload(1, "Album/a")]),
-        sources: Some(&sources(owner(request, plan), 1, 2)),
+        sources: Some(&sources(owner(request.clone(), plan), 1, 2)),
         metainfo: Some(&crate::sources::metainfo::Record::new(named("Album"))),
     };
     accept_with_files(db, &FixedClock, request, plan, Some(group))
@@ -96,7 +96,8 @@ fn each_suppressed_group_write_aborts_an_add_and_a_lost_commit_replays_once() ->
             db.execute_batch(&format!("CREATE TEMP TRIGGER skip BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END;"))?;
             Ok(())
         }, Transaction::commit)?;
-        let failed = writer.transaction(|db| submit(db, request, &plan), Transaction::commit);
+        let failed =
+            writer.transaction(|db| submit(db, request.clone(), &plan), Transaction::commit);
         assert!(failed.is_err(), "failed to detect suppressed {table}");
         assert_group(&reader, 0);
         writer.transaction(
@@ -109,7 +110,7 @@ fn each_suppressed_group_write_aborts_an_add_and_a_lost_commit_replays_once() ->
     }
     let lost = writer
         .transaction(
-            |db| submit(db, request, &plan),
+            |db| submit(db, request.clone(), &plan),
             |tx| {
                 assert_group(&tx, 1);
                 assert_group(&reader, 0);
@@ -123,7 +124,8 @@ fn each_suppressed_group_write_aborts_an_add_and_a_lost_commit_replays_once() ->
         .expect_err("lost reply");
     assert_eq!(StoreFailure::from(lost), StoreFailure::OutcomeUnknown);
     assert_group(&reader, 1);
-    let receipt = writer.transaction(|db| submit(db, request, &plan), Transaction::commit)?;
+    let receipt =
+        writer.transaction(|db| submit(db, request.clone(), &plan), Transaction::commit)?;
     assert_eq!(receipt.sequence.get(), 1);
     let changed = create
         .clone()
@@ -133,7 +135,10 @@ fn each_suppressed_group_write_aborts_an_add_and_a_lost_commit_replays_once() ->
         })
         .expect("changed policy");
     assert!(matches!(
-        writer.transaction(|db| submit(db, request, &changed), Transaction::commit),
+        writer.transaction(
+            |db| submit(db, request.clone(), &changed),
+            Transaction::commit
+        ),
         Err(StoreError::RequestConflict)
     ));
     let conflict = create
@@ -144,7 +149,10 @@ fn each_suppressed_group_write_aborts_an_add_and_a_lost_commit_replays_once() ->
         })
         .expect("changed start");
     assert!(matches!(
-        writer.transaction(|db| submit(db, request, &conflict), Transaction::commit),
+        writer.transaction(
+            |db| submit(db, request.clone(), &conflict),
+            Transaction::commit
+        ),
         Err(StoreError::RequestConflict)
     ));
     drop(writer);
@@ -152,11 +160,11 @@ fn each_suppressed_group_write_aborts_an_add_and_a_lost_commit_replays_once() ->
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     assert_eq!(
         store.added(request.scope, root(), &[target()], &first(), true),
-        Ok(Some((receipt, owner(request, &plan))))
+        Ok(Some((receipt, owner(request.clone(), &plan))))
     );
     assert_eq!(
         store.commit_sourced_files(
-            request,
+            request.clone(),
             create,
             manifest(),
             sources(owner(request, &plan), 1, 2),

@@ -8,7 +8,7 @@ use crate::{Result, StoreError, columns, files};
 use ito_domain::{ControlVersion, ExecutionId, TaskId};
 use ito_ports::{
     acceptance::{Authorization, OperationId, PrincipalId, Receipt, Scope},
-    files::{MAX_SLOTS, Manifest},
+    files::Manifest,
     store::{ProfileId, StoreEpoch},
 };
 use rusqlite::{Connection, params};
@@ -144,7 +144,7 @@ pub(super) fn load(db: &Connection, task: TaskId) -> Result<Option<(Grant, Manif
         version: ControlVersion::new(row.get("control_version")?).ok_or(StoreError::Corrupt)?,
         checksum: columns::fixed(row, "checksum")?,
     };
-    if grant.payloads > MAX_SLOTS || row.get::<_, usize>("members")? != grant.payloads + 2 {
+    if Some(row.get::<_, usize>("members")?) != grant.payloads.checked_add(2) {
         return Err(StoreError::Corrupt);
     }
     let base = files::load(db, grant.execution)?.ok_or(StoreError::Corrupt)?;

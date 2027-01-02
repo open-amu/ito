@@ -27,7 +27,7 @@ fn a_lost_native_refusal_keeps_the_claim_and_an_unrelated_reservation_across_a_k
     let request = client.create(10, 20, 30);
     let Admission::Create {
         task, execution, ..
-    } = host.store.prepare(request).expect("reserve")
+    } = host.store.prepare(request.clone()).expect("reserve")
     else {
         panic!("expected new command")
     };
@@ -126,7 +126,7 @@ fn a_lost_native_refusal_keeps_the_claim_and_an_unrelated_reservation_across_a_k
         task: next,
         execution: assigned,
         ..
-    } = host.store.prepare(other).expect("same reservation")
+    } = host.store.prepare(other.clone()).expect("same reservation")
     else {
         panic!("reservation did not survive")
     };

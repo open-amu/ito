@@ -51,7 +51,7 @@ pub enum DeletionMember {
         /// Registered physical parent.
         parent: FileIdentity,
         /// An additional rejection check against a replacement.
-        inode: u128,
+        inode: Option<core::num::NonZeroU128>,
         /// Ordered SHA-256 digests of exact allocated ancestor components.
         folders: Vec<[u8; 32]>,
         /// SHA-256 of the allocated leaf.

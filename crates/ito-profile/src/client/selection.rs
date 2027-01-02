@@ -6,7 +6,7 @@ use crate::{ControlVersion, FileId, Metainfo, ProfileError, Task, TaskId};
 use ito_domain::{ManifestId, Selection};
 use ito_ports::{
     acceptance::{Command, Select},
-    files::{MAX_TARGETS, SelectionInput},
+    files::SelectionInput,
     sources::{MetainfoBytes, SourceError},
     store::StoreFailure,
 };
@@ -56,11 +56,14 @@ impl ProfileClient {
         files: &[FileId],
     ) -> Result<ControlVersion, ProfileError> {
         self.shared.ensure_open()?;
-        if files.is_empty() || files.len() > MAX_TARGETS {
+        if files.is_empty() {
             return Err(StoreFailure::OutOfRange.into());
         }
         let mut members = files.to_vec();
         members.sort_unstable_by_key(|file_id| file_id.get());
+        if members.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(StoreFailure::InvalidPlan.into());
+        }
         self.selection(task, expected, Some(&members))
     }
 
@@ -97,7 +100,7 @@ impl ProfileClient {
                 expected,
             })
         })?;
-        match self.shared.service.submit(request) {
+        match self.shared.service.submit(request.clone()) {
             Err(ito_runtime::ServiceError::Planning(ito_engine::PlanError::Domain(
                 ito_domain::DomainError::NotReady | ito_domain::DomainError::UnchangedIntent,
             )))
@@ -153,7 +156,7 @@ impl ProfileClient {
             })?;
             let root = self.shared.output(task)?.root;
             let files = self.shared.files(&root);
-            match files.select(request, input) {
+            match files.select(request.clone(), input) {
                 // A flush or first dispatch changed the facts. Rebuild both
                 // layout and binding instead of resending the previous plan.
                 Err(ito_runtime::ServiceError::Storage(

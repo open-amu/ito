@@ -119,7 +119,7 @@ fn ready_keeps_the_committed_session_and_successors_exceed_every_known_generatio
     let host = db.create();
     let client = host.client(1);
     let request = client.create(1, 10, 20);
-    let accepted = host.service.submit(request).expect("fixed session");
+    let accepted = host.service.submit(request.clone()).expect("fixed session");
     let ready = host.snapshot(client.scope, accepted.task);
     let tasks = Service::per_task(host.store.clone(), &host.scheduler);
     assert_eq!(tasks.submit(request), Ok(accepted));

@@ -7,7 +7,7 @@ mod add;
 use super::*;
 use ito_domain::{Attempt, DomainError, InstanceEpoch, InstanceId, SelectionVersion};
 use ito_engine::PlanError;
-use ito_ports::files::{FileStore, MAX_SLOTS, MAX_TARGETS};
+use ito_ports::files::FileStore;
 use std::{collections::BTreeSet, ffi::OsString, fs};
 
 fn members(t: &Trial) -> BTreeSet<OsString> {
@@ -38,12 +38,27 @@ fn assert_unchanged(t: &Trial, exercise: impl FnOnce()) {
 }
 
 #[test]
-fn padding_counts_toward_the_slot_limit_but_only_selected_payloads_consume_handles() {
+fn unknown_task_is_resolved_before_reading_any_layout() {
+    let t = Trial::new();
+    let mut request = t.request(2);
+    let Command::Select(ref mut op) = request.command else {
+        unreachable!()
+    };
+    op.task = ito_domain::TaskId::new(999).expect("absent");
+    let input = t.input(choice(&[file(7)]));
+    assert_eq!(
+        t.host.files(&t.root).select(request, input),
+        Err(ito_runtime::ServiceError::Planning(PlanError::TaskNotFound))
+    );
+}
+
+#[test]
+fn padding_and_selected_members_cross_the_previous_limits_independently() {
     let t = Trial::new();
     let manifest_id = ManifestId::new(i64::MAX as u64).expect("largest stored manifest");
     let files: Vec<_> = (1..=257).map(file).collect();
     // Leave the first payload unselected and place a selected file in the
-    // final slot. Only an extra padding slot crosses the metadata budget.
+    // final slot. Keep one more padding slot in the readback.
     let mut entries: Vec<_> = files[..256]
         .iter()
         .map(|&file_id| LayoutEntry::Payload { file_id, bytes: 1 })
@@ -56,19 +71,16 @@ fn padding_counts_toward_the_slot_limit_but_only_selected_payloads_consume_handl
     let manifest = FileManifest::new(manifest_id, 16, &entries).expect("8192 slots");
     entries.push(LayoutEntry::Padding { bytes: 1 });
     let oversized = FileManifest::new(manifest_id, 16, &entries).expect("8193 slots");
-    assert_eq!((MAX_SLOTS, MAX_TARGETS), (8192, 256));
     let selected = &files[1..];
     assert_unchanged(&t, || {
         for (layout, set) in [(&oversized, selected), (&manifest, files.as_slice())] {
             let choice = Selection::new(layout, manifest_id, set).expect("valid domain selection");
-            assert_eq!(
-                SelectionInput::new(t.binding, choice).err(),
-                Some(StoreFailure::OutOfRange)
-            );
+            let input = SelectionInput::new(t.binding, choice).expect("the old ceilings are gone");
+            assert_eq!(input.choice().files(), set);
         }
     });
     let before = members(&t).len();
-    let choice = Selection::new(&manifest, manifest_id, selected).expect("256 selected");
+    let choice = Selection::new(&oversized, manifest_id, &files).expect("257 selected");
     verify_selection(
         &t.host,
         &t.root,
@@ -77,10 +89,10 @@ fn padding_counts_toward_the_slot_limit_but_only_selected_payloads_consume_handl
         t.input(choice),
         Ok,
     );
-    assert_eq!(t.counts(), (1, 256, 256, 1));
-    assert_eq!(members(&t).len(), before + 256);
-    let mut enabled = vec![false; MAX_SLOTS];
-    enabled[1..256].fill(true);
+    assert_eq!(t.counts(), (1, 257, 257, 1));
+    assert_eq!(members(&t).len(), before + 257);
+    let mut enabled = vec![false; 8193];
+    enabled[..256].fill(true);
     enabled[8191] = true;
     assert_eq!(t.driver.report().outcome, Outcome::Selected { enabled });
     assert_eq!(t.driver.sends.get(), 1);
@@ -128,7 +140,7 @@ fn changing_the_writer_attempt_or_session_rejects_both_new_choices_and_replays()
             for binding in [wrong_writer, wrong_attempt, wrong_instance, wrong_session] {
                 let input = SelectionInput::new(binding, initial.clone()).expect("bounded");
                 assert_eq!(
-                    t.host.files(&t.root).select(request, input),
+                    t.host.files(&t.root).select(request.clone(), input),
                     Err(failure.into())
                 );
             }
@@ -139,7 +151,7 @@ fn changing_the_writer_attempt_or_session_rejects_both_new_choices_and_replays()
         &t.host,
         &t.root,
         &t.driver,
-        request,
+        request.clone(),
         t.input(initial.clone()),
         Ok,
     );
@@ -159,7 +171,7 @@ fn reusing_a_manifest_key_cannot_change_the_layout_on_replay_or_reselection() {
         &t.host,
         &t.root,
         &t.driver,
-        request,
+        request.clone(),
         t.input(initial.clone()),
         Ok,
     );
@@ -185,7 +197,7 @@ fn reusing_a_manifest_key_cannot_change_the_layout_on_replay_or_reselection() {
         assert_unchanged(&t, || {
             let files = t.host.files(&t.root);
             assert_eq!(
-                files.select(request, t.input(changed)),
+                files.select(request.clone(), t.input(changed)),
                 Err(StoreFailure::RequestConflict.into())
             );
             assert_eq!(
@@ -234,8 +246,8 @@ fn a_pending_choice_blocks_edits_and_only_a_fresh_successor_can_follow_confirmat
         expected,
         actual: receipt.control_version,
     };
-    rejected(stale, next.clone(), conflict);
-    rejected(fresh, next.clone(), DomainError::NotReady);
+    rejected(stale.clone(), next.clone(), conflict);
+    rejected(fresh.clone(), next.clone(), DomainError::NotReady);
     assert_eq!(t.counts(), (1, 1, 1, 0));
     assert_eq!(
         t.host
@@ -244,7 +256,7 @@ fn a_pending_choice_blocks_edits_and_only_a_fresh_successor_can_follow_confirmat
         Ok(Progress::Applied)
     );
     rejected(stale, next.clone(), conflict);
-    rejected(fresh, initial, DomainError::UnchangedIntent);
+    rejected(fresh.clone(), initial, DomainError::UnchangedIntent);
     let skipped = next
         .replace(
             next.manifest_id(),
@@ -252,7 +264,7 @@ fn a_pending_choice_blocks_edits_and_only_a_fresh_successor_can_follow_confirmat
             &[file(7), file(u64::MAX)],
         )
         .expect("skipped version");
-    rejected(fresh, skipped, DomainError::SelectionConflict);
+    rejected(fresh.clone(), skipped, DomainError::SelectionConflict);
     verify_selection(&t.host, &t.root, &t.driver, fresh, t.input(next), Ok);
     assert_eq!(t.counts(), (2, 2, 2, 2));
     assert_eq!(t.driver.sends.get(), 2);

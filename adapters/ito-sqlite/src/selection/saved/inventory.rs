@@ -4,46 +4,53 @@
 use super::{folder, payload};
 use crate::{Result, StoreError, files, selection};
 use ito_domain::{ExecutionId, Task, TaskId};
-use ito_ports::files::{MAX_SLOTS, Manifest, Payload};
-use rusqlite::Connection;
+use ito_ports::files::{Manifest, Payload};
+use rusqlite::{Connection, OptionalExtension};
 
 pub(crate) fn visit(
     db: &Connection,
     owner: ExecutionId,
-    count: usize,
     mut accept: impl FnMut(Payload) -> Result<()>,
 ) -> Result<Option<String>> {
-    if !(1..=MAX_SLOTS).contains(&count) {
+    let count = db
+        .prepare_cached(
+            "SELECT n.file_count FROM executions x JOIN task_titles n USING(task_id)
+         WHERE x.execution_id=?1",
+        )?
+        .query_row([owner.get()], |row| row.get::<_, usize>(0))
+        .optional()?
+        .ok_or(StoreError::Corrupt)?;
+    if count == 0 {
         return Err(StoreError::Corrupt);
     }
-    let mut query = db
-        .prepare_cached("SELECT * FROM payload_locations WHERE execution_id=?1 ORDER BY file_id")?;
-    let mut rows = query.query([owner.get()])?;
     let mut directory: Option<String> = None;
     let mut left = count;
-    while let Some(row) = rows.next()? {
-        left = left.checked_sub(1).ok_or(StoreError::Corrupt)?;
-        let item = payload(row)?;
-        let saved = item.saved.as_ref().ok_or(StoreError::Corrupt)?;
-        let top = folder(&saved.path);
-        if left == count - 1 {
-            directory = top.map(str::to_owned);
-        } else if directory.as_deref() != top {
-            return Err(StoreError::Corrupt);
-        }
-        accept(item)?;
-    }
+    crate::member_pages::scan(
+        db,
+        "SELECT * FROM payload_locations WHERE execution_id=?1 AND file_id>?2 ORDER BY file_id LIMIT ?3",
+        &[owner.get()],
+        |row| {
+            left = left.checked_sub(1).ok_or(StoreError::Corrupt)?;
+            let item = payload(row)?;
+            let saved = item.saved.as_ref().ok_or(StoreError::Corrupt)?;
+            let top = folder(&saved.path);
+            if left == count - 1 {
+                directory = top.map(str::to_owned);
+            } else if directory.as_deref() != top {
+                return Err(StoreError::Corrupt);
+            }
+            let id = item.file_id.get().to_be_bytes();
+            accept(item)?;
+            Ok(id)
+        },
+    )?;
     Ok(directory)
 }
 
-pub(crate) fn locations(
-    db: &Connection,
-    task: &Task,
-    count: usize,
-) -> Result<Option<(Manifest, Vec<Payload>)>> {
+pub(crate) fn locations(db: &Connection, task: &Task) -> Result<Option<(Manifest, Vec<Payload>)>> {
     let owner = task.execution().id;
     let mut items = Vec::new();
-    visit(db, owner, count, |item| {
+    visit(db, owner, |item| {
         items.push(item);
         Ok(())
     })?;
@@ -67,6 +74,7 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
              JOIN payloads p USING(execution_id)
              WHERE n.task_id=s.task_id AND n.file_id=s.file_id AND t.released=0 AND x.active=1
                AND (instr(s.path,'/')>0)=(s.parent_token!=f.root_token)
+               AND (s.inode IS NOT NULL OR (s.file_token=s.object_token AND n.bytes>0))
                AND p.file_token=s.file_token AND hex(p.file_id)=printf('%016X',s.file_id))",
         )?
         .exists([])?
@@ -74,13 +82,13 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
         return Err(StoreError::Corrupt);
     }
     let mut query = db.prepare(
-        "SELECT x.execution_id,n.file_count FROM task_titles n JOIN tasks t USING(task_id)
+        "SELECT x.execution_id FROM task_titles n JOIN tasks t USING(task_id)
          JOIN executions x USING(task_id) WHERE x.active=1 AND t.released=0",
     )?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
         let owner = ExecutionId::new(row.get(0)?).ok_or(StoreError::Corrupt)?;
-        visit(db, owner, row.get(1)?, |_| Ok(()))?;
+        visit(db, owner, |_| Ok(()))?;
     }
     Ok(())
 }

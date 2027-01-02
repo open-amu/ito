@@ -23,10 +23,10 @@ fn a_policy_change_never_replays_an_unrequested_pause_or_a_changed_selection() -
         let (dir, mode, request, create) = example();
         let path = dir.path().join("profile.db");
         let store = SqliteStore::open(&path, mode, FixedClock)?;
-        let (_, task) = add(&store, request, create, Start::Run)?;
-        let (on, enable) = edit(request, &task, 8, enabled());
+        let (_, task) = add(&store, request.clone(), create, Start::Run)?;
+        let (on, enable) = edit(request.clone(), &task, 8, enabled());
         store.commit(on, enable.clone()).expect("enable");
-        let (off, disable) = edit(request, enable.next(), 9, SharingIntent::default());
+        let (off, disable) = edit(request.clone(), enable.next(), 9, SharingIntent::default());
         store.commit(off, disable).expect("disable");
         store.close()?;
         let db = Connection::open(&path)?;

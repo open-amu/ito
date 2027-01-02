@@ -30,9 +30,8 @@ pub(super) struct Container {
     object: Object,
     name: String,
     stamp: Stamp,
-    total: usize,
+    manifest: Manifest,
     guard: Guard,
-    selected: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -102,10 +101,13 @@ impl Container {
             directory,
             name,
             stamp,
-            total: manifest.artifacts.len(),
-            selected: 0,
+            manifest: manifest.clone(),
             guard,
         })
+    }
+
+    pub(super) fn registration(&self) -> &Arc<Anchor> {
+        self.guard.anchor()
     }
 
     pub(super) fn check(&self) -> Result<()> {
@@ -184,7 +186,9 @@ impl Container {
             result => result?,
         };
         let stamp = match member {
-            Member::Base(index) => Stamp::artifact(&self.name, self.total, index, artifact),
+            Member::Base(index) => {
+                Stamp::artifact(&self.name, self.manifest.artifacts.len(), index, artifact)
+            }
             Member::Payload(file_id) => Stamp::payload(&self.name, file_id, artifact),
         };
         stamp.verify(&file)?;

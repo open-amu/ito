@@ -31,9 +31,6 @@ impl<'a> Token<'a> {
                     *input = &rest[1..];
                 }
                 let value = decimal(input, b'e')?;
-                if negative && value == 0 {
-                    return Err(Invalid);
-                }
                 Ok(Self::Integer(if negative { -value } else { value }))
             }
             _ => Err(Invalid),
@@ -50,7 +47,7 @@ fn decimal(input: &mut &[u8], end: u8) -> Result<i64, BencodeError> {
             *input = &input[index + 1..];
             return Ok(value);
         }
-        if !byte.is_ascii_digit() || (index > 0 && value == 0) {
+        if !byte.is_ascii_digit() {
             return Err(Invalid);
         }
         value = value

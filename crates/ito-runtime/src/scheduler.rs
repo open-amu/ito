@@ -100,8 +100,18 @@ impl Scheduler {
         request: &Request,
         extra_bytes: usize,
     ) -> Result<Permit, StoreFailure> {
+        // The queue and its retries share the same Arc. Account for the
+        // operand once, including the canonical prefix on a reset.
+        let operand = match &request.command {
+            Command::ConfigureTask(edit) => match &edit.setting {
+                ito_ports::acceptance::TaskSetting::Files { first, .. } => first.bytes().len(),
+                _ => 0,
+            },
+            _ => 0,
+        };
         let bytes = REQUEST_BYTES
             .checked_add(extra_bytes)
+            .and_then(|n| n.checked_add(operand))
             .ok_or(StoreFailure::OutOfRange)?;
         match request.command {
             Command::Remove(_) => self.urgent(bytes),

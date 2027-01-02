@@ -14,7 +14,7 @@ use super::{Controls, WorkerError, resolve};
 
 impl<S, R> Controls<'_, S, R>
 where
-    S: SelectionControlStore,
+    S: SelectionControlStore + ito_ports::files::FileStore,
     R: DriverResolver + ?Sized,
 {
     /// Send one selection under the payload barrier or inspect a previously
@@ -38,9 +38,10 @@ where
         R::Driver: SelectionDriver<F::PayloadHandle>,
     {
         let facts = self.store.control_snapshot(self.history, binding)?;
+        let slots = facts.inspection_slots;
         let proposal = match plan_control(binding, facts)? {
             Work::Idle => return Ok(Progress::Idle),
-            Work::Inspect { action, offset } => return self.inspect(action, offset),
+            Work::Inspect { action, offset } => return self.inspect(action, offset, slots),
             Work::Dispatch(proposal) => proposal,
         };
         let ActionKind::Select(key) = proposal.kind() else {
@@ -50,14 +51,22 @@ where
             return Err(StoreFailure::Unauthorized.into());
         }
         let session = binding.attempt.execution.session;
-        let mut permit = self.scheduler.control(session.instance, proposal.kind())?;
+        let header = self
+            .store
+            .manifest_header(self.history, binding.attempt.execution.task)?;
+        let width = header.width();
+        let mut permit = self
+            .scheduler
+            .control(session.instance, proposal.kind(), width)?;
         let _binding_turn = permit.binding_turn(binding)?;
         let driver = resolve(self.drivers, session)?;
         let _admission = self.scheduler.begin_admission()?;
         let (choice, base, payloads) = self.store.selection_files(self.history, binding, key)?;
         let input = SelectionInput::new(binding, choice)?;
         let selection = input.choice();
-        if selection.key() != key
+        if selection.manifest().slot_count() != header.slot_count
+            || base.artifacts.len() != header.target_count
+            || selection.key() != key
             || selection
                 .files()
                 .iter()
@@ -91,6 +100,7 @@ where
         self.finish(
             action,
             driver.select(action, selection, lease.into_handle()),
+            width,
         )
     }
 }

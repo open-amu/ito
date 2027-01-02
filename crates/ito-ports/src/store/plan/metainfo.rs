@@ -4,7 +4,7 @@
 use super::CommitPlan;
 use crate::{
     acceptance::Scope,
-    files::{FileIdentity, MAX_SLOTS},
+    files::FileIdentity,
     sources::MetainfoBytes,
     store::{Claim, StoreFailure},
 };
@@ -61,7 +61,7 @@ impl CommitPlan<MetainfoBytes, MetainfoGuard> {
         layout: FileManifest,
         metainfo: MetainfoBytes,
     ) -> Result<Self, StoreFailure> {
-        if layout.slot_count() > MAX_SLOTS || layout.manifest_id().get() > i64::MAX as u64 {
+        if layout.manifest_id().get() > i64::MAX as u64 {
             return Err(StoreFailure::OutOfRange);
         }
         if expected.is_frozen() || expected.desired() == Desired::Removed {

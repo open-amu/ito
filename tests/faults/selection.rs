@@ -150,7 +150,7 @@ fn killing_the_issuer_after_select_allows_only_inspection_of_the_original_action
     let key = input.choice().key();
     let receipt = host
         .files(&root)
-        .select(request, input.clone())
+        .select(request.clone(), input.clone())
         .expect("reserve");
     let pending = host.snapshot(client.scope, task);
     assert_eq!(pending.selection(), Some(SelectionStatus::Pending(key)));

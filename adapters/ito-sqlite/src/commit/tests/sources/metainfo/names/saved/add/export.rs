@@ -81,8 +81,8 @@ fn only_a_current_owner_can_advance_the_exact_prior_export_once() -> Result<()> 
     let (dir, mode, request, create) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let task = parked(&store, request, create)?;
-    let (grant, record) = copy(&store, request, &task);
+    let task = parked(&store, request.clone(), create)?;
+    let (grant, record) = copy(&store, request.clone(), &task);
     let id = record.source.task;
     let scope = request.scope;
     let destination = record.destination;
@@ -171,8 +171,8 @@ fn a_reconciled_rename_survives_release_pruning_and_a_lost_confirmation() -> Res
     let (dir, mode, request, create) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let task = parked(&store, request, create)?;
-    let (grant, record) = copy(&store, request, &task);
+    let task = parked(&store, request.clone(), create)?;
+    let (grant, record) = copy(&store, request.clone(), &task);
     let id = record.source.task;
     let scope = request.scope;
     let prepare = ExportPlan::prepare_export(record.clone(), grant).expect("prepare");
@@ -244,8 +244,8 @@ fn a_control_change_disarms_prepared_publication_even_with_all_files_held() -> R
     let (dir, mode, request, create) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let task = parked(&store, request, create)?;
-    let (grant, record) = copy(&store, request, &task);
+    let task = parked(&store, request.clone(), create)?;
+    let (grant, record) = copy(&store, request.clone(), &task);
     let scope = request.scope;
     let prepare = ExportPlan::prepare_export(record.clone(), grant).expect("prepare");
     store.commit_export(scope, prepare).expect("prepared");

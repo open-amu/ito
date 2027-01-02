@@ -141,6 +141,7 @@ pub(super) struct Anchor {
     token: FileIdentity,
     pinned: std::sync::atomic::AtomicUsize,
     refused: std::sync::atomic::AtomicUsize,
+    files: std::sync::OnceLock<pins::FilePolicy>,
 }
 
 impl Anchor {
@@ -165,6 +166,7 @@ impl Anchor {
         Ok(Arc::new(Self {
             pinned: Default::default(),
             refused: Default::default(),
+            files: Default::default(),
             payload_bytes: lineage.payload_bytes(),
             root: object,
             internal,

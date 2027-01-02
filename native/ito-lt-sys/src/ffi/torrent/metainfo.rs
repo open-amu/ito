@@ -69,21 +69,19 @@ pub(crate) fn inspect_metainfo(
 ) -> Result<Metainfo, NativeError> {
     super::check_abi()?;
     let length = limit(input.len(), super::MAX_META)?;
-    let capacity = limit(files.len(), super::MAX_FILES)?;
-    if !crate::validate_metainfo(input) {
-        return Err(NativeError::Invalid);
-    }
+    let (buffer, capacity) = if files.is_empty() {
+        if !crate::validate_metainfo(input) {
+            return Err(NativeError::Invalid);
+        }
+        (core::ptr::null_mut(), 0)
+    } else {
+        (files.as_mut_ptr(), limit(files.len(), super::MAX_TOKENS)?)
+    };
     let mut output = Metainfo::default();
     // SAFETY: Both sizes are exact, in bytes and slots respectively.
     // Exclusive borrows guarantee aligned, disjoint outputs through the copy.
     status(unsafe {
-        ito_lt_torrent_inspect_metainfo(
-            input.as_ptr(),
-            length,
-            &mut output,
-            files.as_mut_ptr(),
-            capacity,
-        )
+        ito_lt_torrent_inspect_metainfo(input.as_ptr(), length, &mut output, buffer, capacity)
     })?;
     Ok(output)
 }

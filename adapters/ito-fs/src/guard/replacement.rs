@@ -12,7 +12,7 @@ impl ReplaceMissing for Drain {
         self,
         base: &Manifest,
         selected: &[Payload],
-        reserved: &[[u8; 32]],
+        reserved: &[String],
     ) -> Result<(ReadGroup, Vec<Payload>)> {
         validate(base)?;
         Container::check_payloads(self.guard.anchor(), base, selected)?;

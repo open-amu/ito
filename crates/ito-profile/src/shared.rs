@@ -103,14 +103,21 @@ impl Shared {
         options: ProfileOptions,
         tracker: ito_tracker::Client,
         announcers: Announcers,
-    ) -> Self {
+    ) -> Result<Self, ProfileError> {
         let scheduler = Scheduler::default();
         let store = Arc::new(store);
+        // Survey once, after opening all roots, locks and the database.
+        let free_handles = ito_network_sys::free_handles(u32::MAX).unwrap_or(Some(0));
+        if let Err(error) = roots.configure_files(store.clone(), free_handles) {
+            store.close()?;
+            lock.cancel_startup()?;
+            return Err(error.into());
+        }
         let service = Service::per_task(store.clone(), &scheduler);
         let keys = options.keys.clone().or_else(|| keys::platform(&options));
         let (tracker, resolver, bootstrap_dns) =
             crate::resolver::Cache::attach(tracker, options.dns, options.resolver);
-        Self {
+        Ok(Self {
             #[cfg(all(test, unix))]
             before_create: Mutex::default(),
             #[cfg(all(test, unix))]
@@ -157,9 +164,7 @@ impl Shared {
             database: options.database,
             roots: Mutex::new(Some(Arc::new(roots))),
             keys,
-            // Sample after opening the database, locks and roots. A failed
-            // survey must never act like an unbounded platform.
-            free_handles: ito_network_sys::free_handles(u32::MAX).unwrap_or(Some(0)),
+            free_handles,
             configuration: Mutex::default(),
             network: Mutex::new(None),
             parking: Parking::default(),
@@ -169,7 +174,7 @@ impl Shared {
             closing: Arc::default(),
             abandoned: AtomicBool::new(false),
             clock: ElapsedClock::default(),
-        }
+        })
     }
 
     pub(crate) fn queue_time(&self) -> std::time::Duration {

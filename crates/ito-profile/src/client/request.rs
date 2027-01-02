@@ -16,10 +16,10 @@ impl Submission {
         client: &ProfileClient,
         command: impl Fn(ito_domain::RequestId) -> Command,
     ) -> Result<Request, ProfileError> {
-        if let Some(previous) = self.0
+        if let Some(previous) = &self.0
             && command(previous.command.id()) == previous.command
         {
-            return Ok(previous);
+            return Ok(previous.clone());
         }
         let window = client
             .shared
@@ -30,7 +30,7 @@ impl Submission {
             window,
             command: command(window.request_id()?),
         };
-        self.0 = Some(request);
+        self.0 = Some(request.clone());
         Ok(request)
     }
 }

@@ -107,13 +107,13 @@ fn the_title_outlives_the_file_names_but_only_for_the_owner() {
 
 #[test]
 fn every_slot_can_be_listed_without_choosing_or_opening_a_file() {
-    use ito_ports::files::MAX_SLOTS;
+    const SLOTS: usize = 8_193;
     use std::{fmt::Write, time::Instant};
     let (_sessions, _temp, host, app) = profile();
     let mut raw = String::from("d4:infod5:filesl");
     let parent = "d".repeat(231);
     let title = "題".repeat(85);
-    for index in 0..MAX_SLOTS {
+    for index in 0..SLOTS {
         write!(raw, "d6:lengthi1e4:pathl231:{parent}8:{index:04}.mkvee").expect("path");
     }
     write!(
@@ -139,7 +139,7 @@ fn every_slot_can_be_listed_without_choosing_or_opening_a_file() {
     let start = Instant::now();
     let files = app.files(task).expect("all payloads");
     let read = start.elapsed();
-    assert_eq!(files.len(), MAX_SLOTS);
+    assert_eq!(files.len(), SLOTS);
     for (index, file) in files.iter().enumerate() {
         assert_eq!(file.file_id.get(), index as u64 + 1);
         assert_eq!(file.path, format!("{parent}/{index:04}.mkv"));
@@ -164,12 +164,12 @@ fn every_slot_can_be_listed_without_choosing_or_opening_a_file() {
 }
 
 #[test]
-fn a_full_selection_lists_every_renamed_member_and_refuses_one_more_before_allocation() {
-    use ito_ports::{files::MAX_TARGETS, store::StoreFailure};
+fn all_renamed_members_keep_their_identities_when_extending_past_256() {
+    const ORIGINAL: usize = 256;
     use std::{fmt::Write, fs, time::Instant};
     let (_sessions, temp, host, app) = profile();
     let mut raw = String::from("d4:infod5:filesl");
-    for index in 0..=MAX_TARGETS {
+    for index in 0..=ORIGINAL {
         write!(raw, "d6:lengthi1e4:pathl8:{index:04}.mkvee").expect("name");
     }
     raw.push_str("e4:name4:Show12:piece lengthi16384e6:pieces20:01234567890123456789ee");
@@ -178,17 +178,9 @@ fn a_full_selection_lists_every_renamed_member_and_refuses_one_more_before_alloc
     let ids: Vec<_> = torrent.files().iter().map(|file| file.file_id).collect();
     let key = HostTaskId::from_bytes([3; 16]);
     let next = crate::fixture::next_window(&app);
-    for choice in [FileChoice::All, FileChoice::Only(ids.clone())] {
-        assert_eq!(
-            app.add(key, &torrent, AddOptions::new(choice)),
-            Err(ProfileError::Storage(StoreFailure::OutOfRange))
-        );
-        assert_eq!(crate::fixture::receipt(&app, next), None);
-        assert!(!folder.exists());
-    }
-    let options = AddOptions::new(FileChoice::Only(ids[..MAX_TARGETS].to_vec())).paused();
+    let options = AddOptions::new(FileChoice::Only(ids[..ORIGINAL].to_vec())).paused();
     let begin = Instant::now();
-    let accepted = app.add(key, &torrent, options.clone()).expect("maximum");
+    let accepted = app.add(key, &torrent, options.clone()).expect("first 256");
     let task = accepted.task;
     assert_eq!(
         crate::fixture::receipt(&app, next)
@@ -197,11 +189,8 @@ fn a_full_selection_lists_every_renamed_member_and_refuses_one_more_before_alloc
         task
     );
     let prepare = begin.elapsed();
-    assert_eq!(
-        app.select(task, Some(accepted.control_version), &ids),
-        Err(ProfileError::Storage(StoreFailure::OutOfRange))
-    );
-    for index in 0..MAX_TARGETS {
+
+    for index in 0..ORIGINAL {
         fs::rename(
             folder.join(format!("{index:04}.mkv")),
             folder.join(format!("new-{index:04}.mkv")),
@@ -211,8 +200,8 @@ fn a_full_selection_lists_every_renamed_member_and_refuses_one_more_before_alloc
     let begin = Instant::now();
     let files = app.files(task).expect("find original objects");
     let listing = begin.elapsed();
-    assert_eq!(files.len(), MAX_TARGETS + 1);
-    for (index, item) in files[..MAX_TARGETS].iter().enumerate() {
+    assert_eq!(files.len(), ORIGINAL + 1);
+    for (index, item) in files[..ORIGINAL].iter().enumerate() {
         assert_eq!(item.path, format!("{index:04}.mkv"));
         assert_eq!(
             item.saved_path,
@@ -220,18 +209,21 @@ fn a_full_selection_lists_every_renamed_member_and_refuses_one_more_before_alloc
         );
         assert!(item.selected && !item.missing && item.verified_bytes.is_none());
     }
-    let extra = &files[MAX_TARGETS];
+    let extra = &files[ORIGINAL];
     assert!(extra.saved_path.is_none() && !extra.missing && !extra.selected);
     let begin = Instant::now();
     assert_eq!(app.add(key, &torrent, options), Ok(accepted));
     let replay = begin.elapsed();
-    assert_eq!(
-        fs::read_dir(&folder).expect("unchanged").count(),
-        MAX_TARGETS
-    );
+    assert_eq!(fs::read_dir(&folder).expect("unchanged").count(), ORIGINAL);
+    app.select(task, Some(accepted.control_version), &ids)
+        .expect("extend");
+    let extended = app.files(task).expect("all 257 members");
+    assert_eq!(extended.len(), ORIGINAL + 1);
+    assert!(extended.iter().all(|file| file.selected && !file.missing));
+    assert_eq!(extended[0].saved_path, files[0].saved_path);
     assert_eq!(
         host.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
-    eprintln!("selected={MAX_TARGETS} prepare={prepare:?} listing={listing:?} replay={replay:?}");
+    eprintln!("selected={ORIGINAL} prepare={prepare:?} listing={listing:?} replay={replay:?}");
 }

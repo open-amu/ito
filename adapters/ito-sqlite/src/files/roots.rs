@@ -1,7 +1,7 @@
 //! The active manifest identifies the original root even after release.
 //! Only outstanding claims bind the set of registrations at managed open.
 
-use super::{FileIdentity, MAX_TARGETS, ManifestHeader, TaskId};
+use super::{FileIdentity, ManifestHeader, TaskId};
 use crate::{StoreError, columns};
 use rusqlite::{Connection, Row};
 
@@ -9,20 +9,37 @@ fn decode(row: &Row<'_>) -> crate::Result<ManifestHeader> {
     let root = super::manifest::token(columns::fixed(row, "root_token")?)?;
     let container = super::manifest::token(columns::fixed(row, "container_token")?)?;
     let target_count = row.get("file_count")?;
-    if root == container || !(1..=MAX_TARGETS).contains(&target_count) {
+    if root == container || target_count == 0 {
         return Err(StoreError::Corrupt);
     }
-    Ok(ManifestHeader { root, target_count })
+    Ok(ManifestHeader {
+        root,
+        target_count,
+        slot_count: 0,
+    })
 }
 
 pub(super) fn header(db: &Connection, task: TaskId) -> crate::Result<ManifestHeader> {
     let mut query = db.prepare_cached(
-        "SELECT root_token,container_token,file_count
-         FROM executions JOIN file_manifests USING(execution_id)
+        "SELECT root_token,container_token,file_count,
+                coalesce((SELECT length(layout) FROM content_layouts WHERE execution_id=m.execution_id),
+                         (SELECT length(l.layout) FROM execution_handoffs h
+                          JOIN content_layouts l ON l.execution_id=h.selection_execution
+                          WHERE h.execution_id=m.execution_id)) AS layout_bytes,
+                (SELECT count(*) FROM artifacts a WHERE a.execution_id=m.execution_id) AS actual_count
+         FROM executions JOIN file_manifests m USING(execution_id)
          WHERE task_id=?1 AND active=1",
     )?;
     let mut rows = query.query([task.get()])?;
-    decode(rows.next()?.ok_or(StoreError::InvalidPlan)?)
+    let row = rows.next()?.ok_or(StoreError::InvalidPlan)?;
+    let mut header = decode(row)?;
+    if let Some(length) = row.get("layout_bytes")? {
+        header.slot_count = crate::selection::slot_count(length)?;
+    }
+    if row.get::<_, usize>("actual_count")? != header.target_count {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(header)
 }
 
 fn claimed_root(row: &Row<'_>) -> crate::Result<FileIdentity> {
@@ -69,7 +86,10 @@ pub(crate) fn check_claimed_roots(db: &Connection, roots: &[FileIdentity]) -> cr
     if damaged
         || db.query_row(
             "SELECT (SELECT count(*) FROM claims) !=
-                (SELECT count(*) FROM tasks WHERE released=0)",
+                (SELECT count(*) FROM tasks WHERE released=0)
+             OR EXISTS (SELECT 1 FROM claims c JOIN file_manifests m USING(execution_id)
+                WHERE m.file_count!=(SELECT count(*) FROM artifacts a
+                                     WHERE a.execution_id=c.execution_id))",
             [],
             |row| row.get(0),
         )?

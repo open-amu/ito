@@ -3,7 +3,6 @@
 
 use super::*;
 use ito_ports::files::DrainLease;
-use sha2::{Digest, Sha256};
 
 #[test]
 fn a_private_group_without_names_can_be_rechecked_but_never_recreated() {
@@ -92,7 +91,7 @@ fn an_occupied_spelling_and_an_uncommitted_candidate_never_supply_a_replacement(
     let old = scratch.0.join("movie.mp4");
     fs::remove_file(&old).expect("delete");
     fs::write(&old, b"stranger").expect("replacement");
-    let reserved = [Sha256::digest(b"movie(1).mp4").into()];
+    let reserved = ["MOVIE(1).mp4".to_owned()];
     let create = || {
         DrainLease::acquire(&root, base.clone())
             .expect("exclusive")

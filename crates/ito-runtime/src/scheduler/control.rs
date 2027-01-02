@@ -4,23 +4,23 @@
 use ito_domain::InstanceId;
 use ito_ports::{
     control::{Action, ActionKind, Child, Report, StopPageRequest},
-    files::MAX_SLOTS,
     store::StoreFailure,
 };
 
 use super::{Lane, Permit, Scheduler};
+use crate::files::ENVELOPE_TOKENS;
 
 const CONTROL_HEADER: usize =
     size_of::<Action>() + size_of::<StopPageRequest>() + size_of::<Report>();
 pub(super) const CONTROL_BYTES: usize = CONTROL_HEADER + size_of::<Child>();
 pub(super) const MAX_CONTROL_BYTES: usize = 8 * 1024;
-const SELECTION_REPLY_BYTES: usize = CONTROL_HEADER + MAX_SLOTS * size_of::<bool>();
 
-// Readbacks cannot be paged. Fresh admission and actual dispatch must
+// Readback pages must agree as a whole. Fresh admission and actual dispatch must
 // agree on the largest complete vector and the pinned input snapshots.
-pub(super) fn selection_dispatch_bytes() -> Result<usize, StoreFailure> {
-    crate::files::selection_bytes()?
-        .checked_add(SELECTION_REPLY_BYTES)
+pub(super) fn selection_dispatch_bytes(width: usize) -> Result<usize, StoreFailure> {
+    crate::files::selection_bytes(width)?
+        .checked_add(CONTROL_HEADER)
+        .and_then(|n| n.checked_add(width.max(MAX_CONTROL_BYTES)))
         .ok_or(StoreFailure::OutOfRange)
 }
 
@@ -35,9 +35,10 @@ impl Scheduler {
         &self,
         instance: InstanceId,
         kind: ActionKind,
+        width: usize,
     ) -> Result<Permit, StoreFailure> {
         let (lane, bytes) = match kind {
-            ActionKind::Select(_) => (Lane::Ordinary, selection_dispatch_bytes()?),
+            ActionKind::Select(_) => (Lane::Ordinary, selection_dispatch_bytes(width)?),
             ActionKind::Pause | ActionKind::Resume => {
                 (Lane::Ordinary, self.0.limits.control_bytes())
             }
@@ -54,8 +55,8 @@ impl Scheduler {
         child_capacity(self.0.limits.control_bytes())
     }
 
-    pub(crate) fn inspection(&self, action: Action) -> Result<Permit, StoreFailure> {
-        let bytes = self.reply_bytes(matches!(action.kind, ActionKind::Select(_)));
+    pub(crate) fn inspection(&self, action: Action, slots: usize) -> Result<Permit, StoreFailure> {
+        let bytes = self.reply_bytes(matches!(action.kind, ActionKind::Select(_)).then_some(slots));
         self.acquire(
             Lane::Urgent,
             bytes,
@@ -63,16 +64,20 @@ impl Scheduler {
         )
     }
 
-    pub(crate) fn notification(&self, selected: bool) -> Result<Permit, StoreFailure> {
+    pub(crate) fn notification(&self, selected: Option<usize>) -> Result<Permit, StoreFailure> {
         self.urgent(self.reply_bytes(selected))
     }
 
-    fn reply_bytes(&self, selected: bool) -> usize {
-        if selected {
-            SELECTION_REPLY_BYTES
+    fn reply_bytes(&self, selected: Option<usize>) -> usize {
+        if let Some(width) = selected {
+            CONTROL_HEADER + self.selection_reply_limit(width) * size_of::<bool>()
         } else {
             self.0.limits.control_bytes()
         }
+    }
+
+    pub(crate) fn selection_reply_limit(&self, width: usize) -> usize {
+        width.clamp(MAX_CONTROL_BYTES, ENVELOPE_TOKENS)
     }
 
     // If the driver sends a priority vector for an unrelated control,

@@ -23,7 +23,7 @@ fn a_different_unselected_payload_cannot_shift_the_first_path_reservation() -> R
     .expect("proposed");
     first.input = input;
     assert!(matches!(
-        store.prepare_selection(first.request, &first.input),
+        store.prepare_selection(first.request.clone(), &first.input),
         Err(StoreFailure::InvalidPlan)
     ));
     assert!(matches!(
@@ -53,7 +53,7 @@ fn an_unrecorded_or_invalid_path_rolls_back_the_selection_and_all_claims() -> Re
     let mut missing = payload(3, "Album/c");
     missing.saved = None;
     let mut unknown = payload(3, "Album/c");
-    unknown.saved.as_mut().expect("saved").inode = 0;
+    unknown.saved.as_mut().expect("saved").identity = FileIdentity::new(99).expect("other object");
     for bad in [missing, unknown, payload(3, "c"), payload(3, "Album/../c")] {
         assert!(matches!(
             first.submit(&store, vec![bad]),
@@ -97,28 +97,33 @@ fn an_unrecorded_or_invalid_path_rolls_back_the_selection_and_all_claims() -> Re
 fn a_missing_replaced_or_damaged_location_blocks_listing_and_reopen() -> Result<()> {
     for (guard, sql) in [
         (
-            "protect_saved_file",
+            "protect_bound_file",
             "PRAGMA ignore_check_constraints=ON; UPDATE saved_files SET inode=zeroblob(15)",
         ),
-        ("retain_saved_file", "DELETE FROM saved_files"),
         (
-            "protect_saved_file",
+            "protect_bound_file",
+            "PRAGMA ignore_check_constraints=ON; UPDATE saved_files SET inode=zeroblob(16)",
+        ),
+        ("protect_bound_file", "UPDATE saved_files SET inode=NULL"),
+        ("retain_reserved_file", "DELETE FROM saved_files"),
+        (
+            "protect_bound_file",
             "UPDATE saved_files SET parent_token=x'00000000000000000000000000000001'",
         ),
         (
-            "protect_saved_file",
+            "protect_bound_file",
             "UPDATE saved_files SET object_token=x'00000000000000000000000000000001'",
         ),
         (
-            "protect_saved_file",
+            "protect_bound_file",
             "UPDATE saved_files SET inode=x'00000000000000000000000000000001'",
         ),
         (
-            "protect_saved_file",
+            "protect_bound_file",
             "UPDATE saved_files SET path='Album/d'",
         ),
         (
-            "protect_saved_file",
+            "protect_bound_file",
             "UPDATE saved_files SET digest=zeroblob(32)",
         ),
     ] {

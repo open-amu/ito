@@ -1,5 +1,6 @@
 //! A failed sync cannot prevent another member from reaching stable storage.
 
+mod rotation;
 #[cfg(windows)]
 mod writeback;
 

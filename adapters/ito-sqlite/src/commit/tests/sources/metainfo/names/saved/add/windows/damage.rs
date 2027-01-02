@@ -18,7 +18,7 @@ fn the_only_change_to_a_pending_window_is_finishing_its_own_receipt() -> Result<
         assert!(db.execute(sql, []).is_err(), "{sql}");
     }
     let owned = issue(&store, independent.scope);
-    let reserved = reserve(&store, owned);
+    let reserved = reserve(&store, owned.clone());
     for sql in [
         "UPDATE request_windows SET pending_add=0 WHERE pending_add=1",
         "UPDATE request_windows SET expires_at=expires_at+1 WHERE pending_add=1",
@@ -56,7 +56,13 @@ fn preflight_rejects_accepted_or_independent_windows_marked_as_pending() -> Resu
         let store = SqliteStore::open(&path, mode, FixedClock)?;
         let window = if accepted {
             let owned = issue(&store, independent.scope);
-            submit(&store, owned, reserve(&store, owned), payload(1, "Album/a"))?.window
+            submit(
+                &store,
+                owned.clone(),
+                reserve(&store, owned),
+                payload(1, "Album/a"),
+            )?
+            .window
         } else {
             independent.window
         };
@@ -99,7 +105,7 @@ fn preflight_refuses_a_damaged_pending_window_or_a_mismatched_reservation() -> R
         let path = directory.path().join("profile.db");
         let store = SqliteStore::open(&path, mode, FixedClock)?;
         let owned = issue(&store, independent.scope);
-        let _abandoned = reserve(&store, owned);
+        let _abandoned = reserve(&store, owned.clone());
         store.close()?;
         let db = Connection::open(&path)?;
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
@@ -128,7 +134,7 @@ fn restore_drops_all_pending_adds_but_keeps_independent_windows() -> Result<()> 
     let copy = directory.path().join("backup.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let owned = issue(&store, independent.scope);
-    let _abandoned = reserve(&store, owned);
+    let _abandoned = reserve(&store, owned.clone());
     let other = store.authorize(PrincipalId::new(99).expect("other"))?;
     issue(&store, other);
     store.backup(&copy)?;

@@ -12,11 +12,11 @@ use super::finish;
 use crate::{
     Result,
     container::{Access, Container},
-    pin::Pin,
+    pin::{Pin, Window},
     root::Anchor,
 };
 
-/// Pins up to MAX_TARGETS selected files for one transfer to a
+/// Holds one verified selection for transfer to a
 /// [crate::WriteHandle]. Drop cancels an unused transfer. A pending transfer
 /// blocks drain, including after the host exits.
 ///
@@ -36,16 +36,22 @@ use crate::{
 /// ```
 #[must_use]
 pub struct PayloadHandle {
-    files: Vec<Pin<FileId>>,
-    container: Container,
+    pub(super) files: Vec<Pin<FileId>>,
+    pub(super) window: Window,
+    pub(super) container: Container,
 }
 
 impl PayloadHandle {
     pub(crate) fn open(anchor: Arc<Anchor>, base: &Manifest, payloads: &[Payload]) -> Result<Self> {
-        let mut container = Container::extension(anchor, base, payloads)?;
-        let files = container.pin_payloads(payloads, Access::Write)?;
+        let container = Container::extension(anchor, base, payloads)?;
+        let mut window = Window::candidate(&container, base, payloads.len());
+        let files = window.payloads(&container, payloads, Access::Write)?;
         container.check()?;
-        Ok(Self { files, container })
+        Ok(Self {
+            files,
+            window,
+            container,
+        })
     }
 
     pub(super) fn check(&self, owner: &Container) -> Result<()> {
@@ -56,21 +62,14 @@ impl PayloadHandle {
         Ok(())
     }
 
-    fn slot(&self, file_id: FileId) -> Result<usize> {
+    pub(super) fn slot(&self, file_id: FileId) -> Result<usize> {
         self.files
             .binary_search_by_key(&file_id.get(), |file| file.member().get())
             .map_err(|_| StoreFailure::Unauthorized)
     }
 
     pub(super) fn length(&self, file_id: FileId) -> Result<u64> {
-        self.files[self.slot(file_id)?].length()
-    }
-
-    // This borrow cannot outlive the installed selection. Only its owner
-    // can use the pin, and detaching the selection requires exclusive access.
-    pub(super) fn selected(&mut self, file_id: FileId) -> Result<(&mut Pin<FileId>, &Container)> {
-        let slot = self.slot(file_id)?;
-        Ok((&mut self.files[slot], &self.container))
+        self.files[self.slot(file_id)?].current_length(&self.container)
     }
 
     pub(super) fn sync_pins(&mut self) -> Result<()> {

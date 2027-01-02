@@ -10,7 +10,7 @@ mod write;
 use ito_domain::{FileManifest, Selection};
 use ito_ports::{
     checkpoint,
-    files::{MAX_SLOTS, MAX_TARGETS, ManagedPayload, ManagedWrite, PayloadInstallation},
+    files::{ManagedPayload, ManagedWrite, PayloadInstallation},
     store::StoreFailure,
 };
 
@@ -37,11 +37,7 @@ pub(crate) struct ManagedDisk<W: ManagedWrite> {
 impl<W: ManagedWrite> ManagedDisk<W> {
     pub(crate) fn new(writer: W, manifest: &FileManifest, boundary_index: usize) -> Result<Self> {
         let length = manifest.piece_length();
-        if !(1..=MAX_PIECE_LENGTH).contains(&length)
-            || manifest.slot_count() > MAX_SLOTS
-            || manifest.piece_count() > MAX_PIECES
-            || writer.base_count() > MAX_TARGETS
-        {
+        if !(1..=MAX_PIECE_LENGTH).contains(&length) || manifest.piece_count() > MAX_PIECES {
             writer.close()?;
             return Err(StoreFailure::OutOfRange);
         }
@@ -91,10 +87,6 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         selection: &Selection,
         payloads: W::Payload,
     ) -> Result<PayloadInstallation<W::Payload>> {
-        if selection.files().len() > MAX_TARGETS {
-            payloads.close()?;
-            return Err(StoreFailure::OutOfRange);
-        }
         if self.has_data() || !self.mapping.replaceable() || !payloads.matches(selection.files()) {
             payloads.close()?;
             return Err(StoreFailure::Unauthorized);

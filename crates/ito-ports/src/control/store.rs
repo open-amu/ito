@@ -27,6 +27,8 @@ pub struct ControlSnapshot {
     pub claim: Claim,
     /// Open delivery, if any.
     pub pending: Option<Pending>,
+    /// Complete layout width for a pending selection inspection, zero otherwise.
+    pub inspection_slots: usize,
     /// A retired binding is never reactivated or stopped again.
     pub retired: bool,
     /// New writes are blocked until an independent inventory is accepted.

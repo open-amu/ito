@@ -129,12 +129,13 @@ impl SelectionStore for SqliteStore {
         input: &SelectionInput,
     ) -> Result<SelectionAdmission, StoreFailure> {
         self.read(|db| {
-            let task = match commit::prepare_selection(db, self.clock.as_ref(), request, input)? {
-                Admission::Replay(receipt) => return Ok(SelectionAdmission::Replay(receipt)),
-                Admission::Intent(None) => return Ok(SelectionAdmission::Missing),
-                Admission::Intent(Some(task)) => task,
-                _ => return Err(StoreError::InvalidPlan),
-            };
+            let task =
+                match commit::prepare_selection(db, self.clock.as_ref(), request.clone(), input)? {
+                    Admission::Replay(receipt) => return Ok(SelectionAdmission::Replay(receipt)),
+                    Admission::Intent(None) => return Ok(SelectionAdmission::Missing),
+                    Admission::Intent(Some(task)) => task,
+                    _ => return Err(StoreError::InvalidPlan),
+                };
             check_owner(db, request.scope.history(), &task, input)?;
             let execution = task.execution().id;
             let base = files::load(db, execution)?.ok_or(StoreError::InvalidPlan)?;
@@ -168,12 +169,13 @@ impl SelectionStore for SqliteStore {
             .transact(move |db| {
                 // Check authority and replay before the pin. An earlier attempt
                 // could already have committed and even released this claim.
-                let task = match commit::prepare_selection(db, clock.as_ref(), request, &input)? {
-                    Admission::Replay(receipt) => return Ok(receipt),
-                    Admission::Intent(Some(task)) => task,
-                    Admission::Intent(None) => return Err(StoreError::Unauthorized),
-                    _ => return Err(StoreError::InvalidPlan),
-                };
+                let task =
+                    match commit::prepare_selection(db, clock.as_ref(), request.clone(), &input)? {
+                        Admission::Replay(receipt) => return Ok(receipt),
+                        Admission::Intent(Some(task)) => task,
+                        Admission::Intent(None) => return Err(StoreError::Unauthorized),
+                        _ => return Err(StoreError::InvalidPlan),
+                    };
                 check_owner(db, request.scope.history(), &task, &input)?;
                 files::check_held(db, task.execution().id, &pinned.0)?;
                 commit::accept_selection(db, clock.as_ref(), request, &plan, &input, &pinned.1)

@@ -31,7 +31,7 @@ fn ask(
     request: Request,
     initial: CommitPlan,
 ) -> Result<(Request, CommitPlan)> {
-    let first = Choice::first(store, request, initial);
+    let first = Choice::first(store, request.clone(), initial);
     first.submit(store, vec![payload(3, "Album/c")])?;
     let current = first.plan.next();
     let command = Recheck {
@@ -55,7 +55,7 @@ fn a_forged_end_without_a_result_is_rejected_after_pruning() -> Result<()> {
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let (request, plan) = ask(&store, request, initial)?;
-    store.commit(request, plan).expect("accept");
+    store.commit(request.clone(), plan).expect("accept");
     store.close()?;
     let db = Connection::open(&path)?;
     db.execute_batch("DELETE FROM events; UPDATE tasks SET recheck='idle'")?;
@@ -87,14 +87,16 @@ fn refusal_and_cancellation_keep_one_original_receipt_and_no_send() -> Result<()
                       BEGIN SELECT RAISE(IGNORE); END;"
         ))?;
         assert_eq!(
-            store.commit(request, plan.clone()),
+            store.commit(request.clone(), plan.clone()),
             Err(StoreFailure::Corrupt)
         );
         assert_eq!(store.receipt(request.scope, request.command.id()), Ok(None));
         assert!(!db.prepare("SELECT 1 FROM recheck_requests")?.exists([])?);
         db.execute_batch("DROP TRIGGER stop_check")?;
     }
-    let receipt = store.commit(request, plan.clone()).expect("accepted");
+    let receipt = store
+        .commit(request.clone(), plan.clone())
+        .expect("accepted");
     let command = Pause {
         task: receipt.task,
         request: RequestId::new(8).expect("cancel"),
@@ -105,8 +107,10 @@ fn refusal_and_cancellation_keep_one_original_receipt_and_no_send() -> Result<()
         command: Command::Pause(command),
         ..request
     };
-    let cancel = store.commit(input, pause.clone()).expect("cancelled");
-    assert_eq!(store.commit(request, plan.clone()), Ok(receipt));
+    let cancel = store
+        .commit(input.clone(), pause.clone())
+        .expect("cancelled");
+    assert_eq!(store.commit(request.clone(), plan.clone()), Ok(receipt));
     let mut different = command;
     different.request = receipt.request;
     assert_eq!(
@@ -152,7 +156,7 @@ fn a_paused_check_can_retry_after_a_lost_grant_and_proven_non_execution() -> Res
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let (request, plan) = ask(&store, request, initial)?;
-    let receipt = store.commit(request, plan.clone()).expect("accept");
+    let receipt = store.commit(request.clone(), plan.clone()).expect("accept");
     let first = attempt(plan.next());
     let sent = CommitPlan::dispatch(plan.next(), first).expect("first grant");
     issue(&store, sent.clone())?;
@@ -214,7 +218,9 @@ fn a_paused_check_can_retry_after_a_lost_grant_and_proven_non_execution() -> Res
 
 fn cancel_after_proof(store: &SqliteStore, request: Request, initial: CommitPlan) -> Result<Task> {
     let (request, check) = ask(store, request, initial)?;
-    let receipt = store.commit(request, check.clone()).expect("recheck");
+    let receipt = store
+        .commit(request.clone(), check.clone())
+        .expect("recheck");
     let first = attempt(check.next());
     let grant = CommitPlan::dispatch(check.next(), first).expect("grant");
     issue(store, grant.clone())?;
@@ -246,7 +252,7 @@ fn resuming_after_proven_non_execution_does_not_drop_the_scan_barrier() -> Resul
     let (directory, mode, request, initial) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let paused = cancel_after_proof(&store, request, initial)?;
+    let paused = cancel_after_proof(&store, request.clone(), initial)?;
     let command = ito_ports::acceptance::Resume {
         task: paused.execution().task,
         request: RequestId::new(9).expect("resume"),
@@ -284,7 +290,7 @@ fn resuming_after_proven_non_execution_does_not_drop_the_scan_barrier() -> Resul
 }
 
 fn fresh_request(store: &SqliteStore, request: Request, initial: CommitPlan) -> Result<Task> {
-    let paused = cancel_after_proof(store, request, initial)?;
+    let paused = cancel_after_proof(store, request.clone(), initial)?;
     let command = Recheck {
         task: paused.execution().task,
         request: RequestId::new(9).expect("fresh request"),
@@ -377,7 +383,7 @@ fn a_binding_event_cannot_complete_the_last_check_after_pruning() -> Result<()> 
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let (request, plan) = ask(&store, request, initial)?;
-    store.commit(request, plan.clone()).expect("accept");
+    store.commit(request.clone(), plan.clone()).expect("accept");
     let grant = CommitPlan::dispatch(plan.next(), attempt(plan.next())).expect("dispatch");
     issue(&store, grant.clone())?;
     let held = bind(&store, grant.next())?;

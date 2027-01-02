@@ -17,6 +17,7 @@ mod add;
 mod atomic;
 mod damage;
 mod displaced;
+mod materialize;
 mod recheck;
 mod replacement;
 
@@ -103,7 +104,7 @@ fn payload(id: u64, path: &str) -> Payload {
         parent: FileIdentity::new(19).expect("album"),
         identity: item.artifact.identity,
         path: path.into(),
-        inode: u128::MAX - u128::from(id),
+        inode: core::num::NonZeroU128::new(u128::MAX - u128::from(id)),
     });
     item
 }
@@ -118,7 +119,12 @@ struct Choice {
 impl Choice {
     fn first(store: &SqliteStore, request: Request, create: CommitPlan) -> Self {
         let receipt = store
-            .commit_files(request, create.clone(), manifest(), Some(named("Album")))
+            .commit_files(
+                request.clone(),
+                create.clone(),
+                manifest(),
+                Some(named("Album")),
+            )
             .expect("admit");
         let pause = Pause {
             request: RequestId::new(5).expect("pause"),
@@ -196,7 +202,7 @@ impl Choice {
             names: Some(names),
             ..
         } = store
-            .prepare_selection(self.request, &self.input)
+            .prepare_selection(self.request.clone(), &self.input)
             .expect("authorized intent")
         else {
             panic!("missing saved names")
@@ -219,14 +225,14 @@ fn an_allocated_folder_and_deselected_objects_survive_until_release() -> Result<
     let (directory, mode, request, plan) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let first = Choice::first(&store, request, plan);
+    let first = Choice::first(&store, request.clone(), plan);
     assert!(first.listing(&store).expect("list").locations.is_none());
     first.check(&store, &[], None, "Album/c", 3);
     let c = payload(3, "Album (1)/c");
     let receipt = first.submit(&store, vec![c.clone()])?;
     assert_eq!(first.submit(&store, vec![payload(3, "Album/c")])?, receipt);
     let a = payload(1, "Album (1)/a");
-    let both = Choice::choose(request, first.plan.next(), 7, &[file(3), file(1)]);
+    let both = Choice::choose(request.clone(), first.plan.next(), 7, &[file(3), file(1)]);
     both.check(
         &store,
         std::slice::from_ref(&c),
@@ -238,7 +244,7 @@ fn an_allocated_folder_and_deselected_objects_survive_until_release() -> Result<
         both.submit(&store, vec![a.clone(), payload(3, "Album (1)/other")]),
         Err(StoreError::InvalidPlan)
     ));
-    let next = Choice::choose(request, first.plan.next(), 7, &[file(1)]);
+    let next = Choice::choose(request.clone(), first.plan.next(), 7, &[file(1)]);
     next.check(&store, &[], Some("Album (1)"), "Album/a", 1);
     assert!(matches!(
         next.submit(&store, vec![payload(1, "Album/a")]),

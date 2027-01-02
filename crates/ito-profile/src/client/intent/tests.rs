@@ -18,16 +18,22 @@ fn a_lost_answer_can_only_replay_before_revocation_under_the_original_command() 
         })
     };
     let request = edit.request(&app, command).expect("issued");
-    let unknown = || app.accepted(request, None, Err(StoreFailure::OutcomeUnknown.into()));
+    let unknown = || {
+        app.accepted(
+            request.clone(),
+            None,
+            Err(StoreFailure::OutcomeUnknown.into()),
+        )
+    };
     assert_eq!(unknown(), Err(StoreFailure::OutcomeUnknown.into()));
-    assert_eq!(edit.request(&app, command), Ok(request));
-    let paused = app.shared.service.submit(request).expect("pause");
+    assert_eq!(edit.request(&app, command), Ok(request.clone()));
+    let paused = app.shared.service.submit(request.clone()).expect("pause");
     let resumed = app
         .resume(task, Some(paused.control_version))
         .expect("later intent");
     let before = app.task(task).expect("after resume");
     assert_eq!(unknown(), Ok(paused.control_version));
-    assert_eq!(app.shared.service.submit(request), Ok(paused));
+    assert_eq!(app.shared.service.submit(request.clone()), Ok(paused));
     assert_eq!(app.task(task), Ok(before.clone()));
     assert_eq!(before.control_version(), resumed);
     assert_eq!(before.desired(), Desired::Run);
@@ -98,7 +104,11 @@ fn reconciling_a_lost_choice_requires_the_original_members_and_authorization() {
         }),
     };
     let unknown = |members: Option<&[FileId]>| {
-        app.accepted(request, members, Err(StoreFailure::OutcomeUnknown.into()))
+        app.accepted(
+            request.clone(),
+            members,
+            Err(StoreFailure::OutcomeUnknown.into()),
+        )
     };
     assert_eq!(unknown(Some(&[first, second])), Ok(selected));
     assert_eq!(

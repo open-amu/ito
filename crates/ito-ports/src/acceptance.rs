@@ -78,7 +78,7 @@ pub struct Recheck {
 }
 
 /// Change one task setting independently of its writer and network grant.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfigureTask {
     /// Stable identity retained across retries.
     pub request: RequestId,

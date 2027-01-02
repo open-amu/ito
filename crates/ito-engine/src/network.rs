@@ -153,6 +153,25 @@ pub fn assess(
     })
 }
 
+const HOST: u32 = 32;
+const WRITER: u32 = 16;
+const GROUPS: u32 = 3;
+
+fn available(free: u32, writers: u32) -> u32 {
+    free.saturating_sub(HOST + writers * WRITER)
+}
+
+/// Additional hot handles shared by all roots after keeping the peer grant
+/// and one payload per live group. The fixed writer reserve already covers
+/// the boundary and control files for each group.
+pub fn file_headroom(free: Option<u32>) -> usize {
+    let writers = u32::from(ito_domain::Session::MAX_DOWNLOADS.get());
+    let Some(free) = free else { return usize::MAX };
+    available(free, writers)
+        .saturating_sub(writers * GROUPS)
+        .saturating_sub(connection_capacity(free, 0)) as usize
+}
+
 /// Convert a bounded sample of unused slots into the peer allowance for
 /// this open. The database and locks are already open. Keep 32 more slots
 /// for the host and storage work, plus 16 per possible writer for native
@@ -162,13 +181,10 @@ pub fn assess(
 /// writer. Leave two of every three remaining slots for growth up to
 /// three full selections per writer.
 pub fn connection_capacity(free: u32, pinned: u32) -> u32 {
-    const HOST: u32 = 32;
-    const WRITER: u32 = 16;
-    const GROUPS: u32 = 3;
     let writers = u32::from(ito_domain::Session::MAX_DOWNLOADS.get());
-    let after_base = free.saturating_sub(HOST + writers * WRITER);
+    let after_base = available(free, writers);
     let minimum = pinned.max(writers).saturating_add(writers * (GROUPS - 1));
-    let full = u32::try_from(ito_ports::files::MAX_TARGETS)
+    let full = u32::try_from(ito_ports::files::OPEN_FILES)
         .unwrap_or(u32::MAX)
         .saturating_mul(writers * GROUPS);
     let spare = after_base.saturating_sub(minimum) / 3;

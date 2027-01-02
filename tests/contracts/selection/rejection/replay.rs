@@ -88,7 +88,7 @@ fn a_definitive_refusal_preserves_the_prior_group_but_consumes_the_requested_ver
         let receipt = t
             .host
             .files(&t.root)
-            .select(request, input.clone())
+            .select(request.clone(), input.clone())
             .expect("pending");
         let pending = t.snapshot();
         let totals = t.db.totals();
@@ -129,7 +129,7 @@ fn a_definitive_refusal_preserves_the_prior_group_but_consumes_the_requested_ver
         assert_idle(&t);
         let before_replay = t.db.totals();
         assert_eq!(
-            t.host.files(&t.root).select(request, input.clone()),
+            t.host.files(&t.root).select(request.clone(), input.clone()),
             Ok(receipt)
         );
         let worker = t.host.controls(&t.driver);
@@ -235,12 +235,12 @@ fn successive_refusals_preserve_the_layout_and_replay_without_borrowing_a_later_
         Selection::after_rejection(&altered, second.key(), first.files()).expect("altered layout");
     let files = t.host.files(&t.root);
     assert_eq!(
-        files.select(request, t.input(wrong)),
+        files.select(request.clone(), t.input(wrong)),
         Err(StoreFailure::StalePlan.into())
     );
     for stale in [&first, &second] {
         assert_eq!(
-            files.select(request, t.input(stale.clone())),
+            files.select(request.clone(), t.input(stale.clone())),
             Err(PlanError::Domain(DomainError::SelectionConflict).into())
         );
     }

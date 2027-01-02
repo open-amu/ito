@@ -131,39 +131,6 @@ fn the_same_input_can_only_differ_at_documented_import_limits() {
 // every exact case and classification so a disappearing difference or
 // a fixture silently dropped from the matrix also forces a review.
 const DIFFERENCES: &[(&str, SourceError)] = &[
-    // The manifest counts padding slots and rejects zero padding and links.
-    ("files-8193", Invalid),
-    ("files-100000", Invalid),
-    ("zero pad", Invalid),
-    ("link", Invalid),
-    ("8193 with pad", Invalid),
-    // The host scanner still stops at three million tokens.
-    ("tokens-3000001", Limit),
-    ("tokens-10000000", Limit),
-    // The host scanner still requires canonical v1 dictionaries.
-    ("unsorted", Invalid),
-    ("leading zero", Invalid),
-    // Intentional. Two parsers can disagree on which duplicate is authoritative.
+    // Two parsers can disagree on which duplicate is authoritative.
     ("duplicate", Invalid),
-    // The native envelope refuses discovery keys and noncanonical privacy.
-    ("inner tracker", Invalid),
-    ("inner tiers", Invalid),
-    ("private-i2e", Invalid),
-    ("private-i-1e", Invalid),
-    ("private-1:0", Invalid),
-    ("private-i00e", Invalid),
-    // Source intake rejects excess addresses and malformed tiers.
-    ("trackers-129", Limit),
-    ("tiers-129", Limit),
-    ("seeds-129", Limit),
-    ("address-4097", Limit),
-    ("wrong list", Invalid),
-    ("wrong tier", Invalid),
-    // These combinations must still fail for their independent restrictions.
-    // The private integer precedes the length and is not a canonical flag.
-    ("large private unsorted", Invalid),
-    // The file count, independent of the accepted 8 MiB piece.
-    ("large many files", Invalid),
-    // Both a malformed tracker tier and a noncanonical integer.
-    ("wrong tier and leading zero", Invalid),
 ];

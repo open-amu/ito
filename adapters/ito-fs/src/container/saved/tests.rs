@@ -4,6 +4,7 @@
 #[cfg(unix)]
 mod absolute;
 mod replacement;
+pub(super) mod reservations;
 pub(super) mod search;
 
 use super::*;
@@ -176,9 +177,9 @@ fn preflight_rejects_an_unsafe_leaf_before_creating_its_parent() {
     assert_eq!(
         SavedFile {
             parent: root.identity().expect("registered root"),
-            identity: crate::stamp::issue().expect("token"),
+            identity: root.identity().expect("reserved parent cannot be reused"),
             path: "Album/b".into(),
-            inode: 0
+            inode: None
         }
         .check(),
         Err(StoreFailure::InvalidPlan)

@@ -30,7 +30,7 @@ fn edit(base: Request, task: &Task, number: u64, policy: SharingIntent) -> (Requ
     };
     (
         Request {
-            command: Command::ConfigureTask(command),
+            command: Command::ConfigureTask(command.clone()),
             ..base
         },
         CommitPlan::configure_task(task, command).expect("sharing command"),
@@ -43,7 +43,7 @@ fn sharing_intents_replay_the_exact_historical_policy_after_selection_and_restor
     let path = dir.path().join("profile.db");
     let copy = dir.path().join("copy.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let (receipt, task) = add_with(&store, request, create, uploading())?;
+    let (receipt, task) = add_with(&store, request.clone(), create, uploading())?;
     let history = store.history();
     let db = Connection::open(&path)?;
     let at = |version| {
@@ -55,21 +55,23 @@ fn sharing_intents_replay_the_exact_historical_policy_after_selection_and_restor
     };
     let off = SharingIntent::default();
     assert_eq!(at(1)?, Some(enabled()));
-    let (request_off, disable) = edit(request, &task, 7, off);
-    let (wrong, same) = edit(request, &task, 7, enabled());
+    let (request_off, disable) = edit(request.clone(), &task, 7, off);
+    let (wrong, same) = edit(request.clone(), &task, 7, enabled());
     assert_eq!(
-        store.commit(wrong, same.clone()),
+        store.commit(wrong.clone(), same.clone()),
         Err(StoreFailure::InvalidPlan)
     );
     assert_eq!(
-        store.commit(request_off, same),
+        store.commit(request_off.clone(), same),
         Err(StoreFailure::InvalidPlan)
     );
     assert_eq!(
-        store.prepare(request_off),
+        store.prepare(request_off.clone()),
         Ok(Admission::Intent(Some(task.clone())))
     );
-    let accepted = store.commit(request_off, disable.clone()).expect("changed");
+    let accepted = store
+        .commit(request_off.clone(), disable.clone())
+        .expect("changed");
     assert_eq!(accepted.control_version.get(), 2);
     assert_eq!(accepted.revision.get(), 2);
     assert_eq!(accepted.sequence.get(), 2);
@@ -99,11 +101,11 @@ fn sharing_intents_replay_the_exact_historical_policy_after_selection_and_restor
             .0,
         receipt
     );
-    let choose = Choice::choose(request, disable.next(), 8, &[file(3)]);
+    let choose = Choice::choose(request.clone(), disable.next(), 8, &[file(3)]);
     let changed = choose.submit(&store, vec![payload(3, "Album/c")])?;
     let manual = SharingIntent::new(&SharingPolicy::DuringDownload(SharingGoal::MANUAL_STOP));
-    let (on, enable) = edit(request, choose.plan.next(), 9, manual);
-    let (loser, late) = edit(request, choose.plan.next(), 10, manual);
+    let (on, enable) = edit(request.clone(), choose.plan.next(), 9, manual);
+    let (loser, late) = edit(request.clone(), choose.plan.next(), 10, manual);
     let fresh = store.commit(on, enable.clone()).expect("on");
     assert_eq!(fresh.control_version.get(), 4);
     assert_eq!(fresh.revision.get(), 4);
@@ -119,12 +121,18 @@ fn sharing_intents_replay_the_exact_historical_policy_after_selection_and_restor
     for (v, value) in [(1, enabled()), (2, off), (3, off), (4, manual)] {
         assert_eq!(at(v)?, Some(value));
     }
-    assert_eq!(store.prepare(wrong), Err(StoreFailure::RequestConflict));
+    assert_eq!(
+        store.prepare(wrong.clone()),
+        Err(StoreFailure::RequestConflict)
+    );
     assert_eq!(
         store.commit(wrong, disable.clone()),
         Err(StoreFailure::RequestConflict)
     );
-    assert_eq!(store.commit(request_off, disable.clone()), Ok(accepted));
+    assert_eq!(
+        store.commit(request_off.clone(), disable.clone()),
+        Ok(accepted)
+    );
     assert_eq!(current(&store, &task)?, *enable.next());
     assert_eq!(
         db.query_row(
@@ -141,9 +149,9 @@ fn sharing_intents_replay_the_exact_historical_policy_after_selection_and_restor
     store.backup(&copy)?;
     store.close()?;
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    assert_eq!(store.commit(request_off, disable), Ok(accepted));
+    assert_eq!(store.commit(request_off.clone(), disable), Ok(accepted));
     assert_eq!(current(&store, &task)?, *enable.next());
-    let (change, disable) = edit(request, enable.next(), 11, off);
+    let (change, disable) = edit(request.clone(), enable.next(), 11, off);
     store
         .commit(change, disable)
         .expect("change displaced copy");
@@ -222,8 +230,8 @@ fn sharing_intents_are_checked_after_pruning_and_reopen() -> Result<()> {
         let (dir, mode, request, create) = example();
         let path = dir.path().join("profile.db");
         let store = SqliteStore::open(&path, mode, FixedClock)?;
-        let (_, task) = add_with(&store, request, create, uploading())?;
-        let (off, disable) = edit(request, &task, 10, SharingIntent::default());
+        let (_, task) = add_with(&store, request.clone(), create, uploading())?;
+        let (off, disable) = edit(request.clone(), &task, 10, SharingIntent::default());
         store.commit(off, disable.clone()).expect("disable");
         let (on, enable) = edit(request, disable.next(), 11, enabled());
         store.commit(on, enable).expect("enable");
@@ -259,23 +267,26 @@ fn the_owner_must_still_be_authorized_when_committing_or_replaying_a_sharing_edi
     let (dir, mode, request, create) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let (_, task) = add(&store, request, create, Start::Run)?;
+    let (_, task) = add(&store, request.clone(), create, Start::Run)?;
     let (on, enable) = edit(request, &task, 8, enabled());
-    assert_eq!(store.prepare(on), Ok(Admission::Intent(Some(task.clone()))));
+    assert_eq!(
+        store.prepare(on.clone()),
+        Ok(Admission::Intent(Some(task.clone())))
+    );
     let scope = store.authorize(PrincipalId::new(9).expect("different principal"))?;
     let foreign = Request {
         scope,
         window: store.issue_window(scope, NonZeroU32::new(10).expect("ttl"))?,
-        ..on
+        ..on.clone()
     };
-    assert_eq!(store.prepare(foreign), Ok(Admission::Intent(None)));
+    assert_eq!(store.prepare(foreign.clone()), Ok(Admission::Intent(None)));
     assert_eq!(
         store.commit(foreign, enable.clone()),
         Err(StoreFailure::Unauthorized)
     );
     store.revoke(on.scope.principal)?;
     assert_eq!(
-        store.commit(on, enable.clone()),
+        store.commit(on.clone(), enable.clone()),
         Err(StoreFailure::Unauthorized)
     );
     let db = open::reader(&path)?;
@@ -283,11 +294,16 @@ fn the_owner_must_still_be_authorized_when_committing_or_replaying_a_sharing_edi
     assert!(!db.prepare("SELECT 1 FROM sharing_intents")?.exists([])?);
     let renewed = Request {
         scope: store.authorize(on.scope.principal)?,
-        ..on
+        ..on.clone()
     };
-    let accepted = store.commit(renewed, enable.clone()).expect("new grant");
+    let accepted = store
+        .commit(renewed.clone(), enable.clone())
+        .expect("new grant");
     store.revoke(on.scope.principal)?;
-    assert_eq!(store.prepare(renewed), Err(StoreFailure::Unauthorized));
+    assert_eq!(
+        store.prepare(renewed.clone()),
+        Err(StoreFailure::Unauthorized)
+    );
     assert_eq!(
         store.commit(renewed, enable.clone()),
         Err(StoreFailure::Unauthorized)

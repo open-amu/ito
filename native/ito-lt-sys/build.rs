@@ -85,6 +85,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "../../limits/bt_session_rate.inc",
         "../../limits/bt_session_slots.inc",
         "../../limits/bt_metainfo_bytes.inc",
+        "../../limits/bt_bencode_tokens.inc",
         "../../limits/bt_piece_bytes.inc",
         "../../limits/bt_piece_count.inc",
         "../../tools/native/verify.py",

@@ -42,7 +42,9 @@ fn the_final_page_includes_a_late_creation_below_the_split_and_an_earlier_edit_e
     let other = host.client(2);
     let first = create(&host, client, 1);
     let held = client.create(2, 2, 2);
-    let Admission::Create { task: late, .. } = host.store.prepare(held).expect("reserve ID") else {
+    let Admission::Create { task: late, .. } =
+        host.store.prepare(held.clone()).expect("reserve ID")
+    else {
         panic!("new creation");
     };
     let tail = create(&host, client, 3);

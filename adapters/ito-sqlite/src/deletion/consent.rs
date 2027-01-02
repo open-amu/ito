@@ -5,7 +5,7 @@ use super::member;
 use crate::{Result, StoreError};
 use ito_ports::{
     deletion::DeletionMember,
-    files::{MAX_KEY_BYTES, MAX_PATH_BYTES, MAX_SLOTS, Payload},
+    files::{MAX_KEY_BYTES, MAX_PATH_BYTES, Payload},
 };
 use sha2::{Digest, Sha256};
 
@@ -20,7 +20,12 @@ impl Consent {
         if files.is_empty() {
             return Err(StoreError::InvalidPlan);
         }
-        if files.len() > MAX_SLOTS {
+        // Distinct one-based IDs cannot outnumber the largest supplied
+        // slot, even if padding leaves gaps. Check before hashing paths.
+        if files
+            .iter()
+            .all(|item| item.file_id.get() < files.len() as u64)
+        {
             return Err(StoreError::OutOfRange);
         }
         let mut consent = Self::default();

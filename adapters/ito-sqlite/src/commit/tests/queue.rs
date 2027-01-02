@@ -30,7 +30,7 @@ fn append(store: &SqliteStore, original: Request, number: u64) -> TaskId {
     };
     let Admission::Create {
         task, execution, ..
-    } = store.prepare(request).expect("reserve")
+    } = store.prepare(request.clone()).expect("reserve")
     else {
         unreachable!("new request");
     };
@@ -45,7 +45,9 @@ fn append(store: &SqliteStore, original: Request, number: u64) -> TaskId {
             },
         },
     );
-    let receipt = store.commit(request, plan.clone()).expect("new task");
+    let receipt = store
+        .commit(request.clone(), plan.clone())
+        .expect("new task");
     assert_eq!(store.commit(request, plan), Ok(receipt));
     task
 }
@@ -55,10 +57,10 @@ fn each_creation_owns_one_place_after_replay_and_reopening() -> Result<()> {
     let (directory, mode, request, create) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let first = store.commit(request, create).expect("create");
+    let first = store.commit(request.clone(), create).expect("create");
     let expected = [
         first.task,
-        append(&store, request, 10),
+        append(&store, request.clone(), 10),
         append(&store, request, 11),
     ];
     let db = Connection::open(&path)?;
@@ -77,10 +79,10 @@ fn move_reorders_only_the_interval_and_rechecks_the_named_owner() -> Result<()> 
     let (directory, mode, request, create) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let a = store.commit(request, create).expect("create").task;
-    let b = append(&store, request, 10);
-    let c = append(&store, request, 11);
-    let d = append(&store, request, 12);
+    let a = store.commit(request.clone(), create).expect("create").task;
+    let b = append(&store, request.clone(), 10);
+    let c = append(&store, request.clone(), 11);
+    let d = append(&store, request.clone(), 12);
     let foreign = store
         .authorize(PrincipalId::new(19).expect("foreign"))
         .expect("grant");
@@ -183,7 +185,7 @@ fn every_task_edit_requires_its_own_exact_operands_and_encoding() -> Result<()> 
             first: FilePreference::from_bytes([0x81; 32]),
         },
     ] {
-        let (kind, bytes) = encode(setting)?;
+        let (kind, bytes) = encode(setting.clone())?;
         assert_eq!(decode(kind, &bytes)?, setting);
         for length in 0..bytes.len() {
             assert!(matches!(
@@ -215,8 +217,8 @@ fn the_host_can_coalesce_a_move_or_limits_only_on_the_authorized_version() -> Re
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let task = create.next().clone();
-    store.commit(request, create).expect("create");
-    let second = append(&store, request, 10);
+    store.commit(request.clone(), create).expect("create");
+    let second = append(&store, request.clone(), 10);
     let foreign = store
         .authorize(PrincipalId::new(17).expect("other"))
         .expect("grant");
@@ -231,11 +233,11 @@ fn the_host_can_coalesce_a_move_or_limits_only_on_the_authorized_version() -> Re
         ),
     ] {
         assert_eq!(
-            store.setting_changes(request.scope, &task, setting),
+            store.setting_changes(request.scope, &task, setting.clone()),
             Ok(changed)
         );
         assert_eq!(
-            store.setting_changes(foreign, &task, setting),
+            store.setting_changes(foreign, &task, setting.clone()),
             Err(StoreFailure::Unauthorized)
         );
         let paused = task

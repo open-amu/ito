@@ -3,15 +3,14 @@
 
 use super::{Container, Payload, Result, StoreFailure};
 use crate::stamp;
-use ito_ports::files::MAX_SLOTS;
 
 impl Container {
     pub(crate) fn replace_missing(
         &self,
         selected: &[Payload],
-        reserved: &[[u8; 32]],
+        reserved: &[String],
     ) -> Result<Vec<Payload>> {
-        if reserved.len() > MAX_SLOTS || !reserved.is_sorted() {
+        if !reserved.is_sorted() {
             return Err(StoreFailure::InvalidPlan);
         }
         // An independent host may have admitted the old private layout.
@@ -19,11 +18,18 @@ impl Container {
         if selected.iter().all(|item| item.saved.is_none()) {
             return Ok(selected.to_vec());
         }
+        let prior = super::allocate::Reserved::new(reserved)?;
         let output = self.output();
-        let locations = output.lookup(selected, true)?;
+        let locations = output.lookup(selected, super::search::Lookup::Replace)?;
+        let mut batch = super::allocate::Batch::default();
         let mut after = selected.to_vec();
         for (item, location) in after.iter_mut().zip(locations) {
-            if location.is_some() {
+            if location.is_some()
+                || item
+                    .saved
+                    .as_ref()
+                    .is_some_and(|saved| saved.inode.is_none())
+            {
                 continue;
             }
             self.check()?;
@@ -36,7 +42,7 @@ impl Container {
                 .path
                 .strip_suffix(leaf)
                 .ok_or(StoreFailure::InvalidPlan)?;
-            let name = output.leaf(&parent, prefix, leaf, reserved, Some(leaf))?;
+            let name = batch.replacement(&output, &parent, prefix, leaf, &prior)?;
             let path = format!("{prefix}{name}");
             let object = stamp::issue()?;
             if object == item.artifact.identity || object == saved.identity {

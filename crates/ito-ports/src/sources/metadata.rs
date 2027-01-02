@@ -7,7 +7,7 @@ use ito_domain::{Binding, FileManifest, ManifestId, SourceId, Task, TaskId};
 use super::{SealedSources, SourceBinding, SourceKind, SourceStore};
 use crate::{
     acceptance::Scope,
-    files::{FileIdentity, MAX_SLOTS},
+    files::FileIdentity,
     store::{CommitPlan, MetadataGuard, ProfileId, StoreFailure},
 };
 
@@ -37,7 +37,7 @@ impl MetadataInput {
         source: SourceId,
         manifest: FileManifest,
     ) -> Result<Self, StoreFailure> {
-        if manifest.slot_count() > MAX_SLOTS || manifest.manifest_id().get() > i64::MAX as u64 {
+        if manifest.manifest_id().get() > i64::MAX as u64 {
             return Err(StoreFailure::OutOfRange);
         }
         Ok(Self {

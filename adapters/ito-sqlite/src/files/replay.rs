@@ -4,7 +4,7 @@
 use super::manifest;
 use crate::{Result, StoreError};
 use ito_domain::{ExecutionId, TaskId};
-use ito_ports::files::{FileIdentity, MAX_TARGETS, Target};
+use ito_ports::files::{FileIdentity, Target};
 use rusqlite::{Connection, types::ValueRef};
 
 pub(crate) fn check_replay<'a>(
@@ -29,7 +29,7 @@ pub(crate) fn check_replay<'a>(
     };
     let stored = manifest::token(bytes.try_into().map_err(|_| StoreError::Corrupt)?)?;
     let count: usize = row.get(2)?;
-    if !(1..=MAX_TARGETS).contains(&count) {
+    if count == 0 {
         return Err(StoreError::Corrupt);
     }
     if root != Some(stored) || count != targets.len() {

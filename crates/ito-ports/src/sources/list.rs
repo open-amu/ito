@@ -75,8 +75,8 @@ impl SourceList {
     }
 
     /// Consider one optional discovery field. A missing value means decoding
-    /// failed within the byte limit. Invalid endpoints consume an input slot
-    /// without entering the sealed list. Return true only for a new entry.
+    /// failed. Keep the first 128 usable endpoints. Count discarded values
+    /// without retaining them. Return true only for a new entry.
     pub fn consider(
         &mut self,
         kind: SourceKind,
@@ -93,14 +93,26 @@ impl SourceList {
         value: &[u8],
         optional: bool,
     ) -> Result<bool, SourceError> {
-        if self.supplied >= MAX_SOURCES
-            || value.len() > MAX_SOURCE_BYTES
-            || usize::from(tier) >= MAX_SOURCES
-        {
+        let over = value.len() > MAX_SOURCE_BYTES || usize::from(tier) >= MAX_SOURCES;
+        if !optional && (self.supplied >= MAX_SOURCES || over) {
             return Err(SourceError::Limit);
         }
-        if !kind.accepts(tier) {
+        if !kind.accepts(tier) && !(optional && kind == SourceKind::Tracker) {
             return Err(SourceError::Invalid);
+        }
+        if optional && (over || self.entries.len() == MAX_SOURCES) {
+            // Retained entries are nonempty and bounded. Only a duplicate
+            // of such an entry can be skipped without a diagnostic.
+            if value.is_empty()
+                || value.len() > MAX_SOURCE_BYTES
+                || !self
+                    .entries
+                    .iter()
+                    .any(|e| e.kind == kind && e.value.as_bytes() == value)
+            {
+                self.discarded = self.discarded.checked_add(1).ok_or(SourceError::Limit)?;
+            }
+            return Ok(false);
         }
         let supplied = self.supplied.checked_add(1).ok_or(SourceError::Limit)?;
         let Some(value) = core::str::from_utf8(value)
@@ -130,7 +142,7 @@ impl SourceList {
         Ok(true)
     }
 
-    /// Number of unusable optional endpoints, excluding duplicates. This
+    /// Number of rejected or excess optional endpoints, excluding duplicates. This
     /// diagnostic carries no credentials and does not affect replay.
     pub fn discarded(&self) -> usize {
         self.discarded

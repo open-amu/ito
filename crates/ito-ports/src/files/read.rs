@@ -4,8 +4,8 @@
 use super::{FileId, ReadHandle};
 use crate::store::StoreFailure;
 
-/// One owner holds at most [super::MAX_TARGETS] base pins and as many selected
-/// payloads. Other read groups may coexist. Writers and drain must wait for
+/// A group holds a directory guard and at most [super::OPEN_FILES] hot files.
+/// Reopening rechecks identity, ownership and link count. Writers and drain wait for
 /// every group to close or drop. Drop abandons the final audit.
 ///
 /// Only pinned descriptors transfer bytes. Each exact read needs a fresh path

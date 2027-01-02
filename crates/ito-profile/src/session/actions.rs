@@ -202,25 +202,22 @@ impl SessionWorker<'_> {
             }
             Periodic::Captured(checkpoint)
         } else {
+            // Neither a deferred checkpoint nor a running seal limited
+            // to changed files can clear a blocker on an untouched file.
+            if self.hold.files() {
+                self.driver.check_transfer_files(task)?;
+            }
             self.checkpoints.periodic(binding)?
         };
+        self.files_available();
         let delay = match saved {
             Periodic::Captured(checkpoint) => {
-                self.files_available();
                 if checkpoint.needs_recheck() {
                     self.damaged(task, binding);
                 }
                 Duration::from_secs(30)
             }
-            Periodic::Deferred(after) => {
-                // The cooldown says nothing about file identity. Check
-                // only a blocked writer without advancing its checkpoint.
-                if self.hold.files() {
-                    self.driver.check_transfer_files(task)?;
-                    self.files_available();
-                }
-                after
-            }
+            Periodic::Deferred(after) => after,
         };
         Ok(DriveOutcome::After(delay))
     }

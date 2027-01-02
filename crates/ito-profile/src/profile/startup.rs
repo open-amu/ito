@@ -99,7 +99,7 @@ impl ManagedProfile {
         };
         let shared = Arc::new(Shared::new(
             store, lock, roots, options, tracker, announcers,
-        ));
+        )?);
         Self::spawn(shared)
     }
 }

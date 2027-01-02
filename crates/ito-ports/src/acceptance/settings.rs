@@ -18,7 +18,7 @@ pub enum QueueMove {
 
 /// Exact arguments of one task configuration command. Receipts keep
 /// these operands even after the setting is superseded or removed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TaskSetting {
     /// Upload policy independent of the current checkpoint.
     Sharing(SharingIntent),
@@ -44,10 +44,10 @@ pub enum TaskSetting {
 impl TaskSetting {
     /// Check intrinsic constraints. The store must still compare the
     /// previous value and check ownership of a relative destination.
-    pub fn check(self, task: TaskId) -> Result<(), DomainError> {
+    pub fn check(&self, task: TaskId) -> Result<(), DomainError> {
         match self {
             Self::Sharing(policy) if !policy.managed() => Err(DomainError::InvalidSharingGoal),
-            Self::Queue(QueueMove::Before(anchor)) if anchor == task => {
+            Self::Queue(QueueMove::Before(anchor)) if *anchor == task => {
                 Err(DomainError::TaskMismatch)
             }
             Self::Sharing(_)

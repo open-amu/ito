@@ -6,7 +6,7 @@ use crate::{Result, StoreError, files};
 use ito_domain::{Binding, ExecutionId, FileId, FileSpan, ManifestId, Selection, SelectionKey};
 use ito_ports::{
     acceptance::Receipt,
-    files::{MAX_TARGETS, Manifest, Payload, SelectionInput},
+    files::{Manifest, Payload, SelectionInput},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -36,12 +36,22 @@ pub(crate) fn existing(
     execution: ExecutionId,
     files: &[FileId],
 ) -> Result<Vec<Payload>> {
-    let mut lookup =
-        db.prepare_cached("SELECT * FROM payload_locations WHERE execution_id=?1 AND file_id=?2")?;
     let mut found = Vec::new();
-    for &file_id in files {
-        let mut rows = lookup.query(params![execution.get(), file_id.get().to_be_bytes()])?;
-        if let Some(row) = rows.next()? {
+    for page in files.chunks(crate::member_pages::SIZE) {
+        // Sparse choices should cost one lookup per requested slot, even
+        // when an old selection claimed the whole torrent.
+        let slots = std::iter::repeat_n("?", page.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut lookup = db.prepare_cached(&format!(
+            "SELECT * FROM payload_locations WHERE execution_id=?1 AND file_id IN ({slots}) ORDER BY file_id"
+        ))?;
+        lookup.raw_bind_parameter(1, execution.get())?;
+        for (index, file) in page.iter().enumerate() {
+            lookup.raw_bind_parameter(index + 2, file.get().to_be_bytes())?;
+        }
+        let mut rows = lookup.raw_query();
+        while let Some(row) = rows.next()? {
             found.push(saved::payload(row)?);
         }
     }
@@ -102,31 +112,36 @@ pub(super) fn group(
     released: bool,
     operation: Option<u64>,
 ) -> Result<Group> {
-    if !(1..=MAX_TARGETS).contains(&count) {
+    if !(1..=layout::slot_count(layout.len())?).contains(&count) {
         return Err(StoreError::Corrupt);
     }
     let manifest = layout::decode(key.manifest_id, &layout)?;
     // The v7 validation hook also checks archived layouts before the
     // saved_files migration. Those formats only had internal names.
     let query = if db.table_exists(Some("main"), "saved_files")? {
-        "SELECT p.* FROM selection_members m JOIN payload_locations p USING(execution_id,file_id)
-         WHERE m.execution_id=?1 AND m.selection_version=?2 ORDER BY p.file_id"
+        "SELECT p.* FROM selection_members m CROSS JOIN payload_locations p USING(execution_id,file_id)
+         WHERE m.execution_id=?1 AND m.selection_version=?2 AND m.file_id>?3 ORDER BY m.file_id LIMIT ?4"
     } else {
-        "SELECT p.* FROM selection_members m JOIN payloads p USING(execution_id,file_id)
-         WHERE m.execution_id=?1 AND m.selection_version=?2 ORDER BY p.file_id"
+        "SELECT p.* FROM selection_members m CROSS JOIN payloads p USING(execution_id,file_id)
+         WHERE m.execution_id=?1 AND m.selection_version=?2 AND m.file_id>?3 ORDER BY m.file_id LIMIT ?4"
     };
-    let mut stmt = db.prepare_cached(query)?;
-    let mut rows = stmt.query([execution.get(), key.selection_version.get()])?;
     let mut payloads = Vec::with_capacity(count);
     let mut ids = Vec::with_capacity(count);
-    while let Some(row) = rows.next()? {
-        if ids.len() >= count {
-            return Err(StoreError::Corrupt);
-        }
-        let item = saved::payload(row)?;
-        ids.push(item.file_id);
-        payloads.push(item);
-    }
+    crate::member_pages::scan(
+        db,
+        query,
+        &[execution.get(), key.selection_version.get()],
+        |row| {
+            if ids.len() >= count {
+                return Err(StoreError::Corrupt);
+            }
+            let item = saved::payload(row)?;
+            ids.push(item.file_id);
+            let id = item.file_id.get().to_be_bytes();
+            payloads.push(item);
+            Ok(id)
+        },
+    )?;
     if ids.len() != count {
         return Err(StoreError::Corrupt);
     }

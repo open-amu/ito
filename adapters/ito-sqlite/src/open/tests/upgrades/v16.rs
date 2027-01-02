@@ -2,6 +2,7 @@
 //! retirement. Failed DDL leaves the same retirement in a reusable backup.
 
 mod import_limits;
+mod members;
 mod network;
 
 use super::{CURRENT, Connection, Result, StoreError, existing_mode, fixtures, writer};

@@ -116,7 +116,7 @@ impl ProfileClient {
                     expected,
                 }),
             })?;
-            match self.shared.service.submit(request) {
+            match self.shared.service.submit(request.clone()) {
                 // The paused scan needs this edit to complete retirement.
                 Err(ServiceError::Planning(PlanError::Domain(DomainError::NotReady)))
                     if desired == Desired::Run =>
@@ -142,7 +142,7 @@ impl ProfileClient {
                 // The command may already have won, even if the caller lost
                 // its grant or shutdown made this inspection unavailable.
                 let store = &*self.shared.store;
-                match (request.command, members) {
+                match (request.command.clone(), members) {
                     (Command::Select(_), Some(files)) => {
                         store.selection_receipt(request, files).ok().flatten()
                     }

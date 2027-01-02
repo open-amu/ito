@@ -28,9 +28,9 @@ fn replay_precedes_version_checks_but_still_verifies_the_entire_command() {
     let (db, host, client, first) = accepted();
     let id = first.task;
     let pause = client.pause(2, id, first.control_version);
-    let paused = host.service.submit(pause).expect("pause");
+    let paused = host.service.submit(pause.clone()).expect("pause");
     let resume = client.resume(3, id, paused.control_version);
-    let resumed = host.service.submit(resume).expect("resume");
+    let resumed = host.service.submit(resume.clone()).expect("resume");
     assert_ne!(paused.operation, resumed.operation);
     assert_eq!(
         (paused.control_version.get(), resumed.control_version.get()),
@@ -128,7 +128,7 @@ fn intent_plans_cannot_cross_principals_commands_or_the_acceptance_boundary() {
     let plan = plan_pause(command, Some(&ready)).expect("eligible");
     let foreign = stranger.pause(2, first.task, first.control_version);
     assert_eq!(
-        host.service.submit(foreign),
+        host.service.submit(foreign.clone()),
         Err(Planning(PlanError::TaskNotFound))
     );
     assert_eq!(
@@ -164,7 +164,7 @@ fn an_event_failure_rolls_back_the_intent_operation_and_receipt() {
         )
         .expect("skip event");
     assert_eq!(
-        host.service.submit(pause),
+        host.service.submit(pause.clone()),
         Err(Storage(StoreFailure::Corrupt))
     );
     assert_eq!(

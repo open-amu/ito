@@ -19,12 +19,14 @@ inline lt::sha1_hash wire_topic(lt::info_hash_t const& hashes)
 }
 
 class Source {
+    Members members_;
     lt::torrent_handle handle_;
     lt::info_hash_t requested_;
     std::shared_ptr<lt::torrent_info const> metadata_;
 
 public:
     lt::torrent_handle const& handle() const { return handle_; }
+    Members const& members() const { return members_; }
     bool loaded() const { return handle_.is_valid(); }
     bool known() const { return bool(metadata_); }
     lt::torrent_info const& metadata() const { return *metadata_; }
@@ -44,7 +46,7 @@ public:
             requested_ = topics(data, length);
             if (!requested_.has_v1() && !requested_.has_v2()) return ITO_LT_INVALID;
         } else {
-            local = parse(data, length);
+            local = parse(data, length, &members_);
             if (!local || (network.tracked_transfer()
                 && wire_topic(local->info_hashes()).is_all_zeros())) return ITO_LT_INVALID;
             metadata_ = local;
@@ -52,7 +54,7 @@ public:
         auto params = admission(std::move(local));
         network.configure(params);
         if (network.tracked_transfer()) {
-            if (!metadata_ || metadata_->priv()) pex.reset();
+            if (!metadata_ || members_.site()) pex.reset();
             params.extensions.emplace_back([pex](lt::torrent_handle const&, lt::client_data_t) {
                 return std::make_shared<tracker::Handshake>(pex);
             });
@@ -87,7 +89,7 @@ public:
         if (!has_metadata) return !known();
         if (known()) return true;
         auto metadata = handle_.torrent_file();
-        if (!metadata || !matches(*metadata, requested_)) return false;
+        if (!metadata || !matches(*metadata, requested_, members_)) return false;
         metadata_ = std::move(metadata);
         return true;
     }
@@ -95,11 +97,14 @@ public:
     void describe(ito_lt_file* files, std::vector<lt::download_priority_t> const& actual) const
     {
         auto const& layout = metadata_->files();
-        for (auto slot : layout.file_range()) {
-            auto const index = static_cast<int>(slot);
-            files[index] = {static_cast<uint64_t>(layout.file_size(slot)), layout.pad_file_at(slot),
-                            actual[index] != lt::dont_download};
-        }
+        pages(actual.size(), [&](size_t first, size_t end) {
+            for (auto index = first; index < end; ++index) {
+                lt::file_index_t const slot{static_cast<int>(index)};
+                files[index] = {static_cast<uint64_t>(layout.file_size(slot)), members_.hidden(slot),
+                                actual[index] != lt::dont_download};
+            }
+            return true;
+        });
     }
 };
 }

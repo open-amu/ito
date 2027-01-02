@@ -148,7 +148,7 @@ fn commit(
     input: Input<'_>,
 ) -> Result<Receipt> {
     let deleting = matches!(input, Input::Deletion(_));
-    let expires = match admission::check(db, clock, request, deleting)? {
+    let expires = match admission::check(db, clock, request.clone(), deleting)? {
         admission::Decision::Replay(receipt) => {
             match input {
                 Input::Create(group) => {
@@ -177,7 +177,7 @@ fn commit(
                 }
                 Input::Selection(attached, _) => selection::check_replay(db, receipt, attached)?,
                 Input::Deletion(files) => {
-                    admission::verify(db, request, plan)?;
+                    admission::verify(db, request.clone(), plan)?;
                     deletion::replay(db, request.scope, receipt, files)?;
                 }
                 Input::Trackers(_) => admission::verify(db, request, plan)?,
@@ -188,7 +188,7 @@ fn commit(
         admission::Decision::Fresh(window) => window.expires,
     };
     let write = CheckedWrite::new(plan, WriteAuthority::Acceptance)?;
-    admission::verify(db, request, plan)?;
+    admission::verify(db, request.clone(), plan)?;
     if let Input::Selection(input, _) = input
         && !matches!(plan.write(), Write::Select(_, choice) if choice == input.choice())
     {
@@ -198,7 +198,7 @@ fn commit(
         deletion::check(db, request.scope, plan, files)?;
     }
     let seq = write.apply(db)?;
-    let receipt = receipt::save(db, request, plan.next(), seq, expires, deleting)?;
+    let receipt = receipt::save(db, request.clone(), plan.next(), seq, expires, deleting)?;
     match input {
         Input::Create(Some(group)) => {
             if let Some(set) = group.sources {
@@ -207,7 +207,7 @@ fn commit(
             files::insert(db, plan.next().execution().id, group.manifest)?;
             metainfo::insert(db, receipt.task, group.metainfo)?;
             if let Write::Create(_, Some(initial)) = plan.write() {
-                add::insert(db, request, initial, receipt)?;
+                add::insert(db, request.clone(), initial, receipt)?;
                 selection::persist(
                     db,
                     request.scope.history(),

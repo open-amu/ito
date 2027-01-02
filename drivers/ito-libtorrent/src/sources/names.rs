@@ -7,7 +7,7 @@ mod tests;
 
 use component::{collision_key, decode, fit, key};
 use encoding_rs::Encoding;
-use ito_ports::files::{MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_PATH_BYTES, MAX_SLOTS};
+use ito_ports::files::{MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_PATH_BYTES};
 use ito_ports::sources::SourceError;
 use std::{
     collections::{HashMap, HashSet},
@@ -25,9 +25,6 @@ pub(super) fn clean(
     title: &[u8],
     paths: &[Vec<&[u8]>],
 ) -> Result<(String, Vec<String>), SourceError> {
-    if paths.len() > MAX_SLOTS {
-        return Err(SourceError::Limit);
-    }
     let encoding = encoding::select(label, title, paths);
     let title = fit(&decode(title, encoding, 1), "", MAX_COMPONENT_BYTES);
     let limit = MAX_PATH_BYTES
@@ -127,7 +124,7 @@ impl<'a> Level<'a> {
         number: usize,
         limit: usize,
     ) -> Result<usize, SourceError> {
-        // A v2 tree can have one very long ancestor for all 8,192 files.
+        // A v2 tree can have one very long ancestor shared by all files.
         // Hash that field once. Separate v1 fields still compare by bytes.
         let field = (parent, ptr::from_ref(raw));
         if let Some(&child) = self.shared.get(&field) {
@@ -175,14 +172,17 @@ impl<'a> Level<'a> {
         // New suffix widths can merge previously distinct prefixes. Share
         // the first untried number for each shortened spelling and width.
         let mut first = 1usize;
-        while first <= MAX_SLOTS {
+        // Each failed distinct suffix consumes an occupied spelling.
+        // At least one of the first used.len() + 1 suffixes must fit.
+        let last = self.used.len().checked_add(1).ok_or(SourceError::Limit)?;
+        while first <= last {
             let plain = fit(name, &format!("({first})"), limit);
             let series = (parent, collision_key(&key(&plain)));
             let start = self.next.get(&series).copied().unwrap_or(first);
             let end = first
                 .checked_mul(10)
                 .ok_or(SourceError::Limit)?
-                .min(MAX_SLOTS + 1);
+                .min(last.checked_add(1).ok_or(SourceError::Limit)?);
             for number in start..end {
                 let candidate = fit(name, &format!("({number})"), limit);
                 if self.insert(parent, &candidate) {

@@ -75,7 +75,7 @@ inline uint32_t Owner::preferences(uint8_t const* flags, uint32_t count, uint32_
         }
     }
     bool const same = preferred_.empty() ? !active
-        : std::equal(preferred_.begin(), preferred_.end(), flags, flags + count);
+        : matches_pages(preferred_, flags, count);
     if (matches && !same) {
         *matches = 0;
         return ITO_LT_OK;
@@ -95,7 +95,7 @@ inline uint32_t Owner::preferences(uint8_t const* flags, uint32_t count, uint32_
             || torrent->is_aborted() || torrent->is_deleted()) return false;
         lt::aux::vector<lt::download_priority_t, lt::file_index_t> files;
         torrent->file_priorities(&files);
-        if (!std::equal(selected.begin(), selected.end(), files.begin(), files.end())) return false;
+        if (!matches_pages(selected, files.begin(), files.size())) return false;
         if (!preferences::policy(*session, active, change, ordinary_)) return false;
         // A seed may discard the picker. Without it user_have_piece
         // checks the have-all bit, unlike the potentially stale state enum.

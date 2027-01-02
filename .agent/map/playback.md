@@ -99,7 +99,7 @@ and returns `Closed` to waiting readers.
 - The [registration](../../crates/ito-profile/src/playback.rs) reports an ordinary worker error
   once on the next open. A normal join lets removal or shutdown drain the original driver even
   when a playback cancellation failed. A panic blocks replacement and clean retirement.
-- A waiting open protects its confirmation deadline. An active reader of a completed task
+- A waiting open protects its confirmation deadline. An active reader of a completed file
   can reacquire directly after retirement, under the same intent and original file.
   [Reader demand](../../crates/ito-profile/src/playback/demand.rs) can reschedule a task after it
   yields or after a [restart](../../crates/ito-profile/src/playback/tests/completion.rs).

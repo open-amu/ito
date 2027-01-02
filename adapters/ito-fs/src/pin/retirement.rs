@@ -26,7 +26,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
     // pass the ordinary identity and single-link check, even in a moved folder.
     pub(crate) fn verify_displaced(&self) -> Result<()> {
         #[cfg(unix)]
-        if self.file.unlinked()? {
+        if self.current()?.unlinked()? {
             return Ok(());
         }
         self.length().map(drop)

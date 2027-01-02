@@ -16,8 +16,9 @@ pub struct SavedFile {
     /// The allocation spelling of this object under the user's output
     /// directory. Only an explicit replacement can change the reservation.
     pub path: String,
-    /// Inode or full NTFS file ID. A reused number cannot confer authority.
-    pub inode: u128,
+    /// None until the first empty, stamped object is durably confirmed.
+    /// A number alone cannot confer authority or permit recreation.
+    pub inode: Option<core::num::NonZeroU128>,
 }
 
 impl SavedFile {
@@ -36,7 +37,7 @@ impl SavedFile {
 
     /// Reject invalid observations before storage or a directory lookup.
     pub fn check(&self) -> Result<(), StoreFailure> {
-        if self.inode == 0 || self.parent == self.identity {
+        if self.parent == self.identity {
             return Err(StoreFailure::InvalidPlan);
         }
         Self::check_path(&self.path)
@@ -51,7 +52,23 @@ pub struct PayloadNames {
     pub files: Vec<FileName>,
     /// Previously allocated top directory when extending a multi-file task.
     pub folder: Option<String>,
-    /// Sorted SHA-256 digests of up to MAX_SLOTS initial UTF-8 paths.
+    /// Initial UTF-8 paths for volume-aware spelling comparisons.
     /// Renaming a member cannot free its original reservation for reuse.
-    pub reserved: Vec<[u8; 32]>,
+    pub reserved: Vec<String>,
+}
+
+/// The durable association between a reserved path and the first physical
+/// object created for it. Never perform file I/O in the store transaction.
+pub trait MaterializationStore: Send + Sync {
+    /// With no observation, read the reservation under the current claim.
+    /// Otherwise confirm the object number once and return the committed
+    /// value, including on replay. A different number stops the writer.
+    /// The caller must verify the parent, stamp and links before the call
+    /// and must not write data until it knows the committed number.
+    fn materialize(
+        &self,
+        base: &super::Manifest,
+        payload: &super::Payload,
+        observed: Option<core::num::NonZeroU128>,
+    ) -> Result<Option<core::num::NonZeroU128>, StoreFailure>;
 }

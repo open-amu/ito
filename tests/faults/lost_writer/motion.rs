@@ -104,14 +104,14 @@ fn revocation_survives_a_killed_host_and_the_lost_resume_is_recovered_by_its_ori
     );
     let service = &t.host.service;
     let denied = ServiceError::Storage(StoreFailure::Unauthorized);
-    assert_eq!(service.submit(pause), Err(denied));
+    assert_eq!(service.submit(pause.clone()), Err(denied));
     assert_eq!(service.receipt(old.scope, pause.command.id()), Err(denied));
     assert_eq!(service.task(old.scope, id), Err(denied));
     t.client = t.host.client(1);
     let scope = t.client.scope;
     assert_ne!(old.window, t.client.window);
     assert_eq!(scope.authorization.get(), old.scope.authorization.get() + 2);
-    assert_eq!(service.submit(pause), Err(denied));
+    assert_eq!(service.submit(pause.clone()), Err(denied));
     let accepted = service
         .receipt(scope, pause.command.id())
         .expect("query")
@@ -130,7 +130,13 @@ fn revocation_survives_a_killed_host_and_the_lost_resume_is_recovered_by_its_ori
         )
     );
     for (request, receipt) in [(pause, accepted), (resume, restarted)] {
-        assert_eq!(service.submit(Request { scope, ..request }), Ok(receipt));
+        assert_eq!(
+            service.submit(Request {
+                scope,
+                ..request.clone()
+            }),
+            Ok(receipt)
+        );
         assert_eq!(
             service.submit(Request {
                 scope,

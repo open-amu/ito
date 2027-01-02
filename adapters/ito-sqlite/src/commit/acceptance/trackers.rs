@@ -40,7 +40,7 @@ pub(crate) fn prepare_trackers(
     request: Request,
     batch: Option<&SealedSources>,
 ) -> Result<Admission> {
-    check(db, request, batch)?;
+    check(db, request.clone(), batch)?;
     admission::prepare(db, clock, request)
 }
 
@@ -51,6 +51,6 @@ pub(crate) fn accept_trackers(
     plan: &CommitPlan,
     batch: Option<&SealedSources>,
 ) -> Result<Receipt> {
-    check(db, request, batch)?;
+    check(db, request.clone(), batch)?;
     commit(db, clock, request, plan, Input::Trackers(batch))
 }

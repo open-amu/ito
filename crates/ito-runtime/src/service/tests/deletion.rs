@@ -90,7 +90,7 @@ fn a_lost_deletion_reply_cannot_be_resolved_by_a_generic_receipt() {
         parent: FileIdentity::new(3).expect("parent"),
         identity: token,
         path: "original".into(),
-        inode: 1,
+        inode: core::num::NonZeroU128::new(1),
     });
     let scheduler = Scheduler::new(Limits::default());
     let delete = Deletion::new(&lost, request.scope.history(), &scheduler);

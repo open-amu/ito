@@ -43,7 +43,7 @@ impl NetworkSequence {
 
 /// Independent restrictions from the task's accepted control version.
 /// Neither a preferred file nor a positive rate grants network access.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TransferSettings {
     /// Individual ceilings after profile allocation.
     pub limits: ito_domain::TaskLimits,

@@ -21,7 +21,9 @@ fn concurrent_retries_share_a_single_operation_claim_and_event() {
             .map(|_| {
                 threads.spawn(|| {
                     gate.wait();
-                    service.submit(request).expect("submit the same command")
+                    service
+                        .submit(request.clone())
+                        .expect("submit the same command")
                 })
             })
             .collect();
@@ -59,7 +61,10 @@ fn only_the_original_parameters_can_reuse_a_key() {
     let host = db.create();
     let client = host.client(1);
     let request = client.create(10, 20, 30);
-    let original = host.service.submit(request).expect("first acceptance");
+    let original = host
+        .service
+        .submit(request.clone())
+        .expect("first acceptance");
     for changed in [
         client.create(10, 21, 30),
         client.create(10, 20, 31),
@@ -84,9 +89,12 @@ fn removal_supersedes_the_action_but_keeps_both_receipts() {
     let host = db.create();
     let client = host.client(1);
     let create = client.create(10, 20, 30);
-    let first = host.service.submit(create).expect("new task");
+    let first = host.service.submit(create.clone()).expect("new task");
     let remove = client.remove(11, first.task, first.control_version);
-    let last = host.service.submit(remove).expect("remove before dispatch");
+    let last = host
+        .service
+        .submit(remove.clone())
+        .expect("remove before dispatch");
     assert_ne!(first.operation, last.operation);
     assert!(first.sequence < last.sequence);
     assert_eq!(last.task, first.task);

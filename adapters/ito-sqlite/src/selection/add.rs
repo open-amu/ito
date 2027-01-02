@@ -6,7 +6,7 @@ use crate::{Result, StoreError, columns};
 use ito_domain::{ControlVersion, Start, TaskId};
 use ito_ports::{
     acceptance::{PrincipalId, Receipt},
-    files::{InitialSelection, MAX_TARGETS},
+    files::InitialSelection,
     sharing::SharingIntent,
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -121,7 +121,7 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
     validate_digests(db)
 }
 
-// Stream one layout and at most MAX_TARGETS IDs. Released paths, payload
+// Stream one layout and verify membership against its slot count. Released paths, payload
 // bytes, metainfo and credential envelopes are never needed here.
 fn validate_digests(db: &Connection) -> Result<()> {
     let mut groups = db.prepare(
@@ -131,14 +131,10 @@ fn validate_digests(db: &Connection) -> Result<()> {
          JOIN selections s USING(operation_id)
          JOIN content_layouts l USING(execution_id,manifest_id)",
     )?;
-    let mut members = db.prepare(
-        "SELECT file_id FROM selection_members WHERE execution_id=?1 AND selection_version=1
-         ORDER BY file_id",
-    )?;
     let mut rows = groups.query([])?;
     while let Some(row) = rows.next()? {
         let raw = columns::bytes(row, "layout")?;
-        layout::slot_count(raw.len())?;
+        let slots = layout::slot_count(raw.len())?;
         let mut hash = header(
             [
                 row.get("profile_id")?,
@@ -163,14 +159,21 @@ fn validate_digests(db: &Connection) -> Result<()> {
             raw,
         );
         let mut remaining = row.get::<_, usize>("member_count")?;
-        if !(1..=MAX_TARGETS).contains(&remaining) {
+        if !(1..=slots).contains(&remaining) {
             return Err(StoreError::Corrupt);
         }
-        let mut files = members.query([row.get::<_, u64>("execution_id")?])?;
-        while let Some(file) = files.next()? {
-            remaining = remaining.checked_sub(1).ok_or(StoreError::Corrupt)?;
-            hash.update(columns::fixed::<8>(file, "file_id")?);
-        }
+        crate::member_pages::scan(
+            db,
+            "SELECT file_id FROM selection_members WHERE execution_id=?1 AND selection_version=1
+             AND file_id>?2 ORDER BY file_id LIMIT ?3",
+            &[row.get("execution_id")?],
+            |file| {
+                remaining = remaining.checked_sub(1).ok_or(StoreError::Corrupt)?;
+                let id = columns::fixed::<8>(file, "file_id")?;
+                hash.update(id);
+                Ok(id)
+            },
+        )?;
         if remaining != 0 || <[u8; 32]>::from(hash.finalize()) != columns::fixed(row, "digest")? {
             return Err(StoreError::Corrupt);
         }

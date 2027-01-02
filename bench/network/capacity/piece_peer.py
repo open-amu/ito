@@ -27,7 +27,7 @@ def frame(stream, deadline):
     return body
 
 
-def deliver(stream, send, width, available):
+def deliver(stream, send, width, available, *, prepared=None):
     """Each aligned block has one immediate response. Reject partial coverage."""
     deadline = time.monotonic() + 45
     seen = set()
@@ -45,7 +45,10 @@ def deliver(stream, send, width, available):
         seen.add(offset)
         if start is None:
             start = time.monotonic_ns()
-        send(struct.pack("!IBII", 9 + BLOCK, 7, index, begin) + _block(offset))
+        if prepared is None:
+            send(struct.pack("!IBII", 9 + BLOCK, 7, index, begin) + _block(offset))
+        else:
+            send(prepared[offset // BLOCK])
     return start
 
 

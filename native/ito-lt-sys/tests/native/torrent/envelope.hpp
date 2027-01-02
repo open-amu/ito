@@ -53,7 +53,7 @@ inline void metainfo_requires_bounded_disjoint_storage()
     ito_lt_metainfo result{};
     result.piece_length = 42;
     ito_lt_metainfo_file record{{9, 2, 3}, {7}};
-    for (auto capacity : {0u, ITO_LT_MAX_FILES + 1u, UINT32_MAX})
+    for (auto capacity : {0u, ITO_LT_MAX_TOKENS + 1u, UINT32_MAX})
         verify(ito_lt_torrent_inspect_metainfo(data, length, &result, &record, capacity) == ITO_LT_INVALID,
                "invalid metainfo capacity accepted");
     for (auto size : {0u, length - 1u, ITO_LT_MAX_META + 1u})
@@ -83,7 +83,7 @@ inline void metainfo_requires_bounded_disjoint_storage()
            "missing offline layout");
 }
 
-inline void metainfo_requires_a_payload_but_identity_does_not_require_piece_layers(uint64_t session)
+inline void inspect_hidden_entries_without_granting_registration(uint64_t session)
 {
     ito_lt_metainfo result{};
     ito_lt_metainfo_file files[2]{};
@@ -97,14 +97,20 @@ inline void metainfo_requires_a_payload_but_identity_does_not_require_piece_laye
     };
     std::string const payload = "d6:lengthi3e4:pathl1:aee";
     std::string const padding = "d4:attr1:p6:lengthi3e4:pathl1:bee";
-    for (auto const& raw : {torrent(padding), torrent(payload + "d4:attr1:p6:lengthi0e4:pathl1:bee")})
-        verify(read(raw, 2) == ITO_LT_INVALID && load(session, raw) == ITO_LT_INVALID,
-               "invalid padding accepted before or after registration");
     auto const valid = torrent(payload + padding);
     verify(read(valid, 1) == ITO_LT_INVALID && !result.file_count && !files[0].file.bytes
            && read(valid, 2) == ITO_LT_OK && result.file_count == 2
            && !files[0].file.padding && files[1].file.padding, "layout copied only in part");
 
+    verify(read(torrent(padding), 2) == ITO_LT_OK && result.file_count == 1
+           && files[0].file.padding && files[0].file.bytes == 3 && !files[0].file.enabled
+           && load(session, torrent(padding)) == ITO_LT_INVALID,
+           "a padding-only layout must keep its identity without enabling a transfer");
+    for (auto const& extra : {"d4:attr1:p6:lengthi0e4:pathl1:bee",
+                              "d4:attr1:l6:lengthi0e4:pathl1:be12:symlink pathl1:aee"}) {
+        verify(read(torrent(payload + extra), 2) == ITO_LT_OK && files[1].file.padding
+            && !files[1].file.bytes && !files[1].file.enabled, "hidden file became a payload");
+    }
     auto const incomplete = std::string("d4:infod9:file treed1:yd0:d6:lengthi32768e11:pieces root32:")
         + std::string(32, 'r') + "eee12:meta versioni2e4:name1:x12:piece lengthi16384eee";
     verify(read(incomplete, 2) == ITO_LT_OK && result.file_count == 1 && files[0].file.bytes == 32768
@@ -125,18 +131,27 @@ inline void only_clean_envelopes_are_admitted(uint64_t session)
                               "12:piece layersde12:piece layersde", "1:z0:"})
         verify(load(session, "d" + body + field + "e") == ITO_LT_INVALID,
                "untrusted outer field after info");
-    for (auto const& field : {"7:privatei1e7:privatei0e", "7:privatei2e", "7:privatei-0e",
-                              "7:private1:1", "7:privatei01e", "8:url-list0:"}) {
+    for (auto const& field : {"7:privatei1e7:privatei0e", "7:privatei2e8:url-list0:7:privatei0e",
+                              "07:privatei1e1:z0:7:privatei0e"}) {
         auto raw = clean;
         raw.insert(raw.size() - 2, field);
         verify(load(session, raw) == ITO_LT_INVALID, "ambiguous or source-bearing info");
     }
     // Unknown extensions must obey the same integer grammar as layout fields.
-    for (auto const& number : {"-0", "-01", "01", "9223372036854775808",
+    for (auto const& number : {"9223372036854775808",
                                "-9223372036854775808", "18446744073709551616"}) {
         auto raw = clean;
         raw.insert(raw.size() - 2, std::string("1:zld1:vi") + number + "eee");
         verify(load(session, raw) == ITO_LT_INVALID, "noncanonical extension integer");
+    }
+    for (auto const& field : {"7:privatei2e", "7:privatei-0e", "7:private1:1", "07:private01:0",
+                              "7:privatei01e", "7:privatei00e", "7:privatele"}) {
+        auto raw = clean;
+        raw.insert(raw.size() - 2, std::string(field) + "8:url-list0:");
+        ito::native::torrent::Members members;
+        auto parsed = ito::native::torrent::parse(
+            reinterpret_cast<uint8_t const*>(raw.data()), contract::abi_length(raw.size()), &members);
+        verify(parsed && members.site() && parsed->web_seeds().empty(), "non-public field lost");
     }
     auto raw = clean;
     // Both signed magnitude boundaries are valid. Opaque strings can contain

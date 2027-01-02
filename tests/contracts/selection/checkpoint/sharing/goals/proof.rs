@@ -193,7 +193,7 @@ fn pruned() -> (Trial, Request) {
             goal,
         ))),
     });
-    let receipt = t.host.service.submit(request).expect("configure");
+    let receipt = t.host.service.submit(request.clone()).expect("configure");
     let d = Observer::new(&t);
     d.sharing.verified.set(Some([false, true, false]));
     let h = &t.host;
@@ -231,7 +231,7 @@ fn pruned() -> (Trial, Request) {
     t.host.close();
     t.host = t.db.reopen();
     let totals = t.db.totals();
-    assert_eq!(t.host.service.submit(request), Ok(receipt));
+    assert_eq!(t.host.service.submit(request.clone()), Ok(receipt));
     assert_eq!(t.db.totals(), totals);
     assert_eq!(t.snapshot(), closed);
     assert_eq!(status(&t), stopped);

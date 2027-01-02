@@ -62,9 +62,9 @@ impl<S: AcceptanceStore> Service<S> {
 
     fn accept(&self, request: Request) -> Result<Receipt, ServiceError> {
         self.accept_with(
-            request,
-            || self.store.prepare(request),
-            |plan| self.store.commit(request, plan),
+            request.clone(),
+            || self.store.prepare(request.clone()),
+            |plan| self.store.commit(request.clone(), plan),
         )
     }
 
@@ -80,7 +80,7 @@ impl<S: AcceptanceStore> Service<S> {
         let _admission = self.scheduler.begin_admission()?;
         for _ in 0..MAX_PLANS {
             let facts = prepare()?;
-            let plan = match (request.command, facts) {
+            let plan = match (request.command.clone(), facts) {
                 (
                     Command::Create(_)
                     | Command::ConfigureTask(_)

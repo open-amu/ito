@@ -25,7 +25,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - Authorization is checked on every access, before replay. Only the host supplies the caller. Task quotas count claims through release and never grant access.
 - [Add](../decisions/host-task-id.md) commits the key, first intent including uploads, chosen root, metainfo, sources, names, pinned choice and receipt together. Match the original even after release or restore.
 - [Task settings](../decisions/task-management.md) replay the original operand and any tracker attachment, including an explicit clear. Never reapply a move or a positional edit against later state.
-- Accept the [default qBittorrent range](../decisions/import-limits.md) without size or shape refusals. Creation checks original info-hashes, both for hybrids, or recorded absence for independent hosts. A later supply leaves that request intact.
+- Accept the [default qBittorrent range](../decisions/import-limits.md) without size or shape refusals. Retain original info bytes, refuse duplicate keys, hide links and ignore addresses inside info. Creation checks original info-hashes, both for hybrids, or recorded absence for independent hosts. A later supply leaves that request intact.
 
 ### External actions
 
@@ -45,7 +45,7 @@ This page defines host guarantees. See the [map](../map/overview.md) and [decisi
 - A file preference cannot change membership, completion or playback deadlines. Accepting a new selection clears the preference even if application later fails.
 - Never overwrite files. [Export](../map/export-and-delete.md) needs a verified member, one durable rename grant and independent readback. Ordinary removal keeps payloads. Require separate owner consent for the version and all allocations, including deselected files, before deleting payloads. Clean only recognized members under exclusive custody after release. Only an [explicit check](../decisions/requested-recheck.md) permits replacing missing selected files under exclusive custody after writer closure.
 - Create visible files exclusively under the pinned root, separate from internal files. Managed open refuses old layouts.
-  A rename requires the original stamped parent, file and native identity. Live pins retain their exact paths.
+  A rename requires the original stamped parent, file and native identity. Keep the directory guard and original names across eviction. [Reopen](../decisions/file-reopen.md) only after checking identity, stamp and link count. Sync dirty handles before eviction and retain them on failure.
 - Keep a named choice refused before a send visible without a fallback. After return and retirement only a fresh
   first dispatch can inherit it under full recheck. Never reopen a rejected version or override a newer choice.
 - Release requires every writer stopped, every reader closed and all handles gone. Timeouts, free locks and dead

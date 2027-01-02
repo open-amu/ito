@@ -67,7 +67,7 @@ impl DeletionReview {
 
     fn request(&self) -> Result<Request, ProfileError> {
         if let Some(request) = self.request.get() {
-            return Ok(*request);
+            return Ok(request.clone());
         }
         let request = Submission::default().request(&self.client, |request| {
             Command::Remove(Remove {
@@ -76,7 +76,7 @@ impl DeletionReview {
                 expected: self.control_version(),
             })
         })?;
-        Ok(*self.request.get_or_init(|| request))
+        Ok(self.request.get_or_init(|| request).clone())
     }
 }
 
@@ -124,7 +124,7 @@ impl ManagedProfile {
         self.shared.call(|| {
             let _edit = self.shared.exclusive(review.task())?;
             let request = review.request()?;
-            match entry(&self.shared).delete(request, &review.task, &review.files) {
+            match entry(&self.shared).delete(request.clone(), &review.task, &review.files) {
                 Ok(receipt) => Ok(receipt.control_version),
                 Err(ServiceError::Storage(StoreFailure::StalePlan)) => {
                     // The same version can have a newer checkpoint. Only

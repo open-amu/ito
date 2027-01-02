@@ -8,7 +8,7 @@ use ito_domain::{Desired, Task, TaskId};
 use ito_ports::{
     acceptance::{Command, Receipt, Request, Scope},
     deletion::{DeletionKey, DeletionPhase, DeletionStore},
-    files::{FileIdentity, MAX_SLOTS, Payload},
+    files::{FileIdentity, Payload},
     store::{History, StoreFailure},
 };
 
@@ -73,9 +73,6 @@ impl<'a, S: DeletionStore> Deletion<'a, S> {
         files: &[Payload],
     ) -> Result<Receipt, ServiceError> {
         self.check(request.scope)?;
-        if files.len() > MAX_SLOTS {
-            return Err(StoreFailure::OutOfRange.into());
-        }
         let Command::Remove(remove) = request.command else {
             return Err(StoreFailure::InvalidPlan.into());
         };

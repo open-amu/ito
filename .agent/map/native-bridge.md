@@ -11,6 +11,9 @@
   [needs no working directory](../../native/ito-lt-sys/tests/admission.rs).
   The [managed disk](../../native/ito-lt-sys/cpp/disk/interface.cpp) uses the
   layout and the host's handles. The placeholder grants no filesystem access.
+- [Members](../../native/ito-lt-sys/cpp/torrent/members.hpp) retains original privacy and hidden link slots.
+  ABI 29 negotiates actual layout width. Compare [every priority page](../../native/ito-lt-sys/tests/native/torrent/pages.hpp)
+  before returning a complete observation to storage. Never use an address inside info.
 - [Read-only experiment](../../native/ito-lt-sys/probe/seeding/session.cpp) owns the reserved
   role in an isolated executable. Its [storage table](../../native/ito-lt-sys/probe/seeding/disk.cpp)
   correlates each callback with a grant. Keep it outside the product archives.
@@ -84,7 +87,7 @@ discards both. See [receive checks](../evidence/receive-pressure.md).
 - [Slots](../../native/ito-lt-sys/cpp/session/slots.hpp) derives the index width from the
   [download limit](../../limits/bt_session_slots.inc). Decode before checking the role's
   capacity, generation and admission phase. See [session roles](../decisions/session-slots.md).
-- ABI 28 changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
+- ABI 29 changes in `ito_lt.h` and [abi.rs](../../native/ito-lt-sys/src/abi.rs) together, with struct sizes checked on both sides. A mismatched build refuses to open.
 - [Preference calls](../../native/ito-lt-sys/src/torrent/preferences.rs) accept one flag per
   slot. The [picker](../../native/ito-lt-sys/cpp/torrent/preferences.hpp) takes the highest
   selected rank on shared pieces, preserves playback deadlines and verifies missing pieces
@@ -112,7 +115,8 @@ discards both. See [receive checks](../evidence/receive-pressure.md).
 - A piece counts only after it was read back through the managed descriptor and hashed. See [reads-through-own-handles](../decisions/reads-through-own-handles.md).
 - Check [job credits](../../native/ito-lt-sys/cpp/disk/budget.hpp) before the picker writes.
   Preserve 1,024 peer writes, 1,024 hashes, 519 read blocks and 1,024 flushes.
-  A single offline [piece submission](../../native/ito-lt-sys/cpp/torrent/ingest.hpp) needs all write credits at once.
+  A single offline [piece submission](../../native/ito-lt-sys/cpp/torrent/ingest.hpp) reserves the whole piece.
+  On an idle disk without peers, allow enough credits for all its blocks even above the regular write ceiling.
   See [limits and measurements](../evidence/import-limits.md).
   The [receive limit](../../native/ito-lt-sys/cpp/torrent/receive.hpp) uses the
   64 outstanding writes and hashes independently of the connection count.

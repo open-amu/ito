@@ -98,7 +98,7 @@ fn visible_paths_are_not_part_of_the_stable_checkpoint_identity() -> Result<()> 
         parent: token(18),
         identity: token(17),
         path: "folder/a".into(),
-        inode: u128::MAX,
+        inode: core::num::NonZeroU128::new(u128::MAX),
     });
     f.save(1)?;
     let expected = f.load()?;

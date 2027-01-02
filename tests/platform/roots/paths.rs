@@ -3,10 +3,7 @@
 
 use std::{fs, io::Read};
 
-use ito_ports::{
-    files::{FileKind, FileRoot, MAX_COMPONENT_BYTES, MAX_TARGETS, Target},
-    store::StoreFailure,
-};
+use ito_ports::files::{FileKind, FileRoot, MAX_COMPONENT_BYTES, Target};
 use tempfile::tempdir;
 
 #[cfg(windows)]
@@ -63,18 +60,19 @@ fn invalid_names_and_collisions_fail_before_allocating_a_container() {
 }
 
 #[test]
-fn a_boundary_file_counts_towards_the_same_limit_as_the_selected_payloads() {
+fn a_boundary_file_does_not_limit_the_number_of_payloads() {
+    const CHOSEN: usize = 257;
     let (temp, root) = registered();
     let count = || fs::read_dir(temp.path()).expect("root contents").count();
-    let mut targets: Vec<_> = (1..MAX_TARGETS)
+    let mut targets: Vec<_> = (1..CHOSEN)
         .map(|slot| payload(&format!("file-{slot}")))
         .collect();
     targets.push(Target {
         path: "boundary".into(),
         kind: FileKind::Boundary,
     });
-    let group = root.prepare(&targets).expect("exactly at the limit");
-    assert_eq!(group.artifacts.len(), MAX_TARGETS);
+    let group = root.prepare(&targets).expect("above the old limit");
+    assert_eq!(group.artifacts.len(), CHOSEN);
     let directory = temp.path().join(group.name());
     for (artifact, expected) in group.artifacts.iter().zip(&targets) {
         assert!(artifact.target == *expected);
@@ -83,11 +81,9 @@ fn a_boundary_file_counts_towards_the_same_limit_as_the_selected_payloads() {
 
     let before = count();
     targets.push(payload("one-more"));
-    assert!(matches!(
-        root.prepare(&targets),
-        Err(StoreFailure::OutOfRange)
-    ));
-    assert_eq!(count(), before);
+    let larger = root.prepare(&targets).expect("one more");
+    assert_eq!(larger.artifacts.len(), CHOSEN + 1);
+    assert!(count() > before);
 }
 
 #[test]

@@ -3,10 +3,7 @@
 use super::*;
 use ito_contracts::ManagedDir;
 use ito_domain::{ManifestId, Selection};
-use ito_ports::{
-    files::routing::{Destination, Routes},
-    store::StoreFailure,
-};
+use ito_ports::files::routing::{Destination, Routes};
 use ito_profile::{
     AddOptions, FileChoice, HostTaskId, ManagedProfile, PrincipalId, ProfileOptions, ShutdownState,
 };
@@ -21,25 +18,27 @@ fn a_full_file_list_and_its_shared_piece_have_separate_admission_checks() {
     let app = profile
         .client(PrincipalId::new(1).expect("principal"))
         .expect("grant");
-    let mut refusals = Vec::new();
-    for count in [257, 2000, 8192, 256] {
+    for count in [257, 2_000, 8_192, 8_193, 100_000, 256] {
         let raw = layouts::members(count, "");
-        assert_eq!(inspect(&raw).trim_end(), format!("1 0 16384 1 {count}"));
+        assert_eq!(
+            inspect(&raw).trim_end(),
+            format!("1 0 16384 {} {count}", count.div_ceil(16384))
+        );
         let torrent = Torrent::parse(&raw).expect("parsed");
         assert_eq!(torrent.files().len(), count);
         let key = HostTaskId::from_bytes((count as u128).to_be_bytes());
         let all = AddOptions::new(FileChoice::All).paused();
-        let receipt = match app.add(key, &torrent, all.clone()) {
-            Ok(receipt) => receipt,
-            Err(error) => {
-                assert!(!root.path().join("x").exists());
-                refusals.push((count, error));
-                continue;
-            }
-        };
+        let receipt = app
+            .add(key, &torrent, all.clone())
+            .unwrap_or_else(|failure| panic!("add {count}: {failure:?}"));
         let files = app.files(receipt.task).expect("selection");
         assert_eq!(files.len(), count);
         assert!(files.iter().all(|file| file.selected && !file.missing));
+        let created = files
+            .iter()
+            .filter(|file| file.saved_path.is_some())
+            .count();
+        assert_eq!(created, if count == 256 { 256 } else { 16 });
         assert_eq!(app.add(key, &torrent, all), Ok(receipt));
     }
     let raw = layouts::members(8192, "");
@@ -72,10 +71,55 @@ fn a_full_file_list_and_its_shared_piece_have_separate_admission_checks() {
         profile.shutdown(Duration::from_secs(10)),
         Ok(ShutdownState::Clean)
     );
-    // The managed choice is still bounded at 256 payloads even when
-    // both parsers and the shared boundary file support this layout.
+}
+
+#[test]
+fn a_preferred_tail_can_be_reselected_reopened_and_removed_without_creating_it() {
+    use ito_profile::TaskEdit;
+    let db = ManagedDir::new().expect("database");
+    let root = ManagedDir::new().expect("root");
+    let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
+    let profile = ManagedProfile::create(options.clone()).expect("create");
+    let owner = PrincipalId::new(1).expect("principal");
+    let app = profile.client(owner).expect("grant");
+    let key = HostTaskId::from_bytes([6; 16]);
+    let input = Torrent::parse(&layouts::members(2000, "")).expect("layout");
+    let all = AddOptions::new(FileChoice::All).paused();
+    let receipt = app.add(key, &input, all.clone()).expect("reserve");
+    let task = receipt.task;
+    let last = input.files()[1999].file_id;
+    let preference = TaskEdit::Prefer(vec![last]);
+    let version = app
+        .configure_task(task, preference.clone(), Some(receipt.control_version))
+        .expect("prefer");
     assert_eq!(
-        refusals,
-        [257, 2_000, 8_192].map(|count| (count, ProfileError::Storage(StoreFailure::OutOfRange)))
+        app.configure_task(task, preference, Some(version)),
+        Ok(version)
     );
+    let changed = app.select(task, Some(version), &[last]).expect("tail");
+    let paused = app.pause(task, Some(changed)).expect("stay paused");
+    assert_eq!(paused, changed);
+    let id = profile.profile_id();
+    let wait = Duration::from_secs(10);
+    assert_eq!(profile.shutdown(wait), Ok(ShutdownState::Clean));
+    drop((app, profile));
+    let profile = ManagedProfile::open(options.expected(id)).expect("reopen");
+    let app = profile.client(owner).expect("renew");
+    let files = app.files(task).expect("exact selection");
+    assert_eq!(files.len(), 2000);
+    assert!(
+        files
+            .iter()
+            .all(|f| f.selected == (f.file_id == last) && !f.missing)
+    );
+    assert!(files[1999].saved_path.is_none());
+    assert_eq!(app.add(key, &input, all), Ok(receipt));
+    let ids = input.files().iter().map(|f| f.file_id).collect::<Vec<_>>();
+    let restored = app.select(task, Some(changed), &ids).expect("select all");
+    let files = app.files(task).expect("all reserved");
+    assert!(files.iter().all(|f| f.selected && !f.missing));
+    assert_eq!(files.iter().filter(|f| f.saved_path.is_some()).count(), 16);
+    let removed = app.remove(task, Some(restored)).expect("remove");
+    assert_eq!(app.remove(task, Some(removed)), Ok(removed));
+    assert_eq!(profile.shutdown(wait), Ok(ShutdownState::Clean));
 }

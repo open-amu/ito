@@ -133,7 +133,12 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         {
             return Err(StoreFailure::InvalidPlan);
         }
-        let _scratch = self.scheduler.ordinary(super::selection_bytes()?)?;
+        let header = self
+            .store
+            .manifest_header(self.scope.history(), self.task)?;
+        let _scratch = self
+            .scheduler
+            .ordinary(super::selection_bytes(header.width())?)?;
         let plan = CommitPlan::finish_recheck(task).map_err(|_| StoreFailure::StalePlan)?;
         let next = plan.next().clone();
         state.check_pins()?;

@@ -114,7 +114,7 @@ impl CommitPlan<NetworkRecord, SessionGuard> {
             sequence: status.next_sequence()?,
             revision: task.revision(),
             control_version: task.control_version(),
-            transfer: facts.transfer,
+            transfer: facts.transfer.clone(),
             policy: policy.clone(),
             context,
         };

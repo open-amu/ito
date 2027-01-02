@@ -82,7 +82,7 @@ fn submit(
 fn superseded(store: &SqliteStore, previous: Request, held: CommitPlan) {
     assert_eq!(
         store.prepare_files(
-            previous,
+            previous.clone(),
             root(),
             vec![target()],
             Some(named("Album").content_id())
@@ -90,7 +90,7 @@ fn superseded(store: &SqliteStore, previous: Request, held: CommitPlan) {
         Err(StoreFailure::RequestExpired)
     );
     assert!(matches!(
-        submit(store, previous, held, payload(1, "Album/a")),
+        submit(store, previous.clone(), held, payload(1, "Album/a")),
         Err(StoreError::RequestExpired)
     ));
     assert_eq!(
@@ -108,31 +108,31 @@ fn a_failed_add_yields_its_slot_without_retiring_an_independent_create_or_anothe
     let scope = independent.scope;
     store.set_reservation_limit(scope.principal, Some(2))?;
     let first = issue(&store, scope);
-    let failed = reserve(&store, first);
+    let failed = reserve(&store, first.clone());
     let mut incomplete = payload(1, "Album/a");
     incomplete.saved = None;
     assert!(matches!(
-        submit(&store, first, failed.clone(), incomplete),
+        submit(&store, first.clone(), failed.clone(), incomplete),
         Err(StoreError::InvalidPlan)
     ));
     assert_eq!(store.receipt(scope, first.command.id()), Ok(None));
     let sibling = store.authorize(PrincipalId::new(9).expect("other"))?;
     let other = issue(&store, sibling);
-    let other_plan = reserve(&store, other);
+    let other_plan = reserve(&store, other.clone());
     assert_eq!(
         store.add_window(scope, Some(first.window)),
         Ok(first.window)
     );
-    assert_eq!(reserve(&store, first).next(), failed.next());
+    assert_eq!(reserve(&store, first.clone()).next(), failed.next());
     assert_eq!(
         store.prepare(request(scope, independent.window)),
         Err(StoreFailure::QuotaExceeded)
     );
     let second = issue(&store, scope);
     assert_ne!(second.window, first.window);
-    let replacement = reserve(&store, second);
+    let replacement = reserve(&store, second.clone());
     assert_ne!(failed.next().execution(), replacement.next().execution());
-    superseded(&store, first, failed);
+    superseded(&store, first.clone(), failed);
     let fresh = request(
         scope,
         store
@@ -141,7 +141,7 @@ fn a_failed_add_yields_its_slot_without_retiring_an_independent_create_or_anothe
     );
     assert_ne!(fresh.window, second.window);
     assert_ne!(fresh.window, first.window);
-    let winner = reserve(&store, fresh);
+    let winner = reserve(&store, fresh.clone());
     assert_ne!(winner.next().execution(), replacement.next().execution());
     superseded(&store, second, replacement);
     store.close()?;
@@ -158,27 +158,27 @@ fn a_failed_add_yields_its_slot_without_retiring_an_independent_create_or_anothe
         store.prepare(request(scope, independent.window)),
         Err(StoreFailure::QuotaExceeded)
     );
-    let kept = submit(&store, fresh, winner.clone(), payload(1, "Album/a"))?;
+    let kept = submit(&store, fresh.clone(), winner.clone(), payload(1, "Album/a"))?;
     assert_eq!(kept.task, winner.next().execution().task);
-    original(&store, fresh, Start::Paused, kept);
+    original(&store, fresh.clone(), Start::Paused, kept);
     let expected = original_plan.next().execution();
     let bare = store
-        .commit(independent, original_plan)
+        .commit(independent.clone(), original_plan)
         .expect("independent create");
     assert_eq!(bare.task, expected.task);
     let mut sibling_file = payload(1, "Album (1)/a");
     sibling_file.artifact.identity = FileIdentity::new(88).expect("other payload");
     sibling_file.saved.as_mut().expect("new object").identity = sibling_file.artifact.identity;
-    let sibling_receipt = submit(&store, other, other_plan.clone(), sibling_file)?;
+    let sibling_receipt = submit(&store, other.clone(), other_plan.clone(), sibling_file)?;
     assert_eq!(sibling_receipt.task, other_plan.next().execution().task);
-    original(&store, other, Start::Paused, sibling_receipt);
+    original(&store, other.clone(), Start::Paused, sibling_receipt);
     assert_ne!(
         store
             .add_window(scope, Some(fresh.window))
             .expect("next addition"),
         fresh.window
     );
-    original(&store, fresh, Start::Paused, kept);
+    original(&store, fresh.clone(), Start::Paused, kept);
     let db = Connection::open(&path)?;
     assert_acceptance(&db, 3);
     assert!(

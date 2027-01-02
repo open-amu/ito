@@ -10,8 +10,8 @@ fn the_final_slot_is_replayable_and_the_next_one_cannot_enter() -> Result<()> {
     let (dir, mode, request, create) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let task = parked(&store, request, create)?;
-    let (grant, record) = copy(&store, request, &task);
+    let task = parked(&store, request.clone(), create)?;
+    let (grant, record) = copy(&store, request.clone(), &task);
     let scope = request.scope;
     let id = record.source.task;
     let mut batch = record.clone();
@@ -64,8 +64,8 @@ fn a_missing_or_forged_export_does_not_authorize_another_rename() -> Result<()> 
         let (dir, mode, request, create) = example();
         let path = dir.path().join("profile.db");
         let store = SqliteStore::open(&path, mode, FixedClock)?;
-        let task = parked(&store, request, create)?;
-        let (grant, record) = copy(&store, request, &task);
+        let task = parked(&store, request.clone(), create)?;
+        let (grant, record) = copy(&store, request.clone(), &task);
         let scope = request.scope;
         let prepare = ExportPlan::prepare_export(record.clone(), grant).expect("prepare");
         store.commit_export(scope, prepare).expect("prepared");
@@ -97,8 +97,8 @@ fn restoring_an_issued_publication_does_not_grant_its_confirmation() -> Result<(
     let path = dir.path().join("profile.db");
     let backup = dir.path().join("backup.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let task = parked(&store, request, create)?;
-    let (grant, record) = copy(&store, request, &task);
+    let task = parked(&store, request.clone(), create)?;
+    let (grant, record) = copy(&store, request.clone(), &task);
     let scope = request.scope;
     let prepare = ExportPlan::prepare_export(record.clone(), grant).expect("prepare");
     store.commit_export(scope, prepare).expect("prepared");
@@ -150,7 +150,7 @@ fn a_new_direct_grant_can_publish_after_a_writer_handoff_but_the_old_grant_canno
     let (dir, mode, request, create) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let task = sealed(&store, request, create)?;
+    let task = sealed(&store, request.clone(), create)?;
     let binding = task.writers().bindings().next().expect("writer");
     let change = |paused| {
         let task = current(&store, &task)?;
@@ -159,7 +159,7 @@ fn a_new_direct_grant_can_publish_after_a_writer_handoff_but_the_old_grant_canno
             .transact(move |db| control_reply(db, &task, binding, paused))
     };
     change(false)?;
-    let (grant, record) = copy(&store, request, &current(&store, &task)?);
+    let (grant, record) = copy(&store, request.clone(), &current(&store, &task)?);
     let scope = request.scope;
     let prepare = ExportPlan::prepare_export(record.clone(), grant).expect("prepare");
     store
@@ -199,8 +199,8 @@ fn a_lost_commit_reply_leaves_only_the_observed_phase_available() -> Result<()> 
     let (dir, mode, request, create) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let task = parked(&store, request, create)?;
-    let (grant, record) = copy(&store, request, &task);
+    let task = parked(&store, request.clone(), create)?;
+    let (grant, record) = copy(&store, request.clone(), &task);
     let scope = request.scope;
     let prepare = ExportPlan::prepare_export(record.clone(), grant).expect("prepare");
     let publish = ExportPlan::publish_export(&record, grant).expect("publish");

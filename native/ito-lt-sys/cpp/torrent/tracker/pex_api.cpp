@@ -6,7 +6,7 @@
 namespace ito::native::torrent {
 uint32_t Owner::poll_pex(ito_pex_page& output)
 {
-    if (!source_.known() || source_.metadata().priv() || !network_.open()
+    if (!source_.known() || source_.members().site() || !network_.open()
         || !(transport_.protocols() & 16)) return ITO_LT_INVALID;
     ito_lt_identity identity{};
     auto const allowed = tracker_identity(identity);

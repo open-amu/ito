@@ -118,7 +118,7 @@ fn verify(db: &Database, host: &Host, root: &Root) {
         );
         create.window = receipt.window;
         assert_eq!(
-            files.create(create, &managed::targets()),
+            files.create(create.clone(), &managed::targets()),
             Err(ServiceError::Storage(StoreFailure::RequestConflict))
         );
         assert_eq!(

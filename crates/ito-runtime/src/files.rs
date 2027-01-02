@@ -1,6 +1,10 @@
 //! File ownership spans native handles and durable claims. No file access
 //! runs inside a database transaction, even while releasing a removed task.
 
+// One token per slot is a conservative bound even with synthetic padding.
+// For messages with no layout yet this is a reservation, never an allocation.
+pub(crate) const ENVELOPE_TOKENS: usize = include!("../../../limits/bt_bencode_tokens.inc");
+
 mod add;
 pub use add::{AddInput, SourceAccess};
 mod creation;
@@ -19,7 +23,7 @@ use ito_engine::PlanError;
 use ito_ports::{
     files::{
         Artifact, DrainLease, FileIdentity, FileRoot, FileStore, MAX_KEY_BYTES, MAX_PATH_BYTES,
-        MAX_TARGETS, Manifest,
+        Manifest,
     },
     store::{CommitPlan, History, StoreFailure},
 };
@@ -44,7 +48,7 @@ pub(crate) fn verify_root(
 // The group count is immutable. Charge for both paths at their longest
 // accepted spelling before materializing any target, including replay.
 pub(crate) fn group_bytes(count: usize) -> Result<usize, StoreFailure> {
-    if !(1..=MAX_TARGETS).contains(&count) {
+    if count == 0 {
         return Err(StoreFailure::OutOfRange);
     }
     count

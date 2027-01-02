@@ -15,7 +15,9 @@ fn ordinary_removal_after_restore_cannot_reuse_a_displaced_internal_grant() -> R
     let task = removal.next().execution().task;
     let session = removal.next().execution().session;
     store.backup(&copy)?;
-    store.commit(plain, removal.clone()).expect("remove");
+    store
+        .commit(plain.clone(), removal.clone())
+        .expect("remove");
     release(&store, &removal);
     let prior = store.history();
     let (old, base) = store
@@ -116,13 +118,13 @@ fn check(transitions: &[&[DeletionPhase]]) -> Result<()> {
     let copy = dir.path().join("backup.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let plan = if transitions.len() == 2 {
-        let (plain, removal) = prepare(&store, request, create)?;
+        let (plain, removal) = prepare(&store, request.clone(), create)?;
         store
             .commit(plain, removal.clone())
             .expect("ordinary removal");
         removal
     } else {
-        granted(&store, request, create)?
+        granted(&store, request.clone(), create)?
     };
     let task = plan.next().execution().task;
     let history = store.history();

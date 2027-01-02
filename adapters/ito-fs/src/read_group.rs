@@ -1,6 +1,9 @@
 //! A shared writer lock protects the entire selected group through the last
 //! read. Only the original, read-only pins can supply bytes for verification.
 
+#[cfg(test)]
+pub(crate) mod tests;
+
 use std::sync::Arc;
 
 use ito_ports::{
@@ -12,12 +15,12 @@ use crate::{
     Result,
     container::{Access, Container},
     os::LeaseMode,
-    pin::Pin,
+    pin::{Pin, Place, Window},
     root::Anchor,
 };
 
-/// One owner pins up to MAX_TARGETS base files and MAX_TARGETS selected
-/// payloads. Closing audits both sets and releases all handles, even on
+/// Base and selected files share one descriptor budget under the same
+/// directory lease. Closing audits both sets and releases all handles, even on
 /// failure. Dropping cancels without a final audit. Neither path writes.
 ///
 /// ```
@@ -34,6 +37,7 @@ use crate::{
 pub struct ReadGroup {
     base: Vec<Pin>,
     payloads: Vec<Pin<FileId>>,
+    window: Window,
     // Release the shared writer and drain locks after every member pin.
     container: Container,
 }
@@ -46,19 +50,10 @@ impl ReadGroup {
     }
 
     pub(super) fn pin(container: Container, base: &Manifest, payloads: &[Payload]) -> Result<Self> {
-        let mut files = Vec::with_capacity(base.artifacts.len());
-        for (index, artifact) in base.artifacts.iter().enumerate() {
-            let pin = match Pin::open(&container, index, artifact, Access::Read) {
-                Err(StoreFailure::Unavailable) if container.member_missing(artifact)? => {
-                    return Err(StoreFailure::Unauthorized);
-                }
-                result => result?,
-            };
-            files.push(pin);
-        }
-        let mut container = container;
-        let selected = container.pin_payloads(payloads, Access::Read)?;
+        let (mut window, files) = Window::base(&container, base, Access::Read, payloads.len())?;
+        let selected = window.payloads(&container, payloads, Access::Read)?;
         let group = Self {
+            window,
             base: files,
             payloads: selected,
             container,
@@ -77,6 +72,7 @@ impl ReadGroup {
     // filesystem clone. The caller still verifies the logical bytes.
     #[cfg(unix)]
     pub(super) fn clone_source(&self, file: FileId) -> Result<std::fs::File> {
+        self.container.check()?;
         self.payloads[self.slot(file)?].reopen(&self.container, crate::os::OpenMode::Read)
     }
 
@@ -131,6 +127,15 @@ impl ManagedRead for ReadGroup {
     fn read_payload_at(&mut self, file: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {
         self.slot(file)
             .and_then(|slot| {
+                crate::pin::check_range(offset, bytes.len())?;
+                self.window.touch(
+                    Place::Payload(slot),
+                    &self.container,
+                    Access::Read,
+                    false,
+                    &mut self.base,
+                    &mut self.payloads,
+                )?;
                 let pin = &mut self.payloads[slot];
                 pin.invalidate_audit();
                 pin.read_at(&self.container, offset, bytes)
@@ -140,10 +145,17 @@ impl ManagedRead for ReadGroup {
     }
 
     fn read_boundary_at(&mut self, index: usize, offset: u64, bytes: &mut [u8]) -> Result<()> {
-        self.base
-            .get_mut(index)
-            .ok_or(StoreFailure::OutOfRange)
-            .and_then(|pin| {
+        self.window
+            .touch(
+                Place::Base(index),
+                &self.container,
+                Access::Read,
+                false,
+                &mut self.base,
+                &mut self.payloads,
+            )
+            .and_then(|()| {
+                let pin = &mut self.base[index];
                 pin.invalidate_audit();
                 pin.read_at(&self.container, offset, bytes)
             })

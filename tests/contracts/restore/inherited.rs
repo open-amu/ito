@@ -74,7 +74,7 @@ fn a_reservation_in_the_backup_cannot_assign_the_old_identity() {
     let request = host.client(1).create(10, 20, 30);
     let Admission::Create {
         task, execution, ..
-    } = host.store.prepare(request).expect("prepare")
+    } = host.store.prepare(request.clone()).expect("prepare")
     else {
         unreachable!("fresh request")
     };

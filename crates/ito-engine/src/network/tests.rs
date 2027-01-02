@@ -212,12 +212,18 @@ fn descriptor_pressure_leaves_space_for_all_writers_and_cannot_increase_the_requ
             assert!(budget >= connection_capacity(free - 1, 0));
         }
     }
+    for free in minimum..=8192 {
+        let extra = file_headroom(Some(free));
+        assert!(extra as u32 + minimum + connection_capacity(free, 0) <= free);
+    }
+    assert_eq!(file_headroom(Some(minimum)), 0);
+    assert_eq!(file_headroom(Some(256)), 48);
     assert_eq!(connection_capacity(minimum, 0), 0);
     assert!(connection_capacity(230, 0) >= writers);
     assert!(connection_capacity(8192, 0) >= writers * NetworkLimits::MAX_SESSION_CONNECTIONS);
     assert_eq!(
         connection_capacity(u32::MAX, 0),
-        u32::MAX - host - writers * (16 + 3 * 256)
+        u32::MAX - host - writers * (16 + 3 * ito_ports::files::OPEN_FILES as u32)
     );
 }
 
@@ -229,7 +235,7 @@ fn selection_headroom_tracks_all_pins_without_charging_an_empty_group_twice() {
     assert_eq!(connection_capacity(500, 419), 0);
     assert_eq!(connection_capacity(500, u32::MAX), 0);
     assert_eq!(
-        connection_capacity(8192, 6144),
+        connection_capacity(8192, 3 * 8 * ito_ports::files::OPEN_FILES as u32),
         connection_capacity(8192, 0)
     );
 }

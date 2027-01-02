@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* Compare the linked bridge with this header before any other entry point. */
-enum { ITO_LT_ABI_VERSION = 28 };
+enum { ITO_LT_ABI_VERSION = 29 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */
@@ -80,7 +80,10 @@ enum {
 #include "../../../limits/bt_metainfo_bytes.inc"
     ,
     ITO_LT_MAX_MAGNET = 4096,
-    ITO_LT_MAX_FILES = 8192,
+    ITO_LT_MAX_TOKENS =
+#include "../../../limits/bt_bencode_tokens.inc"
+    ,
+    ITO_LT_FILE_PAGE = 256,
     ITO_LT_BLOCK = 16384,
     ITO_LT_MAX_TRANSFER = 1048576,
     ITO_LT_CACHED_PIECE = 4194304,
@@ -129,7 +132,8 @@ typedef struct ito_lt_metainfo_file {
 } ito_lt_metainfo_file;
 
 /* Borrow disjoint buffers only for this call. Capacity counts file slots.
- * On success copy file_count entries (all disabled). Errors leave outputs intact. */
+ * NULL,0 queries the immutable file count. A nonempty buffer receives all
+ * file_count entries (disabled). Errors leave outputs intact. */
 uint32_t ito_lt_torrent_inspect_metainfo(uint8_t const* meta, uint32_t length,
                                          ito_lt_metainfo* result, ito_lt_metainfo_file* files,
                                          uint32_t capacity) ITO_LT_NOEXCEPT;
@@ -343,6 +347,8 @@ uint32_t ito_lt_torrent_restart_piece(uint64_t session, uint32_t piece,
 uint32_t ito_lt_torrent_capture(uint64_t session, uint8_t* candidates,
                                 uint32_t capacity, uint32_t* count) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_close(uint64_t session) ITO_LT_NOEXCEPT;
+/* NULL,0 queries file_count only. A complete readback uses one observation
+ * for every page and exposes no result before the last page is checked. */
 uint32_t ito_lt_torrent_inspect(uint64_t session, ito_lt_snapshot* snapshot, ito_lt_file* files,
                                 uint32_t capacity) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_select(uint64_t session, uint8_t const* enabled,

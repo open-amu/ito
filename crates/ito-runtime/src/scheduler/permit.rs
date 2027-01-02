@@ -91,13 +91,13 @@ impl Permit {
     pub(crate) fn check_selection_budget(
         &self,
         admission: &SelectionAdmission,
+        width: usize,
     ) -> Result<(), StoreFailure> {
         match admission {
-            SelectionAdmission::Fresh { .. } => self
-                .scheduler
-                .0
-                .limits
-                .check_bytes(Lane::Ordinary, self.bytes.max(selection_dispatch_bytes()?)),
+            SelectionAdmission::Fresh { .. } => self.scheduler.0.limits.check_bytes(
+                Lane::Ordinary,
+                self.bytes.max(selection_dispatch_bytes(width)?),
+            ),
             SelectionAdmission::Replay(_) | SelectionAdmission::Missing => Ok(()),
         }
     }
@@ -120,7 +120,7 @@ impl Permit {
         self.scheduler.0.limits.check_bytes(self.lane, total)?;
         self.scheduler
             .ledger()?
-            .include(self.scheduler.0.limits, self.lane, extra)?;
+            .include(self.scheduler.0.limits, self.lane, self.bytes, total)?;
         self.bytes = total;
         Ok(())
     }
@@ -130,7 +130,7 @@ impl Drop for Permit {
     fn drop(&mut self) {
         let shared = &self.scheduler.0;
         let mut ledger = shared.ledger.lock().unwrap_or_else(PoisonError::into_inner);
-        ledger.release(self.lane, self.bytes, self.instance);
+        ledger.release(shared.limits, self.lane, self.bytes, self.instance);
         if ledger.sealed && ledger.used().messages == 0 {
             shared.drained.notify_all();
         }

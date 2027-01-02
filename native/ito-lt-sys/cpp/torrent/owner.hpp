@@ -111,6 +111,14 @@ public:
         Priorities actual;
         if (!readback(actual)) return ITO_LT_FAILED;
         if (!source_.known()) return ITO_LT_BUSY;
+        if (!capacity && !files) {
+            // A caller that only learned the length has no authority
+            // to collect against a previously cached snapshot.
+            current_ = false;
+            snapshot = {};
+            snapshot.file_count = static_cast<uint32_t>(actual.size());
+            return ITO_LT_OK;
+        }
         if (actual.size() > capacity) {
             // The readback succeeded but its layout never reached the caller.
             current_ = false;
@@ -134,7 +142,7 @@ public:
         if (!source_.known()) return ITO_LT_INVALID;
         if (!ready() || !motion_.stable() || selection_.pending() || ingest_.pending()
             || network_.granted()) return ITO_LT_BUSY;
-        auto const result = selection_.submit(source_.handle(), source_.metadata().files(), enabled, count,
+        auto const result = selection_.submit(source_.handle(), source_.members(), enabled, count,
             [&] {
                 observations_.reads().cancel(source_.handle());
                 clear_preferences();

@@ -146,7 +146,7 @@ fn only_a_confirmed_exit_with_exclusive_custody_can_release_the_removed_binding(
         window: store.issue_window(scope, NonZeroU32::MIN)?,
         command: Command::Remove(remove),
     };
-    let Admission::Remove(Some(bound)) = store.prepare(request).expect("authorized") else {
+    let Admission::Remove(Some(bound)) = store.prepare(request.clone()).expect("authorized") else {
         panic!("expected removal");
     };
     let plan = CommitPlan::remove(&bound, remove).expect("remove");

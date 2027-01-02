@@ -3,7 +3,7 @@
 
 use super::{grant::Grant, member};
 use crate::{Result, StoreError, columns};
-use ito_ports::deletion::{DeletionId, DeletionMember, DeletionPhase, DeletionRecord};
+use ito_ports::deletion::{DeletionId, DeletionMember, DeletionRecord};
 use rusqlite::{Connection, Row, params};
 
 pub(super) fn insert(db: &Connection, grant: &Grant, item: DeletionMember) -> Result<()> {
@@ -20,8 +20,8 @@ pub(super) fn insert(db: &Connection, grant: &Grant, item: DeletionMember) -> Re
         execution: grant.execution,
         number,
         revision: 1,
+        phase: member::initial(&item),
         member: item,
-        phase: DeletionPhase::Pending,
     };
     let checksum = member::checksum(grant.checksum(), &record);
     let changed = match &record.member {
@@ -37,7 +37,7 @@ pub(super) fn insert(db: &Connection, grant: &Grant, item: DeletionMember) -> Re
             .prepare_cached(
                 "INSERT INTO deletions(number,store_epoch,task_id,execution_id,phase,revision,
                       checksum,file_id,file_token,object_token,parent_token,inode,folders,leaf)
-                 VALUES (?1,?2,?3,?4,'pending',1,?5,?6,?7,?8,?9,?10,?11,?12)",
+                 VALUES (?1,?2,?3,?4,?13,1,?5,?6,?7,?8,?9,?10,?11,?12)",
             )?
             .execute(params![
                 number.get(),
@@ -49,9 +49,10 @@ pub(super) fn insert(db: &Connection, grant: &Grant, item: DeletionMember) -> Re
                 claim.get().to_be_bytes(),
                 identity.get().to_be_bytes(),
                 parent.get().to_be_bytes(),
-                inode.to_be_bytes(),
+                inode.map(|id| id.get().to_be_bytes()),
                 folders.as_flattened(),
                 leaf,
+                member::phase(record.phase),
             ])?,
         DeletionMember::Internal { index } => db
             .prepare_cached(

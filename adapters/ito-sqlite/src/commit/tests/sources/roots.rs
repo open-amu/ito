@@ -1,14 +1,11 @@
 //! A count used for admission must come from a valid root and group,
 //! even before a worker tries to acquire physical custody.
 
+mod overlap;
 mod startup;
 
 use super::*;
-use ito_ports::{
-    acceptance::Remove,
-    files::{MAX_TARGETS, ManifestHeader},
-    store::History,
-};
+use ito_ports::{acceptance::Remove, files::ManifestHeader, store::History};
 
 fn check(
     store: &SqliteStore,
@@ -39,7 +36,9 @@ fn a_damaged_header_cannot_set_the_admission_budget() -> Result<()> {
     let history = store.history();
     for change in [
         "file_count=0",
+        "file_count=2",
         "file_count=257",
+        "file_count=9223372036854775807",
         "file_count=1,root_token=zeroblob(16)",
         "root_token=zeroblob(15)",
         "root_token=container_token",
@@ -78,7 +77,7 @@ fn second_claim(
     };
     let Admission::Create {
         task, execution, ..
-    } = store.prepare(second).expect("reserve")
+    } = store.prepare(second.clone()).expect("reserve")
     else {
         unreachable!("fresh request");
     };
@@ -90,7 +89,7 @@ fn second_claim(
     let group = Manifest {
         root: other,
         container: FileIdentity::new(20).expect("other container"),
-        artifacts: (0..MAX_TARGETS)
+        artifacts: (0..2000)
             .map(|index| Artifact {
                 target: Target {
                     path: format!("file{index}"),
@@ -116,14 +115,15 @@ fn every_claim_needs_its_own_registered_root_through_release() -> Result<()> {
     let other = FileIdentity::new(u128::MAX).expect("second root");
     assert_eq!(check(&store, history, &[]), Ok(()));
     let receipt = store
-        .commit_files(request, plan.clone(), manifest(), None)
+        .commit_files(request.clone(), plan.clone(), manifest(), None)
         .expect("first root");
-    let task = second_claim(&store, request, &plan, other);
+    let task = second_claim(&store, request.clone(), &plan, other);
     assert_eq!(
         store.manifest_header(history, task),
         Ok(ManifestHeader {
             root: other,
-            target_count: MAX_TARGETS,
+            target_count: 2000,
+            slot_count: 0,
         })
     );
     for registered in [&[][..], &[root()], &[other]] {
@@ -134,7 +134,7 @@ fn every_claim_needs_its_own_registered_root_through_release() -> Result<()> {
     }
     assert_eq!(check(&store, history, &[other, root()]), Ok(()));
     assert_acceptance(&open::reader(&path)?, 2);
-    release(&store, request, &plan, receipt)?;
+    release(&store, request.clone(), &plan, receipt)?;
     store.close()?;
     assert_eq!(check(&store, history, &[]), Err(StoreFailure::Closed));
     assert_eq!(
@@ -149,7 +149,8 @@ fn every_claim_needs_its_own_registered_root_through_release() -> Result<()> {
         store.manifest_header(history, receipt.task),
         Ok(ManifestHeader {
             root: root(),
-            target_count: 1
+            target_count: 1,
+            slot_count: 0,
         })
     );
     assert!(matches!(
@@ -157,7 +158,7 @@ fn every_claim_needs_its_own_registered_root_through_release() -> Result<()> {
         Err(StoreFailure::StalePlan)
     ));
     assert_eq!(
-        store.prepare_files(request, root(), vec![target()], None),
+        store.prepare_files(request.clone(), root(), vec![target()], None),
         Ok(Admission::Replay(receipt))
     );
     assert_eq!(

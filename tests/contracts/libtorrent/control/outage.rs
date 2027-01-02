@@ -155,7 +155,9 @@ fn interrupt(t: &Trial, change: &Choice, output: Output) -> Outage {
     let input = SelectionInput::new(binding, choice.clone()).expect("choice");
     let files = t.host.files(&t.root);
     let request = t.request(4);
-    let receipt = files.select(request, input.clone()).expect("requested");
+    let receipt = files
+        .select(request.clone(), input.clone())
+        .expect("requested");
     if matches!(change, Choice::Replacement | Choice::Verified) {
         t.host
             .service

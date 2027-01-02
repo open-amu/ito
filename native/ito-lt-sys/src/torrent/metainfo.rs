@@ -1,7 +1,7 @@
 //! A session-free parse can describe content and file order. It never
 //! grants a writer, proves possession or sets file priorities.
 
-use super::{MAX_FILES, NativeError, TorrentFile, layout::decode_files};
+use super::{NativeError, TorrentFile, layout::decode_files};
 use crate::ffi::torrent;
 
 /// Full hashes of the original encoded info dictionary. A hybrid carries
@@ -39,9 +39,12 @@ pub struct TorrentMetainfo {
 /// This synchronous call starts no session. Missing v2 piece layers do not
 /// affect identity but may prevent offline loading by [super::TorrentSlot].
 pub fn inspect_metainfo(input: &[u8]) -> Result<TorrentMetainfo, NativeError> {
-    let mut slots = vec![torrent::MetainfoFile::default(); MAX_FILES];
+    let count = super::file_count(torrent::inspect_metainfo(input, &mut [])?.file_count)?;
+    let mut slots = vec![torrent::MetainfoFile::default(); count];
     let raw = torrent::inspect_metainfo(input, &mut slots)?;
-    slots.truncate(raw.file_count as usize);
+    if raw.file_count as usize != slots.len() {
+        return Err(NativeError::Protocol);
+    }
     let records: Vec<_> = slots.iter().map(|slot| slot.file).collect();
     let files = decode_files(raw.piece_length, raw.file_count, &records)?;
     if files.iter().any(|file| file.enabled) {

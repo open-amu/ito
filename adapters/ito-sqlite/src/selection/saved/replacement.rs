@@ -90,6 +90,7 @@ pub(crate) fn replace_missing(
         let saved = new.saved.as_ref().ok_or(StoreError::InvalidPlan)?;
         if old.file_id != new.file_id
             || old.artifact != new.artifact
+            || prior.inode.is_none()
             || prior.identity == saved.identity
             || prior.parent != saved.parent
             || saved.identity == old.artifact.identity
@@ -100,7 +101,11 @@ pub(crate) fn replace_missing(
         }
         if update.execute(params![
             saved.path,
-            saved.inode.to_be_bytes(),
+            saved
+                .inode
+                .ok_or(StoreError::InvalidPlan)?
+                .get()
+                .to_be_bytes(),
             saved.identity.get().to_be_bytes(),
             digest(owner.task, new, saved),
             owner.task.get(),

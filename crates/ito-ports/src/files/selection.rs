@@ -3,16 +3,12 @@
 
 use crate::{
     acceptance::{Receipt, Request},
-    files::{MAX_TARGETS, Manifest, Payload, PayloadLease, PayloadRoot},
+    files::{Manifest, Payload, PayloadLease, PayloadRoot},
     sources::{ContentId, MetainfoLayout},
     store::{CommitPlan, StoreFailure},
 };
 use alloc::vec::Vec;
 use ito_domain::{Binding, FileId, ManifestId, Selection, SelectionKey, Task};
-
-/// Bound memory for a metadata layout and a full priority readback. This
-/// limit counts padding and is independent of the number of open files.
-pub const MAX_SLOTS: usize = 8192;
 
 /// Evidence for the exact layout supplied to selection admission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,7 +39,7 @@ pub struct SelectionInput {
 }
 
 impl SelectionInput {
-    /// Reject oversized groups before allocating any files. The caller
+    /// Reject unrepresentable persistent keys before allocation. The caller
     /// must verify metadata provenance before supplying the first choice.
     pub fn new(binding: Binding, choice: Selection) -> Result<Self, StoreFailure> {
         Self::from_choice(SelectionOrigin::Writer(binding), choice)
@@ -56,9 +52,6 @@ impl SelectionInput {
         manifest: ManifestId,
         files: &[FileId],
     ) -> Result<Self, StoreFailure> {
-        if files.len() > MAX_TARGETS {
-            return Err(StoreFailure::OutOfRange);
-        }
         let (bytes, layout) = input
             .for_manifest(manifest)
             .map_err(|_| StoreFailure::InvalidPlan)?;
@@ -82,9 +75,7 @@ impl SelectionInput {
     }
 
     fn from_choice(origin: SelectionOrigin, choice: Selection) -> Result<Self, StoreFailure> {
-        if choice.manifest().slot_count() > MAX_SLOTS
-            || choice.files().len() > MAX_TARGETS
-            || choice.manifest_id().get() > i64::MAX as u64
+        if choice.manifest_id().get() > i64::MAX as u64
             || choice.selection_version().get() > i64::MAX as u64
         {
             return Err(StoreFailure::OutOfRange);

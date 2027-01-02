@@ -72,12 +72,15 @@ See [why](../decisions/drain-wakeups.md) and the [race tests](../../crates/ito-r
 - The urgent reserve always fits one removal and one stop.
 - Reserve the worst-case reply before calling a driver, and hold it until the reply is handed over.
 - No scheduler lock is held across a store or driver call.
-- Defaults: 1,024 messages with 64 reserved, 11 MiB with 512 KiB reserved, 32 calls per instance. Hosts may lower them.
+- Defaults: 1,024 messages with 64 reserved, 11 MiB for ordinary-size messages with 512 KiB reserved, 32 calls per instance.
+  [Large permits](../../crates/ito-runtime/src/scheduler/ledger.rs) still take message and instance slots. At most nine
+  can share the byte allowance for one full envelope exchange. Growing past the ordinary ceiling transfers the
+  entire charge or leaves the prior reservation intact. Explicit byte budgets have no implicit extension.
 - [Metainfo bytes](../../crates/ito-runtime/src/scheduler/metainfo.rs) have a separate shared 100 MiB limit.
   Return them on every exit from create, supply or load, including failed replay.
   A named admission or a [listing](../../crates/ito-runtime/src/files/metainfo.rs) takes
-  this whole reservation for exclusivity. Separate display data can reach 8 MiB
-  of strings plus bounded slot indexes and one choice's checkpoint.
+  this whole reservation for exclusivity. Allocate separate display data and slot indexes
+  by actual membership, retaining at most one choice's checkpoint.
   [Picker charges](../../crates/ito-runtime/src/checkpoint/budget.rs) include both
   copies of selected counts during conversion to shared storage.
 

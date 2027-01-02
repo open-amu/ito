@@ -117,7 +117,8 @@ extern "C" uint32_t ito_lt_torrent_inspect(uint64_t session, ito_lt_snapshot* sn
 {
     return call(session, Entry::inspect, [&](Owner& current) {
         return current.inspect(*snapshot, files, capacity);
-    }, capacity && capacity <= ITO_LT_MAX_FILES && disjoint(snapshot, files, capacity));
+    }, capacity ? capacity <= ITO_LT_MAX_TOKENS && disjoint(snapshot, files, capacity)
+                : !files && aligned(snapshot));
 }
 
 extern "C" uint32_t ito_lt_torrent_select(uint64_t session, uint8_t const* enabled,
@@ -125,7 +126,7 @@ extern "C" uint32_t ito_lt_torrent_select(uint64_t session, uint8_t const* enabl
 {
     return call(session, Entry::select, [&](Owner& current) {
         return current.select(enabled, count);
-    }, enabled && count && count <= ITO_LT_MAX_FILES);
+    }, enabled && count && count <= ITO_LT_MAX_TOKENS);
 }
 
 extern "C" uint32_t ito_lt_torrent_prefer_files(uint64_t session, uint8_t const* flags,
@@ -133,7 +134,7 @@ extern "C" uint32_t ito_lt_torrent_prefer_files(uint64_t session, uint8_t const*
 {
     return call(session, Entry::prefer, [&](Owner& current) {
         return current.preferences(flags, count, nullptr);
-    }, flags && count && count <= ITO_LT_MAX_FILES);
+    }, flags && count && count <= ITO_LT_MAX_TOKENS);
 }
 
 extern "C" uint32_t ito_lt_torrent_inspect_preferences(uint64_t session, uint8_t const* flags,
@@ -141,7 +142,7 @@ extern "C" uint32_t ito_lt_torrent_inspect_preferences(uint64_t session, uint8_t
 {
     return call(session, Entry::inspect_preferences, [&](Owner& current) {
         return current.preferences(flags, count, matches);
-    }, count && count <= ITO_LT_MAX_FILES && disjoint(matches, flags, count));
+    }, count && count <= ITO_LT_MAX_TOKENS && disjoint(matches, flags, count));
 }
 
 extern "C" uint32_t ito_lt_torrent_pause(uint64_t session, uint32_t paused) noexcept

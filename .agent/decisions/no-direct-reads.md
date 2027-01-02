@@ -16,8 +16,9 @@ There is no write or alert to order against. The same reader, window, deadline a
 check apply. Removed, frozen, unconfirmed replacement and incomplete files cannot use it.
 
 Keep one pinned group per task. Cap direct workers at eight independently of the eight writer
-sessions to bound simultaneous opens. Cache one verified piece or its block digests with the charged
-proof table in the existing media budget. Use the same routing for sparse boundary bytes and
+sessions to bound simultaneous opens. Charge one verified copy or its block digests and small proof
+tables to the 64 MiB delivery budget. Tables over 4 MiB use a separate shared 100 MiB allowance.
+Charge small indexes to delivery too. Above 4 MiB, share room for one envelope's worth of slots. Use the same routing for sparse boundary bytes and
 virtual padding as the writer. Check both digest families on a hybrid. Repeating a short read
 can reuse the private verified copy, never unchecked bytes from disk.
 

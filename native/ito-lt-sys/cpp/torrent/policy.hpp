@@ -5,6 +5,7 @@
 #include "ito_lt.h"
 #include "download_only.hpp"
 #include "envelope.hpp"
+#include "members.hpp"
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/aux_/merkle_tree.hpp>
 #include <libtorrent/bdecode.hpp>
@@ -16,46 +17,10 @@
 
 namespace ito::native::torrent {
 
-inline bool link_attribute(lt::bdecode_node const& file)
-{
-    return file.dict_find("symlink path")
-        || file.dict_find_string_value("attr").find('l') != lt::string_view::npos;
-}
-
-// Check the original entries before libtorrent has sanitized any links.
-// The decoder's depth and token limits also bound this traversal.
-inline bool valid_tree(lt::bdecode_node const& tree, int& count)
-{
-    for (int i = 0; i < tree.dict_size(); ++i) {
-        auto const entry = tree.dict_at(i);
-        if (entry.second.type() != lt::bdecode_node::dict_t) return false;
-        if (entry.first.empty()) {
-            if (++count > ITO_LT_MAX_FILES || link_attribute(entry.second)) return false;
-        } else if (!valid_tree(entry.second, count)) return false;
-    }
-    return true;
-}
-
-inline bool valid_info(lt::bdecode_node const& info)
-{
-    if (!clean_info(info) || link_attribute(info)) return false;
-    if (auto const files = info.dict_find_list("files")) {
-        if (files.list_size() > ITO_LT_MAX_FILES) return false;
-        for (int i = 0; i < files.list_size(); ++i) {
-            auto const file = files.list_at(i);
-            if (file.type() != lt::bdecode_node::dict_t || link_attribute(file)) return false;
-        }
-    }
-    int count = 0;
-    if (auto const tree = info.dict_find_dict("file tree"))
-        return valid_tree(tree, count);
-    return true;
-}
-
 inline bool safe_layout(lt::torrent_info const& metadata)
 {
     auto const& files = metadata.files();
-    if (!metadata.is_valid() || files.num_files() < 1 || files.num_files() > ITO_LT_MAX_FILES
+    if (!metadata.is_valid() || files.num_files() < 1
         || metadata.piece_length() <= 0 || metadata.piece_length() > ITO_LT_MAX_PIECE
         || (metadata.info_hashes().has_v2() && (metadata.piece_length() < ITO_LT_BLOCK
             || (metadata.piece_length() & (metadata.piece_length() - 1)) != 0))
@@ -63,23 +28,15 @@ inline bool safe_layout(lt::torrent_info const& metadata)
         || metadata.num_pieces() > ITO_LT_MAX_PIECES || metadata.is_i2p()
         || !metadata.trackers().empty() || !metadata.web_seeds().empty() || !metadata.nodes().empty())
         return false;
-    // A padding-only layout has no selectable payload. A zero-width pad
-    // cannot be represented by the host's immutable file manifest.
-    bool has_payload = false;
-    for (auto slot : files.file_range()) {
-        if (files.file_flags(slot) & lt::file_storage::flag_symlink) return false;
-        if (files.pad_file_at(slot)) {
-            if (files.file_size(slot) == 0) return false;
-        } else if (files.file_size(slot) > 0) {
-            has_payload = true;
-        }
-    }
-    return has_payload;
+    // A nonempty layout may consist entirely of hidden entries.
+    // Its identity can be inspected, but no such session may load.
+    return files.total_size() > 0;
 }
 
-inline std::shared_ptr<lt::torrent_info> parse_metainfo(uint8_t const* data, uint32_t length)
+inline std::shared_ptr<lt::torrent_info> parse_metainfo(uint8_t const* data, uint32_t length, Members& members)
 {
     lt::load_torrent_limits limits;
+    limits.max_decode_tokens = ITO_LT_MAX_TOKENS;
     limits.max_buffer_size = ITO_LT_MAX_META;
     limits.max_pieces = ITO_LT_MAX_PIECES;
     lt::error_code error;
@@ -88,7 +45,7 @@ inline std::shared_ptr<lt::torrent_info> parse_metainfo(uint8_t const* data, uin
                                   limits.max_decode_tokens);
     if (error || root.data_section().size() != bytes.size() || !clean_envelope(root)) return {};
     auto const info = root.dict_find_dict("info");
-    if (!valid_info(info)) return {};
+    if (!info || !complete_formats(info)) return {};
 
     // Use the original slice. Identity and piece layers must remain byte-exact.
     std::shared_ptr<lt::torrent_info> metadata;
@@ -97,7 +54,7 @@ inline std::shared_ptr<lt::torrent_info> parse_metainfo(uint8_t const* data, uin
     } catch (lt::system_error const&) {
         return {};
     }
-    if (!safe_layout(*metadata)) return {};
+    if (!safe_layout(*metadata) || !members.inspect(info, metadata->files())) return {};
     return metadata;
 }
 
@@ -122,10 +79,12 @@ inline bool has_required_piece_layers(lt::torrent_info const& metadata)
     return true;
 }
 
-inline std::shared_ptr<lt::torrent_info> parse(uint8_t const* data, uint32_t length)
+inline std::shared_ptr<lt::torrent_info> parse(uint8_t const* data, uint32_t length, Members* output = nullptr)
 {
-    auto metadata = parse_metainfo(data, length);
-    if (!metadata || !has_required_piece_layers(*metadata)) return {};
+    Members members;
+    auto& slots = output ? *output : members;
+    auto metadata = parse_metainfo(data, length, slots);
+    if (!metadata || !slots.selectable() || !has_required_piece_layers(*metadata)) return {};
     return metadata;
 }
 
@@ -159,7 +118,7 @@ inline lt::info_hash_t topics(uint8_t const* data, uint32_t length)
     return hashes;
 }
 
-inline bool matches(lt::torrent_info const& metadata, lt::info_hash_t const& expected)
+inline bool matches(lt::torrent_info const& metadata, lt::info_hash_t const& expected, Members& members)
 {
     // Hybrid metadata may supply an additional hash. It cannot replace
     // even one requested topic with another (including truncated v2).
@@ -168,13 +127,15 @@ inline bool matches(lt::torrent_info const& metadata, lt::info_hash_t const& exp
         || (expected.has_v2() && expected.v2 != actual.v2) || !safe_layout(metadata))
         return false;
     lt::load_torrent_limits limits;
+    limits.max_decode_tokens = ITO_LT_MAX_TOKENS;
     auto const bytes = metadata.info_section();
     if (bytes.empty() || bytes.size() > ITO_LT_MAX_META) return false;
     lt::error_code error;
     auto const info = lt::bdecode(bytes, error, nullptr, limits.max_decode_depth,
                                   limits.max_decode_tokens);
     return !error && info.type() == lt::bdecode_node::dict_t
-        && info.data_section().size() == bytes.size() && canonical(info) && valid_info(info);
+        && info.data_section().size() == bytes.size() && unambiguous(info)
+        && complete_formats(info) && members.inspect(info, metadata.files()) && members.selectable();
 }
 
 inline lt::add_torrent_params admission(std::shared_ptr<lt::torrent_info> metadata)

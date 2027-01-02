@@ -74,7 +74,7 @@ try {
     if (!source_.loaded()) return ITO_LT_INVALID;
     // Private swarms admit only site peers from authenticated announces.
     if (protocols && (!source_.known()
-        || (source_.metadata().priv() && (protocols & ~(68u | ITO_LT_OUTBOUND_IPV6)) != 0)))
+        || (source_.members().site() && (protocols & ~(68u | ITO_LT_OUTBOUND_IPV6)) != 0)))
         return ITO_LT_INVALID;
     if (request.connections && (failed_ || disk_.failed())) {
         fail();

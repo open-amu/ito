@@ -10,8 +10,8 @@ use crate::{Result, StoreError, files, projection, recovery, selection};
 use ito_domain::{Desired, Task, TaskId};
 use ito_ports::{
     acceptance::{Receipt, Scope},
-    deletion::{DeletionMember, DeletionPhase},
-    files::{FileIdentity, MAX_SLOTS, Payload},
+    deletion::DeletionMember,
+    files::{FileIdentity, Payload},
     store::{Claim, CommitPlan},
 };
 use rusqlite::Connection;
@@ -22,8 +22,7 @@ pub(super) fn review(
     task: TaskId,
 ) -> Result<(Task, FileIdentity, Vec<Payload>)> {
     let current = eligible(db, scope, task)?;
-    let (base, items) =
-        selection::saved::locations(db, &current, MAX_SLOTS)?.ok_or(StoreError::Corrupt)?;
+    let (base, items) = selection::saved::locations(db, &current)?.ok_or(StoreError::Corrupt)?;
     Ok((current, base.root, items))
 }
 
@@ -58,7 +57,7 @@ pub(crate) fn check(
     let owner = prior.execution().id;
     selection::check_claims(db, owner)?;
     let mut current = Consent::default();
-    selection::saved::visit(db, owner, MAX_SLOTS, |item| {
+    selection::saved::visit(db, owner, |item| {
         current.include(&member::payload(&item)?);
         Ok(())
     })?;
@@ -88,7 +87,7 @@ pub(crate) fn insert(
     files::check_count(db, execution, base.artifacts.len())?;
     let grant = Grant::new(scope, receipt, execution, &base, consent.count);
     if consent.count > 0 {
-        selection::saved::visit(db, execution, MAX_SLOTS, |item| {
+        selection::saved::visit(db, execution, |item| {
             queue::insert(db, &grant, member::payload(&item)?)
         })?;
     }
@@ -154,7 +153,9 @@ pub(crate) fn validate(db: &Connection) -> Result<()> {
         let released = row.get::<_, bool>(1)?;
         let (grant, _) = grant::load(db, task)?.ok_or(StoreError::Corrupt)?;
         queue::visit(db, &grant, |record| {
-            if !released && (record.phase != DeletionPhase::Pending || record.revision != 1) {
+            if !released
+                && (record.phase != member::initial(&record.member) || record.revision != 1)
+            {
                 return Err(StoreError::Corrupt);
             }
             if let DeletionMember::Payload { file, claim, .. } = &record.member {

@@ -87,7 +87,7 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
 - [Coverage](../../drivers/ito-libtorrent/src/disk/write.rs) permits hash reads for blocks this writer
   wrote or submitted from the original pins. For the one paused `Restart::Hashing` piece,
   validate native writes and grant coverage without writing. Hash reads still fetch the pins again.
-  Even zeros from a sparse hole have to pass the hash. A seal still flushes every pin.
+  Even zeros from a sparse hole have to pass the hash. Seal dirty files and audit all members written since the previous seal.
 - [Revoke that exception](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/restart/exits.rs)
   on Clear even before a poll, on a verdict, either transfer start, resume, direct reselection,
   layout exchange and retirement. A later download of the same piece must reach its destination.

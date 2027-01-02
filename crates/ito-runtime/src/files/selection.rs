@@ -5,8 +5,8 @@ use ito_engine::{PlanError, plan_select};
 use ito_ports::{
     acceptance::{Command, Receipt, Request},
     files::{
-        FileStore, MAX_SLOTS, MAX_TARGETS, PayloadLease, PayloadRoot, SelectionAdmission,
-        SelectionInput, SelectionOrigin, SelectionStore,
+        PayloadLease, PayloadRoot, SelectionAdmission, SelectionInput, SelectionOrigin,
+        SelectionStore,
     },
     store::StoreFailure,
 };
@@ -18,12 +18,12 @@ use crate::ServiceError;
 pub(crate) const LAYOUT_SLOT_BYTES: usize = 128;
 
 // Two copies of both physical groups plus the indexed and serialized layout.
-pub(crate) fn selection_bytes() -> Result<usize, StoreFailure> {
-    // Two snapshots of prior spelling digests overlap during revalidation.
-    let prior = MAX_SLOTS
-        .checked_mul(2 * size_of::<[u8; 32]>())
+pub(crate) fn selection_bytes(width: usize) -> Result<usize, StoreFailure> {
+    // Two snapshots of prior reserved paths overlap during revalidation.
+    let prior = width
+        .checked_mul(2 * (size_of::<String>() + ito_ports::files::MAX_PATH_BYTES))
         .ok_or(StoreFailure::OutOfRange)?;
-    initial_bytes(MAX_TARGETS, MAX_SLOTS)?
+    initial_bytes(width, width)?
         .checked_add(prior)
         .ok_or(StoreFailure::OutOfRange)
 }
@@ -37,7 +37,7 @@ pub(super) fn initial_bytes(members: usize, slots: usize) -> Result<usize, Store
         .ok_or(StoreFailure::OutOfRange)
 }
 
-impl<S: SelectionStore + FileStore, F: PayloadRoot> Files<'_, S, F> {
+impl<S: SelectionStore, F: PayloadRoot> Files<'_, S, F> {
     /// Supply independently verified metainfo or binding metadata. Replay the same
     /// request after an uncertain commit. Failed attempts can leave empty
     /// unclaimed files. Drop releases all temporary pins before returning.
@@ -48,10 +48,17 @@ impl<S: SelectionStore + FileStore, F: PayloadRoot> Files<'_, S, F> {
         if request.scope.history() != self.history || self.root.profile() != self.history.profile {
             return Err(StoreFailure::Unauthorized.into());
         }
-        let permit = self.scheduler.request(&request, selection_bytes()?)?;
+        let width = input.choice().manifest().slot_count();
+        let prepaid = selection_bytes(width)?;
+        let mut permit = self.scheduler.request(&request, prepaid)?;
         let _admission = self.scheduler.begin_admission()?;
-        let admission = self.store.prepare_selection(request, &input)?;
-        permit.check_selection_budget(&admission)?;
+        let admission = self.store.prepare_selection(request.clone(), &input)?;
+        // Only a fresh, authorized operation can see the previous physical group.
+        if let SelectionAdmission::Fresh { base, .. } = &admission {
+            let width = width.max(base.artifacts.len());
+            permit.charge(selection_bytes(width)? - prepaid)?;
+            permit.check_selection_budget(&admission, width)?;
+        }
         let (task, base, mut existing, names) = match admission {
             SelectionAdmission::Replay(receipt) => return Ok(receipt),
             SelectionAdmission::Missing => return Err(PlanError::TaskNotFound.into()),
@@ -76,7 +83,7 @@ impl<S: SelectionStore + FileStore, F: PayloadRoot> Files<'_, S, F> {
         // completed before we acquired it, leaving the directory intact.
         // Recheck while drain is excluded, before creating even empty files.
         let _guard = self.root.guard_payloads(&base)?;
-        match self.store.prepare_selection(request, &input)? {
+        match self.store.prepare_selection(request.clone(), &input)? {
             SelectionAdmission::Replay(receipt) => return Ok(receipt),
             SelectionAdmission::Missing => return Err(PlanError::TaskNotFound.into()),
             SelectionAdmission::Fresh {

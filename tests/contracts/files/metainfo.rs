@@ -4,7 +4,7 @@
 use super::*;
 use ito_contracts::sources::Vault;
 use ito_ports::{
-    files::{FileKind, MAX_TARGETS, Target},
+    files::{FileKind, Target},
     sources::{
         ContentId, MAX_CIPHERTEXT_BYTES, MAX_METAINFO_BYTES, MAX_SOURCE_BYTES, MAX_SOURCES,
         MetainfoBytes, SourceKind, SourceList, SourceStore,
@@ -63,7 +63,8 @@ fn replay_matches_both_info_hashes_and_never_replaces_the_saved_piece_layers() {
     let (db, host, client, _dir, root) = setup();
     let files = host.files(&root);
     let request = client.create(1, 2, 3);
-    let submit = |value: &MetainfoBytes| files.create_with_metainfo(request, &targets(), value);
+    let submit =
+        |value: &MetainfoBytes| files.create_with_metainfo(request.clone(), &targets(), value);
     let original = MetainfoBytes::new(b"d4:infod4:name1:ae12:piece layersdee", HYBRID)
         .expect("with piece layers");
     let receipt = submit(&original).expect("admitted");
@@ -101,7 +102,7 @@ fn metainfo_is_private_to_the_current_owner_and_survives_backup_activation() {
     let metainfo = input(ContentId::V1([3; 20]));
     let files = host.files(&root);
     let receipt = files
-        .create_with_metainfo(request, &targets(), &metainfo)
+        .create_with_metainfo(request.clone(), &targets(), &metainfo)
         .expect("admitted");
     assert_eq!(files.load_metainfo(foreign.scope, receipt.task), Ok(None));
     let backup = Database::temporary();
@@ -137,7 +138,7 @@ fn full_metainfo_with_maximum_targets_and_sealed_sources_fits_the_profile_budget
     let (db, host, client, _dir, root) = setup();
     let vault = Vault::returning_bytes(MAX_CIPHERTEXT_BYTES);
     let list = sources(MAX_SOURCES);
-    let targets: Vec<_> = (0..MAX_TARGETS)
+    let targets: Vec<_> = (0..257)
         .map(|index| Target {
             path: format!("item-{index}"),
             kind: FileKind::Payload,
@@ -148,10 +149,10 @@ fn full_metainfo_with_maximum_targets_and_sealed_sources_fits_the_profile_budget
     let request = client.create(1, 2, 3);
     let files = host.files(&root);
     let sources = files.sources(&vault);
-    let submit = || sources.create_with_metainfo(request, &targets, &list, &metainfo);
+    let submit = || sources.create_with_metainfo(request.clone(), &targets, &list, &metainfo);
     let receipt = submit().expect("full admission");
     assert_eq!(submit(), Ok(receipt));
-    assert_eq!(counts(&db), (1, MAX_TARGETS, MAX_TARGETS));
+    assert_eq!(counts(&db), (1, 257, 257));
     assert_eq!(
         files.load_metainfo(client.scope, receipt.task),
         Ok(Some(metainfo))
@@ -176,8 +177,9 @@ fn skipped_metainfo_writes_roll_back_creation_and_release_with_the_sealed_source
     let metainfo = input(HYBRID);
     let files = host.files(&root);
     let sourced = files.sources(&vault);
-    let submit =
-        |value: &MetainfoBytes| sourced.create_with_metainfo(request, &targets(), &list, value);
+    let submit = |value: &MetainfoBytes| {
+        sourced.create_with_metainfo(request.clone(), &targets(), &list, value)
+    };
     let sql = Connection::open(db.path()).expect("fault connection");
     sql.execute_batch(
         "CREATE TRIGGER skip_metainfo BEFORE INSERT ON task_metainfo

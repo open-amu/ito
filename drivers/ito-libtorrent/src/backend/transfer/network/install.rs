@@ -115,7 +115,10 @@ impl<W: ManagedWrite> Live<W> {
                 let _ = self.withdraw_transport();
                 return;
             }
-            if self.apply_preference(action.transfer.first).is_err() {
+            if self
+                .apply_preference(action.transfer.first.clone())
+                .is_err()
+            {
                 let _ = self.withdraw_transport();
                 return;
             }

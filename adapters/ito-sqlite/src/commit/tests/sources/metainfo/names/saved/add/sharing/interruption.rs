@@ -8,7 +8,7 @@ fn cut(committed: bool, test: &str) -> Result<()> {
         let path = std::path::Path::new(&target);
         let (mode, request, create) = reserve_at(path);
         let store = SqliteStore::open(path, mode, FixedClock)?;
-        let (_, task) = add_with(&store, request, create, uploading())?;
+        let (_, task) = add_with(&store, request.clone(), create, uploading())?;
         store.close()?;
         let (off, disable) = edit(request, &task, 8, SharingIntent::default());
         let mut db = open::writer(path, mode)?;
@@ -110,7 +110,7 @@ fn an_interrupted_edit_can_only_replay_the_committed_policy() -> Result<()> {
     let (dir, mode, request, create) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let (_, task) = add(&store, request, create, Start::Paused)?;
+    let (_, task) = add(&store, request.clone(), create, Start::Paused)?;
     store.close()?;
     let (on, enable) = edit(request, &task, 8, enabled());
     let db = open::writer(&path, mode)?;
@@ -123,7 +123,7 @@ fn an_interrupted_edit_can_only_replay_the_committed_policy() -> Result<()> {
         },Transaction::commit)?;
         assert!(matches!(
             writer.transaction(
-                |db| accept(db, &FixedClock, on, &enable),
+                |db| accept(db, &FixedClock, on.clone(), &enable),
                 Transaction::commit
             ),
             Err(StoreError::Corrupt)
@@ -141,7 +141,7 @@ fn an_interrupted_edit_can_only_replay_the_committed_policy() -> Result<()> {
     }
     let lost = writer
         .transaction(
-            |db| accept(db, &FixedClock, on, &enable),
+            |db| accept(db, &FixedClock, on.clone(), &enable),
             |tx| {
                 tx.commit()?;
                 Err(rusqlite::Error::SqliteFailure(
@@ -154,7 +154,7 @@ fn an_interrupted_edit_can_only_replay_the_committed_policy() -> Result<()> {
     assert_eq!(StoreFailure::from(lost), StoreFailure::OutcomeUnknown);
     drop(writer);
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let accepted = store.commit(on, enable.clone()).expect("replay");
+    let accepted = store.commit(on.clone(), enable.clone()).expect("replay");
     assert_eq!(accepted.sequence.get(), 2);
     assert_eq!(store.prepare(on), Ok(Admission::Replay(accepted)));
     assert_eq!(current(&store, &task)?, *enable.next());

@@ -87,7 +87,7 @@ fn empty_lists_and_malformed_envelopes_never_allocate_output_files() {
     assert_eq!(
         files
             .sources(&unused)
-            .create(request, &targets(), &SourceList::new()),
+            .create(request.clone(), &targets(), &SourceList::new()),
         Err(SourceAdmissionError::Sources(SourceError::Invalid))
     );
     for (length, error) in [
@@ -98,7 +98,7 @@ fn empty_lists_and_malformed_envelopes_never_allocate_output_files() {
         assert_eq!(
             files
                 .sources(&vault)
-                .create(request, &targets(), &sources()),
+                .create(request.clone(), &targets(), &sources()),
             Err(SourceAdmissionError::Sources(error))
         );
         assert_eq!(vault.issued(), 1);
@@ -156,7 +156,7 @@ fn managed_dispatch_keeps_the_original_download_and_every_distinct_source_role()
     let files = host.files(&root);
     let receipt = files
         .sources(&vault)
-        .create(request, &targets(), &list)
+        .create(request.clone(), &targets(), &list)
         .expect("accept");
     let sealed = load(&host, client, receipt.task);
     assert_eq!(source_counts(&db), (1, 4));

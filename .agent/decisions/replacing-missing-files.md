@@ -6,7 +6,7 @@ with proof of closure or exit. Hold the group exclusively through inspection,
 pinning and commit. Use the current choice or the [never sent choice](saved-files.md).
 Keep the user's running or paused intent.
 
-Verify the original parent and search up to 4,096 entries for a renamed
+Verify the original parent and search the entire directory for a renamed
 member. A matching file number with an unreadable name, link conflict
 or indeterminate stamp blocks the group. Distinguish a verified stamp
 mismatch on a reused number. Create only missing named

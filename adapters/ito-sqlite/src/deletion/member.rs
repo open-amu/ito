@@ -5,7 +5,7 @@ use crate::{Result, StoreError, columns};
 use ito_domain::FileId;
 use ito_ports::{
     deletion::{DeletionMember, DeletionPhase, DeletionRecord},
-    files::{FileIdentity, MAX_DEPTH, MAX_SLOTS, Payload},
+    files::{FileIdentity, MAX_DEPTH, Payload},
 };
 use rusqlite::Row;
 use sha2::{Digest, Sha256};
@@ -49,10 +49,13 @@ pub(super) fn decode(row: &Row<'_>) -> Result<DeletionMember> {
     let claim = identity(row, "file_token")?;
     let parent = identity(row, "parent_token")?;
     let identity = identity(row, "object_token")?;
-    let inode = u128::from_be_bytes(columns::fixed(row, "inode")?);
+    let inode = columns::inode(row)?;
     let (folders, tail) = columns::bytes(row, "folders")?.as_chunks::<32>();
-    if file.get() > MAX_SLOTS as u64
-        || inode == 0
+    if i64::try_from(file.get()).is_err()
+        || (inode.is_none()
+            && (identity != claim
+                || state(row)? != DeletionPhase::Skipped
+                || row.get::<_, usize>("revision")? != 1))
         || claim == parent
         || identity == parent
         || folders.len() >= MAX_DEPTH
@@ -69,6 +72,13 @@ pub(super) fn decode(row: &Row<'_>) -> Result<DeletionMember> {
         folders: folders.to_vec(),
         leaf: columns::fixed(row, "leaf")?,
     })
+}
+
+pub(super) fn initial(member: &DeletionMember) -> DeletionPhase {
+    match member {
+        DeletionMember::Payload { inode: None, .. } => DeletionPhase::Skipped,
+        _ => DeletionPhase::Pending,
+    }
 }
 
 pub(super) fn phase(value: DeletionPhase) -> &'static str {
@@ -123,7 +133,7 @@ pub(super) fn append(hash: &mut Sha256, item: &DeletionMember) {
             hash.update(claim.get().to_be_bytes());
             hash.update(identity.get().to_be_bytes());
             hash.update(parent.get().to_be_bytes());
-            hash.update(inode.to_be_bytes());
+            hash.update(inode.map_or(0, core::num::NonZeroU128::get).to_be_bytes());
             hash.update(folders.as_flattened());
             hash.update(leaf);
         }

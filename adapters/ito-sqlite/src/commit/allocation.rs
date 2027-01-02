@@ -22,7 +22,7 @@ pub(super) fn reserve(
          )",
         [window.now],
     )?;
-    let identity = match existing(db, request, output)? {
+    let identity = match existing(db, request.clone(), output)? {
         Some(id) => id,
         None => {
             quota::check_reservation(db, request.scope.principal, window.now)?;

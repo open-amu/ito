@@ -157,11 +157,14 @@ fn no_wait_leaves_the_request_unused_and_a_later_call_accepts_it_once() {
     let prior = app.task(row.task).expect("prior");
     let edit = app.shared.exclusive(row.task).expect("hold");
     let pause = || app.pause(row.task, Some(row.control_version));
-    let files = [FileId::new(1).expect("file"); ito_ports::files::MAX_TARGETS + 1];
-    for invalid in [&files[..0], files.as_slice()] {
+    let files = [FileId::new(1).expect("file"); 257];
+    for (invalid, reason) in [
+        (&files[..0], StoreFailure::OutOfRange),
+        (files.as_slice(), StoreFailure::InvalidPlan),
+    ] {
         assert_eq!(
             app.select(row.task, Some(row.control_version), invalid),
-            Err(StoreFailure::OutOfRange.into())
+            Err(reason.into())
         );
     }
     assert_eq!(pause(), Err(StoreFailure::Busy.into()));

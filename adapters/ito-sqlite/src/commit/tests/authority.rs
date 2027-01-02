@@ -30,7 +30,7 @@ fn crossed_acceptance_delivery_and_release_leave_the_reservation_intact() {
     };
     let dispatch = CommitPlan::dispatch(create.next(), attempt).expect("dispatch");
     assert_eq!(
-        store.commit(request, dispatch.clone()),
+        store.commit(request.clone(), dispatch.clone()),
         Err(StoreFailure::InvalidPlan)
     );
     assert_eq!(
@@ -44,7 +44,9 @@ fn crossed_acceptance_delivery_and_release_leave_the_reservation_intact() {
         );
     }
     assert_acceptance(&reader, 0);
-    let receipt = store.commit(request, create).expect("reservation retained");
+    let receipt = store
+        .commit(request.clone(), create)
+        .expect("reservation retained");
     assert_eq!(receipt.sequence.get(), 1);
     assert_acceptance(&reader, 1);
     store.persist(history, dispatch, None).expect("dispatch");
@@ -133,7 +135,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     let dispatch = CommitPlan::dispatch(create.next(), attempt).expect("dispatch");
     let lost = CommitPlan::uncertain(dispatch.next(), attempt).expect("unknown");
     let current = lost.next();
-    let receipt = store.commit(request, create).expect("accept");
+    let receipt = store.commit(request.clone(), create).expect("accept");
     store
         .persist(history, dispatch.clone(), None)
         .expect("dispatch");
@@ -262,7 +264,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
             Err(StoreError::InvalidPlan)
         ));
         assert_eq!(
-            store.commit(fresh_request, plan.clone()),
+            store.commit(fresh_request.clone(), plan.clone()),
             Err(StoreFailure::InvalidPlan)
         );
     }

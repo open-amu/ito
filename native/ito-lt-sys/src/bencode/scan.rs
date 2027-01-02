@@ -8,13 +8,13 @@ use super::{
 
 // libtorrent checks depth before reading each token, including a closing 'e'.
 const DEPTH: usize = 99;
-const TOKENS: usize = 3_000_000;
+pub(crate) const TOKENS: usize = include!("../../../../limits/bt_bencode_tokens.inc");
 
 #[derive(Clone, Copy)]
-enum Frame<'a> {
+enum Frame {
     List,
-    Key(Option<&'a [u8]>),
-    Value(&'a [u8]),
+    Key(usize),
+    Value(usize),
 }
 
 pub(super) fn validate(mut input: &[u8]) -> Result<(), BencodeError> {
@@ -22,26 +22,38 @@ pub(super) fn validate(mut input: &[u8]) -> Result<(), BencodeError> {
         return Err(Limit);
     }
     let mut stack = [Frame::List; DEPTH];
+    // Keep only borrowed keys for dictionaries still being scanned.
+    // No sorting is needed for ordinary dictionaries. Disorder must not
+    // hide a second occurrence past an intervening entry or subtree.
+    let mut keys = Vec::new();
     let mut depth = 0;
     for _ in 0..TOKENS {
         let token = Token::take(&mut input)?;
         if let Some(frame) = stack[..depth].last_mut() {
             match (*frame, &token) {
-                (Frame::Key(previous), Token::Bytes(key)) => {
-                    if previous.is_some_and(|old| old >= *key) {
-                        return Err(Invalid);
-                    }
-                    *frame = Frame::Value(key);
+                (Frame::Key(first), Token::Bytes(key)) => {
+                    keys.push(*key);
+                    *frame = Frame::Value(first);
                     continue;
                 }
-                (Frame::Key(_), Token::End) | (Frame::List, _) => {}
+                (Frame::Key(first), Token::End) => {
+                    let members = &mut keys[first..];
+                    if !members.is_sorted() {
+                        members.sort_unstable();
+                    }
+                    if members.windows(2).any(|pair| pair[0] == pair[1]) {
+                        return Err(Invalid);
+                    }
+                    keys.truncate(first);
+                }
+                (Frame::List, _) => {}
                 (Frame::Key(_), _) | (Frame::Value(_), Token::End) => return Err(Invalid),
-                (Frame::Value(key), _) => *frame = Frame::Key(Some(key)),
+                (Frame::Value(first), _) => *frame = Frame::Key(first),
             }
         }
         match token {
             Token::Dictionary => {
-                *stack.get_mut(depth).ok_or(Limit)? = Frame::Key(None);
+                *stack.get_mut(depth).ok_or(Limit)? = Frame::Key(keys.len());
                 depth += 1;
             }
             Token::List => {

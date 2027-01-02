@@ -10,7 +10,7 @@ use ito_credentials::TrackerEdit;
 use ito_domain::TaskLimits;
 use ito_ports::{
     acceptance::{QueueMove, TaskSetting},
-    files::{FilePreference, MAX_TARGETS},
+    files::FilePreference,
     network::TrackerSlot,
 };
 use std::fmt;
@@ -91,9 +91,6 @@ impl ProfileClient {
         current: &Task,
         files: &[FileId],
     ) -> Result<TaskSetting, ProfileError> {
-        if files.len() > MAX_TARGETS {
-            return Err(StoreFailure::OutOfRange.into());
-        }
         let (actual, selected) = self
             .shared
             .store

@@ -33,8 +33,13 @@ fn remove_during_create_survives_restart() {
     let host = db.create();
     let client = host.client(1);
     let create = client.create(10, 20, 30);
-    host.service.submit(create).expect("discard first receipt");
-    let first = host.service.submit(create).expect("replay creation");
+    host.service
+        .submit(create.clone())
+        .expect("discard first receipt");
+    let first = host
+        .service
+        .submit(create.clone())
+        .expect("replay creation");
     assert_eq!(db.totals(), Totals::created(1));
     assert_eq!(
         host.service.submit(client.create(10, 21, 30)),

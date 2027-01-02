@@ -114,7 +114,7 @@ impl Guard {
         Ok(())
     }
 
-    pub(super) fn anchor(&self) -> &Anchor {
+    pub(super) fn anchor(&self) -> &Arc<Anchor> {
         &self.anchor
     }
 
@@ -180,7 +180,7 @@ impl Drain {
     // different membership, cannot confer custody for irreversible work.
     pub(super) fn check(&self, anchor: &Anchor, base: &Manifest) -> Result<()> {
         validate(base)?;
-        if !std::ptr::eq(self.guard.anchor(), anchor) || anchor.token() != base.root {
+        if !std::ptr::eq(self.guard.anchor().as_ref(), anchor) || anchor.token() != base.root {
             return Err(StoreFailure::Unauthorized);
         }
         let root = lease_root(anchor)?;

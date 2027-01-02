@@ -1,4 +1,4 @@
-//! The native file budget counts every slot. Only the selection consumes
+//! The native layout counts every slot. Only the selection consumes
 //! payload pins. A refused load remains inspectable after losing its reply.
 
 use super::*;
@@ -6,9 +6,7 @@ use ito_domain::{CreateRejection, Creation};
 use ito_libtorrent::sources::Metainfo;
 use ito_ports::{
     delivery::{CreateDriver, CreateEvidence},
-    files::{MAX_SLOTS, MAX_TARGETS},
     sources::{ContentId, MetainfoLayout, SourceError},
-    store::StoreFailure,
 };
 
 pub(super) fn metadata(count: usize) -> Vec<u8> {
@@ -69,15 +67,13 @@ fn missing_required_piece_layers_preserve_identity_but_block_registration_and_su
 }
 
 #[test]
-fn slot_and_selection_limits_are_independent_and_the_overflow_rejection_is_replayable() {
-    let t = Trial::new(metadata(MAX_SLOTS), 64);
-    assert_eq!(t.manifest.slot_count(), MAX_SLOTS);
-    let ids: Vec<_> = (1..=MAX_TARGETS as u64 + 1).map(file).collect();
-    assert_eq!(
-        SelectionInput::new(t.binding, t.choose(&ids)),
-        Err(StoreFailure::OutOfRange)
-    );
-    let task = t.confirm(&ids[..MAX_TARGETS]);
+fn slots_and_selections_span_pages_and_malformed_layout_rejection_is_replayable() {
+    let t = Trial::new(metadata(8193), 64);
+    assert_eq!(t.manifest.slot_count(), 8193);
+    let mut ids: Vec<_> = (1..=256).map(file).collect();
+    ids.push(file(8193));
+    SelectionInput::new(t.binding, t.choose(&ids)).expect("multi-page group");
+    let task = t.confirm(&ids);
     assert!(task.selection().is_some());
     t.driver.close().expect("full group");
 
@@ -96,13 +92,13 @@ fn slot_and_selection_limits_are_independent_and_the_overflow_rejection_is_repla
         .expect("file")
         .task;
     let task = host.snapshot(client.scope, id);
-    let driver = register(&host, &task, &metadata(MAX_SLOTS + 1), 64);
+    let driver = register(&host, &task, &metadata(16385), 64);
     let attempt = host
         .delivery(&driver)
         .dispatch_files(id, &root)
         .expect("delivery");
     let Creation::Rejected(number, reason) = host.snapshot(client.scope, id).creation() else {
-        panic!("over-budget layout must be refused")
+        panic!("layout with only one of two required hashes must be refused")
     };
     assert_eq!(number, attempt.number);
     assert_eq!(

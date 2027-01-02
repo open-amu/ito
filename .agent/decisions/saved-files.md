@@ -5,12 +5,13 @@ each group audit. The lease survives loss of a private task directory.
 A stamp binds root, task directory, parent, file ID, object token and
 native identity independently of the leaf name. A directory also binds its
 logical component to prevent collisions when a later choice adds files.
-Always reserve the first spellings. Two temporary snapshots can each
-exclude up to 8,192 SHA-256 digests. They cannot grant access.
+Reserve the initial paths, including unnamed physical objects still awaiting
+creation. Compare the spelling after canonical decomposition and case folding.
+A spelling cannot grant access.
 
-Allocate in one directory at a time, inspecting at most 16,384 entries
-and one overflow check. Shorten before suffixing under a near-limit parent.
-Always create exclusively. Find same-parent renames within 4,096 entries.
+Index each parent once per allocation. Shorten before suffixing under a
+near-limit parent. Create exclusively. Search the original parent to its end
+for a renamed object. Share the scan for all missing members there.
 Reject copies, links, changed parents and unsafe names. A driver keeps its
 original pins until [retirement](retire-changed-paths.md). Reserve space
 for the root in external paths. If a move makes one too long on Unix,

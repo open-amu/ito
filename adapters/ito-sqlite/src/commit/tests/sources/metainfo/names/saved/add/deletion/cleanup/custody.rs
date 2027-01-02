@@ -8,9 +8,9 @@ fn a_custom_host_control_file_never_becomes_internal_cleanup() -> Result<()> {
     let (dir, mode, request, create) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let (_, task) = add(&store, request, create, Start::Paused)?;
+    let (_, task) = add(&store, request.clone(), create, Start::Paused)?;
     let (request, plan) = remove(request, &task);
-    store.commit(request, plan.clone()).expect("remove");
+    store.commit(request.clone(), plan.clone()).expect("remove");
     let release = CommitPlan::release(plan.next()).expect("stopped");
     let drain = drain(request.scope.profile, manifest());
     assert_eq!(
@@ -33,7 +33,7 @@ fn a_new_claim_on_the_original_token_preempts_even_an_already_read_cleanup() -> 
     let (dir, mode, request, create) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let (plain, removal) = prepare(&store, request, create)?;
+    let (plain, removal) = prepare(&store, request.clone(), create)?;
     store.commit(plain, removal.clone()).expect("plain");
     release(&store, &removal);
     let history = store.history();
@@ -57,7 +57,7 @@ fn a_new_claim_on_the_original_token_preempts_even_an_already_read_cleanup() -> 
     };
     let Admission::Create {
         task, execution, ..
-    } = store.prepare(new).expect("reserve")
+    } = store.prepare(new.clone()).expect("reserve")
     else {
         unreachable!()
     };

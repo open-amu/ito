@@ -58,34 +58,47 @@ where
     /// before sending one without payload pins.
     pub fn drive(&self, binding: Binding) -> Result<Progress, WorkerError> {
         let facts = self.store.control_snapshot(self.history, binding)?;
+        let slots = facts.inspection_slots;
         let proposal = match plan_control(binding, facts)? {
             Work::Idle => return Ok(Progress::Idle),
-            Work::Inspect { action, offset } => return self.inspect(action, offset),
+            Work::Inspect { action, offset } => return self.inspect(action, offset, slots),
             Work::Dispatch(proposal) => match proposal.kind() {
                 ActionKind::Select(_) => return Ok(Progress::SelectionRequired),
                 ActionKind::Pause | ActionKind::Resume | ActionKind::Stop => proposal,
             },
         };
         let session = binding.attempt.execution.session;
-        let mut permit = self.scheduler.control(session.instance, proposal.kind())?;
+        let mut permit = self
+            .scheduler
+            .control(session.instance, proposal.kind(), 0)?;
         let _binding_turn = permit.binding_turn(binding)?;
         let driver = resolve(self.drivers, session)?;
         let _admission = self.scheduler.begin_admission()?;
         let action = self.store.begin_control(self.history, proposal)?;
-        self.finish(action, driver.control(action, self.page(0)))
+        self.finish(action, driver.control(action, self.page(0)), 0)
     }
 
-    fn inspect(&self, action: Action, offset: usize) -> Result<Progress, WorkerError> {
+    fn inspect(
+        &self,
+        action: Action,
+        offset: usize,
+        slots: usize,
+    ) -> Result<Progress, WorkerError> {
         // An interrupted lookup is already eligible for another inspection.
-        let _permit = self.scheduler.inspection(action)?;
+        let _permit = self.scheduler.inspection(action, slots)?;
         let driver = resolve(self.drivers, action.binding.attempt.execution.session)?;
         let report = driver.inspect_control(action, self.page(offset));
-        let reply = report::bounded(self.scheduler, Some(action), report)?;
+        let reply = report::bounded(self.scheduler, Some(action), report, slots)?;
         Ok(self.store.finish_control(self.history, action, reply)?)
     }
 
-    fn finish(&self, action: Action, report: Report) -> Result<Progress, WorkerError> {
-        let reply = match report::bounded(self.scheduler, Some(action), report) {
+    fn finish(
+        &self,
+        action: Action,
+        report: Report,
+        width: usize,
+    ) -> Result<Progress, WorkerError> {
+        let reply = match report::bounded(self.scheduler, Some(action), report, width) {
             Ok(reply) => reply,
             Err(error) => {
                 // The call escaped. A failed fallback must return the retry
@@ -106,9 +119,12 @@ where
     /// Correlate a late control notification without granting a new delivery.
     /// Oversized notifications leave all pending work unchanged.
     pub fn observe(&self, report: Report) -> Result<Progress, WorkerError> {
-        let selected = matches!(report.outcome, Outcome::Selected { .. });
+        let selected = match &report.outcome {
+            Outcome::Selected { enabled } => Some(enabled.len()),
+            _ => None,
+        };
         let _permit = self.scheduler.notification(selected)?;
-        let report = report::bounded(self.scheduler, None, report)?;
+        let report = report::bounded(self.scheduler, None, report, selected.unwrap_or(0))?;
         Ok(self.store.record_control(self.history, report)?)
     }
 

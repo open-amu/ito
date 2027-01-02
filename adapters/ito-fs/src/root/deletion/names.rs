@@ -5,17 +5,13 @@
 mod tests;
 
 use super::{Anchor, DeletionMember, File, Manifest, Result, Sites, Stamp, StoreFailure, os};
-use ito_ports::files::{FileIdentity, FileKind, MAX_DEPTH, MAX_SLOTS, SavedFile};
+use ito_ports::files::{FileIdentity, FileKind, MAX_DEPTH, SavedFile};
 use sha2::{Digest, Sha256};
 
-// Allow a full allocation plus the root's marker and private directory.
-// An incomplete scan cannot prove absence or an unambiguous spelling.
-const LIMIT: usize = MAX_SLOTS + 2;
-
+// Always exhaust the parent. Neither a spelling match nor a small allocation
+// proves that a later entry cannot refer to this object.
 fn scan(parent: &File, mut check: impl FnMut(Option<&str>, u128) -> Result<()>) -> Result<()> {
-    let mut left = LIMIT;
-    os::entries(parent, LIMIT + 1, |name, inode| {
-        left = left.checked_sub(1).ok_or(StoreFailure::Unauthorized)?;
+    os::entries(parent, usize::MAX, |name, inode| {
         check(name.to_str(), inode)?;
         Ok(false)
     })
@@ -139,8 +135,9 @@ impl Sites {
                 folders,
                 leaf,
             } => {
+                let inode = inode.ok_or(StoreFailure::Unauthorized)?.get();
                 let dir = folder(anchor, base, folders, *parent)?;
-                let original = spelling(&dir, leaf, Some(*inode))?;
+                let original = spelling(&dir, leaf, Some(inode))?;
                 let stamp = Stamp::saved(
                     base.root,
                     &name,
@@ -149,7 +146,7 @@ impl Sites {
                     *claim,
                     *identity,
                 );
-                (dir, original, stamp, *identity, Some(*inode))
+                (dir, original, stamp, *identity, Some(inode))
             }
             DeletionMember::Internal { index } => {
                 let item = base

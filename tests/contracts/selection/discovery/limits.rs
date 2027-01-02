@@ -148,7 +148,7 @@ fn a_stale_control_version_cannot_use_a_prior_verified_assignment() {
     );
     let send = ClientFn(|_: &Announce, current: &dyn Fn() -> bool| {
         assert!(current());
-        t.host.service.submit(request).expect("pause");
+        t.host.service.submit(request.clone()).expect("pause");
         assert!(!current());
         Ok(reply())
     });

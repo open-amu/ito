@@ -2,7 +2,7 @@
 //! number identifies a file even when its neighbours are padding.
 
 use super::SourceError;
-use crate::files::{MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_PATH_BYTES, MAX_SLOTS, portable};
+use crate::files::{MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_PATH_BYTES, portable};
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use core::{fmt, num::NonZeroU8, ops::Deref};
 use ito_domain::FileId;
@@ -102,9 +102,8 @@ impl TorrentNames {
     /// Validate native order, relative paths and complete path budgets.
     pub fn new(title: String, multi_file: bool, files: Vec<FileName>) -> Result<Self, SourceError> {
         let title = TaskTitle::new(&title)?;
-        if files.is_empty() || files.len() > MAX_SLOTS {
-            return Err(SourceError::Limit);
-        }
+        // A torrent directory made entirely of hidden slots has a
+        // title and no selectable members. Never invent a payload.
         if !multi_file && (files.len() != 1 || files[0].path != *title) {
             return Err(SourceError::Invalid);
         }
@@ -113,7 +112,7 @@ impl TorrentNames {
         for file in &files {
             let slot = file.file_id.get();
             if slot <= previous
-                || slot > MAX_SLOTS as u64
+                || slot > i64::MAX as u64
                 || file.bytes > i64::MAX as u64
                 || !portable(&file.path)
                 || !paths.insert(file.path.as_str())

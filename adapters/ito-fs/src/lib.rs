@@ -37,6 +37,7 @@ mod export;
 mod guard;
 mod manifest;
 mod object;
+mod open_files;
 mod os;
 mod pin;
 mod read_group;
@@ -50,6 +51,7 @@ type Result<T> = std::result::Result<T, ito_ports::store::StoreFailure>;
 pub use {
     export::{ExportStage, ExportTarget},
     guard::{Drain, PayloadGuard},
+    open_files::OpenFiles,
     read_group::ReadGroup,
     reader::Reader,
     root::{Root, create_private_directory},
