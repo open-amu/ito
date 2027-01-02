@@ -25,8 +25,13 @@ Raising the ceiling to benchmark a single writer would skip the
 read-only experiment. A dirty member needs a successful sync before
 its lock can be surrendered even under disk pressure.
 
-**Revisit when** [read-only custody](read-only-seeding.md) passes its
-gates and the [diagnostic](../evidence/file-reopen.md) has separate
-Windows results. Before changing writable selection, prove retained
-directory ownership, dirty eviction and recovery, paged selection
-and complete priority verification at the manifest limit.
+**Order revised by the maintainer.** After the [piece work](import-limits.md),
+start with ReadGroup, shared by direct playback and verified export.
+Prove continuous group locking and renewed identity, owner and link checks
+on every open. Use that mechanism for writers. Require successful sync
+before eviction and retain every failed dirty pin. Seal only changes.
+Open at most 128 files per session on desktop or 32 on mobile. Use this
+bound for connection capacity, never a selection or boundary count.
+Page durable selection, names, pins and priority verification. Prepare
+on first write or alongside download. Neither completed seeding nor
+physical Windows timing gates the work. Windows correctness requires CI.

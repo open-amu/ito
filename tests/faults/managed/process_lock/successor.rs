@@ -239,7 +239,12 @@ impl CheckpointDriver for Successor {
         panic!("no driver call")
     }
 
-    fn restart_cursor(&self, _: History, _: Binding, _: &Selection) -> Result<u32, StoreFailure> {
+    fn restart_cursor(
+        &self,
+        _: History,
+        _: Binding,
+        _: &Selection,
+    ) -> Result<ito_ports::checkpoint::RecheckCursor, StoreFailure> {
         panic!("no restart")
     }
 

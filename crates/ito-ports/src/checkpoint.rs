@@ -11,7 +11,7 @@ mod store;
 pub use exit::{ExitTarget, SessionExit, SessionRegistration};
 pub use format::DriverFormat;
 pub use meter::MeterBaseline;
-pub use recheck::{RecheckPage, RecheckScan, RecheckStop};
+pub use recheck::{RecheckCursor, RecheckPage, RecheckScan, RecheckStop};
 pub use retirement::{RetirementPause, RetirementProof, RetirementStore, UnsealedWriter};
 pub use settlement::SessionExitStore;
 pub use store::{CheckpointStore, GroupSize};
@@ -74,18 +74,17 @@ pub trait CheckpointDriver: DriverSession {
         Err(StoreFailure::Unavailable)
     }
 
-    /// Recover the first index to scan after replacing a host worker.
-    /// Return zero before any submission, the in-flight index while pending,
-    /// or one past the last completed candidate, including a missing one.
+    /// Recover the remaining scan after replacing a host worker. Retain
+    /// both the normal position and any pieces settled out of order.
     /// The position expires on transfer or reselection and grants no rights.
     fn restart_cursor(
         &self,
         history: History,
         binding: Binding,
         selection: &Selection,
-    ) -> Result<u32, StoreFailure>;
+    ) -> Result<RecheckCursor, StoreFailure>;
 
-    /// Rehash selected pieces on the paused replacement's pins in order.
+    /// Rehash selected pieces on the paused replacement's pins in page order.
     /// Observe pending work without submitting it twice. On an audit failure
     /// retry from the first undecided candidate on the same binding. Return
     /// [RecheckStop::Refused] with any settled prefix. An error without a
@@ -99,8 +98,11 @@ pub trait CheckpointDriver: DriverSession {
     ) -> Result<RecheckPage, StoreFailure>;
 }
 
-/// Maximum picker size in this format. Stored candidates occupy at most 128 KiB.
-pub const MAX_PIECES: usize = 1 << 20;
+/// Maximum picker size in this format. Packed candidates occupy at most 256 KiB.
+pub const MAX_PIECES: usize = include!("../../../limits/bt_piece_count.inc");
+
+/// A full piece can occupy up to 32,767 transfer blocks in libtorrent.
+pub const MAX_PIECE_BYTES: usize = include!("../../../limits/bt_piece_bytes.inc");
 
 /// A flushed binding-local candidate set. Compare the complete immutable
 /// selection and all physical identities again before reuse.

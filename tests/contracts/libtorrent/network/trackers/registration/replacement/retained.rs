@@ -36,6 +36,7 @@ pub(super) fn prepare(t: &Trial, complete: bool) -> Task {
         let scan = RecheckScan {
             candidates: [true, true].into(),
             start,
+            priority: None,
             budget: Duration::ZERO,
         };
         let page = wait(|| {
@@ -66,8 +67,10 @@ pub(super) fn prepare(t: &Trial, complete: bool) -> Task {
 
 pub(super) fn read(t: &Trial, selection: SelectionKey, index: u32) -> Vec<u8> {
     let request = PieceRequest {
+        file: file(2),
         binding: t.binding,
         selection,
+        range: None,
         read_id: ReadId::new(u64::from(index) + 1).expect("read"),
         index,
     };

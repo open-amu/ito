@@ -105,7 +105,11 @@ fn an_old_session_cannot_cancel_a_new_intent_or_leave_a_request_for_its_successo
     assert!(!demand.reader_pending(&paused, now));
     assert!(demand.request_reader(&resumed, now));
     demand.serving(&checking, Hold::default(), false);
-    demand.reader_opened(task, checking.control_version());
+    demand.reader_opened(
+        task,
+        checking.control_version(),
+        ito_domain::FileId::new(1).expect("file"),
+    );
     demand.session_ended(task);
     assert!(demand.reader_pending(&resumed, now));
     demand.serving(&resumed, Hold::default(), false);

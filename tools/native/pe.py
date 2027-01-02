@@ -128,7 +128,8 @@ def definition(name: str):
             source = "session"
         elif name in IO_API:
             source = "io_api"
-        elif name in {"ito_lt_torrent_inspect_metainfo", "ito_lt_torrent_verify_piece"}:
+        elif name in {"ito_lt_torrent_inspect_metainfo", "ito_lt_torrent_verify_piece",
+                      "ito_lt_torrent_scan_piece", "ito_lt_torrent_copy_piece"}:
             source = "metainfo"
         elif name == "ito_lt_torrent_poll_pex":
             source = "pex_api"

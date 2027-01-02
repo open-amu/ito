@@ -70,7 +70,12 @@ pub(super) fn replace(mut t: Trial, piece: u32, bytes: &[u8]) -> Trial {
         assert_eq!(t.driver.have(binding, index), Ok(false));
     }
     let mut worker = t.host.checkpoints(&t.driver);
-    wait(|| worker.recheck(binding).expect("full scan").then_some(()));
+    wait(|| {
+        worker
+            .recheck(binding, None)
+            .expect("full scan")
+            .then_some(())
+    });
     drop(worker);
     let sealed = t.snapshot();
     assert_eq!(sealed.completion(), Some(Completion::Incomplete));

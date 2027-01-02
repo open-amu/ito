@@ -6,13 +6,13 @@ use super::{
     Task,
 };
 use crate::{selection, sources::metainfo};
-use ito_domain::SelectionKey;
-use ito_ports::sources::MetainfoStatus;
+use ito_domain::{FileSpan, SelectionKey};
+use ito_ports::{sources::MetainfoStatus, store::History};
 
 type Group = (Selection, Manifest, Vec<Payload>);
 
 pub(super) fn check_source(db: &Connection, task: &Task, key: SelectionKey) -> Result<()> {
-    if task.direct_playback() != Some(key) {
+    if task.inherited_coverage() != Some(key) {
         return Err(StoreError::StalePlan);
     }
     let owner = task.execution();
@@ -25,7 +25,30 @@ pub(super) fn check_source(db: &Connection, task: &Task, key: SelectionKey) -> R
     Ok(())
 }
 
-pub(super) fn check(db: &Connection, task: &Task, grant: PlaybackGrant) -> Result<Group> {
+// A byte count from another member or an older intact checkpoint cannot
+// authorize this span. The seal counts only intersections of whole pieces.
+pub(super) fn check_coverage(
+    db: &Connection,
+    history: History,
+    task: &Task,
+    file: FileSpan,
+) -> Result<()> {
+    if task.direct_playback().is_none()
+        && !crate::checkpoint::file_progress(db, history, task)?
+            .iter()
+            .any(|row| row.file_id == file.file_id() && row.verified_bytes == Some(file.length()))
+    {
+        return Err(StoreError::StalePlan);
+    }
+    Ok(())
+}
+
+pub(super) fn check(
+    db: &Connection,
+    history: History,
+    task: &Task,
+    grant: PlaybackGrant,
+) -> Result<Group> {
     if grant.source != PlaybackSource::Direct(task.execution())
         || task.control_version() != grant.control_version
     {
@@ -46,5 +69,6 @@ pub(super) fn check(db: &Connection, task: &Task, grant: PlaybackGrant) -> Resul
     {
         return Err(StoreError::StalePlan);
     }
+    check_coverage(db, history, task, grant.file)?;
     Ok(group)
 }

@@ -77,6 +77,7 @@
 - [任务状态](plans/task-status.md)
 - [边下边播时的重复下载](plans/playback-cancels.md)
 - [宿主接口](plans/host-interface.md)：[调用与规定](plans/host-interface/calls.md)、[保存的文件](plans/host-interface/saved-files.md)、[受阻之后](plans/host-interface/unblocking.md)、[重新打开](plans/host-interface/reopening.md)、[找到对端](plans/host-interface/network.md)
+- [种子导入与大分片](plans/import-limits.md)
 - [会话、排队和做种](plans/sessions-and-seeding.md)：[直接播放已下完的文件](plans/sessions-and-seeding/direct-playback.md)、[排队和分配](plans/sessions-and-seeding/queueing.md)、[做种会话](plans/sessions-and-seeding/seeding.md)、[一次选很多文件](plans/sessions-and-seeding/many-files.md)
 - [监听、uTP 和 IPv6](plans/listening-and-ipv6.md)
 - [任务管理](plans/task-management.md)

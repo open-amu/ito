@@ -62,7 +62,8 @@ class NetworkTests(unittest.TestCase):
 
     def test_profile_capacity_uses_the_audited_candidate_and_an_isolated_download(self):
         for mode, platform in (("idle", "darwin"), ("download", "linux"), ("playback", "linux"),
-                               ("shares", "linux"), ("connections", "linux")):
+                               ("shares", "linux"), ("connections", "linux"),
+                               ("pieces", "linux"), ("pieces-control", "linux")):
             with (patch.object(sys, "platform", platform), patch.object(sys, "argv", [
                     "network", "capacity", "--profile", mode]),
                   patch.object(network, "build_benchmark", return_value=Path("capacity")) as build,
@@ -71,7 +72,8 @@ class NetworkTests(unittest.TestCase):
                 build.assert_called_once_with("capacity", network.PEERS["capacity"])
                 run.assert_called_once_with(sys.executable, "-B", str(Path("capacity/lifecycle.py")), mode)
         for mode, platform in (("download", "darwin"), ("playback", "darwin"), ("idle", "linux"),
-                               ("shares", "darwin"), ("connections", "darwin")):
+                               ("shares", "darwin"), ("connections", "darwin"),
+                               ("pieces", "darwin"), ("pieces-control", "darwin")):
             with (patch.object(sys, "platform", platform), patch.object(sys, "argv", [
                     "network", "capacity", "--profile", mode]),
                   patch.object(network, "build_benchmark") as build, patch.object(sys, "stderr", io.StringIO()),
@@ -89,6 +91,8 @@ class NetworkTests(unittest.TestCase):
                          ["capacity", "--profile", "playback", "host"],
                          ["capacity", "--profile", "shares", "host"],
                          ["capacity", "--profile", "connections", "host"],
+                         ["capacity", "--profile", "pieces", "host"],
+                         ["capacity", "--profile", "pieces-control", "host"],
                          ["playback", "--source-quota", "uncapped"],
                          ["playback", "--hot-v1", "run", "--rounds", "1"],
                          ["playback", "--cancels", "--rounds", "1"],

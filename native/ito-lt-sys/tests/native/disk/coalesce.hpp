@@ -24,7 +24,7 @@ inline uint64_t hold(Fixture& f)
 
 inline void queued_reads_share_transfers_within_one_piece()
 {
-    constexpr int width = ITO_LT_MAX_PIECE;
+    constexpr int width = ITO_LT_CACHED_PIECE;
     constexpr int chunk = ITO_LT_MAX_TRANSFER;
     Fixture f(sized(width, 2));
     verify(!f.host.statistics().read_bytes, "diagnostics included earlier work");

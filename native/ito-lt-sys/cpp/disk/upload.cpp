@@ -25,6 +25,19 @@ bool fill(State& state, Jobs& jobs, Exchange& host, Layout const& layout,
     if (!current()) return false;
     auto const piece = cached->index;
     int const size = layout.piece_size(piece);
+    if (size > ITO_LT_CACHED_PIECE) {
+        auto proof = std::make_unique<BlockProof>();
+        auto const read = [&](int at, int count, char* data) {
+            if (!current() || !host.read(layout.start(piece) + at, count, data, true)) return false;
+            jobs.serve_foreground();
+            return current();
+        };
+        if (!authenticate(*proof, *held->metadata, state.proof(), piece, read)) {
+            if (!proof->failed() && current() && upload.valid(held)) upload.fault(piece, hint);
+            return false;
+        }
+        return upload.publish(held, cached, {}, hint, std::move(proof));
+    }
     std::vector<char> data(size);
     for (int offset = 0; offset < size; offset += ITO_LT_MAX_TRANSFER) {
         if (!current()) return false;
@@ -77,10 +90,26 @@ public:
         if (!allowed() || !layout.contains(request_)) return false;
         auto cached = state_->upload().lookup(grant_, request_, bytes_);
         if (!cached) return false;
-        state_->statistics().upload(!cached->verified.empty());
+        state_->statistics().upload(cached->ready());
         if (!cached->verified.empty()) return true;
-        if (!fill(*state_, jobs, host, layout, grant_, cached)) return false;
-        std::memcpy(bytes_, cached->verified.data() + request_.start, request_.length);
+        if (!cached->ready() && !fill(*state_, jobs, host, layout, grant_, cached)) return false;
+        if (!cached->proof) {
+            std::memcpy(bytes_, cached->verified.data() + request_.start, request_.length);
+            return true;
+        }
+        auto& upload = state_->upload();
+        auto const read = [&](int at, int count, char* data) {
+            return upload.current(cached)
+                && host.read(layout.start(request_.piece) + at, count, data, true);
+        };
+        std::vector<char> result;
+        if (!cached->proof->copy(request_.start, request_.length, read, result)) {
+            if (cached->proof->failed()) upload.invalidate(request_.piece);
+            else if (upload.current(cached) && allowed()) upload.fault(request_.piece);
+            return false;
+        }
+        if (!upload.current(cached)) return false;
+        std::memcpy(bytes_, result.data(), request_.length);
         return true;
     }
 };

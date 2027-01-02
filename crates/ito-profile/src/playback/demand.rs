@@ -2,7 +2,7 @@
 //! reader. Only the session can start the second thirty-second wait.
 
 mod wait;
-use crate::{Task, TaskId, session::Hold};
+use crate::{FileId, Task, TaskId, session::Hold};
 use ito_domain::{ControlVersion, Creation, Desired, SelectionStatus};
 use std::{
     collections::BTreeMap,
@@ -35,11 +35,18 @@ impl Demand {
         *self.clock.lock().expect("playback clock") = Some(now);
     }
 
+    #[cfg(test)]
     pub(crate) fn request_reader(&self, task: &Task, now: Instant) -> bool {
-        self.queue(task, now, None)
+        self.queue(task, now, None, None)
     }
 
-    pub(super) fn queue(&self, task: &Task, now: Instant, mut hold: Option<&mut Arc<()>>) -> bool {
+    pub(super) fn queue(
+        &self,
+        task: &Task,
+        now: Instant,
+        priority: Option<FileId>,
+        mut hold: Option<&mut Arc<()>>,
+    ) -> bool {
         let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
         let key = task.execution().task.get();
         let intent = task.control_version();
@@ -48,12 +55,16 @@ impl Demand {
             && wait.stage.pending(now)
             && wait.join(hold.as_deref_mut())
         {
+            // A new selection of what to watch supersedes the preferred
+            // member without extending the existing wait or lease.
+            wait.priority = priority.or(wait.priority);
             return false;
         }
         requests.insert(
             key,
             ReaderWait {
                 intent,
+                priority,
                 stage: Stage::Queued(now),
                 renewal: hold.map(|call| Arc::downgrade(call)),
             },
@@ -79,12 +90,13 @@ impl Demand {
             return false;
         }
         let now = self.now();
-        // Keep an explicit request for a paused completion only until
+        // Keep a request for a verified file in a paused selection only until
         // this writer retires. It cannot serve live reads while paused.
         if task.desired() == Desired::Paused
-            && task
-                .completion()
-                .is_some_and(ito_domain::Completion::wanted_complete)
+            && (wait.priority.is_some()
+                || task
+                    .completion()
+                    .is_some_and(ito_domain::Completion::wanted_complete))
             && wait.pending(task.control_version(), now)
         {
             return false;
@@ -134,6 +146,15 @@ impl Demand {
         !task.is_released() && self.pending(task.execution().task, task.control_version(), now)
     }
 
+    pub(crate) fn priority(&self, task: &Task) -> Option<FileId> {
+        self.requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&task.execution().task.get())
+            .filter(|wait| wait.pending(task.control_version(), self.now()))
+            .and_then(|wait| wait.priority)
+    }
+
     pub(crate) fn waiting_for_writer(&self, task: &Task, now: Instant) -> bool {
         // Even an automatic scan without a reader request seals before
         // the physical resume. Neither interval represents a stale plan.
@@ -158,12 +179,17 @@ impl Demand {
             .is_some_and(|wait| wait.pending(control_version, now))
     }
 
-    pub(crate) fn reader_opened(&self, task: TaskId, control_version: ControlVersion) {
+    pub(crate) fn reader_opened(
+        &self,
+        task: TaskId,
+        control_version: ControlVersion,
+        file: FileId,
+    ) {
         let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
-        if requests
-            .get(&task.get())
-            .is_some_and(|wait| wait.intent == control_version)
-        {
+        if requests.get(&task.get()).is_some_and(|wait| {
+            wait.intent == control_version
+                && wait.priority.is_none_or(|requested| requested == file)
+        }) {
             requests.remove(&task.get());
         }
     }

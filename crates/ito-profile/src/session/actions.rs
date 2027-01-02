@@ -31,6 +31,19 @@ impl SessionWorker<'_> {
                 Ok(DriveOutcome::Done)
             }
             DriveAction::Control => {
+                // Hold the sealed, still-paused picker without blocking reads.
+                #[cfg(test)]
+                if task.desired() == Desired::Run
+                    && task.checkpoint_serial().is_some()
+                    && task.writers().all_paused()
+                    && shared
+                        .hold_recheck
+                        .lock()
+                        .expect("recheck gate")
+                        .is_some_and(|(target, _)| target == self.task_id)
+                {
+                    return Ok(DriveOutcome::Retry);
+                }
                 if task.desired() == Desired::Removed {
                     shared.announcers.stop(self.task_id)?;
                     shared.playback.stop(self.task_id)?;
@@ -64,7 +77,22 @@ impl SessionWorker<'_> {
             }
             DriveAction::Checkpoint => self.capture(task, writer()?),
             DriveAction::Recheck => {
-                if self.checkpoints.recheck(writer()?)? {
+                // Yield after a settled page without blocking the
+                // writer loop. Playback and control must still be serviced.
+                #[cfg(test)]
+                if let Some((target, limit)) = *shared.hold_recheck.lock().expect("recheck gate")
+                    && target == self.task_id
+                    && self
+                        .checkpoints
+                        .recheck_progress()
+                        .is_some_and(|progress| progress.checked_bytes >= limit)
+                {
+                    return Ok(DriveOutcome::Retry);
+                }
+                if self
+                    .checkpoints
+                    .recheck(writer()?, shared.demand.priority(task))?
+                {
                     self.hold.set(Local::Clear);
                     Ok(DriveOutcome::Done)
                 } else {

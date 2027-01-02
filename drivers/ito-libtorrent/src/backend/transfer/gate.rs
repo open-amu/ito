@@ -5,7 +5,9 @@ use super::{DriverError, Libtorrent, Live, Result};
 use crate::backend::{attachment::Attachment, delivery::Mode};
 use ito_domain::{Binding, CreateAttempt, Creation, Desired, SelectionStatus, Task};
 use ito_lt_sys::{ConnectedPeer, NativeError};
-use ito_ports::{files::ManagedWrite, network::NetworkAction, store::StoreFailure};
+use ito_ports::{
+    checkpoint::MAX_PIECE_BYTES, files::ManagedWrite, network::NetworkAction, store::StoreFailure,
+};
 
 impl<W: ManagedWrite> Libtorrent<W> {
     /// Sample completed handshakes on this exact transfer without driving
@@ -69,12 +71,12 @@ impl<W: ManagedWrite> Libtorrent<W> {
         })
     }
 
-    /// Submit one exact logical piece (up to 4 MiB) for offline verification.
+    /// Submit one exact logical piece (up to [MAX_PIECE_BYTES]) for offline verification.
     /// The trusted host supplies its latest projection, serialized with intent
     /// changes. Magnet sessions reject locally supplied pieces. A suspect
     /// piece needs a paused selection recheck even if have returns false.
     pub fn submit_piece(&self, task: &Task, index: u32, data: Vec<u8>) -> Result<()> {
-        if !(1..=4 << 20).contains(&data.len()) {
+        if !(1..=MAX_PIECE_BYTES).contains(&data.len()) {
             return Err(DriverError::Invalid);
         }
         self.with_transfer(task, move |live, _| {

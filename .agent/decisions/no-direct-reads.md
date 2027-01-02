@@ -1,22 +1,22 @@
 # No direct reads beside a writer
 
-**Decision.** During a writer lifetime, playback bytes come from `read_piece_alert`. The bridge never reads a held piece on its own to
-answer a player faster.
-
-**Why.** This is the point where libtorrent
-confirms that the piece is still held, and it keeps cancellation, slot accounting and draining in one place. A
-second path would need its own answers for writes, clears, reselection, pause, lost alerts and upload faults.
+**Decision.** Use the writer's native read slot and disk queue. A successful
+`read_piece_alert` confirms possession but allocates the whole piece.
+For [streamed reads](import-limits.md), require possession on the network
+thread at both ends of verification and the same slot through cancellation
+and drain. Reject a stale result after writes, clears, reselection, pause,
+lost alerts or upload faults. No separate host reader beside a writer.
 
 ## After retirement
 
-[Playback](../rules/behaviour.md#playback) also admits an inherited, completed selection with
+[Playback](../rules/behaviour.md#playback) also admits a file with complete inherited piece coverage and
 no writer. The decision covers the original scope, control version, claim and file. The shared
 side of the writer lock excludes a new picker even between the physical and database checks.
 There is no write or alert to order against. The same reader, window, deadline and last copy
-check apply. Removed, frozen, unconfirmed replacement and incomplete selections cannot use it.
+check apply. Removed, frozen, unconfirmed replacement and incomplete files cannot use it.
 
 Keep one pinned group per task. Cap direct workers at eight independently of the eight writer
-sessions to bound simultaneous opens. Cache one verified logical piece alongside the charged
+sessions to bound simultaneous opens. Cache one verified piece or its block digests with the charged
 proof table in the existing media budget. Use the same routing for sparse boundary bytes and
 virtual padding as the writer. Check both digest families on a hybrid. Repeating a short read
 can reuse the private verified copy, never unchecked bytes from disk.
@@ -40,7 +40,8 @@ would have no whole-piece check or common delivery budget, so the old ordinal en
 unflagged libtorrent deadline for each missing playback piece. It may cancel ordinary
 requests and repeat a block already in flight. On cancellation or possession reset the
 deadline and restore the piece's current [preferred or ordinary priority](task-management.md#transport-and-the-picker).
-Once held, request exactly one read alert even on complete torrents.
+Once held, use one read slot. For small pieces issue a single explicit read alert.
+For larger pieces run the managed disk job with the same slot and return only the requested slice.
 See the [controlled resumption](../evidence/managed-profile-recovery.md#linux-arm64-resumption) for the wire observation.
 
 **What was measured.** Most of the time of a 1 MiB read is hashing, which any path has to do. The gap to the bare

@@ -319,9 +319,9 @@ fn inherited_traffic_and_shared_pieces_are_counted_once_across_a_handoff() {
         &clock,
     );
     for _ in 0..6 {
-        assert_eq!(worker.recheck(binding), Ok(false));
+        assert_eq!(worker.recheck(binding, None), Ok(false));
     }
-    assert_eq!(worker.recheck(binding), Ok(true));
+    assert_eq!(worker.recheck(binding, None), Ok(true));
     let task = trial.snapshot();
     clock.set(100);
     picker.observation.set(Some((7, 3)));

@@ -26,6 +26,7 @@ fn scan() -> RecheckScan {
     RecheckScan {
         candidates: [true].into(),
         start: 0,
+        priority: None,
         budget: Duration::ZERO,
     }
 }
@@ -56,14 +57,20 @@ fn a_failed_pin_audit_on_either_read_keeps_the_candidate_for_the_original_picker
         let check = || driver.recheck(history, binding, &choice, &scan());
         assert_eq!(check(), Err(cause), "{fault:?}");
         assert_eq!((gate.denials(), gate.audits()), (reads, reads));
-        assert_eq!(driver.restart_cursor(history, binding, &choice), Ok(0));
+        assert_eq!(
+            driver.restart_cursor(history, binding, &choice),
+            Ok(0.into())
+        );
         assert_eq!(driver.have(binding, 0), Ok(false));
         gate.release();
         assert_eq!(check(), Ok(PENDING));
         settled(&driver, binding);
         assert_eq!(check(), Ok(VERIFIED));
         assert_eq!(driver.have(binding, 0), Ok(true));
-        assert_eq!(driver.restart_cursor(history, binding, &choice), Ok(1));
+        assert_eq!(
+            driver.restart_cursor(history, binding, &choice),
+            Ok(1.into())
+        );
         driver.close().expect("close");
     }
 }
@@ -91,7 +98,7 @@ fn two_short_reads_with_valid_pins_settle_missing_without_a_native_submission() 
     assert_eq!(driver.have(pause.binding, 0), Ok(false));
     assert_eq!(
         driver.restart_cursor(pause.history, pause.binding, &choice),
-        Ok(1)
+        Ok(1.into())
     );
     driver.close().expect("close");
 }

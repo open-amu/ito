@@ -5,8 +5,8 @@ mod exchange;
 mod staged;
 
 use super::{
-    BLOCK, MAX_TARGETS, ManagedDisk, ManagedPayload, ManagedWrite, PayloadInstallation, Result,
-    Routes, Selection, StoreFailure,
+    MAX_TARGETS, ManagedDisk, ManagedPayload, ManagedWrite, PayloadInstallation, Result, Routes,
+    Selection, StoreFailure,
 };
 use staged::Staged;
 use std::task::Poll;
@@ -61,11 +61,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
     /// Physical coverage cheaply narrows the search. The owner still has
     /// to ask the original picker whether the whole piece passed its hash.
     pub(crate) fn next_candidate(&self, from: u32) -> Option<u32> {
-        let width = self.manifest.piece_length() / BLOCK;
-        let block = self
-            .coverage
-            .next_block(u64::from(from).checked_mul(width)?)?;
-        u32::try_from(block / width).ok()
+        self.coverage.next_piece(from)
     }
 
     /// Enter only after the owner fences the old native session. No normal
@@ -153,7 +149,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         self.mapping = match result {
             PayloadInstallation::Pending(_) => Mapping::Staging { next, staged },
             PayloadInstallation::Installed => {
-                self.coverage = Default::default();
+                self.coverage.reset();
                 Mapping::replay(next, staged)
             }
         };

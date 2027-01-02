@@ -96,7 +96,7 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
   for the last hash result too, since completion need not deliver another ticket.
 - The driver sees file identities and offsets, never paths.
 - A waiter hint grants nothing. Always observe again after it.
-- 8 download sessions per process, separate discovery slots and one reserved seeding slot, metadata up to 4 MiB, alert threshold 1 to 1,024.
+- 8 download sessions per process, separate discovery slots and one reserved seeding slot, metadata up to 100 MiB, alert threshold 1 to 1,024.
 
 ## Tests
 

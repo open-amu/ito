@@ -1,26 +1,22 @@
 //! Hold only authenticated digests for a writerless reader. Identical files
 //! share their layer and use independent coordinates in native slot order.
 
+mod layers;
+#[cfg(test)]
+mod tests;
+
 use super::field;
 use ito_domain::FileManifest;
-use ito_lt_sys::{Bencode, NativeError, TorrentFile, V2Piece, inspect_metainfo, verify_piece};
+use ito_lt_sys::{Bencode, BlockProof, NativeError, V2Piece, inspect_metainfo, verify_piece};
 use ito_ports::{
-    playback::PieceVerifier,
+    playback::{PieceRead, PieceVerifier},
     sources::{ContentId, MetainfoBytes},
     store::StoreFailure::{self, Corrupt, OutOfRange},
 };
-use std::{collections::BTreeMap, sync::Arc};
-
-type Layer = Arc<[[u8; 32]]>;
-
-struct FileLayer {
-    offset: u64,
-    bytes: u64,
-    hashes: Layer,
-}
+use layers::{FileLayer, layers};
 
 /// One playback worker owns this table until its last direct read closes.
-/// Digest bytes fit in the 4 MiB envelope. At most one index record per
+/// Expected digests fit in the stored envelope. At most one index record per
 /// native slot. Neither possession nor a file lease follows from parsing.
 ///
 /// ```
@@ -37,6 +33,7 @@ pub struct PieceHashes {
     total: u64,
     v1: Box<[[u8; 20]]>,
     v2: Box<[FileLayer]>,
+    verified: Option<(u32, BlockProof)>,
 }
 
 impl PieceVerifier for PieceHashes {
@@ -83,17 +80,60 @@ impl PieceVerifier for PieceHashes {
             total: manifest.total_bytes(),
             v1,
             v2,
+            verified: None,
         })
     }
 
     fn verify(&self, piece: u32, bytes: &[u8]) -> Result<(), StoreFailure> {
+        let expected = self.expected(piece)?;
+        if bytes.len() != expected.length {
+            return Err(OutOfRange);
+        }
+        verify_piece(bytes, expected.v1, expected.v2).map_err(|error| failure(error, piece))
+    }
+
+    fn scan(&mut self, piece: u32, read: &mut PieceRead<'_>) -> Result<(), StoreFailure> {
+        self.verified = None;
+        let expected = self.expected(piece)?;
+        let proof = stream(piece, read, |read| {
+            BlockProof::scan(expected.length, expected.v1, expected.v2, read)
+        })?;
+        self.verified = Some((piece, proof));
+        Ok(())
+    }
+
+    fn copy(
+        &mut self,
+        piece: u32,
+        offset: u32,
+        output: &mut [u8],
+        read: &mut PieceRead<'_>,
+    ) -> Result<(), StoreFailure> {
+        let (original, mut proof) = self.verified.take().ok_or(StoreFailure::StalePlan)?;
+        if original != piece {
+            return Err(StoreFailure::StalePlan);
+        }
+        stream(piece, read, |read| proof.copy(offset, output, read))?;
+        self.verified = Some((piece, proof));
+        Ok(())
+    }
+}
+
+struct Expected {
+    length: usize,
+    v1: Option<[u8; 20]>,
+    v2: Option<V2Piece>,
+}
+
+impl PieceHashes {
+    fn expected(&self, piece: u32) -> Result<Expected, StoreFailure> {
         let offset = u64::from(piece).checked_mul(self.width).ok_or(OutOfRange)?;
         let length = self
             .total
             .checked_sub(offset)
             .ok_or(OutOfRange)?
             .min(self.width);
-        if length == 0 || bytes.len() as u64 != length {
+        if length == 0 {
             return Err(OutOfRange);
         }
         let v1 = self.v1.get(piece as usize).copied();
@@ -111,59 +151,33 @@ impl PieceVerifier for PieceHashes {
                 width: u32::try_from(file.bytes.min(self.width)).map_err(|_| Corrupt)?,
             })
         };
-        verify_piece(bytes, v1, v2).map_err(|error| match error {
-            NativeError::PieceRecheckRequired => {
-                StoreFailure::PieceRecheckRequired { piece_index: piece }
-            }
-            NativeError::Invalid => Corrupt,
-            _ => StoreFailure::Unavailable,
+        Ok(Expected {
+            length: usize::try_from(length).map_err(|_| OutOfRange)?,
+            v1,
+            v2,
         })
     }
 }
 
-fn layers(
-    root: Bencode<'_>,
-    width: u64,
-    files: &[TorrentFile],
-    roots: &[[u8; 32]],
-) -> Result<Box<[FileLayer]>, StoreFailure> {
-    if files.len() != roots.len() {
-        return Err(Corrupt);
-    }
-    let mut layers = BTreeMap::<[u8; 32], Layer>::new();
-    if let Some(table) = field(root, b"piece layers") {
-        for (key, data) in table.dictionary().ok_or(Corrupt)? {
-            let (hashes, rest) = data.bytes().ok_or(Corrupt)?.as_chunks::<32>();
-            if !rest.is_empty() || layers.len() == files.len() {
-                return Err(Corrupt);
-            }
-            layers.insert(key.try_into().map_err(|_| Corrupt)?, hashes.into());
+fn stream<T>(
+    piece: u32,
+    read: &mut PieceRead<'_>,
+    operation: impl FnOnce(&mut dyn FnMut(u32, &mut [u8]) -> bool) -> Result<T, NativeError>,
+) -> Result<T, StoreFailure> {
+    let mut interrupted = None;
+    let result = operation(&mut |at, bytes| {
+        interrupted = read(at, bytes).err();
+        interrupted.is_none()
+    });
+    result.map_err(|error| interrupted.unwrap_or_else(|| failure(error, piece)))
+}
+
+fn failure(error: NativeError, piece: u32) -> StoreFailure {
+    match error {
+        NativeError::PieceRecheckRequired => {
+            StoreFailure::PieceRecheckRequired { piece_index: piece }
         }
+        NativeError::Invalid => Corrupt,
+        _ => StoreFailure::Unavailable,
     }
-    let mut result = Vec::with_capacity(files.len());
-    let mut offset = 0_u64;
-    for (file, root) in files.iter().zip(roots) {
-        let bytes = file.bytes;
-        if !file.padding && bytes != 0 {
-            // A single piece may have no dictionary entry at all.
-            let hashes: Layer = if bytes <= width {
-                Arc::from([*root])
-            } else {
-                layers.get(root).ok_or(Corrupt)?.clone()
-            };
-            if !offset.is_multiple_of(width) || hashes.len() as u64 != bytes.div_ceil(width) {
-                return Err(Corrupt);
-            }
-            result.push(FileLayer {
-                offset,
-                bytes,
-                hashes,
-            });
-        }
-        offset = offset.checked_add(bytes).ok_or(Corrupt)?;
-    }
-    if result.is_empty() {
-        return Err(Corrupt);
-    }
-    Ok(result.into_boxed_slice())
 }

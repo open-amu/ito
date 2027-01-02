@@ -99,7 +99,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
     /// Bind host-authenticated, routing-free metainfo to immutable source and layout IDs.
     /// Use [crate::sources::Metainfo::extract] before registering an external file.
     /// Supply all required v2 piece layers before registration.
-    /// Use a fresh epoch per registration. Limit metadata to 4 MiB and the
+    /// Use a fresh epoch per registration. Limit metadata to [ito_ports::sources::MAX_METAINFO_BYTES] and the
     /// alert threshold to 1..=1024. No torrent is added until managed dispatch.
     pub fn new(
         session: Session,

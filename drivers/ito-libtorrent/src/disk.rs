@@ -9,6 +9,7 @@ mod write;
 
 use ito_domain::{FileManifest, Selection};
 use ito_ports::{
+    checkpoint,
     files::{MAX_SLOTS, MAX_TARGETS, ManagedPayload, ManagedWrite, PayloadInstallation},
     store::StoreFailure,
 };
@@ -18,11 +19,11 @@ use reselection::Mapping;
 use routing::{BLOCK, Destination, Routes};
 
 type Result<T> = std::result::Result<T, StoreFailure>;
-const MAX_PIECE_LENGTH: u64 = 4 * 1024 * 1024;
-const MAX_PIECES: u64 = 1_048_576;
+const MAX_PIECE_LENGTH: u64 = checkpoint::MAX_PIECE_BYTES as u64;
+const MAX_PIECES: u64 = checkpoint::MAX_PIECES as u64;
 
 /// The owner serializes all transfers and stops submitting before close.
-/// Covers at most 4 TiB with one bit per touched 16 KiB block. Drop cancels
+/// Completed pieces need one bit each. Drop cancels
 /// without a final audit. A new owner always starts without coverage.
 #[must_use]
 pub(crate) struct ManagedDisk<W: ManagedWrite> {
@@ -36,8 +37,7 @@ pub(crate) struct ManagedDisk<W: ManagedWrite> {
 impl<W: ManagedWrite> ManagedDisk<W> {
     pub(crate) fn new(writer: W, manifest: &FileManifest, boundary_index: usize) -> Result<Self> {
         let length = manifest.piece_length();
-        if !length.is_multiple_of(BLOCK)
-            || !(BLOCK..=MAX_PIECE_LENGTH).contains(&length)
+        if !(1..=MAX_PIECE_LENGTH).contains(&length)
             || manifest.slot_count() > MAX_SLOTS
             || manifest.piece_count() > MAX_PIECES
             || writer.base_count() > MAX_TARGETS
@@ -57,7 +57,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
             manifest: manifest.clone(),
             boundary_index,
             mapping: Mapping::Detached,
-            coverage: Coverage::default(),
+            coverage: Coverage::new(manifest),
         })
     }
 

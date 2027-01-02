@@ -97,7 +97,7 @@ namespace contract::disk {
 // exactly one block, including those straddling no transfer boundary.
 inline void a_maximum_piece_hashes_in_whole_transfers()
 {
-    constexpr int width = ITO_LT_MAX_PIECE;
+    constexpr int width = ITO_LT_CACHED_PIECE;
     constexpr int chunk = ITO_LT_MAX_TRANSFER;
     static_assert(width % chunk == 0 && chunk % block == 0);
     Fixture f(sized(width, 1));

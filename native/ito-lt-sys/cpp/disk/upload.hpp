@@ -173,12 +173,14 @@ public:
     }
 
     bool publish(Permission const& held, std::shared_ptr<Piece> const& piece,
-                 std::vector<char> data, Preview const* hint)
+                 std::vector<char> data, Preview const* hint,
+                 std::unique_ptr<BlockProof> proof = {})
     {
         std::lock_guard lock(gate_);
         if (!held || held != permission_ || !cache_.current(piece)
             || (hint && (hint != preview_.get() || hint->cancelled))) return false;
         piece->verified = std::move(data);
+        piece->proof = std::move(proof);
         return true;
     }
 

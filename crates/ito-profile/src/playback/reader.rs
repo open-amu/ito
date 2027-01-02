@@ -29,12 +29,25 @@ pub enum ReadStatus {
 type Reply = Result<Option<PlaybackBuffer>, ProfileError>;
 pub(super) type ReadReply = SyncSender<Reply>;
 
-struct ReaderLease {
+pub(super) struct ReaderLease {
     lease: Arc<Requests>,
+    // Only these leases can straddle the seal and its resume command.
+    checking: bool,
     waiting: Option<Interrupt>,
     // Share one demand with sibling reads. The caller may still be blocked
     // when cancel returns, so only this cancellable slot owns its reference.
     renewal: Option<Arc<()>>,
+}
+
+impl ReaderLease {
+    pub(super) fn new(lease: Arc<Requests>, checking: bool) -> Self {
+        Self {
+            lease,
+            checking,
+            waiting: None,
+            renewal: None,
+        }
+    }
 }
 
 /// One file under one grant and intent. A successful delivery renews the
@@ -66,7 +79,7 @@ impl PlaybackReader {
         shared: &Arc<Shared>,
         group: Group,
         file: ReaderFile,
-        lease: Arc<Requests>,
+        lease: ReaderLease,
     ) -> Self {
         Self {
             shared: Arc::downgrade(shared),
@@ -74,11 +87,7 @@ impl PlaybackReader {
             file,
             reading: AtomicBool::new(false),
             cancelled: Arc::default(),
-            requests: Mutex::new(Some(ReaderLease {
-                lease,
-                waiting: None,
-                renewal: None,
-            })),
+            requests: Mutex::new(Some(lease)),
         }
     }
 
@@ -156,7 +165,9 @@ impl PlaybackReader {
     ) -> Result<bool, ProfileError> {
         self.current(|current| {
             let hold = current.renewal.get_or_insert_with(Arc::default);
-            shared.demand.queue(task, now, Some(hold))
+            shared
+                .demand
+                .queue(task, now, Some(self.file.file_id()), Some(hold))
         })
     }
 

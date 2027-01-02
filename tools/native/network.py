@@ -102,7 +102,8 @@ def check() -> None:
     for name in PEERS:
         probe = probes.add_parser(name, allow_abbrev=False)
         if name == "capacity":
-            probe.add_argument("--profile", choices=("idle", "download", "playback", "shares", "connections"),
+            probe.add_argument("--profile", choices=("idle", "download", "playback", "shares", "connections",
+                                                     "pieces", "pieces-control"),
                                help="Managed lifecycle on macOS or isolated Linux download, playback and network budgets")
         if name == "playback":
             trial = probe.add_mutually_exclusive_group()

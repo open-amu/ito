@@ -139,7 +139,6 @@ impl<'a> SessionWorker<'a> {
                 || changing
                 || self.files_returned(&task, &mut last_probe)?
                 || (task.desired() == Desired::Paused
-                    && task.completion().is_some_and(Completion::wanted_complete)
                     && shared.demand.reader_pending(&task, shared.demand.now())
                     && self.idle(&task))
                 || self.retire_paused_scan(&task, binding)

@@ -74,7 +74,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 |---|---|---|---|
 | 播放授权、播放来源 | `PlaybackStore`, `PlaybackGrant`, `PlaybackSource`, `PlaybackInput` | Caller, writer binding or writerless execution, choice and file coordinates of one read decision | Recheck before delivery |
 | 只读文件组 | `ManagedRead`, `ReadGroup`, `read_group`, `direct_files` | Shared custody of a selection and its base that excludes every writer and drain | Physical custody alone cannot authorize delivery |
-| 直接播放、整片校验 | `Direct`, `direct_playback`, `PieceVerifier`, `PieceHashes`, `verify_piece`, `V2Piece` | Verify a whole logical piece against the stored metainfo of a writerless completed selection | Never trust an unauthenticated piece layer |
+| 直接播放、整片校验 | `Direct`, `direct_playback`, `inherited_coverage`, `PieceVerifier`, `PieceHashes`, `verify_piece`, `V2Piece` | An unsent writerless successor can audit a selected file covered by its inherited seal. Verify whole logical pieces against stored metainfo | Never trust an unauthenticated piece layer |
 | 分片布局、分段去向 | `Routes`, `Destination`, `Transfer`, `Slice` | Map a logical piece to selected payloads, the boundary file and virtual padding | Only padding can be synthesized |
 | 完成记录失效 | `invalidate_completion`, `InvalidateCompletion`, `WriteAuthority::Playback`, `completion_invalidations` | Withdraw inherited completion after verified damage under the original playback grant | No change of user intent |
 | 播放范围限制 | `PlaybackLimit` | A window exceeds the supported bytes, pieces, piece length or index | Waiting cannot fix it |
@@ -109,9 +109,11 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 检查点序号、检查点入口 | `CheckpointSerial`, `Checkpoints` | Ordered commits of one execution, and the runtime entry | Not a task revision |
 | 驱动格式指纹 | `DriverFormat` | The driver's name for the bitmap meaning. Decides what a restart rechecks | Separate from the record version, bridge ABI and driver build |
 | 重启、重启写入 | `restart`, `Restart` | Create a new execution in a new session of the same instance once the old writer is proven stopped. Task and file identities stay | Not recovery, restore or resume |
-| 复检、复检范围 | `recheck`, `RecheckScan` | The new writer checks candidates in order on the pinned files within a turn budget | Success does not resume the transfer |
+| 复检、复检范围 | `recheck`, `RecheckScan`, `priority` | The new writer checks candidates on pinned files within a turn budget. It may prioritize pieces covering a requested file after settling pending work | Playback of that verified file never skips the remaining scan or resumes transfer |
+| 复检位置 | `RecheckCursor`, `restart_cursor` | The driver's ordinary position, pending priority submission and settled pieces outside that prefix. A replacement worker resumes the same picker without a second submission | A settled piece may be missing |
+| 复检期间的播放 | `check_recheck` | Before opening, require the current paused picker to confirm possession of all pieces overlapping this selected file. Require per-piece readback again at delivery | Never releases the scan or authorizes network activity |
 | 复检结果、停止原因 | `RecheckPage`, `RecheckStop` | Settled prefix, missing bytes and reason for yielding. A refusal leaves the first undecided candidate for retry | The worker measures progress from its own candidates |
-| 正在核对的片 | `Restart::Hashing`, `write_candidate` | One paused submission whose write tickets establish coverage for independent hash reads | No exemption for a later transfer of this piece |
+| 正在核对的片 | `Submission::Hashing`, `write_candidate` | One paused submission whose write tickets establish coverage for independent hash reads | No exemption for a later transfer of this piece |
 | 复检进度、复检阶段 | `RecheckProgress`, `RecheckState` | Time, logical bytes and blocking reason of the current worker | Grants no reads, sharing or skipped checks |
 | 定期采集、推迟采集 | `periodic`, `Periodic::Deferred` | Coalesce captures per binding within the profile scheduler. Explicit flushes are separate | |
 

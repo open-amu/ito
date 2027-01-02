@@ -13,12 +13,19 @@ namespace ito::native::torrent {
 class ReadReply {
     struct Failed {};
     struct Available { boost::shared_array<char> bytes; uint32_t size; };
-    std::variant<Failed, Available> result_;
+    std::variant<Failed, Available, std::vector<char>> result_;
 
     ReadReply() = default;
 
 public:
     static ReadReply failed() { return {}; }
+
+    static ReadReply slice(std::vector<char> data)
+    {
+        ReadReply verified;
+        verified.result_ = std::move(data);
+        return verified;
+    }
 
     static ReadReply verify(lt::read_piece_alert const& reply, uint32_t length,
                             lt::torrent_info const& metadata, disk::ReadProof const& proof,
@@ -36,8 +43,15 @@ public:
         auto const* ready = std::get_if<Available>(&result_);
         // An upload fault between the length probe and the copy can
         // revoke an already verified buffer. Recheck on both calls.
-        if (!ready || health.suspect(piece) || upload.status().suspect == static_cast<int>(piece))
+        if (std::holds_alternative<Failed>(result_) || health.suspect(piece) || upload.status().suspect == static_cast<int>(piece))
             return ITO_LT_PIECE_RECHECK_REQUIRED;
+        if (!ready) {
+            auto const& data = std::get<std::vector<char>>(result_);
+            if (data.size() != logical || (bytes && capacity != logical)) return ITO_LT_INVALID;
+            if (bytes) std::memcpy(bytes, data.data(), logical);
+            length = logical;
+            return ITO_LT_OK;
+        }
         if (bytes) {
             if (capacity != logical || capacity < ready->size) return ITO_LT_INVALID;
             std::memcpy(bytes, ready->bytes.get(), ready->size);

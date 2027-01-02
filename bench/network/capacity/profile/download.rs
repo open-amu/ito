@@ -2,6 +2,7 @@
 //! The observer supplies every byte from a separate process on loopback.
 
 mod manual;
+mod pieces;
 mod playback;
 
 use super::*;
@@ -123,6 +124,7 @@ pub(crate) fn run(mode: &str) {
     match mode {
         "manual" | "connections" => manual::run(workload, grant),
         "limited" => managed(workload, "managed"),
+        "pieces" => pieces::run(workload),
         "managed" | "control" | "linear" | "seek" => managed(workload, mode),
         _ => panic!("unknown candidate"),
     }

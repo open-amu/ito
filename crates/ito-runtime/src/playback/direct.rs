@@ -2,6 +2,8 @@
 //! together. A change of source always requires a new grant.
 
 mod recheck;
+#[cfg(test)]
+mod tests;
 mod verify;
 
 use super::{Active, Playback, ReadTicket};
@@ -10,7 +12,7 @@ use crate::{
     files::selection_bytes,
     scheduler::{Permit, Reservation},
 };
-use ito_engine::playback::PIECE_BYTES;
+use ito_engine::playback::{CACHE_BYTES, PIECE_BYTES, WINDOW_BYTES};
 use ito_ports::{
     files::{FileKind, ManagedRead, PayloadRoot, ReadHandle, routing::Routes},
     playback::{PieceVerifier, PlaybackDriver, PlaybackGrant, PlaybackSource, PlaybackStore},
@@ -31,6 +33,40 @@ pub(super) struct Direct<H> {
     _reservation: Reservation,
     // The last reader may be revoked before the final physical audit ends.
     permit: Permit,
+}
+
+// Charge the largest live phase. A streamed copy keeps both the caller
+// and native output, one transfer chunk, and both copies of the leaves.
+// Scan's Merkle scratch occupies at most half a leaf table instead of
+// the native output. The pinned verifier uses just one proof at a time.
+fn reserve(
+    reservation: &mut Reservation,
+    width: u64,
+    slots: usize,
+    envelope: usize,
+) -> Result<usize, StoreFailure> {
+    use ito_ports::files::routing::BLOCK;
+    if !(1..=PIECE_BYTES).contains(&width) {
+        return Err(StoreFailure::OutOfRange);
+    }
+    let buffer = width.min(WINDOW_BYTES);
+    let working = if width > CACHE_BYTES {
+        let digests = width.div_ceil(BLOCK) * 32;
+        2 * buffer + 2 * digests + (1 << 20)
+    } else {
+        buffer
+    };
+    let large = envelope > CACHE_BYTES as usize;
+    if large {
+        reservation.table(envelope)?;
+    }
+    let total = slots
+        .checked_mul(crate::files::LAYOUT_SLOT_BYTES)
+        .and_then(|n| n.checked_add(if large { 0 } else { envelope }))
+        .and_then(|n| n.checked_add(working as usize))
+        .ok_or(StoreFailure::OutOfRange)?;
+    reservation.resize(total)?;
+    Ok(buffer as usize)
 }
 
 impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver> + ?Sized>
@@ -84,14 +120,12 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         // Reserve the full envelope size for the retained digests.
         // The temporary parse and layout scratch return at the end of open.
         let mut reservation = Reservation::new(self.scheduler);
-        let width = usize::try_from(layout.piece_length()).map_err(|_| StoreFailure::OutOfRange)?;
-        let table = layout
-            .slot_count()
-            .checked_mul(crate::files::LAYOUT_SLOT_BYTES)
-            .and_then(|slots| slots.checked_add(input.bytes().len()))
-            .and_then(|bytes| bytes.checked_add(width))
-            .ok_or(StoreFailure::OutOfRange)?;
-        reservation.resize(table)?;
+        let width = reserve(
+            &mut reservation,
+            layout.piece_length().min(layout.total_bytes()),
+            layout.slot_count(),
+            input.bytes().len(),
+        )?;
         Ok(Some(Direct {
             group,
             boundary,
@@ -138,7 +172,8 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         if first {
             state.check_pins()?;
         }
-        state.verify(self.store, self.scope, grant, index)?;
-        super::demand::accept(&mut self.readers, index, &state.bytes)
+        let range = (cut.piece_length() > CACHE_BYTES).then(|| cut.piece_range());
+        state.verify(self.store, self.scope, grant, index, range)?;
+        super::demand::accept(&mut self.readers, index, range, &state.bytes)
     }
 }

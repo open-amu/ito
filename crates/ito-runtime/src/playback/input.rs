@@ -47,7 +47,17 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
     ) -> Result<Option<F::PayloadGuard>, WorkerError> {
         let (guard, direct) = match self.input {
             PlaybackInput::Writer(drivers) => {
-                resolve(drivers, grant.binding()?.attempt.execution.session)?;
+                let session = grant.binding()?.attempt.execution.session;
+                let driver = resolve(drivers, session)?;
+                if self
+                    .store
+                    .task(self.scope, self.task)?
+                    .ok_or(StoreFailure::Unauthorized)?
+                    .rechecking()
+                {
+                    let _turn = permit.driver_turn(session.instance)?;
+                    driver.check_recheck(grant)?;
+                }
                 let history = self.scope.history();
                 let header = self.store.manifest_header(history, self.task)?;
                 let _scratch = self.scheduler.ordinary(group_bytes(header.target_count)?)?;

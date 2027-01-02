@@ -56,7 +56,7 @@ struct UploadPreview {
     {
         auto const prior = entry.lock();
         if (cache.current(prior) && prior->index == index
-            && (cancelled || prior->verified.empty())) cache.invalidate(index);
+            && (cancelled || !prior->ready())) cache.invalidate(index);
     }
 
     void settle(UploadCache& cache, bool success) const

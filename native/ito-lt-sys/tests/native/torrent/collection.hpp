@@ -117,7 +117,7 @@ struct Collecting : Paused {
 
     ito_lt_request request() const
     {
-        verify(ito_lt_torrent_request_read(session, 1, 0, 0) == ITO_LT_OK, "hot read rejected");
+        verify(ito_lt_torrent_request_read(session, 1, 0, 0, 0, 0) == ITO_LT_OK, "hot read rejected");
         return take(ITO_LT_READ);
     }
 
@@ -174,10 +174,10 @@ inline void cancelled_replies_hold_their_slot_until_a_fenced_drain()
            "cancellation changed playback authority");
     test.finish(held);
     verify(test.collect() && !test.stats().playback_drains
-           && ito_lt_torrent_request_read(session, 2, 0, 0) == ITO_LT_BUSY,
+           && ito_lt_torrent_request_read(session, 2, 0, 0, 0, 0) == ITO_LT_BUSY,
            "unfenced pop released a cancelled slot");
     verify(test.wait().idle && test.stats().playback_drains == 1 && !test.stats().v1_hashes
-           && ito_lt_torrent_request_read(session, 2, 0, 0) == ITO_LT_OK,
+           && ito_lt_torrent_request_read(session, 2, 0, 0, 0, 0) == ITO_LT_OK,
            "fence failed to release a cancelled slot exactly once");
     test.close();
 }
@@ -190,7 +190,7 @@ inline void a_fence_retires_only_replied_reads_while_an_upload_is_pending()
         test.stats();
         auto const held = test.request();
         verify(ito_lt_torrent_cancel_read(session, 1) == ITO_LT_OK, "cancel rejected");
-        auto retry = [&] { return ito_lt_torrent_request_read(session, 2, 0, 0); };
+        auto retry = [&] { return ito_lt_torrent_request_read(session, 2, 0, 0, 0, 0); };
         auto fence = [&] {
             ito_lt_snapshot view{};
             verify(ito_lt_torrent_inspect(session, &view, &test.slot, 1) == ITO_LT_OK

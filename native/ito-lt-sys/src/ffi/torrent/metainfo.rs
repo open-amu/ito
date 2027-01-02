@@ -2,6 +2,8 @@
 //! filename, tracker or borrowed buffer back to Rust.
 
 use super::{File, MAX_PIECE, NativeError, limit, piece_status, status};
+mod proof;
+pub use proof::BlockProof;
 
 #[derive(Default)]
 #[repr(C)]
@@ -66,7 +68,7 @@ pub(crate) fn inspect_metainfo(
     files: &mut [MetainfoFile],
 ) -> Result<Metainfo, NativeError> {
     super::check_abi()?;
-    let length = limit(input.len(), 4 << 20)?;
+    let length = limit(input.len(), super::MAX_META)?;
     let capacity = limit(files.len(), super::MAX_FILES)?;
     if !crate::validate_metainfo(input) {
         return Err(NativeError::Invalid);
@@ -93,6 +95,16 @@ pub(crate) fn verify_piece(
 ) -> Result<(), NativeError> {
     super::check_abi()?;
     let length = limit(bytes.len(), MAX_PIECE)?;
+    let expected = expectation(v1, v2)?;
+    // SAFETY: The aligned expectation and initialized slice live until
+    // the synchronous comparison returns. The bridge retains neither.
+    piece_status(unsafe { ito_lt_torrent_verify_piece(&expected, bytes.as_ptr(), length) })
+}
+
+fn expectation(
+    v1: Option<[u8; 20]>,
+    v2: Option<crate::V2Piece>,
+) -> Result<PieceHashes, NativeError> {
     let mut expected = PieceHashes::default();
     if let Some(hash) = v1 {
         expected.has_v1 = 1;
@@ -106,7 +118,5 @@ pub(crate) fn verify_piece(
         expected.payload = piece.payload;
         expected.width = piece.width;
     }
-    // SAFETY: The aligned expectation and initialized slice live until
-    // the synchronous comparison returns. The bridge retains neither.
-    piece_status(unsafe { ito_lt_torrent_verify_piece(&expected, bytes.as_ptr(), length) })
+    Ok(expected)
 }

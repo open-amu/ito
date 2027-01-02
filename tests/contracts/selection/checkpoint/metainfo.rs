@@ -101,11 +101,11 @@ fn supplied_metainfo_rechecks_even_unsaved_selected_pieces_before_sealing_a_part
     let mut totals = trial.db.totals();
     assert!(!saved.verified()[1]);
     for _ in 0..6 {
-        assert_eq!(worker.recheck(binding), Ok(false));
+        assert_eq!(worker.recheck(binding, None), Ok(false));
         assert_eq!(trial.snapshot(), before);
     }
     assert_eq!(&*picker.submitted.borrow(), &[1, 2, 6]);
-    assert_eq!(worker.recheck(binding), Ok(true));
+    assert_eq!(worker.recheck(binding, None), Ok(true));
     let after = trial.snapshot();
     assert!(!after.rechecking());
     assert_eq!(after.revision().get(), before.revision().get() + 1);
@@ -142,12 +142,12 @@ fn a_failed_scan_keeps_the_claim_and_pause_but_returns_the_budget_when_no_select
         let host = &trial.host;
         let mut worker = host.checkpoints(&picker);
         for _ in 0..6 {
-            assert_eq!(worker.recheck(binding), Ok(false));
+            assert_eq!(worker.recheck(binding, None), Ok(false));
         }
         assert_eq!(host.scheduler.usage().expect("reserved").messages, 1);
         let cause = WorkerError::MetainfoUnconfirmed(task);
         for _ in 0..2 {
-            assert_eq!(worker.recheck(binding), Err(cause.clone()));
+            assert_eq!(worker.recheck(binding, None), Err(cause.clone()));
             let report = worker.recheck_progress().expect("blocked");
             assert!(matches!(report.phase, RecheckState::Blocked { cause: e, .. } if e == cause));
             assert_eq!(report.checked_bytes, 9);

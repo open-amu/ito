@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ito_lt.h"
+#include "block_proof.hpp"
 #include <libtorrent/peer_request.hpp>
 #include <algorithm>
 #include <array>
@@ -16,12 +17,17 @@ public:
         explicit Piece(lt::piece_index_t index) : index(index) {}
         lt::piece_index_t const index;
         std::vector<char> verified;
+        // Hashed and re-read only by the serial worker. Other threads may
+        // drop the reservation but never inspect the proof's contents.
+        std::unique_ptr<BlockProof> proof;
+        bool ready() const { return !verified.empty() || proof; }
     };
 
 private:
     static constexpr int budget = 16 * 1024 * 1024;
     static constexpr int max_slots = 16;
-    static_assert(budget / ITO_LT_MAX_PIECE >= 4);
+    static_assert(budget / ITO_LT_CACHED_PIECE >= 4);
+    static_assert((ITO_LT_MAX_PIECE / ITO_LT_BLOCK) * 32 <= ITO_LT_CACHED_PIECE);
     std::array<std::shared_ptr<Piece>, max_slots> recent_{};
 
     auto locate(lt::piece_index_t index)
@@ -47,7 +53,7 @@ public:
     {
         if (!touch(index)) {
             // Reserve a full slot even for the last short piece.
-            int const slots = std::min(max_slots, budget / width);
+            int const slots = std::min(max_slots, budget / std::min<int>(width, ITO_LT_CACHED_PIECE));
             auto const last = recent_.begin() + slots - 1;
             *last = std::make_shared<Piece>(index);
             std::rotate(recent_.begin(), last, last + 1);

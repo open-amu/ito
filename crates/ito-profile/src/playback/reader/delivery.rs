@@ -51,8 +51,24 @@ impl PlaybackReader {
             scope: self.group.scope,
         };
         let (_, next) = client.acquire(self.group.task, self.file, deadline, Some(self))?;
-        self.current(|current| current.lease = Arc::clone(&next))?;
-        Ok(next)
+        self.current(|current| {
+            current.lease = Arc::clone(&next.lease);
+            current.checking = next.checking;
+        })?;
+        Ok(next.lease)
+    }
+
+    // The seal ends early-read authority before the writer has resumed.
+    // Expiry discards the old bytes and retries under the original intent.
+    fn stale(&self, lease: &Requests) -> ProfileError {
+        match self.current(|current| current.checking) {
+            Ok(true) => {
+                lease.expire();
+                StoreFailure::Busy.into()
+            }
+            Ok(false) => ProfileError::ReaderClosed,
+            Err(error) => error,
+        }
     }
 
     pub(super) fn receive(
@@ -76,8 +92,10 @@ impl PlaybackReader {
         let bytes = match response {
             Ok(Ok(Some(bytes))) => bytes,
             Ok(Ok(None)) | Err(RecvTimeoutError::Timeout) => return Ok(ReadStatus::TimedOut),
-            Ok(Err(ProfileError::Storage(StoreFailure::StalePlan)))
-            | Err(RecvTimeoutError::Disconnected) => return Err(ProfileError::ReaderClosed),
+            Ok(Err(ProfileError::Storage(StoreFailure::StalePlan))) => {
+                return Err(self.stale(lease));
+            }
+            Err(RecvTimeoutError::Disconnected) => return Err(ProfileError::ReaderClosed),
             Ok(Err(error)) => return Err(error),
         };
         #[cfg(test)]
@@ -107,9 +125,7 @@ impl PlaybackReader {
                     WorkerError::Storage(StoreFailure::StalePlan) if lease.expired()? => {
                         Err(StoreFailure::Busy.into())
                     }
-                    WorkerError::Storage(StoreFailure::StalePlan) => {
-                        Err(ProfileError::ReaderClosed)
-                    }
+                    WorkerError::Storage(StoreFailure::StalePlan) => Err(self.stale(lease)),
                     error => Err(error.into()),
                 }
             }

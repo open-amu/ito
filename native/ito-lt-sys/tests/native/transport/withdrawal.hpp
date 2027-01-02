@@ -40,7 +40,7 @@ inline void a_retired_slot_can_only_confirm_closure_or_be_released()
                && ito_lt_torrent_inspect(owner, &snapshot, &file, 1) == ITO_LT_FAILED
                && ito_lt_torrent_poll(owner, &request, buffer.data(), contract::abi_length(buffer.size())) == ITO_LT_FAILED
                && ito_lt_torrent_piece(owner, 0, buffer.data(), 3) == ITO_LT_FAILED
-               && ito_lt_torrent_request_read(owner, 1, 0, 10) == ITO_LT_FAILED
+               && ito_lt_torrent_request_read(owner, 1, 0, 0, 0, 10) == ITO_LT_FAILED
                && ito_lt_torrent_poll_read(owner, 1, nullptr, 0, &length) == ITO_LT_FAILED
                && length == 17 && ito_lt_torrent_set_upload(owner, 1) == ITO_LT_FAILED
                && ito_lt_torrent_start(owner) == ITO_LT_FAILED,

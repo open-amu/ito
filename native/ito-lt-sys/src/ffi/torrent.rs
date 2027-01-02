@@ -15,10 +15,10 @@ mod wait;
 use super::{MAX_QUEUE, NativeError, NonZeroU64, check_abi, limit, status};
 
 pub(crate) const MAX_FILES: usize = 8192;
-pub(crate) const BLOCK: usize = 16384;
 /// One host request spans at most this many contiguous bytes of a piece.
 pub(crate) const MAX_TRANSFER: usize = 1 << 20;
-pub(crate) const MAX_PIECE: usize = 4 << 20;
+pub(crate) const MAX_PIECE: usize = include!("../../../../limits/bt_piece_bytes.inc");
+pub(crate) const MAX_META: usize = include!("../../../../limits/bt_metainfo_bytes.inc");
 
 #[repr(C)]
 #[derive(Default)]
@@ -86,6 +86,7 @@ unsafe extern "C" {
 }
 
 pub(crate) struct Torrent(NonZeroU64);
+pub use metainfo::BlockProof;
 pub(crate) use metainfo::{MetainfoFile, inspect_metainfo, verify_piece};
 pub(crate) use wait::DiskWait;
 
@@ -102,7 +103,7 @@ impl Torrent {
     }
 
     pub(crate) fn load(&mut self, meta: &[u8]) -> Result<(), NativeError> {
-        let length = limit(meta.len(), 4 << 20)?;
+        let length = limit(meta.len(), MAX_META)?;
         if !crate::validate_metainfo(meta) {
             return Err(NativeError::Invalid);
         }

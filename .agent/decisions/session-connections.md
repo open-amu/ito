@@ -51,8 +51,10 @@ of writes per buffer. One connection can expose many short messages.
 Increasing disk credits with peer count would spend more memory without
 fixing this. Disconnecting at the watermark would lose a usable peer.
 
-[Compare](../evidence/session-connections.md) download alone and playback
-at 16 and 100 on one optimized build. Investigate excess above 5% on the
-100-connection download before merging. The previous memory and speed
+**Closed by the maintainer.** Keep the measured duplicate replies and
+libtorrent unchanged. The [same-build comparison](../evidence/session-connections.md)
+found 21.77% excess at 100 connections during download alone. Endgame
+requests raced across peers. The diagnostic cancellation order still left
+7.66% in committed or already transmitted blocks. Do not ship that change. The previous memory and speed
 selection rule is superseded. Mobile test builds use the same fallback.
 Mobile defaults await physical devices.

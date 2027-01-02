@@ -76,6 +76,9 @@ uint32_t Owner::reset()
     auto const result = recheck_.reset(source_.handle(), disk_, network_, selection_, ingest_,
                                        source_.metadata().num_pieces(), observations_.health());
     if (result == ITO_LT_OK) {
+        // Idle excludes running disk work. Completed replies and a slice
+        // waiting for its first inspect still belong to the old picker.
+        observations_.reads().cancel(source_.handle());
         restart_.finish();
         checked_ = false;
     }

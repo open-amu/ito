@@ -139,7 +139,7 @@ pub(super) fn verify(crash: Crash) {
     };
     let choice = install(&trial, response);
     let mut worker = trial.host.checkpoints(&trial.driver);
-    wait(|| worker.recheck(binding).expect("rehash").then_some(()));
+    wait(|| worker.recheck(binding, None).expect("rehash").then_some(()));
     drop(worker);
     let sealed = trial.snapshot();
     assert!(!sealed.rechecking());

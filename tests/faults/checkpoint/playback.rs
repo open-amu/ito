@@ -19,8 +19,10 @@ use std::time::{Duration, Instant};
 // issued its last read. The same pair is available on a fresh binding.
 fn held(binding: Binding, choice: &Selection) -> PieceRequest {
     PieceRequest {
+        file: choice.files()[0],
         binding,
         selection: choice.key(),
+        range: None,
         read_id: ReadId::new(u64::MAX - 1).expect("penultimate read"),
         index: FIRST_AVAILABLE,
     }
@@ -141,6 +143,7 @@ pub(super) fn paused(trial: &Trial<()>, choice: &Selection, original: Binding) -
     );
     reads.close().expect("no lease");
     let next = PieceRequest {
+        file: choice.files()[0],
         binding: trial.binding,
         ..old
     };
@@ -158,6 +161,7 @@ pub(super) fn replace(trial: &Trial<()>, choice: &Selection, old: PieceRequest) 
     let task = trial.task();
     let driver = &trial.driver;
     let next = PieceRequest {
+        file: choice.files()[0],
         binding: trial.binding,
         index: old.index + 1,
         ..old
@@ -177,6 +181,7 @@ pub(super) fn replace(trial: &Trial<()>, choice: &Selection, old: PieceRequest) 
     assert!(actual == expected);
     assert_eq!(driver.poll_piece(next), Err(StoreFailure::StalePlan));
     let pending = PieceRequest {
+        file: choice.files()[0],
         binding: trial.binding,
         read_id: ReadId::new(u64::MAX).expect("last read"),
         ..old

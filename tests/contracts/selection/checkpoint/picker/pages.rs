@@ -20,7 +20,7 @@ fn a_page_with_a_hit_and_a_miss_counts_both_once_before_a_refusal_or_wait() {
         let totals = trial.db.totals();
         // One verified boundary, one damaged piece, three excluded pieces,
         // then a one-byte tail left for the next turn.
-        assert_eq!(worker.recheck(binding), Ok(false));
+        assert_eq!(worker.recheck(binding, None), Ok(false));
         assert_eq!(picker.pending.take(), Some(1));
         picker.submitted.borrow_mut().push(2);
         picker
@@ -36,7 +36,7 @@ fn a_page_with_a_hit_and_a_miss_counts_both_once_before_a_refusal_or_wait() {
             missing_bytes: 4,
             stop,
         })));
-        let result = worker.recheck(binding);
+        let result = worker.recheck(binding, None);
         let sample = worker.recheck_progress().expect("settled prefix");
         assert_eq!((sample.checked_bytes, sample.wanted_bytes), (8, 9));
         if stop == RecheckStop::Pending {
@@ -52,17 +52,17 @@ fn a_page_with_a_hit_and_a_miss_counts_both_once_before_a_refusal_or_wait() {
                     since: Duration::ZERO
                 }
             );
-            assert_eq!(worker.recheck(binding), Ok(false));
+            assert_eq!(worker.recheck(binding, None), Ok(false));
         }
         picker.defer_poll(None);
-        assert_eq!(worker.recheck(binding), Ok(false));
+        assert_eq!(worker.recheck(binding, None), Ok(false));
         assert_eq!(worker.recheck_progress().expect("pending").checked_bytes, 8);
-        assert_eq!(worker.recheck(binding), Ok(false));
+        assert_eq!(worker.recheck(binding, None), Ok(false));
         assert_eq!(worker.recheck_progress().expect("settled").checked_bytes, 9);
         assert_eq!(&*picker.submitted.borrow(), &[1, 2, 6]);
         assert_eq!(trial.snapshot(), paused);
         assert_eq!(trial.db.totals(), totals);
-        assert_eq!(worker.recheck(binding), Ok(true));
+        assert_eq!(worker.recheck(binding, None), Ok(true));
         let sealed = h
             .store
             .checkpoint(h.history, &trial.snapshot())
@@ -99,10 +99,13 @@ fn a_malformed_page_never_moves_the_cursor_or_records_missing_bytes() {
             missing_bytes,
             stop,
         })));
-        assert_eq!(worker.recheck(binding), Err(WorkerError::Storage(cause)));
+        assert_eq!(
+            worker.recheck(binding, None),
+            Err(WorkerError::Storage(cause))
+        );
         assert_eq!(worker.recheck_progress().expect("blocked").checked_bytes, 0);
     }
-    assert_eq!(worker.recheck(binding), Ok(false));
+    assert_eq!(worker.recheck(binding, None), Ok(false));
     assert_eq!(&*picker.submitted.borrow(), &[1]);
     assert_eq!(trial.snapshot(), before);
 }

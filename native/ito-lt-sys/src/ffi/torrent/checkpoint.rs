@@ -3,7 +3,7 @@
 
 use super::{MAX_PIECE, NativeError, Torrent, limit, status};
 
-const MAX_PIECES: usize = 1 << 20;
+const MAX_PIECES: usize = include!("../../../../../limits/bt_piece_count.inc");
 
 // SAFETY: Matches ito_lt.h. Both operations return synchronously and
 // never retain input or output addresses, including on an exception.

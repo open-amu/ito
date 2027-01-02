@@ -24,6 +24,7 @@ pub(super) type Flights = Vec<Flight>;
 pub(super) fn accept<G>(
     readers: &mut std::collections::BTreeMap<super::ReaderId, super::Reader<G>>,
     index: u32,
+    range: Option<ito_domain::ByteRange>,
     bytes: &[u8],
 ) -> Result<(), WorkerError> {
     let now = Instant::now();
@@ -32,7 +33,7 @@ pub(super) fn accept<G>(
             && now < reader.expires.get()
             && now < window.deadline
         {
-            window.accept(index, bytes)?;
+            window.accept(index, range, bytes)?;
         }
     }
     Ok(())
@@ -124,9 +125,9 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             .current(ticket)?
             .missing()
             .take(PARALLEL)
-            .map(|cut| u32::try_from(cut.piece_index()).map_err(|_| StoreFailure::OutOfRange))
-            .collect::<Result<Vec<_>, _>>()?;
-        for index in cuts {
+            .collect::<Vec<_>>();
+        for cut in cuts {
+            let index = u32::try_from(cut.piece_index()).map_err(|_| StoreFailure::OutOfRange)?;
             if self.flights.len() >= PARALLEL {
                 break;
             }
@@ -138,8 +139,11 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             let request = PieceRequest {
                 binding: grant.binding()?,
                 selection: grant.selection,
+                file: grant.file.file_id(),
                 read_id: next_read_id()?,
                 index,
+                range: (cut.piece_length() > ito_engine::playback::CACHE_BYTES)
+                    .then_some(cut.piece_range()),
             };
             let Some(flight) = Flight::issue(driver, request, deadline)? else {
                 break;
@@ -179,7 +183,7 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
                 Err(error) => return Err(error.into()),
             };
             self.flights.swap_remove(i);
-            accept(&mut self.readers, request.index, &bytes)?;
+            accept(&mut self.readers, request.index, request.range, &bytes)?;
         }
         Ok(())
     }

@@ -150,7 +150,7 @@ fn sample(switching: bool) -> Samples {
         eventually(|| controls.drive(binding).expect("pause for recheck") == Progress::Applied);
         let inherited = restrict(&app, worker, binding);
         select(worker, binding);
-        assert_eq!(worker.checkpoints.recheck(binding), Ok(false));
+        assert_eq!(worker.checkpoints.recheck(binding, None), Ok(false));
         let checking = status(&app, worker, binding);
         let view = app.task_view(task).expect("checking");
         assert_eq!(
@@ -162,7 +162,12 @@ fn sample(switching: bool) -> Samples {
         );
         assert_eq!(view.status.traffic, None);
         assert_eq!(view.status.network, None);
-        eventually(|| worker.checkpoints.recheck(binding).expect("finish recheck"));
+        eventually(|| {
+            worker
+                .checkpoints
+                .recheck(binding, None)
+                .expect("finish recheck")
+        });
         (inherited, checking)
     });
     shared.stop();

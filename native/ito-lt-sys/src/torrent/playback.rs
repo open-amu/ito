@@ -21,21 +21,29 @@ impl TorrentSession {
 
     /// Set the remaining deadline (0 through i32::MAX milliseconds) on a
     /// selected piece. New requests use increasing nonzero IDs. The same ID
-    /// and piece update one request. On [NativeError::Busy] keep servicing
+    /// and piece range update one request. None asks for the full piece
+    /// (up to 4 MiB). Otherwise use a piece-local range of at most 8 MiB. On [NativeError::Busy] keep servicing
     /// disk work and inspecting before retrying. A session reserves at most
     /// [MAX_READ_REQUESTS] pieces and [MAX_READ_BYTES] bytes.
     pub fn request_read(
         &mut self,
         request: u64,
         index: u32,
+        range: Option<core::ops::Range<u32>>,
         deadline_ms: u32,
     ) -> Result<(), NativeError> {
-        self.handle()?.request_read(request, index, deadline_ms)
+        let (start, length) = match range {
+            None => (0, 0),
+            Some(r) if r.start < r.end => (r.start, r.end - r.start),
+            Some(_) => return Err(NativeError::Invalid),
+        };
+        self.handle()?
+            .request_read(request, index, start, length, deadline_ms)
     }
 
     /// Consume the matching successful read alert once. Use [Self::collect]
     /// or [Self::inspect] for alerts and [Self::service] for disk progress.
-    /// The caller owns the complete logical piece and must clip it to its
+    /// The caller owns the complete response and must clip it to its
     /// authorized range. Pause, priority changes, loss and cancellation
     /// return [NativeError::Stale] for an old ID. Close drops all results.
     /// A later upload fault can revoke a previously verified reply.

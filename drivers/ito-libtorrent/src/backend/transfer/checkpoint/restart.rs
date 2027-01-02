@@ -8,26 +8,71 @@ use crate::disk::ManagedDisk;
 use ito_lt_sys::DiskWaiter;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy)]
-pub(in crate::backend::transfer) enum Restart {
+#[derive(Default)]
+pub(in crate::backend::transfer) struct Restart {
+    pub(in crate::backend::transfer) submission: Submission,
+    cursor: super::RecheckCursor,
+    // One bit per piece from this paused picker only. No reader can use
+    // this observation without current native possession and a read alert.
+    verified: Vec<u64>,
+    // Only members admitted by a full-file picker observation. Bounded
+    // by the installed selection, discarded on resume or reselection.
+    opened: std::collections::BTreeMap<u64, std::ops::Range<u64>>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::backend::transfer) enum Submission {
+    #[default]
     Fresh,
     Hashing(u32),
     // A clear can arrive before the host polls for the final verdict.
     Cleared(u32),
-    Settled { index: u32, missing: bool },
+    Settled {
+        index: u32,
+        missing: bool,
+    },
     Retired,
 }
 
 impl Restart {
+    pub(in crate::backend::transfer) fn admit(
+        &mut self,
+        file: ito_domain::FileId,
+        pieces: std::ops::Range<u64>,
+    ) {
+        self.opened.insert(file.get(), pieces);
+    }
+
+    pub(in crate::backend::transfer) fn opened(&self, file: ito_domain::FileId) -> bool {
+        self.opened.contains_key(&file.get())
+    }
+
     pub(in crate::backend::transfer) fn retire(&mut self) {
-        *self = Self::Retired;
+        *self = Self {
+            submission: Submission::Retired,
+            ..Self::default()
+        };
     }
 
     pub(in crate::backend::transfer) fn clear(&mut self, piece: u64) {
-        if let Self::Hashing(index) = *self
+        if let Submission::Hashing(index) = self.submission
             && u64::from(index) == piece
         {
-            *self = Self::Cleared(index);
+            self.submission = Submission::Cleared(index);
+        }
+        // A later clear can also revoke a settled result. Replaying its
+        // page must not reinstate it or any file relying on a shared edge.
+        let mask = 1 << (piece % 64);
+        if let Some(word) = self.verified.get_mut(piece as usize / 64)
+            && *word & mask != 0
+        {
+            *word &= !mask;
+            self.opened.retain(|_, span| !span.contains(&piece));
+            if let Submission::Settled { index, missing } = &mut self.submission
+                && u64::from(*index) == piece
+            {
+                *missing = true;
+            }
         }
     }
 
@@ -37,30 +82,31 @@ impl Restart {
         offset: u64,
         bytes: &[u8],
     ) -> Result<(), StoreFailure> {
-        match *self {
-            Self::Hashing(index) => disk.write_candidate(index, offset, bytes),
-            Self::Fresh | Self::Cleared(_) | Self::Settled { .. } | Self::Retired => {
-                disk.write(offset, bytes)
-            }
-        }
-    }
-
-    fn cursor(self) -> Result<u32, StoreFailure> {
-        match self {
-            Self::Fresh => Ok(0),
-            Self::Hashing(index) | Self::Cleared(index) => Ok(index),
-            Self::Settled { index, .. } => index.checked_add(1).ok_or(StoreFailure::OutOfRange),
-            Self::Retired => Err(StoreFailure::StalePlan),
+        match self.submission {
+            Submission::Hashing(index) => disk.write_candidate(index, offset, bytes),
+            Submission::Fresh
+            | Submission::Cleared(_)
+            | Submission::Settled { .. }
+            | Submission::Retired => disk.write(offset, bytes),
         }
     }
 }
 
 impl<W: ManagedWrite> Live<W> {
-    pub(super) fn restart_cursor(&mut self) -> Result<u32, StoreFailure> {
-        let index = self.restart.cursor()?;
+    pub(in crate::backend::transfer) fn scanned(&self, index: u32) -> bool {
+        self.restart
+            .verified
+            .get(index as usize / 64)
+            .is_some_and(|word| word & (1 << (index % 64)) != 0)
+    }
+
+    pub(super) fn restart_cursor(&mut self) -> Result<super::RecheckCursor, StoreFailure> {
+        if matches!(self.restart.submission, Submission::Retired) {
+            return Err(StoreFailure::StalePlan);
+        }
         // Servicing tickets alone cannot consume the picker's verdict.
         self.inspect_selection(true)?;
-        Ok(index)
+        Ok(self.restart.cursor.clone())
     }
 
     // The native exchange wakes every waiter on publication. This local
@@ -113,7 +159,7 @@ impl<W: ManagedWrite> Live<W> {
         self.native
             .restart_piece(index, &bytes)
             .map_err(|error| failure(error.into()))?;
-        self.restart = Restart::Hashing(index);
+        self.restart.submission = Submission::Hashing(index);
         Ok(true)
     }
 }

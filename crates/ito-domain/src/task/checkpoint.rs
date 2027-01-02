@@ -39,27 +39,43 @@ impl State {
 }
 
 impl Task {
-    /// Only an unsent, inherited default may be read without a writer. Its
-    /// completion permits an audit, never delivery without a whole-piece hash.
-    pub fn direct_playback(&self) -> Option<SelectionKey> {
+    /// A writerless audit may use this unsent default only for a file
+    /// completely covered by the effective seal. Its bitmap and current
+    /// physical claims must be checked separately before hashing the file.
+    pub fn inherited_coverage(&self) -> Option<SelectionKey> {
         if self.creation() != Creation::Ready
             || self.last_attempt().is_some()
             || !self.inherited_selection()
             || self.desired() == Desired::Removed
             || self.is_frozen()
-            || !self
-                .completion()
-                .is_some_and(crate::Completion::wanted_complete)
+            || self.progress().is_none()
         {
             return None;
         }
         self.latest_selection()
     }
 
+    /// A whole-choice audit requires every selected piece. Incomplete
+    /// selections still need a writer to honour a requested recheck.
+    pub fn direct_playback(&self) -> Option<SelectionKey> {
+        self.inherited_coverage().filter(|_| {
+            self.completion()
+                .is_some_and(crate::Completion::wanted_complete)
+        })
+    }
+
     /// Discard a contradicted observation once, retaining the default choice,
     /// its whole-selection recheck barrier and the user's original intent.
     pub fn invalidate_completion(&self) -> Result<Self, DomainError> {
-        self.direct_playback().ok_or(DomainError::NotReady)?;
+        self.inherited_coverage().ok_or(DomainError::NotReady)?;
+        // A selected empty file can be opened without a single verified
+        // piece. It cannot be evidence of damage to any piece.
+        if self
+            .progress()
+            .is_none_or(|saved| saved.verified_bytes() == 0)
+        {
+            return Err(DomainError::NotReady);
+        }
         Ok(Self {
             checkpoint: State::Retired(None),
             recheck: super::Recheck::Idle,

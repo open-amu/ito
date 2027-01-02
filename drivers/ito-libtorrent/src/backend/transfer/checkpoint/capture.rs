@@ -67,7 +67,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
 }
 
 impl<W: ManagedWrite> Live<W> {
-    pub(super) fn inspect_selection(
+    pub(in crate::backend::transfer) fn inspect_selection(
         &mut self,
         paused: bool,
     ) -> Result<Rc<TorrentLayout>, StoreFailure> {

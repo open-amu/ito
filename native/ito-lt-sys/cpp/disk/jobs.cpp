@@ -46,7 +46,10 @@ bool Jobs::submit(lt::storage_index_t storage, Job job)
         if (aborting_ || state_->cancelled()) reason = ECANCELED;
         else if (state_->failed()) reason = EIO;
         else if (!state_->attached(storage) || (data && !state_->checked())) reason = EACCES;
-        else if (!state_->begin(kind)) {
+        else if (!state_->begin(kind, !observer && kind == Work::write && job.span
+            && state_->layout().contains(job.span->request.piece)
+            ? (state_->layout().piece_size(job.span->request.piece) + ITO_LT_BLOCK - 1)
+                / ITO_LT_BLOCK : 0)) {
             // ReceiveGate intercepts full peer queues before the picker.
             // A direct excess write still owes its caller a cancellation.
             reason = kind == Work::write ? ECANCELED : ENOBUFS;

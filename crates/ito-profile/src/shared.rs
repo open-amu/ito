@@ -54,6 +54,8 @@ pub(crate) struct Shared {
     #[cfg(test)]
     pub(crate) before_selection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
+    pub(crate) hold_recheck: Mutex<Option<(TaskId, u64)>>,
+    #[cfg(test)]
     pub(crate) refused_dispatch: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     pub(crate) before_retire: OnceLock<Sender<(TaskId, Sender<()>)>>,
@@ -125,6 +127,8 @@ impl Shared {
             paused_capture: Mutex::default(),
             #[cfg(test)]
             before_selection: Mutex::default(),
+            #[cfg(test)]
+            hold_recheck: Mutex::default(),
             #[cfg(test)]
             refused_dispatch: Mutex::default(),
             #[cfg(test)]

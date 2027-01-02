@@ -89,7 +89,12 @@ fn a_sparse_choice_audits_the_last_selected_file_under_its_own_grant() {
         .expect("reply")
         .expect("open");
     assert!(Arc::ptr_eq(&lease.wake, &wake));
-    let reader = PlaybackReader::new(&app.shared, group, ReaderFile::Playback(files[2]), lease);
+    let reader = PlaybackReader::new(
+        &app.shared,
+        group,
+        ReaderFile::Playback(files[2]),
+        crate::playback::reader::ReaderLease::new(lease, false),
+    );
     let (copied, wait) = sync_channel(1);
     *wake.after_reply.lock().expect("before scan") = Some(Box::new(move || {
         wait.recv_timeout(TIMEOUT).expect("copy complete");

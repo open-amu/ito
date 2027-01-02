@@ -137,6 +137,7 @@ public:
         bool const settled = disk.idle();
         auto const batch = pop(backend, source, disk, carried_, refused);
         if (batch != Batch::replies) return batch;
+        if (source.known()) reads_.complete(disk, source.metadata().num_pieces());
         // A piece read may still be queued. Only a fence can prove loss
         // or advance cold reads that need a synchronous picker query.
         if ((settled && reads_.awaiting_reply()) || reads_.needs_advance()
@@ -155,6 +156,7 @@ public:
         bool const settled = disk.idle();
         if (pop(backend, source, disk, seen) == Batch::failed) return false;
         stats_ = 0;
+        if (source.known()) reads_.complete(disk, source.metadata().num_pieces());
         // Even the loss notice can be dropped. With no callbacks left
         // at the fence a missing read result cannot arrive in a later pop.
         if (settled && reads_.awaiting_reply()) seen.loss = true;

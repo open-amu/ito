@@ -203,14 +203,11 @@ fn sparse_candidate_search_crosses_bit_word_and_page_boundaries_without_aliases(
 
 #[test]
 fn the_last_four_mebibyte_piece_moves_at_its_absolute_four_tebibyte_boundary() {
-    let total = MAX_PIECES * MAX_PIECE_LENGTH;
-    let last = total - MAX_PIECE_LENGTH;
-    let index = (MAX_PIECES - 1) as u32;
-    let mut disk = installed(
-        MAX_PIECE_LENGTH,
-        &[payload(1, total - 1), payload(2, 1)],
-        &[1],
-    );
+    let width = 4 << 20;
+    let total = 4 << 40;
+    let last = total - width;
+    let index = (total / width - 1) as u32;
+    let mut disk = installed(width, &[payload(1, total - 1), payload(2, 1)], &[1]);
     for offset in (last..total).step_by(SIZE) {
         disk.write(offset, &[6; SIZE]).expect("last piece");
     }
@@ -220,14 +217,48 @@ fn the_last_four_mebibyte_piece_moves_at_its_absolute_four_tebibyte_boundary() {
     assert!(disk.stage_verified(index, &next).expect("have"));
     let (target, offset, bytes) = disk.writer.writes.last().expect("copied extent");
     assert_eq!((*target, *offset), (File::Boundary, last));
-    assert_eq!(bytes.len(), MAX_PIECE_LENGTH as usize - 1);
+    assert_eq!(bytes.len(), width as usize - 1);
     disk.reinstall(&next, Pins::for_selection(&next))
         .expect("swap");
     assert_eq!(disk.next_staged(), Some(index));
-    let bytes = disk.read_staged(index).expect("exact maximum");
-    assert_eq!(bytes.len(), MAX_PIECE_LENGTH as usize);
+    let bytes = disk.read_staged(index).expect("last four MiB");
+    assert_eq!(bytes.len(), width as usize);
     assert!(bytes.iter().all(|&byte| byte == 6));
     assert_eq!(disk.next_staged(), None);
     denied(&mut disk, total - 1, 1, StoreFailure::Unavailable);
+    disk.close().expect("close");
+}
+
+#[test]
+fn a_large_retiring_extent_copies_in_bounded_chunks_at_absolute_offsets() {
+    let chunk = 4 << 20;
+    let width = chunk + 3;
+    let entries = [payload(1, width * 2 - 1), payload(2, 1)];
+    let mut disk = installed(width, &entries, &[1]);
+    let mut bytes = vec![2; width as usize];
+    bytes[chunk as usize..].copy_from_slice(b"xyz");
+    disk.write(width, &bytes).expect("odd middle piece");
+    let next = choice(&disk.manifest, &[2]);
+    let writes = disk.writer.writes.len();
+    disk.begin_reselection(&next).expect("fence");
+    assert!(disk.stage_verified(1, &next).expect("copy"));
+    assert_eq!(
+        disk.writer.reads,
+        [
+            (File::Payload(1), width, chunk as usize),
+            (File::Payload(1), width + chunk, 2),
+        ]
+    );
+    assert_eq!(disk.writer.writes.len(), writes + 2);
+    let (target, offset, data) = &disk.writer.writes[writes];
+    assert_eq!((*target, *offset), (File::Boundary, width));
+    assert_eq!(data, &bytes[..chunk as usize]);
+    assert_eq!(
+        disk.writer.writes[writes + 1],
+        (File::Boundary, width + chunk, b"xy".to_vec())
+    );
+    disk.reinstall(&next, Pins::for_selection(&next))
+        .expect("exchange");
+    assert_eq!(disk.read_staged(1).expect("reassemble"), bytes);
     disk.close().expect("close");
 }

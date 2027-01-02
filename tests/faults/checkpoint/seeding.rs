@@ -142,7 +142,10 @@ pub(super) fn restart(launch: &Launch<'_>) {
     assert_eq!(trial.task().confirmed_selection(), Some(choice.key()));
     let mut worker = trial.host.checkpoints(&trial.driver);
     poll("full recheck", || {
-        worker.recheck(binding).expect("recheck").then_some(())
+        worker
+            .recheck(binding, None)
+            .expect("recheck")
+            .then_some(())
     });
     assert_eq!(
         worker.recheck_progress().expect("rechecked").checked_bytes,

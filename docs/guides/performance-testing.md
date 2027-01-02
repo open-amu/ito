@@ -28,11 +28,11 @@
 | 热缓存播放，正式 | `./tools/check.sh network playback --hot-v1 prepare`，再 `preflight`，最后 `run` |
 | 播放，快速诊断 | `./tools/check.sh network playback --rounds 5` |
 | 边下边播时的等待和重复载荷 | [受管配置](profile-measurements.md#首次读取和拖动)在隔离的 Linux 上运行。直接用 libtorrent 对照读法时，在 macOS 或 Linux 上运行 `./tools/check.sh network playback --cancels` |
-| 下载速度 | `./tools/check.sh network throughput` |
-| 下载排队情况 | `./tools/check.sh network throughput --pressure owner --reuse-slots` |
+| 下载速度和排队情况 | `./tools/check.sh network throughput`，检查排队时加 `--pressure owner --reuse-slots` |
 | 上传速度 | `./tools/check.sh network throughput --seeding paired`，多个接收者用 `receivers` |
 | 边下边传、边下边播 | `./tools/check.sh network mixed duplex wait`、`mixed playback wait` |
 | 上传时播放会不会卡 | `./tools/check.sh network contention` |
+| 大分片读取、拖动、上传和重开 | 隔离 Linux 上执行 `./tools/check.sh network capacity --profile pieces`。用 128 MiB 和 1 GiB 单文件对比 1、4 MiB 分片的下载，把参数换成 `--profile pieces-control`。见[实测口径](../../.agent/evidence/import-limits.md) |
 | 同时开多个会话 | `./tools/check.sh network capacity`，另见[受管配置的开销](profile-measurements.md) |
 | 模拟广域网 | `./tools/check.sh network wan --release`，只能在 Linux 上运行 |
 | macOS 写回 | `./tools/check.sh baseline writeback spread`、`baseline managed-writeback` |

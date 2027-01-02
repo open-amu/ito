@@ -86,7 +86,7 @@ impl<W: ManagedWrite> Live<W> {
             ingress: network::Ingress::default(),
             proxy: None,
             discovery: network::Discovery::default(),
-            restart: checkpoint::Restart::Fresh,
+            restart: checkpoint::Restart::default(),
         }
     }
 

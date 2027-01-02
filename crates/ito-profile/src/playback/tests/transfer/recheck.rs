@@ -141,6 +141,7 @@ fn interrupt(action: Interrupt) {
         let scan = RecheckScan {
             candidates: [true, true].into(),
             start: 0,
+            priority: None,
             budget: Duration::ZERO,
         };
         eventually(|| {

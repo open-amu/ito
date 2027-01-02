@@ -29,6 +29,7 @@ pub use discovery::{
     MAX_DHT_BOOTSTRAP, MAX_DHT_PEERS, MAX_DHT_TOPICS,
 };
 pub use error::NativeError;
+pub use ffi::torrent::BlockProof;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use multicast::{restrict_multicast_v4, verify_multicast_v4};
 #[cfg(windows)]

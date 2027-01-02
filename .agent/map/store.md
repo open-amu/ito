@@ -35,7 +35,7 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-The last entry of `SCHEMA` is version 17. [Task commands](../../adapters/ito-sqlite/migrations/051_task_commands.sql)
+Version 17 includes [larger checkpoints and metadata](../../adapters/ito-sqlite/migrations/057_import_limits.sql). [Task commands](../../adapters/ito-sqlite/migrations/051_task_commands.sql)
 extend both discriminants and restore the event guards in that transaction.
 [Task settings](../../adapters/ito-sqlite/migrations/052_task_settings.sql)
 keep the accepted operands and [queue order](../../adapters/ito-sqlite/src/projection/queue.rs).
@@ -83,12 +83,12 @@ the stored choice and every selected claim against the current execution. Reuse 
 [immutable coordinates](../../adapters/ito-sqlite/src/playback/spans.rs) after the decision expires.
 Recheck the [original grant](../../adapters/ito-sqlite/src/playback/direct.rs) before accepting the
 [submitted plan](../../adapters/ito-sqlite/src/commit/invalidation.rs). Match its expected task and
-piece to that grant, then check the claim again when withdrawing completion.
+piece to that grant and sealed file coverage, then recheck the claim before withdrawing progress.
 Keep one immutable row per affected retirement. Its execution, revision and piece identify a lost commit reply.
 [Rebuild](../../adapters/ito-sqlite/src/projection/read/retirement.rs) the extra revision only before dispatch.
 [Validate](../../adapters/ito-sqlite/src/open/schema/catalog/invalidations.rs) even after pruning the event
-or collecting the old bitmap at the first repair seal. An older binary refuses this format.
-Use the pre-upgrade backup for rollback.
+or collecting the old bitmap at the first repair seal. While retained, check that the piece intersects
+a complete nonempty member of the retirement's historical selection. Roll back from the pre-upgrade backup.
 
 Version 16 [migration 039](../../adapters/ito-sqlite/migrations/039_process_lock.sql)
 adds one `process_lock` row. Its mark is either NULL or a nonzero 16-byte value shared with

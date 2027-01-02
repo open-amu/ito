@@ -10,7 +10,7 @@ inline void upload_reservations_obey_the_byte_limit_before_allocating_payloads()
 {
     using Upload = ito::native::disk::Upload;
     constexpr int mib = 1 << 20;
-    constexpr std::pair<int, int> limits[] = {{mib, 16}, {2 * mib, 8}, {4 * mib, 4}};
+    constexpr std::pair<int, int> limits[] = {{mib, 16}, {2 * mib, 8}, {4 * mib, 4}, {8 * mib, 4}, {128 * mib, 4}};
     for (auto const& [width, slots] : limits) {
         auto files = sized(width, slots + 1);
         lt::create_torrent torrent(files, width, lt::create_torrent::v1_only);

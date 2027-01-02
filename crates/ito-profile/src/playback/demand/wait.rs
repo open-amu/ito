@@ -30,6 +30,7 @@ impl Stage {
 // An explicit open instead retains the normal opportunity after recheck.
 pub(super) struct ReaderWait {
     pub(super) intent: ControlVersion,
+    pub(super) priority: Option<ito_domain::FileId>,
     pub(super) stage: Stage,
     pub(super) renewal: Option<Weak<()>>,
 }

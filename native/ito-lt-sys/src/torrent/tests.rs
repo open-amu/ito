@@ -25,6 +25,15 @@ fn a_partial_or_malformed_readback_is_never_confirmation() {
     };
     let decode = |s| TorrentLayout::decode(s, &[File::default()]);
     assert!(decode(good()).is_ok());
+    for piece_length in [1, 16_383, 16_385, 4_194_305, 32_767 * 16_384] {
+        assert!(
+            decode(Snapshot {
+                piece_length,
+                ..good()
+            })
+            .is_ok()
+        );
+    }
     for raw in [
         Snapshot {
             file_count: 2,
@@ -39,11 +48,11 @@ fn a_partial_or_malformed_readback_is_never_confirmation() {
             ..good()
         },
         Snapshot {
-            piece_length: 16385,
+            piece_length: 32_767 * 16_384 + 1,
             ..good()
         },
         Snapshot {
-            piece_length: 4194305,
+            piece_length: u32::MAX,
             ..good()
         },
         Snapshot {

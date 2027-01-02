@@ -60,6 +60,7 @@ fn scan(start: u32) -> RecheckScan {
     RecheckScan {
         candidates: [true, true].into(),
         start,
+        priority: None,
         budget: Duration::ZERO,
     }
 }
@@ -111,8 +112,10 @@ fn resume(t: &Trial, request: u64) {
 
 fn read(t: &Trial, choice: &Selection) -> Result<Vec<u8>, StoreFailure> {
     let request = PieceRequest {
+        file: choice.files()[0],
         binding: t.binding,
         selection: choice.key(),
+        range: None,
         read_id: ReadId::new(1).expect("first request"),
         index: 0,
     };
@@ -211,7 +214,7 @@ fn a_fresh_picker_rehashes_both_boundaries_and_replays_only_the_latest_receipt()
             .recheck(t.host.history, t.binding, &choice, &scan(index))
     };
     let cursor = || t.driver.restart_cursor(t.host.history, t.binding, &choice);
-    assert_eq!(cursor(), Ok(0));
+    assert_eq!(cursor(), Ok(0.into()));
     let wrong_length = RecheckScan {
         candidates: [true].into(),
         ..scan(0)
@@ -221,19 +224,19 @@ fn a_fresh_picker_rehashes_both_boundaries_and_replays_only_the_latest_receipt()
             .recheck(t.host.history, t.binding, &choice, &wrong_length),
         Err(StoreFailure::OutOfRange)
     );
-    assert_eq!(cursor(), Ok(0));
+    assert_eq!(cursor(), Ok(0.into()));
     assert_eq!(step(0), Ok(pending(0)));
     assert_eq!(step(1), Err(StoreFailure::StalePlan));
     assert_eq!(poll(&t, &choice, &scan(0)), settled(1, 0));
-    assert_eq!(cursor(), Ok(1));
+    assert_eq!(cursor(), Ok(1.into()));
     assert_eq!(step(0), Ok(settled(1, 0)));
-    assert_eq!(cursor(), Ok(1));
+    assert_eq!(cursor(), Ok(1.into()));
     assert_eq!(capture(&t, &choice, true).verified, [true, false]);
     assert_eq!(step(1), Ok(pending(1)));
     assert_eq!(poll(&t, &choice, &scan(1)), settled(2, 0));
     assert_eq!(step(0), Err(StoreFailure::StalePlan));
     assert_eq!(step(2), Err(StoreFailure::OutOfRange));
-    assert_eq!(cursor(), Ok(2));
+    assert_eq!(cursor(), Ok(2.into()));
     assert_eq!(capture(&t, &choice, true).verified, [true, true]);
     assert_eq!(fs::read(edge).expect("edges"), boundary);
     assert_eq!(fs::read(payload).expect("payload"), vec![b'a'; 16384]);
@@ -243,6 +246,56 @@ fn a_fresh_picker_rehashes_both_boundaries_and_replays_only_the_latest_receipt()
     assert_eq!(cursor(), Err(StoreFailure::StalePlan));
     assert_eq!(step(1), Err(StoreFailure::StalePlan));
     t.driver.close().expect("close");
+}
+
+#[test]
+fn a_priority_poll_keeps_the_ordinary_prefix_for_a_replacement_worker() {
+    let t = Trial::new(pieces::metadata(), 64);
+    let choice = t.choose(&[file(2)]);
+    t.accept(2, choice.clone());
+    reselection::pause(&t, 3);
+    let (payload, edge) = paths(&t);
+    fs::write(payload, vec![b'a'; 16384]).expect("retained payload");
+    let mut boundary = vec![0; 16387];
+    boundary[..3].copy_from_slice(b"XYZ");
+    boundary.extend_from_slice(b"tail");
+    fs::write(edge, boundary).expect("both edges");
+    let cursor = || {
+        t.driver
+            .restart_cursor(t.host.history, t.binding, &choice)
+            .expect("cursor")
+    };
+    let step = |scan: &RecheckScan| t.driver.recheck(t.host.history, t.binding, &choice, scan);
+    let end = RecheckScan {
+        priority: Some(2),
+        ..scan(1)
+    };
+    for outside in [1, 3, u32::MAX] {
+        let malformed = RecheckScan {
+            priority: Some(outside),
+            ..scan(1)
+        };
+        assert_eq!(step(&malformed), Err(StoreFailure::OutOfRange));
+    }
+    assert_eq!(step(&end), Ok(pending(1)));
+    let waiting = cursor();
+    assert_eq!((waiting.start, waiting.pending), (0, Some(1)));
+    assert!(!waiting.prioritized(1));
+    assert_eq!(step(&scan(0)), Err(StoreFailure::StalePlan));
+    assert_eq!(step(&scan(1)), Err(StoreFailure::StalePlan));
+    assert_eq!(cursor(), waiting);
+    assert_eq!(poll(&t, &choice, &end), settled(2, 0));
+    let first = cursor();
+    assert_eq!((first.start, first.pending), (0, None));
+    assert!(first.prioritized(1) && !first.prioritized(0));
+    assert_eq!(step(&end), Ok(settled(2, 0)));
+    assert_eq!(step(&scan(1)), Err(StoreFailure::StalePlan));
+    assert_eq!(first, cursor());
+    assert_eq!(capture(&t, &choice, true).verified, [false, true]);
+    assert_eq!(poll(&t, &choice, &scan(0)), settled(1, 0));
+    assert_eq!(step(&end), Err(StoreFailure::StalePlan));
+    assert_eq!(capture(&t, &choice, true).verified, [true, true]);
+    t.driver.close().expect("release");
 }
 
 #[test]
@@ -257,7 +310,7 @@ fn replacing_the_worker_keeps_a_sparse_pending_index_until_the_new_worker_polls_
     boundary.extend_from_slice(b"bad!");
     fs::write(edge, boundary).expect("changed edge");
     let cursor = |choice: &Selection| t.driver.restart_cursor(t.host.history, t.binding, choice);
-    assert_eq!(cursor(&choice), Ok(0));
+    assert_eq!(cursor(&choice), Ok(0.into()));
     let tail = RecheckScan {
         candidates: [false, true].into(),
         ..scan(0)
@@ -266,13 +319,19 @@ fn replacing_the_worker_keeps_a_sparse_pending_index_until_the_new_worker_polls_
         t.driver.recheck(t.host.history, t.binding, &choice, &tail),
         Ok(pending(1))
     );
-    assert_eq!(cursor(&choice), Ok(1));
+    assert_eq!(
+        cursor(&choice).map(|position| (position.start, position.pending)),
+        Ok((1, Some(1)))
+    );
     assert_eq!(t.settle().piece, PieceState::Rejected);
-    assert_eq!(cursor(&choice), Ok(1));
+    assert_eq!(
+        cursor(&choice).map(|position| (position.start, position.pending)),
+        Ok((1, Some(1)))
+    );
     assert_eq!(poll(&t, &choice, &scan(1)), settled(2, 7));
-    assert_eq!(cursor(&choice), Ok(2));
+    assert_eq!(cursor(&choice), Ok(2.into()));
     assert_eq!(poll(&t, &choice, &scan(1)), settled(2, 7));
-    assert_eq!(cursor(&choice), Ok(2));
+    assert_eq!(cursor(&choice), Ok(2.into()));
     let replacement = reselection::replace(&t, 4, &choice, &[file(1)]);
     reselection::pause(&t, 6);
     assert_eq!(cursor(&choice), Err(StoreFailure::Unauthorized));
@@ -450,7 +509,7 @@ fn damaged_candidates_and_short_reads_stay_missing_until_a_new_transfer_verifies
     assert_eq!(poll(&t, &choice, &scan(0)), settled(1, 16384));
     assert_eq!(
         t.driver.restart_cursor(t.host.history, t.binding, &choice),
-        Ok(1)
+        Ok(1.into())
     );
     assert_eq!(t.settle().piece, PieceState::Idle);
     assert_eq!(capture(&t, &choice, true).verified, [false, false]);

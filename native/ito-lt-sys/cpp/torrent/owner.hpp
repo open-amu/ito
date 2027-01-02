@@ -117,8 +117,9 @@ public:
             return ITO_LT_INVALID;
         }
         auto const& layout = source_.metadata().files();
-        if (ready() && motion_.running() && selection_.confirmed())
-            observations_.reads().advance(source_.handle());
+        if (ready() && selection_.confirmed()
+            && (motion_.running() || (motion_.paused() && restart_.scanning())))
+            observations_.reads().advance(source_.handle(), *backend_, source_.share_metadata(), disk_);
         snapshot = {observations_.loss_epoch(), network_.payload(),
                     static_cast<uint32_t>(layout.piece_length()),
                     static_cast<uint32_t>(layout.num_files()), ready(), motion_.paused(),
@@ -138,7 +139,7 @@ public:
                 observations_.reads().cancel(source_.handle());
                 clear_preferences();
             });
-        if (result == ITO_LT_OK) restart_.select();
+        if (result == ITO_LT_OK) restart_.select(source_.metadata().num_pieces());
         return result;
     }
 
@@ -184,15 +185,22 @@ public:
         return ITO_LT_OK;
     }
 
-    uint32_t request_read(uint64_t request, uint32_t index, int deadline)
+    uint32_t request_read(uint64_t request, uint32_t index, uint32_t start, uint32_t length, int deadline)
     {
         if (!source_.contains(index)) return ITO_LT_INVALID;
-        if (!ready() || !motion_.running() || !selection_.confirmed()) return ITO_LT_BUSY;
+        if (!ready() || !selection_.confirmed()) return ITO_LT_BUSY;
+        if (!motion_.running()) {
+            // Never create a deadline for a missing piece while paused.
+            // Only this scan's consumed and verified pieces may be read.
+            uint32_t present = 0;
+            if (!motion_.paused() || !restart_.scanning() || restart_.accepts(index)
+                || have(index, present) != ITO_LT_OK || !present) return ITO_LT_BUSY;
+        }
         auto const piece = lt::piece_index_t{static_cast<int>(index)};
         auto const& files = source_.metadata().files();
         if (!selection_.covers(files, piece)) return ITO_LT_INVALID;
         return observations_.reads().request(source_.handle(), request, piece,
-                                              files.piece_size(piece), deadline);
+                                              files.piece_size(piece), deadline, start, length);
     }
 
     uint32_t cancel_read(uint64_t request)
@@ -203,7 +211,7 @@ public:
 
     uint32_t poll_read(uint64_t request, uint8_t* bytes, uint32_t capacity, uint32_t& length)
     {
-        return observations_.reads().poll(request, bytes, capacity, length, disk_.upload());
+        return observations_.reads().poll(request, bytes, capacity, length, disk_, source_.handle());
     }
 
     uint32_t post()

@@ -317,7 +317,11 @@ fn capacity_reports_do_not_renew_reader_demand() {
     assert!(demand.reader_pending(&task, start + Duration::from_secs(29)));
     assert!(!demand.reader_pending(&task, start + Duration::from_secs(30)));
     assert!(demand.request_reader(&task, start + Duration::from_secs(31)));
-    demand.reader_opened(task_id, task.control_version());
+    demand.reader_opened(
+        task_id,
+        task.control_version(),
+        ito_domain::FileId::new(1).expect("file"),
+    );
     assert!(!demand.reader_pending(&task, start + Duration::from_secs(32)));
 }
 

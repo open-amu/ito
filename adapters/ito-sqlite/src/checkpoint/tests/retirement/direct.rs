@@ -56,6 +56,15 @@ fn parked(
     record: Option<&metainfo::Record>,
     keep_first: bool,
 ) -> Result<(SqliteStore, Fixture, Scope)> {
+    sealed(path, record, keep_first, vec![keep_first, true, true])
+}
+
+fn sealed(
+    path: &Path,
+    record: Option<&metainfo::Record>,
+    keep_first: bool,
+    verified: Vec<bool>,
+) -> Result<(SqliteStore, Fixture, Scope)> {
     let mode = OpenMode::Create {
         profile: ProfileId::new(1).expect("profile"),
         epoch: StoreEpoch::new(1).expect("epoch"),
@@ -86,10 +95,76 @@ fn parked(
                 8,2,2,'pending' FROM tasks",
     )?;
     f.confirm()?;
-    f.seal_verified(1, vec![keep_first, true, true])?;
+    f.seal_verified(1, verified)?;
     retire(&f)?;
     crate::watch::validate_log(&f.db)?;
     Ok((store, f, scope))
+}
+
+#[test]
+fn partial_coverage_permits_only_the_finished_file_and_only_its_damage() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let bytes = MetainfoBytes::new([1], ContentId::V1([0; 20])).expect("bounded");
+    let path = dir.path().join("profile.db");
+    let (store, f, scope) = sealed(
+        &path,
+        Some(&metainfo::Record::new(bytes)),
+        true,
+        vec![false, true, true],
+    )?;
+    let task = f.task()?;
+    assert_eq!(task.completion(), Some(ito_domain::Completion::Incomplete));
+    let key = task.latest_selection().expect("choice");
+    let grant = |file| {
+        store.playback_grant(
+            scope,
+            task.execution().task,
+            key,
+            FileId::new(file).expect("file"),
+        )
+    };
+    let finished = grant(12).expect("both pieces of file 12");
+    assert_eq!(grant(11), Err(StoreFailure::StalePlan));
+    let group = store.direct_files(scope, finished).expect("verified");
+    let mut missing = finished;
+    missing.file = group
+        .0
+        .manifest()
+        .file(FileId::new(11).expect("first"))
+        .expect("span");
+    assert_eq!(
+        store.direct_files(scope, missing).err(),
+        Some(StoreFailure::StalePlan)
+    );
+    assert_eq!(
+        store.invalidate_completion(scope, missing, damage_plan(&task, 0)),
+        Err(StoreFailure::StalePlan)
+    );
+    assert_eq!(f.task()?, task);
+    let damage = || store.invalidate_completion(scope, finished, damage_plan(&task, 1));
+    assert_eq!(damage(), Ok(()));
+    assert_eq!(damage(), Err(StoreFailure::StalePlan));
+    assert_eq!(f.task()?, task.invalidate_completion().expect("withdrawn"));
+    assert_eq!(
+        store.recheck_playback(scope, finished),
+        Err(StoreFailure::StalePlan)
+    );
+    let mode = OpenMode::Existing {
+        profile: scope.profile,
+        epoch: scope.epoch,
+    };
+    store.close()?;
+    let store = SqliteStore::open(&path, mode, FixedClock)?;
+    assert_eq!(
+        f.task()?,
+        task.invalidate_completion().expect("still withdrawn")
+    );
+    assert_eq!(
+        store.recheck_playback(scope, finished),
+        Err(StoreFailure::StalePlan)
+    );
+    drop(f);
+    store.close()
 }
 
 #[test]

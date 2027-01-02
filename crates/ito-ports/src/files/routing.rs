@@ -157,14 +157,16 @@ impl Routes {
     }
 
     /// Validate the entire transfer before modifying even the first file.
-    /// A v2 block may omit trailing padding, but no physical bytes.
+    /// Each piece starts its own block grid, including short v1 pieces.
+    /// A block may omit trailing padding, but no physical bytes.
     pub fn block(&self, offset: u64, bytes: &[u8]) -> Result<Transfer<'_>> {
         let remaining = self
             .total
             .checked_sub(offset)
             .ok_or(StoreFailure::OutOfRange)?;
-        let width = remaining.min(BLOCK) as usize;
-        if !offset.is_multiple_of(BLOCK) || bytes.is_empty() || bytes.len() > width {
+        let within = offset % self.piece_length;
+        let width = remaining.min(self.piece_length - within).min(BLOCK) as usize;
+        if !within.is_multiple_of(BLOCK) || bytes.is_empty() || bytes.len() > width {
             return Err(StoreFailure::OutOfRange);
         }
         let transfer = self.request(offset, width)?;
