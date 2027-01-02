@@ -13,7 +13,8 @@ SCOPES = ("native", "platform", "windows", "macos", "macos_release")
 WINDOWS_SECTIONS = {
     "windows_workspace": ("native", "local", "admin"),
     "windows_contracts": ("native",),
-    "windows_address": ("native",),
+    "windows_address_workspace": ("native",),
+    "windows_address_contracts": ("native",),
 }
 REQUIRED_SECTIONS = {**WINDOWS_SECTIONS, "macos_core": ("core",), "macos_debug": ("debug",),
                      "macos_release": ("release",)}
@@ -41,7 +42,8 @@ def requirements(scope: dict[str, bool], event: str, ref: str) -> tuple[dict[str
         "android": scope["native"],
         "windows_workspace": scope["windows"],
         "windows_contracts": scope["windows"],
-        "windows_address": scope["windows"] and full,
+        "windows_address_workspace": scope["windows"] and full,
+        "windows_address_contracts": scope["windows"] and full,
         "macos_core": scope["macos"],
         "macos_debug": scope["macos"] and scope["native"],
         "macos_ios": scope["macos"] and (scope["platform"] or scope["native"]),

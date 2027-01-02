@@ -247,8 +247,9 @@ if __name__ == "__main__":
                         help="precompile debug test targets before mounting a test filesystem")
     args = parser.parse_args()
     if args.windows_suite and (len(args.windows_suite) != 1 or sys.platform != "win32"
-                               or not args.release or args.sanitizer or args.mounted_data or args.prepare_replay):
-        parser.error("select one Windows suite only for a plain Windows release build")
+                               or not args.release or args.sanitizer not in ("", "address")
+                               or args.mounted_data or args.prepare_replay):
+        parser.error("select one Windows suite only for a release build with or without AddressSanitizer")
     if args.prepare_replay and (args.mounted_data or args.release or args.sanitizer):
         parser.error("replay preparation is a separate debug build")
     try:

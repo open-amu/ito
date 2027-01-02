@@ -71,9 +71,32 @@ a second copy of the common setup and audits.
 
 Neither job consumes build products from the other. Scope both Boost and
 compiler keys to the job, including fallback prefixes. Linux retains its
-existing cache policy. Keep the complete, unsplit release command for
-local runs and the Windows `native --release --sanitizer address` command
-for manual and main checks. No Linux, Android or other platform invocation changed.
+existing cache policy. Both modes keep the unsplit local command available.
+No Linux, Android or other platform invocation changed.
+
+## Windows AddressSanitizer
+
+On 2027-01-02 the [single job](https://github.com/open-amu/ito/actions/runs/53270758506/job/164974919580)
+on ea886e44 reached the 90-minute deadline. Startup through the first profile test
+took 12:37. The 416 profile tests took 40:42. Only 198 of 246 libtorrent tests
+finished in the remaining time. The peer contracts and examples had yet to run.
+The [earlier pass](https://github.com/open-amu/ito/actions/runs/53256159267/job/164924458190)
+took 85:45, including 27:54 for the profile and 26:29 plus 8:48 for the contracts.
+
+Previously one job ran `python -X utf8 -B tools/check.py native --release --sanitizer address`.
+Use the same [allocation](#windows-workloads) as Release for the two independent jobs.
+
+```powershell
+python -X utf8 -B tools/check.py native --release --sanitizer address --windows-suite workspace
+python -X utf8 -B tools/check.py native --release --sanitizer address --windows-suite contracts
+```
+
+Each still loads the MSVC shell and runs `python -X utf8 -B tools/windows/native_cache.py report`.
+Keep the original 90 minutes, single test thread, ASan flags, build and PE audits.
+The file checks remain in plain Release. The new gate test first failed on missing
+`windows_address_workspace`. The CLI refused the first split invocation with exit 2.
+Require each receipt for manual and main runs in Windows scope and both skip results
+outside it. Only the trigger and ref can add the full-run requirement.
 
 ## Evidence of failure
 

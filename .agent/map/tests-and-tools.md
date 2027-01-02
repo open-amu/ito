@@ -124,8 +124,9 @@ with the full local command. Apple and Windows jobs each have their own Boost
 cache key, object cache key and object restore prefixes.
 
 On manual runs and pushes to main, require `macos_release` for native scope
-and `windows_address` for Windows scope. [gate.py](../../tools/native/gate.py)
-uses the event and ref to check both jobs and their steps. Check the
+and both `windows_address_workspace` and `windows_address_contracts` for Windows scope.
+Each instrumented build runs its own share of the [same inventory](../evidence/parallel-ci.md#windows-addresssanitizer).
+[gate.py](../../tools/native/gate.py) uses the event and ref to check each job and its steps. Check the
 [workflow](../../tools/native/test_workflow.py), [gate outcomes](../../tools/native/test_gate.py)
 and [command coverage](../evidence/parallel-ci.md) together.
 

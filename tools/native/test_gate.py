@@ -23,7 +23,7 @@ TRIGGERS = (
     (("workflow_dispatch", "refs/tags/test"), True),
 )
 WINDOWS = {"windows_workspace": ("native", "local", "admin"), "windows_contracts": ("native",),
-           "windows_address": ("native",)}
+           "windows_address_workspace": ("native",), "windows_address_contracts": ("native",)}
 IOS = ("darwin", "ios", "simulator", "device_engine", "sim_engine")
 
 
@@ -72,7 +72,11 @@ class GateTests(unittest.TestCase):
         }
         for trigger in (PR, MAIN, ("workflow_dispatch", "refs/heads/feature")):
             scope = dict.fromkeys(SCOPES, True)
-            for job, names in expected.items():
+            required = dict(expected)
+            if trigger != PR:
+                required["windows_address_workspace"] = ("native",)
+                required["windows_address_contracts"] = ("native",)
+            for job, names in required.items():
                 needs = planned(scope, trigger)
                 self.assertIn(job, needs)
                 self.assertEqual(needs[job], {"result": "success", "outputs": dict.fromkeys(names, "success")})
@@ -119,8 +123,9 @@ class GateTests(unittest.TestCase):
                         selected = scope["native" if name.endswith("_engine") else "platform"]
                         self.assertEqual(needs["macos_ios"]["outputs"][name],
                                          "success" if selected else "skipped")
-                self.assertEqual(needs["windows_address"]["result"],
-                                 "success" if scope["windows"] and address else "skipped")
+                for job in ("windows_address_workspace", "windows_address_contracts"):
+                    self.assertEqual(needs[job]["result"],
+                                     "success" if scope["windows"] and address else "skipped")
 
     def test_linux_volume_replay_is_required_even_on_the_smallest_plan(self):
         needs = planned(dict.fromkeys(SCOPES, False))
@@ -269,14 +274,15 @@ class GateTests(unittest.TestCase):
         scope = dict.fromkeys(SCOPES, True)
         for (event, ref), address in TRIGGERS:
             with self.subTest(event=event, ref=ref):
-                needs = planned(scope, MAIN if address else PR)
-                needs["plan"]["outputs"]["windows_address"] = str(not address).lower()
-                result = run_gate(needs, event, ref)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                needs["windows_address"]["result"] = "skipped" if address else "success"
-                result = run_gate(needs, event, ref)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("::error::windows_address:", result.stdout)
+                for job in ("windows_address_workspace", "windows_address_contracts"):
+                    needs = planned(scope, MAIN if address else PR)
+                    needs["plan"]["outputs"][job] = str(not address).lower()
+                    result = run_gate(needs, event, ref)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    needs[job]["result"] = "skipped" if address else "success"
+                    result = run_gate(needs, event, ref)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(f"::error::{job}:", result.stdout)
 
     def test_ready_pull_request_cannot_claim_the_draft_apple_exemption(self):
         for draft in ("true", "false", ""):

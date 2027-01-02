@@ -91,7 +91,7 @@ class PreparationTests(unittest.TestCase):
         restore = action.split("path: ${{ runner.temp }}/ccache\n", 1)[1].split("\n    - ", 1)[0]
         key, prefix = (line.strip().split(": ", 1)[1] for line in restore.splitlines())
         jobs = [("windows_workspace", "release"), ("windows_contracts", "release"),
-                ("windows_address", "address")]
+                ("windows_address_workspace", "address"), ("windows_address_contracts", "address")]
 
         def expand(value, job, mode):
             return value.replace("${{ github.job }}", job).replace(
