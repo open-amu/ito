@@ -44,6 +44,7 @@ fn create(path: &Path) -> Result<Lineage> {
 
 #[test]
 fn the_application_parent_is_shared_and_bound_through_every_audit() {
+    let _pins = crate::guard::children::Pins::enter();
     let scratch = Scratch::new();
     let parent = scratch.0.join("application");
     private(&parent);

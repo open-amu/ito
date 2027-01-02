@@ -24,7 +24,11 @@ until process exit on abandonment. Involuntary loss closes only one reference.
 Close-on-exec alone leaves a [reproducible interval](../evidence/linux-exit-proof.md#concurrent-child-startup)
 where the child delays even an ordinary open after a confirmed handoff. Unlocking
 directly at the release write could let another owner race remaining checks.
-File-group leases still require the last close.
+File-group leases still require the last close. A Unix child can inherit a
+directory description before exec. While it lives a conflicting open must
+return `Busy`. Explicit unlock would also release the child's protection.
+[Isolate fixture launches](../evidence/linux-exit-proof.md#file-group-handoff)
+when a test requires exclusive control of the last close.
 
 **What the proof assumes**
 

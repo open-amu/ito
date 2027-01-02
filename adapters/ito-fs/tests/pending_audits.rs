@@ -3,6 +3,9 @@
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+#[path = "../src/guard/children.rs"]
+mod children;
+
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -75,6 +78,7 @@ impl Outage {
 }
 
 fn audit(outage: Outage) {
+    let _pins = children::Pins::enter();
     let nonce = getrandom::u64().expect("temporary name");
     let parent = env::temp_dir().join(format!("ito-audit-{nonce:016x}"));
     create_private_directory(&parent).expect("parent");
@@ -246,15 +250,15 @@ fn a_busy_lease_open_keeps_the_original_pins_through_retirement() {
         println!("verified busy lease");
         return;
     }
-    let child = Command::new(env::current_exe().expect("test binary"))
-        .args([
-            "--exact",
-            "a_busy_lease_open_keeps_the_original_pins_through_retirement",
-            "--nocapture",
-        ])
-        .env(CHILD, "1")
-        .output()
-        .expect("child");
+    let child = children::output(
+        Command::new(env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "a_busy_lease_open_keeps_the_original_pins_through_retirement",
+                "--nocapture",
+            ])
+            .env(CHILD, "1"),
+    );
     assert!(child.status.success(), "{child:?}");
     assert!(String::from_utf8_lossy(&child.stdout).contains("verified busy lease"));
 }

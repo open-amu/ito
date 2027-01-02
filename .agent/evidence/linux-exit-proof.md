@@ -128,3 +128,20 @@ Confirmed immediate handoff while the child lived, the original double recovery,
 continued exclusion when the owner died, an outstanding check and failed sync.
 Readers and writers still prevented drain after registration changed hands.
 No timing inference, physical disconnect or live kernel trace of the CI failure.
+
+## File group handoff
+
+2027-01-02, base 815f5f3b. Core Linux run 53265169190 failed at
+`reservations.rs:107` with `writer: Busy` during parallel child fixtures.
+The log identifies no individual lock holder. On macOS arm64 and isolated Linux
+arm64 Btrfs, duplicating the read group's directory description across drop
+reproduced that failure. The copy models inheritance up to close-on-exec.
+After its last close the same writer succeeds. Before tracking leases the
+synchronized probe received `launch` when it expected `waiting`.
+
+Unix fixture launch now waits for the last test lease and excludes acquisition
+only through spawn. The application parent test and pending audits cover their
+own pins. No release, retry or deadline changed in the adapter. See
+[the probe](../../adapters/ito-fs/src/read_group/tests.rs) and [launch](../../adapters/ito-fs/src/guard/children.rs).
+Ran `cargo test -p ito-fs --offline --locked --lib --test pending_audits`
+on macOS (99 + 3) and Linux (97 + 3, five runs with 24 threads and one with 1).

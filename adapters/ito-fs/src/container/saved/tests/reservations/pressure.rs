@@ -10,18 +10,27 @@ fn eight_large_groups_rotate_and_reselect_with_all_leases_live() {
     {
         const CHILD: &str = "ITO_FS_LIMITED_GROUPS";
         if std::env::var_os(CHILD).is_none() {
-            let output=std::process::Command::new("/bin/sh")
-                .args(["-c",r#"current=$(ulimit -S -n) || exit 1
+            const TEST: &str = concat!(
+                "container::saved::tests::reservations::pressure::",
+                "eight_large_groups_rotate_and_reselect_with_all_leases_live"
+            );
+            let output = crate::guard::children::output(
+                std::process::Command::new("/bin/sh")
+                    .args([
+                        "-c",
+                        r#"current=$(ulimit -S -n) || exit 1
 if [ "$current" = unlimited ] || [ "$current" -gt 256 ]; then
     ulimit -S -n 256 || exit 1
 fi
-exec "$@""#,"ito-fs"])
-                .arg(std::env::current_exe().expect("test executable"))
-                .arg("--exact")
-                .arg("container::saved::tests::reservations::pressure::eight_large_groups_rotate_and_reselect_with_all_leases_live")
-                .arg("--nocapture")
-                .env(CHILD,"1")
-                .output().expect("child");
+exec "$@""#,
+                        "ito-fs",
+                    ])
+                    .arg(std::env::current_exe().expect("test executable"))
+                    .arg("--exact")
+                    .arg(TEST)
+                    .arg("--nocapture")
+                    .env(CHILD, "1"),
+            );
             assert!(output.status.success(), "{output:?}");
             assert!(
                 String::from_utf8_lossy(&output.stdout).contains("all groups closed"),

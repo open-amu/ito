@@ -135,6 +135,8 @@ fn kill(dir: &Path, cut: &str, base: &Manifest, payload: Option<&Payload>) {
         .collect::<Vec<_>>()
         .join(",");
     let module = module_path!().split_once("::").expect("crate").1;
+    #[cfg(unix)]
+    let quiet = crate::guard::children::before_spawn(|| {});
     let mut child = Command::new(env::current_exe().expect("test"))
         .arg("--exact")
         .arg(format!(
@@ -148,6 +150,8 @@ fn kill(dir: &Path, cut: &str, base: &Manifest, payload: Option<&Payload>) {
         .stdout(Stdio::piped())
         .spawn()
         .expect("child");
+    #[cfg(unix)]
+    drop(quiet);
     let _gate = child.stdin.take().expect("hold stdin");
     let stdout = child.stdout.take().expect("child signal");
     let (tx, rx) = mpsc::sync_channel(1);

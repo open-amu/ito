@@ -16,6 +16,13 @@ use ito_ports::{
 };
 use std::{fs, path::PathBuf};
 
+#[cfg(unix)]
+impl Container {
+    pub(crate) fn inherited_directory(&self) -> File {
+        self.directory.try_clone().expect("duplicate on fork")
+    }
+}
+
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {
