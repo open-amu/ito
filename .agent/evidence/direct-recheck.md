@@ -46,3 +46,21 @@ The initial eleven cases passed alongside ten existing direct playback, queueing
 
 These cases cover orderly interruption. They do not simulate power loss, physical media
 removal, concurrent changes to every checked byte, external peers or another operating system.
+
+## Renewal between sweep and admission
+
+2027-01-02, base ea886e44. Native Linux ext4 replay in run 53270758506 failed
+with `audit: Storage(Unauthorized)` after a paused request survived shutdown.
+The job did not record the thread order. On macOS arm64 native debug the
+[ordered regression](../../crates/ito-profile/src/playback/tests/completion/direct/recheck/interruption.rs)
+reproduced the same result at the same lookup. Stop the coordinator after its
+sweep, renew the grant, run the old check to exit, then resume admission.
+On the base the new call harvested the old refusal and the coordinator
+failed the entire profile. The scan would have discarded the same refusal.
+
+With shared retirement the old client is still denied, the duplicate request
+keeps its version and the renewed check commits exactly one revision. The
+task stays paused and writerless. The media ledger returns to zero after
+physical release. Terminal store failures and panics still prevent replacement.
+The 21 direct recheck, worker and exit cases passed. The original shutdown
+case and forced order each passed 20 consecutive runs with one test thread.

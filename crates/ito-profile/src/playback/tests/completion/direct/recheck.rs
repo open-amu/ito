@@ -8,7 +8,12 @@ use std::sync::mpsc::{Receiver, SyncSender};
 fn gate(app: &ProfileClient) -> (Receiver<()>, SyncSender<()>) {
     let (started, held) = sync_channel(0);
     let (release, wait) = sync_channel(0);
-    *app.shared.playback.1.lock().expect("recheck hook") = Some(Box::new(move || {
+    *app.shared
+        .playback
+        .1
+        .after_hash
+        .lock()
+        .expect("recheck hook") = Some(Box::new(move || {
         started.send(()).expect("piece verified");
         wait.recv_timeout(TIMEOUT).expect("release");
     }));

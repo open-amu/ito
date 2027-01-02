@@ -6,6 +6,7 @@ mod direct;
 pub(crate) use demand::Demand;
 mod open;
 mod reader;
+mod retirement;
 mod sharing;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -68,31 +69,11 @@ enum WorkerSlot {
     Failed,
 }
 
-impl WorkerSlot {
-    // The outer result certifies the join. A normal return, even an
-    // operation error, means the worker has given back its physical leases.
-    fn join(self) -> Result<Result<(), ProfileError>, ProfileError> {
-        match self {
-            Self::Idle => Ok(Ok(())),
-            Self::Stopping => Err(StoreFailure::Busy.into()),
-            Self::Failed => Err(ProfileError::Thread),
-            Self::Active(worker) => {
-                worker.wake.close();
-                worker.join.join().map_err(|_| ProfileError::Thread)
-            }
-        }
-    }
-
-    fn reap(&mut self) -> Result<(), ProfileError> {
-        if matches!(self, Self::Active(worker) if worker.join.is_finished()) {
-            // A panic must leave this registration unusable even after
-            // another client attempts to open a new reader.
-            let result = std::mem::replace(self, Self::Failed).join()?;
-            *self = Self::Idle;
-            return result;
-        }
-        Ok(())
-    }
+#[cfg(test)]
+#[derive(Default)]
+struct RecheckHooks {
+    after_hash: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    after_sweep: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// One registration per live session or direct group. The session joins its worker
@@ -102,7 +83,7 @@ impl WorkerSlot {
 #[derive(Default)]
 pub(crate) struct Readers(
     Mutex<BTreeMap<u64, PlaybackRegistration>>,
-    #[cfg(test)] Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)] RecheckHooks,
 );
 
 impl Readers {
@@ -144,11 +125,7 @@ impl Readers {
             if let WorkerSlot::Active(worker) = &previous.worker {
                 worker.wake.finish(StoreFailure::Busy);
             }
-            if let Err(error) = previous.worker.join()?
-                && Shared::terminal(&error)
-            {
-                return Err(error);
-            }
+            previous.worker.retire()?;
         }
         Ok(())
     }
@@ -188,7 +165,7 @@ impl Readers {
         // driver and guards. Do not hold this lock through the join.
         let worker = std::mem::replace(&mut session.worker, WorkerSlot::Stopping);
         drop(sessions);
-        let result = worker.join();
+        let result = worker.retire();
         let retired = self
             .0
             .lock()
@@ -198,9 +175,6 @@ impl Readers {
         // No reader will reopen on this registration. Playback::close
         // clears the leases before cancelling native requests. The same
         // driver still owns any outstanding cancellations through drain.
-        match result? {
-            Err(error) if Shared::terminal(&error) => Err(error),
-            Ok(()) | Err(_) => Ok(()),
-        }
+        result
     }
 }

@@ -8,6 +8,13 @@ for complete inherited groups. Revoke completion on damage. Allow
 [replacement](replacing-missing-files.md) only while the new execution
 is unsent and the original claim and owner remain authorized.
 
+A completed direct worker retires under the same rule whether the coordinator
+sweeps it or the next admission finds it first. Its operation can fail under an
+old grant. Check the successor independently. Never transfer a grant or accept
+a prior hash from that refusal. A panic or terminal store failure still blocks
+admission. A reader on a continuing writer still sees its previous error once.
+See the [renewal regression](../evidence/direct-recheck.md#renewal-between-sweep-and-admission).
+
 For a partial selection, require a fresh paused picker and a full scan.
 The first generation can have this obligation without an earlier meter.
 A lost creation still requires proof. Never turn an unsuccessful pin into

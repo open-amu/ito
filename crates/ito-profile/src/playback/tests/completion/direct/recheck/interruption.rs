@@ -88,6 +88,93 @@ fn shutdown_keeps_the_request_and_reopen_verifies_again_even_when_paused() {
 }
 
 #[test]
+fn a_renewed_recheck_cannot_inherit_the_previous_workers_refusal() {
+    let (_sessions, temp, host, app) = profile();
+    let task = complete(&app);
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+    let (host, app) = reopen(&temp);
+    app.pause(task, None).expect("pause");
+
+    // A worker can finish between the sweep and the next admission.
+    // Force that order using the real registry, store and coordinator.
+    use ito_ports::watch::WatchStore;
+    let (started, held) = sync_channel(0);
+    let (release, wait) = sync_channel(0);
+    *app.shared.playback.1.after_sweep.lock().expect("hook") = Some(Box::new(move || {
+        started.send(()).expect("swept");
+        wait.recv_timeout(TIMEOUT).expect("admit");
+    }));
+    app.shared.store.wake();
+    held.recv_timeout(TIMEOUT).expect("swept");
+    let version = app.recheck(task).expect("request");
+    let pending = app.task(task).expect("pending");
+    assert!(pending.recheck_requested());
+    let renewed = host.client(app.scope.principal).expect("renew");
+    app.shared
+        .playback
+        .start_recheck(&app.shared, app.scope, &pending)
+        .expect("old worker");
+    eventually(|| app.shared.playback.idle(task));
+    assert_eq!(app.task(task), Err(StoreFailure::Unauthorized.into()));
+    assert_eq!(renewed.task(task), Ok(pending.clone()));
+    assert_eq!(renewed.recheck(task), Ok(version));
+    release.send(()).expect("admit");
+    let result = finished(&renewed, task);
+    assert_eq!(result.desired(), Desired::Paused);
+    assert_eq!(result.execution(), pending.execution());
+    assert_eq!(result.control_version(), version);
+    assert_eq!(result.revision().get(), pending.revision().get() + 1);
+    assert!(!result.recheck_requested());
+    assert_eq!(result.completion(), Some(AllVerified));
+    assert!(result.writers().is_empty());
+    // Commit precedes physical release. Check the exact balance at retirement.
+    eventually(|| !renewed.shared.playback.reading_direct(task));
+    assert_eq!(renewed.shared.scheduler.playback_bytes(), Ok(0));
+    assert_eq!(app.task(task), Err(StoreFailure::Unauthorized.into()));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn a_direct_successor_cannot_replace_a_panicked_worker_or_lose_a_terminal_error() {
+    let (_sessions, temp, host, app) = profile();
+    let task = complete(&app);
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+    let (host, app) = reopen(&temp);
+    let record = app.task(task).expect("retired");
+    let group = Group {
+        task,
+        scope: app.scope,
+        selection: record.direct_playback().expect("selection"),
+        control_version: record.control_version(),
+        direct: true,
+    };
+    for failure in [
+        StoreFailure::Corrupt.into(),
+        StoreFailure::Closed.into(),
+        StoreFailure::WrongEpoch.into(),
+        ProfileError::Thread,
+    ] {
+        let error = failure.clone();
+        let join = thread::spawn(move || {
+            if error == ProfileError::Thread {
+                panic!("worker lost");
+            }
+            Err(error)
+        });
+        eventually(|| join.is_finished());
+        let mut slot = WorkerSlot::Active(PlaybackWorker {
+            group,
+            wake: Arc::default(),
+            join,
+        });
+        assert_eq!(slot.reap(), Err(failure));
+        assert!(matches!(slot, WorkerSlot::Failed));
+    }
+    assert_eq!(app.task(task), Ok(record));
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+}
+
+#[test]
 fn revoking_the_caller_before_commit_cannot_consume_the_request() {
     let (_sessions, temp, host, app) = profile();
     let task = complete(&app);
