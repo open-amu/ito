@@ -109,7 +109,7 @@ pub(crate) fn reselect_writer(
         assert_eq!(current.confirmed_selection(), task.confirmed_selection());
         let input = app.selection_input(&current, files)?;
         let root = app.shared.output(task_id)?.root;
-        match app.shared.files(&root).select(request, input) {
+        match app.shared.files(&root).select(request.clone(), input) {
             Err(ito_runtime::ServiceError::Storage(ito_ports::store::StoreFailure::StalePlan))
                 if app.task(task_id)?.revision() != current.revision() =>
             {

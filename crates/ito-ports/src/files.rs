@@ -27,16 +27,22 @@ pub(crate) use manifest::portable;
 pub use payload::{Payload, PayloadLease, PayloadRoot};
 pub use preference::FilePreference;
 pub use read::ManagedRead;
-pub use saved::{PayloadNames, SavedFile};
-pub use selection::{
-    MAX_SLOTS, SelectionAdmission, SelectionInput, SelectionOrigin, SelectionStore,
+pub use saved::{MaterializationStore, PayloadNames, SavedFile};
+
+/// Maximum hot file handles in one session before process-level reductions.
+/// Membership is independent of the number of files held open.
+pub const OPEN_FILES: usize = if cfg!(any(target_os = "android", target_os = "ios")) {
+    32
+} else {
+    128
 };
+pub use selection::{SelectionAdmission, SelectionInput, SelectionOrigin, SelectionStore};
 pub use store::{FileStore, ManagedDriver, ManifestHeader};
 
 use crate::store::{ProfileId, StoreFailure};
 pub use manifest::{
-    Artifact, FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_KEY_BYTES, MAX_PATH_BYTES, MAX_TARGETS,
-    Manifest, Target, check_keys, device_name,
+    Artifact, FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_KEY_BYTES, MAX_PATH_BYTES, Manifest,
+    Target, check_keys, device_name,
 };
 
 /// A verified read handle. Drop cancels without a final audit.

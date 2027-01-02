@@ -15,7 +15,9 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 种子、种子标题 | `Torrent`, `TaskTitle` | Parsed input and the bounded display name retained after release | No authority over a path |
 | 文件选择、首次选集 | `FileChoice`, `InitialSelection` | All payloads or explicit file IDs in canonical order, admitted with creation | The first group is pending until read back |
 | 清理后的文件名 | `TorrentNames`, `FileName`, `names`, `clean`, `canonical_encoding` | Portable title and relative names in native payload order, decoded from the canonical charset label when needed | Padding has no user file |
-| 保存名、实际位置 | `SavedFile`, `saved_path`, `missing`, `PayloadNames` | A relative spelling and native object number under the registered output root. The application sees the absolute path when it fits | Never an alternative to the stamp or permission to follow a new writer |
+| 句柄余量、同时打开的文件 | `OPEN_FILES`, `OpenFiles`, `file_headroom`, `configure_files` | Platform hot-handle limit per group and the shared surplus across output roots | No member or boundary limit |
+| 预留、首次建文件 | `MaterializationStore`, `materialize`, `SavedFile::inode` | Confirm a stamped empty object under the live claim before writing bytes | No replacement of a confirmed member or permission to follow a foreign name |
+| 保存名、实际位置 | `SavedFile`, `saved_path`, `missing`, `PayloadNames` | A relative spelling and optional confirmed native object number under the registered output root. The application sees the absolute path when it fits | Never an alternative to the stamp or permission to follow a new writer |
 | 保存目录 | `register_lineage`, `register_downloads`, `open_downloads`, `UnsupportedLayout`, `create_hidden_file`, `create_hidden_directory`, `payload_units` | Create only the final private component on first use. The output root bounds the usable path length | A lost registered root must not be replaced |
 | 外部路径长度 | `Root::fits_output` | An observed relative name fits the native absolute path limit with the current root | No permission to open or replace an object. An overlong path does not prove absence |
 | 同目录查找 | `entries`, `locate` | Walk one pinned directory for a renamed member, checking the original identity | No recursive search or trust in the name |
@@ -31,7 +33,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 容器、清单、目标、产物 | `Container`, `Manifest`, `Target`, `Artifact` | The private directory and every file one execution may touch | |
 | 文件占用、写租约 | `Files`, `WriteLease` | Reserve the group per execution and hold handles while authorized | |
 | 写句柄、读句柄 | `WriteHandle`, `ReadHandle` | The driver holds the whole write group. A read handle pins a payload or a whole read group | A writer is a binding |
-| 固定文件长度 | `payload_length`, `boundary_length` | Length reported by the installed descriptor. Audit all pins after collecting a run past EOF | Unknown length requires a read. Length never proves possession |
+| 固定文件长度 | `payload_length`, `boundary_length` | Length on the held or identity-checked reopened handle, zero for an uncreated reservation. Audit all pins after collecting a run past EOF | Unknown length requires a read. Length never proves possession |
 | 原文件核验 | `check_pins` | Audit the base and installed group against the original pins without transferring data | A successful audit cannot certify closure |
 | 排空、排空租约 | `Drain`, `DrainLease` | Exclusive group lock after every handle is gone. The release commit rechecks group and stop proof | |
 | 等待文件组审计 | `GroupClosure`, `try_close_for_retirement` | After sync and writeback join, retain the original pins for another audit if the root is unavailable | Never grants another transfer or proves closure |
@@ -51,7 +53,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 布局条目、载荷区段 | `LayoutEntry`, `FileSpan` | Payload or padding in content order. Only payload is selectable | Padding takes offsets but has no identity |
 | 选集、选集版本 | `Selection`, `SelectionVersion` | Files chosen from one content manifest and their concurrency version | Separate from control version and revision |
 | 提交选集、选集输入 | `Select`, `SelectionInput` | Command header with a verified layout and target set | Not a driver confirmation |
-| 选集依据、派发前选集 | `SelectionOrigin`, `before_dispatch`, `preselected` | The first choice may use the stored content identity before a binding exists. A bound choice uses the writer's verified layout | Accepting a choice grants neither dispatch nor payload access |
+| 选集依据、派发前选集 | `SelectionOrigin`, `before_dispatch`, `Task::rebuild_preselection` | The first choice may use the stored content identity before a binding exists. A bound choice uses the writer's verified layout | Accepting a choice grants neither dispatch nor payload access |
 | 派发前改选 | `replace_before_dispatch`, `superseded` | A paused task can replace an explicit choice before the first dispatch. Earlier versions keep their own receipts and claims but cannot receive priority readback | Neither a rejection nor a confirmation |
 | 待放回的文件 | `DeliverySnapshot::displaced`, `displaced_files`, `dispatch_returned` | Last choice refused before a send for missing files. A successor with no newer choice can inherit it after the files return | No grant for the previous execution |
 | 继承选集 | `Stage::Inherited` | A retired writer's files remain the default for its unsent successor. Its first explicit choice or first dispatch fixes the new execution's initial version | No new user command or priority readback |

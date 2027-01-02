@@ -92,65 +92,71 @@ impl<S: SourceStore, F: FileRoot> Sources<'_, S, F> {
         let files = self.files;
         let vault = self.vault;
         let extra = batch_bytes(sources)?;
-        files.with_targets(request, targets, extra, metainfo, |command, root| {
-            let prepare = || {
-                files.store.prepare_sourced_files(
-                    request,
-                    root,
-                    targets.to_vec(),
-                    metainfo.map(MetainfoBytes::content_id),
-                )
-            };
-            let admission = prepare()?;
-            let binding = |task| SourceBinding {
-                profile: files.history.profile,
-                task,
-                source: command.download.source,
-            };
-            if let Admission::Replay(receipt) = admission {
-                let owner = binding(receipt.task);
-                let tag = vault.tag(owner, sources)?;
-                return self.replay(request.scope, receipt, sources, owner, tag);
-            }
-            let plan = files.plan(command, admission)?;
-            let owner = binding(plan.next().execution().task);
-            let tag = vault.tag(owner, sources)?;
-            let sealed = self.seal(owner, sources, tag)?;
-
-            // A keychain prompt can outlive the grant or a competing create.
-            // Resolve both before allocating any directory. Commit still
-            // rechecks the reservation and claim after filesystem access.
-            let current = prepare()?;
-            if let Admission::Replay(receipt) = current {
-                drop(sealed);
-                return self.replay(request.scope, receipt, sources, owner, tag);
-            }
-            if files.plan(command, current)? != plan {
-                return Err(StoreFailure::StalePlan.into());
-            }
-            let manifest = files.prepare_manifest(targets, root)?;
-            match files.store.commit_sourced_files(
-                request,
-                plan,
-                manifest,
-                sealed,
-                metainfo.cloned(),
-            ) {
-                Ok(receipt) => Ok(receipt),
-                Err(StoreFailure::RequestConflict) => {
-                    // Another copy can win under a new reservation while the
-                    // root prepares its group. Recheck the original command,
-                    // root and targets once. Never retry a write here.
-                    if let Admission::Replay(receipt) = prepare()?
-                        && receipt.task != owner.task
-                    {
-                        return self.replay(request.scope, receipt, sources, owner, tag);
-                    }
-                    Err(StoreFailure::RequestConflict.into())
+        files.with_targets(
+            request.clone(),
+            targets,
+            extra,
+            metainfo,
+            |command, root| {
+                let prepare = || {
+                    files.store.prepare_sourced_files(
+                        request.clone(),
+                        root,
+                        targets.to_vec(),
+                        metainfo.map(MetainfoBytes::content_id),
+                    )
+                };
+                let admission = prepare()?;
+                let binding = |task| SourceBinding {
+                    profile: files.history.profile,
+                    task,
+                    source: command.download.source,
+                };
+                if let Admission::Replay(receipt) = admission {
+                    let owner = binding(receipt.task);
+                    let tag = vault.tag(owner, sources)?;
+                    return self.replay(request.scope, receipt, sources, owner, tag);
                 }
-                Err(error) => Err(error.into()),
-            }
-        })
+                let plan = files.plan(command, admission)?;
+                let owner = binding(plan.next().execution().task);
+                let tag = vault.tag(owner, sources)?;
+                let sealed = self.seal(owner, sources, tag)?;
+
+                // A keychain prompt can outlive the grant or a competing create.
+                // Resolve both before allocating any directory. Commit still
+                // rechecks the reservation and claim after filesystem access.
+                let current = prepare()?;
+                if let Admission::Replay(receipt) = current {
+                    drop(sealed);
+                    return self.replay(request.scope, receipt, sources, owner, tag);
+                }
+                if files.plan(command, current)? != plan {
+                    return Err(StoreFailure::StalePlan.into());
+                }
+                let manifest = files.prepare_manifest(targets, root)?;
+                match files.store.commit_sourced_files(
+                    request.clone(),
+                    plan,
+                    manifest,
+                    sealed,
+                    metainfo.cloned(),
+                ) {
+                    Ok(receipt) => Ok(receipt),
+                    Err(StoreFailure::RequestConflict) => {
+                        // Another copy can win under a new reservation while the
+                        // root prepares its group. Recheck the original command,
+                        // root and targets once. Never retry a write here.
+                        if let Admission::Replay(receipt) = prepare()?
+                            && receipt.task != owner.task
+                        {
+                            return self.replay(request.scope, receipt, sources, owner, tag);
+                        }
+                        Err(StoreFailure::RequestConflict.into())
+                    }
+                    Err(error) => Err(error.into()),
+                }
+            },
+        )
     }
 }
 

@@ -10,7 +10,7 @@ mod verification;
 
 use super::{DriverError, Live, Result, Selection, TicketPolicy};
 use crate::backend::audit::AuditRetry;
-use ito_ports::files::{MAX_TARGETS, ManagedPayload, ManagedWrite};
+use ito_ports::files::{ManagedPayload, ManagedWrite};
 use ito_ports::store::StoreFailure;
 use refusal::Refusal;
 use std::time::Instant;

@@ -6,7 +6,7 @@ use crate::ServiceError;
 use ito_domain::{ManifestId, TaskId};
 use ito_ports::{
     acceptance::Scope,
-    files::{FileRoot, FileStore, MAX_SLOTS, PayloadRoot},
+    files::{FileRoot, FileStore, PayloadRoot},
     sources::{MAX_METAINFO_BYTES, MetainfoBytes, MetainfoLayout, MetainfoPlan},
     store::StoreFailure,
 };
@@ -17,8 +17,7 @@ pub type LocatedFiles = ito_ports::sources::FileListing<Vec<(ito_domain::FileId,
 
 impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
     /// Read names and progress under the same exclusive bulk-read budget
-    /// as registration. One set of up to 8192 paths, at most 1024 bytes
-    /// each, may be materialized at a time. The caller owns the result.
+    /// as registration. Only one complete layout can be enumerated at a time. The caller owns the result.
     pub fn file_listing(
         &self,
         scope: Scope,
@@ -35,7 +34,15 @@ impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
         let Some(list) = self.store.file_listing(scope, task)? else {
             return Ok(None);
         };
-        let locations = if let Some((base, allocated)) = list.locations {
+        let locations = if let Some((base, mut allocated)) = list.locations {
+            // A reserved spelling grants no read authority. Until storage
+            // confirms the first inode there is no missing file to report.
+            allocated.retain(|member| {
+                member
+                    .saved
+                    .as_ref()
+                    .is_none_or(|file| file.inode.is_some())
+            });
             let paths = self.root.locate(&base, &allocated)?;
             if paths.len() != allocated.len() {
                 return Err(StoreFailure::InvalidPlan.into());
@@ -107,7 +114,7 @@ impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
     ) -> Result<(), SourceAdmissionError> {
         self.check_scope(scope)?;
         // Charge before asking the extractor to materialize a full layout.
-        let bytes = MAX_SLOTS
+        let bytes = super::ENVELOPE_TOKENS
             .checked_mul(LAYOUT_SLOT_BYTES)
             .and_then(|size| size.checked_add(size_of::<MetainfoPlan>()))
             .ok_or(StoreFailure::OutOfRange)?;

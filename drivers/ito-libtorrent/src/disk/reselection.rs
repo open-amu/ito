@@ -5,8 +5,8 @@ mod exchange;
 mod staged;
 
 use super::{
-    MAX_TARGETS, ManagedDisk, ManagedPayload, ManagedWrite, PayloadInstallation, Result, Routes,
-    Selection, StoreFailure,
+    ManagedDisk, ManagedPayload, ManagedWrite, PayloadInstallation, Result, Routes, Selection,
+    StoreFailure,
 };
 use staged::Staged;
 use std::task::Poll;
@@ -67,9 +67,6 @@ impl<W: ManagedWrite> ManagedDisk<W> {
     /// Enter only after the owner fences the old native session. No normal
     /// transfer may race copying from the old group to the boundary file.
     pub(crate) fn begin_reselection(&mut self, selection: &Selection) -> Result<()> {
-        if selection.files().len() > MAX_TARGETS {
-            return Err(StoreFailure::OutOfRange);
-        }
         let next = Routes::new(&self.manifest, selection)?;
         let previous = match std::mem::replace(&mut self.mapping, Mapping::Detached) {
             Mapping::Installed(previous) => previous,

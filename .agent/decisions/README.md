@@ -28,7 +28,7 @@ decided, why, and what would justify opening it again.
 | [torrent-names](torrent-names.md) | Bind portable names to native slots and retain only the title on release |
 | [list-updates](list-updates.md) | One managed list position through paging, pruning and transient observations |
 | [managed-waits](managed-waits.md) | One deadline per admission, renewable custody only on verified delivery |
-| [no-direct-reads](no-direct-reads.md) | Read alerts for live writers and verified, pinned groups after retirement |
+| [no-direct-reads](no-direct-reads.md) | Use the writer's verified read slot, then a pinned group after retirement |
 | [reads-through-own-handles](reads-through-own-handles.md) | All driver I/O goes through file handles that Ito verified |
 | [playback-decision-reuse](playback-decision-reuse.md) | One successful authorization is reused while the store is unchanged |
 | [playback-target](playback-target.md) | The 10% p95 target stays, 16 KiB pieces are only recorded |
@@ -48,7 +48,7 @@ decided, why, and what would justify opening it again.
 | [managed-uploads](managed-uploads.md) | Persist an application goal independently of a writer grant and retain the first proven stop |
 | [read-only-seeding](read-only-seeding.md) | Keep completed-task handoff off after an inconclusive download comparison |
 | [session-slots](session-slots.md) | Separate read-only capacity from download admission and writer proof |
-| [session-connections](session-connections.md) | Choose the single-session ceiling with a mixed-source test. Stop at the disk watermark even inside a receive |
+| [session-connections](session-connections.md) | Default to 100 connections per desktop task and 500 total. Cap each task at 200 independently of disk pressure |
 | [throughput-claims](throughput-claims.md) | No public throughput claim before the judged comparison |
 | [private-tracker-switch](private-tracker-switch.md) | Keep one site per private writer through verified withdrawal and a fresh grant |
 | [tracker-renewal](tracker-renewal.md) | A disconnected replacement route can request fresh candidates after the station minimum and a local floor |

@@ -9,6 +9,8 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 网络策略、网络策略版本 | `NetworkPolicy`, `NetworkVersion` | Profile-wide policy within one store epoch, closed at first. The version also covers changed conditions | Leaves task intent and revisions alone |
 | 网络设置、网络预算、网络条件 | `NetworkSettings`, `NetworkLimits`, `NetworkConditions` | Allowed capabilities, a finite connection total and an optional positive rate per direction. Conditions can only narrow them | Zero never means unlimited |
 | 不限速 | `NetworkLimits::download`, `NetworkLimits::upload` | An absent profile rate leaves that direction unlimited. Task ceilings still apply | A closed network has no budget |
+| 原始文件布局 | `Members`, `site_only`, `ITO_LT_FILE_PAGE`, `ENVELOPE_TOKENS` | Keep private classification and hidden link slots across native priority pages | Never turn a link into a file |
+| 舍弃的来源 | `SourceList::discarded` | Count sources omitted from the retained list | No permission to use a rejected destination |
 | 空闲句柄 | `free_handles` | Free descriptor slots below the soft limit at open. Count at most demand within the first 8,192 slots | No reservation or equivalent ceiling on Windows |
 | 文件占用、可分配的连接数 | `pinned_payloads`, `connection_capacity` | Count open and pending pins including readers and replacement groups before dividing the remaining headroom | Neither a lease nor an OS reservation |
 | 句柄限额 | `NetworkLimits::handle_limit`, `with_handle_limit` | A smaller usable connection total to preserve file and host headroom | Cannot grant a socket |
@@ -28,7 +30,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 网络下发、网络序号、网络记录 | `NetworkAction`, `NetworkSequence`, `NetworkRecord` | Absolute setting for a binding, sent in order: awaiting readback, verified, or proof lost | Changed sources need a new sequence too |
 | 网络下发阶段 | `NetworkStage` | A preparation installs the safe overlap only. An activation cites a published preparation | Separate from having a readback |
 | 历史网络准备、历史网络激活 | `HistoricalPreparation`, `HistoricalActivation`, `NetworkPolicy::evaluate_historical` | Preserve an earlier listener requirement, connection or physical rate ceiling for inspection | Never confirm or widen a historical send |
-| IPv6 下发历史 | `Ipv6History` | All sends requiring the former listener rule precede the first direct IPv6 preparation | Across bindings and restored epochs |
+| IPv6 下发历史 | `Cutover::prior` | Classify historical authorizations by store epoch and sequence before applying current listener and grant rules | Across bindings and restored epochs |
 | 网络回读、网络核实阶段 | `NetworkReadback`, `NetworkPhase` | Links the action, physical resources and the current result | A sent reply does not prove effect |
 | 网络会话端口、网络会话计划 | `NetworkDriver`, `NetworkSessionStore`, `SessionPlan` | The driver applies or inspects. The store checks the binding and send right against the full prior state | Not task control |
 | 网络采样目标、网络查询结果 | `NetworkTarget`, `NetworkInspection` | Fix binding, control version and last sequence before sampling. Results separate unknown, contradiction, readback and a retired action | Unknown grants no resend |
@@ -56,7 +58,7 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 
 | Chinese | Code | Meaning | Not |
 |---|---|---|---|
-| 元信息 | `Metainfo`, `MetainfoBytes`, `MAX_METAINFO_BYTES` | Original encoded info and optional piece layers in a bounded, routing-free envelope | Neither discovery endpoints nor a metadata supplement |
+| 元信息 | `Metainfo`, `MetainfoBytes`, `MAX_METAINFO_BYTES` | Original encoded info and optional piece layers in a bounded envelope. Inner addresses never grant routing authority | Neither discovery endpoints nor a metadata supplement |
 | 联网标识 | wire topic, `info_hash` | First outbound handshake, tracker and DHT identity. Use v1 when present, otherwise the first 20 bytes of v2 | Never proves content identity or file ownership |
 | 内容标识 | `ContentId`, `content_id` | v1 info-hash, v2 info-hash or both for a hybrid torrent | Neither the digest of the envelope nor a host source ID |
 | 元信息布局 | `MetainfoLayout` | Derive the layout and immutable bytes from one trusted extraction for a legacy task | No independent host-supplied file list |
@@ -93,13 +95,13 @@ See [naming.md](../naming.md) for the rules. "Not" lists what must not be confus
 | 公告状态、公告失败 | `AnnounceStatus`, `DiscoveryIssue::Site` | The latest definite results by slot on this route contain failures and no success. Locked keys take precedence until authenticated again | A deferred or cancelled attempt proves neither success nor failure |
 | 跟踪器客户端、跟踪器传输驱动 | `TrackerClient`, `TrackerDriver`, `TrackerIdentity` | The client announces as authorized. The driver supplies handshake identity and takes numeric candidates | No credentials on the native interface |
 | 对等协议加密、跟踪器 TLS | peer protocol encryption, HTTPS tracker | Protect peer connections and tracker connections | Verified separately |
-| 发现会话、发现端口 | `DiscoverySession`, `discovery_port` | DHT sessions per address family in one profile and driver instance, and their UDP ports | Hold no task files and no transfer slots |
+| 发现会话、发现端口 | `DiscoverySession`, `DiscoveryStatus::port` | DHT sessions per address family in one profile and driver instance, and their UDP ports | Hold no task files and no transfer slots |
 | 查询许可、端口公告许可 | `DiscoveryGrant` | Lifetime of a client lookup or one explicit port advertisement per topic and family. Return it before losing the listener | A replacement never inherits a token or a late answer |
 | 引导解析 | `BootstrapDns`, `DnsReply` | A complete family-checked system reply can serve both DHT families. Tracker destinations stay IPv4 | A custom resolver never falls back to the system |
 | 共用发现服务 | `PublicDiscovery`, `DiscoveryConfig`, `discovery::service::Service`, `Permit`, `DhtStatus`, `dht_authorized` | One profile's bounded DHT workers, one per enabled family, held only while a grant needs them | Never connects a peer or owns a torrent |
 | 引导探测 | `bootstrap::Probe`, `BootstrapRoute` | Resolve a bounded list and sample the local address once for a network generation | Address evidence expires independently of task authority |
 | 引导节点、出站过滤 | `bootstrap::Bootstrap`, `dht_bootstrap`, bootstrap node, egress filter | First DHT contacts, and the address check before every send | An empty bootstrap list is not an egress limit |
-| 传输会话、传输端口 | transfer session, `transfer_port` | The managed torrent session of an active task and its verified listen port | Not the discovery port |
+| 传输会话、传输端口 | transfer session, `Announce::port` | The managed torrent session of an active task and its verified listen port | Not the discovery port |
 | 环回种源、传输授权 | `LoopbackPeer`, `start_transfer` | Start a confirmed selection with an explicit loopback seed or an authorized tracked route | A magnet cannot authorize addresses or files |
 | 受控环回群组、群组观测 | `LoopbackSwarm`, `SwarmStatus` | Host-authorized local peers with their own rates and observed connections | Never addresses or trackers named by a magnet |
 | 接收背压 | `disk::Receive`, `DownloadPressure` | Stop accepting more network data when the disk work queue needs to drain. Resume on returned credit | A connection is not a disk reservation |

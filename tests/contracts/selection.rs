@@ -167,13 +167,13 @@ fn changing_sets_reuses_existing_objects_and_preserves_both_original_receipts() 
         &t.host,
         &t.root,
         &t.driver,
-        request,
+        request.clone(),
         t.input(initial.clone()),
         Ok,
     );
     assert_eq!(t.counts(), (1, 1, 1, 1));
     assert_eq!(
-        t.host.service.submit(request),
+        t.host.service.submit(request.clone()),
         Err(StoreFailure::InvalidPlan.into())
     );
     let next = initial
@@ -198,7 +198,9 @@ fn changing_sets_reuses_existing_objects_and_preserves_both_original_receipts() 
     verify_selection(&t.host, &t.root, &t.driver, t.request(4), t.input(last), Ok);
     let before = t.snapshot();
     assert_eq!(
-        t.host.files(&t.root).select(request, t.input(initial)),
+        t.host
+            .files(&t.root)
+            .select(request.clone(), t.input(initial)),
         Ok(receipt)
     );
     assert_eq!(

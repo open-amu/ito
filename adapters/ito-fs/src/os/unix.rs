@@ -164,7 +164,7 @@ pub(crate) fn sync_directory(directory: &File) -> Result<()> {
 }
 
 pub(crate) fn sync_file(file: &File) -> Result<()> {
-    file.sync_all().map_err(|_| StoreFailure::Unavailable)
+    file.sync_all().map_err(super::sync_failure)
 }
 
 pub(crate) fn lock_lease(lease: &File, mode: LeaseMode) -> Result<()> {

@@ -35,12 +35,15 @@ pub(super) fn check(
     if request.window.history != scope.history() {
         return Err(StoreError::WrongEpoch);
     }
-    if let Some(receipt) =
-        receipt::lookup(db, scope, request.command.id(), Some((request, deleting)))?
-    {
+    if let Some(receipt) = receipt::lookup(
+        db,
+        scope,
+        request.command.id(),
+        Some((request.clone(), deleting)),
+    )? {
         return Ok(Decision::Replay(receipt));
     }
-    let window = window::check(db, clock, request)?;
+    let window = window::check(db, clock, request.clone())?;
     match request.command {
         Command::Create(_) => quota::check_claim(db, scope.principal)?,
         Command::Pause(_)
@@ -61,7 +64,7 @@ pub(super) fn visible(db: &Connection, scope: Scope, task: TaskId) -> Result<Opt
 }
 
 pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Result<Admission> {
-    let window = match check(db, clock, input, false)? {
+    let window = match check(db, clock, input.clone(), false)? {
         Decision::Replay(receipt) => return Ok(Admission::Replay(receipt)),
         Decision::Fresh(window) => window,
     };
@@ -92,7 +95,7 @@ pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Res
 
 pub(super) fn verify(db: &Connection, input: Request, plan: &CommitPlan) -> Result<()> {
     let next = plan.next();
-    let (target, version, request) = match (input.command, plan.write()) {
+    let (target, version, request) = match (input.command.clone(), plan.write()) {
         (Command::Create(c), Write::Create(id, _))
             if c.request == *id && c.download == next.download() =>
         {

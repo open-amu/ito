@@ -40,24 +40,22 @@ fn independent_caps_cannot_confer_an_upload_policy() {
 #[test]
 fn preferred_files_are_a_canonical_subset_and_do_not_replace_the_selection() {
     use ito_domain::FileId;
-    use ito_ports::{
-        files::{FilePreference, MAX_TARGETS},
-        store::StoreFailure,
-    };
-    let all: Vec<_> = (1..=MAX_TARGETS as u64 + 1)
+    use ito_ports::{files::FilePreference, store::StoreFailure};
+    const PREVIOUS: usize = 256;
+    let all: Vec<_> = (1..=PREVIOUS as u64 + 1)
         .map(|n| FileId::new(n * 3).expect("file"))
         .collect();
-    let selected = &all[..MAX_TARGETS];
+    let selected = &all[..PREVIOUS];
     let first = [
         selected[0],
         selected[7],
         selected[8],
-        selected[MAX_TARGETS - 1],
+        selected[PREVIOUS - 1],
     ];
     let mut reversed = first;
     reversed.reverse();
     let order = FilePreference::new(selected, &reversed).expect("priority");
-    assert_eq!(FilePreference::new(selected, &first), Ok(order));
+    assert_eq!(FilePreference::new(selected, &first), Ok(order.clone()));
     assert_eq!(order.files(selected).expect("subset"), first);
     assert_eq!(FilePreference::from_bytes(order.bytes()), order);
     assert_eq!(
@@ -69,7 +67,7 @@ fn preferred_files_are_a_canonical_subset_and_do_not_replace_the_selection() {
         Err(StoreFailure::InvalidPlan)
     );
     assert_eq!(
-        FilePreference::new(selected, &all[MAX_TARGETS..]),
+        FilePreference::new(selected, &all[PREVIOUS..]),
         Err(StoreFailure::InvalidPlan)
     );
     assert_eq!(
@@ -78,10 +76,10 @@ fn preferred_files_are_a_canonical_subset_and_do_not_replace_the_selection() {
     );
     assert_eq!(
         FilePreference::new(&all, &[]),
-        Err(StoreFailure::OutOfRange)
+        Ok(FilePreference::default())
     );
     assert_eq!(
-        order.files(&selected[..MAX_TARGETS - 1]),
+        order.files(&selected[..PREVIOUS - 1]),
         Err(StoreFailure::InvalidPlan)
     );
     assert_eq!(
@@ -180,5 +178,34 @@ fn a_selection_or_tracker_header_alone_is_incomplete_even_when_clearing() {
         }),
     ] {
         assert!(!command.requires_attachment(), "{command:?}");
+    }
+}
+
+#[test]
+fn the_preference_round_trips_the_end_of_a_large_selection() {
+    use ito_domain::FileId;
+    use ito_ports::files::FilePreference;
+    for count in [257, 2000, 8192, 8193, 100000] {
+        let selected: Vec<_> = (1..=count).map(|n| FileId::new(n).expect("id")).collect();
+        let first = [selected[0], selected[selected.len() - 1]];
+        let order = FilePreference::new(&selected, &first).expect("both pages");
+        assert_eq!(order.bytes().len(), selected.len().div_ceil(8));
+        assert_eq!(
+            FilePreference::from_bytes(order.bytes()).files(&selected),
+            Ok(first.to_vec())
+        );
+        assert!(order.files(&selected[..selected.len() - 1]).is_err());
+        let mut extended = order.bytes().to_vec();
+        extended.push(0);
+        assert!(
+            FilePreference::from_bytes(&extended)
+                .files(&selected)
+                .is_err()
+        );
+        assert!(
+            FilePreference::from_bytes([0; 31])
+                .files(&selected)
+                .is_err()
+        );
     }
 }

@@ -7,7 +7,7 @@ use ito_ports::{
     acceptance::{Authorization, PrincipalId, Scope},
     checkpoint::CheckpointStore,
     control::{Child, Report},
-    files::{FileRoot, MAX_SLOTS, MAX_TARGETS, PayloadRoot},
+    files::{FileRoot, PayloadRoot},
     store::StoreFailure,
 };
 use std::{
@@ -20,6 +20,8 @@ use std::{
     thread,
 };
 
+const PAGE_WIDTH: usize = 256;
+const SLOTS: usize = 8193;
 const DATABASE: &str = "ITO_STOP_PAGE_DB";
 const TEST: &str = "stop::interrupted::a_killed_page_consumer_resumes_at_the_last_unseen_handle";
 
@@ -51,7 +53,7 @@ fn consume(path: &Path) {
         panic!("the first page must have committed");
     };
     assert_eq!(action.id.get(), read("ITO_STOP_ACTION"));
-    assert_eq!(offset, MAX_TARGETS);
+    assert_eq!(offset, PAGE_WIDTH);
     let outcome = Outcome::Stopping {
         offset,
         total: usize::try_from(read("ITO_STOP_COUNT")).expect("bounded total"),
@@ -82,8 +84,8 @@ fn kill_consumer(database: &Path, report: Report, grant: Authorization) {
     else {
         panic!("missing page");
     };
-    assert_eq!(offset, MAX_TARGETS);
-    assert_eq!(total, MAX_TARGETS + 2);
+    assert_eq!(offset, PAGE_WIDTH);
+    assert_eq!(total, PAGE_WIDTH + 2);
     assert_eq!(children.len(), 1);
     let member = children[0];
     assert!(member.drained());
@@ -139,14 +141,11 @@ fn a_killed_page_consumer_resumes_at_the_last_unseen_handle() {
     if let Some(path) = env::var_os(DATABASE) {
         return consume(Path::new(&path));
     }
-    let mut trial = Trial::new(admission::metadata(MAX_SLOTS), 64);
-    assert_eq!(trial.manifest.slot_count(), MAX_SLOTS);
-    let mut files = (1..=MAX_TARGETS as u64).map(file).collect::<Vec<_>>();
-    files.push(file(MAX_SLOTS as u64));
-    assert_eq!(
-        SelectionInput::new(trial.binding, trial.choose(&files)),
-        Err(StoreFailure::OutOfRange)
-    );
+    let mut trial = Trial::new(admission::metadata(SLOTS), 64);
+    assert_eq!(trial.manifest.slot_count(), SLOTS);
+    let mut files = (1..=PAGE_WIDTH as u64).map(file).collect::<Vec<_>>();
+    files.push(file(SLOTS as u64));
+    SelectionInput::new(trial.binding, trial.choose(&files)).expect("multi-page selection");
     let request = trial.request(2);
     let task = trial.confirm(&files[1..]);
     let receipt = trial
@@ -162,7 +161,7 @@ fn a_killed_page_consumer_resumes_at_the_last_unseen_handle() {
         .group(trial.host.history, &task)
         .expect("files");
     assert_eq!(choice.files(), &files[1..]);
-    assert_eq!(payloads.len(), MAX_TARGETS);
+    assert_eq!(payloads.len(), PAGE_WIDTH);
     let input = SelectionInput::new(trial.binding, choice).expect("full selection");
     let last_pin = trial
         .root
@@ -181,7 +180,7 @@ fn a_killed_page_consumer_resumes_at_the_last_unseen_handle() {
         .expect("grant");
     let first = StopPageRequest {
         offset: 0,
-        limit: MAX_TARGETS,
+        limit: PAGE_WIDTH,
     };
     let answer = trial.driver.control(action, first);
     let Outcome::Stopping {
@@ -194,7 +193,7 @@ fn a_killed_page_consumer_resumes_at_the_last_unseen_handle() {
     };
     assert_eq!(
         (*total, *offset, children.len()),
-        (MAX_TARGETS + 2, 0, MAX_TARGETS)
+        (PAGE_WIDTH + 2, 0, PAGE_WIDTH)
     );
     for (rank, child) in children.iter().enumerate() {
         assert_eq!(child.lifetime.get(), rank as u64 + 1);
@@ -210,7 +209,7 @@ fn a_killed_page_consumer_resumes_at_the_last_unseen_handle() {
     );
     assert_eq!(trial.host.files(&trial.root).release(task_id), Ok(false));
     let second = StopPageRequest {
-        offset: MAX_TARGETS,
+        offset: PAGE_WIDTH,
         limit: 1,
     };
     let page = trial.driver.inspect_control(action, second);
@@ -222,7 +221,10 @@ fn a_killed_page_consumer_resumes_at_the_last_unseen_handle() {
     // claims without granting another selection or advancing the stop cursor.
     let before = trial.db.totals();
     assert_eq!(
-        trial.host.files(&trial.root).select(request, input.clone()),
+        trial
+            .host
+            .files(&trial.root)
+            .select(request.clone(), input.clone()),
         Ok(receipt)
     );
     trial.client = trial.host.client(1);
@@ -240,7 +242,7 @@ fn a_killed_page_consumer_resumes_at_the_last_unseen_handle() {
         view.pending,
         Some(Pending::Inspect {
             action,
-            offset: MAX_TARGETS + 1
+            offset: PAGE_WIDTH + 1
         })
     );
     assert_eq!(trial.driver.inspect_control(action, first), answer);

@@ -21,7 +21,15 @@ fn tracker_registration_keeps_the_privacy_boundary_for_all_three_formats() {
         (format!("{tree}{files}{version}"), pieces),
         (format!("{tree}{version}"), ""),
     ] {
-        for (privacy, site) in [("", false), ("7:privatei0e", false), ("7:privatei1e", true)] {
+        for (privacy, site) in [
+            ("", false),
+            ("7:privatei0e", false),
+            ("7:privatei1e", true),
+            ("7:privatei00e", true),
+            ("7:private1:0", true),
+            ("7:privatele", true),
+            ("7:privatei-0e", true),
+        ] {
             let input = envelope(&layout, hashes, privacy);
             assert_eq!(validate_tracker_metainfo(input.as_bytes()), !site);
             assert_eq!(validate_private_metainfo(input.as_bytes()), site);
@@ -140,10 +148,10 @@ fn outer_sources_cannot_be_disguised_as_approved_sections_or_dictionary_values()
         "7:privatei-1e",
         "7:privatei2e",
         "7:private1:0",
-        "7:privatei1e7:privatei0e",
     ] {
-        assert!(!validate_metainfo(format!("d4:infod{field}ee").as_bytes()));
+        assert!(validate_metainfo(format!("d4:infod{field}ee").as_bytes()));
     }
+    assert!(!validate_metainfo(b"d4:infod7:privatei1e7:privatei0eee"));
     for invalid in [
         "de",
         "d4:infolee",

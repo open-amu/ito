@@ -196,3 +196,20 @@ fn epoch_history_is_seeded_once_for_creation_and_upgrade() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn repeated_opens_reuse_only_the_compiled_reference_and_recheck_live_guards() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let db = writer(&dir.path().join("current.db"), create_mode())?;
+    schema::check_objects(&db, schema::CURRENT)?;
+    db.execute_batch(
+        "DROP TRIGGER confirm_saved_file;
+                       CREATE TRIGGER confirm_saved_file BEFORE UPDATE ON saved_files
+                       BEGIN SELECT 1; END;",
+    )?;
+    assert!(matches!(
+        schema::check_objects(&db, schema::CURRENT),
+        Err(StoreError::UnsupportedFormat)
+    ));
+    Ok(())
+}

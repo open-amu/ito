@@ -37,9 +37,9 @@ impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
         targets: &[Target],
         metainfo: Option<&MetainfoBytes>,
     ) -> Result<Receipt, ServiceError> {
-        self.with_targets(request, targets, 0, metainfo, |command, root| {
+        self.with_targets(request.clone(), targets, 0, metainfo, |command, root| {
             let admission = self.store.prepare_files(
-                request,
+                request.clone(),
                 root,
                 targets.to_vec(),
                 metainfo.map(MetainfoBytes::content_id),

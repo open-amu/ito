@@ -67,10 +67,8 @@ pub(super) fn page(total: usize, request: StopPageRequest) -> Outcome {
     if offset >= total || request.limit == 0 {
         return Outcome::Unknown;
     }
-    let count = request
-        .limit
-        .min(ito_ports::files::MAX_TARGETS)
-        .min(total - offset);
+    // Bound one receipt, never the number of lifetimes it can report.
+    let count = request.limit.min(256).min(total - offset);
     let Some(end) = offset.checked_add(count) else {
         return Outcome::Unknown;
     };

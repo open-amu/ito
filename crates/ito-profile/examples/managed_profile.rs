@@ -1,7 +1,7 @@
 //! Offline commands and observations need no driver calls from the host.
 
 use ito_profile::{
-    Activity, AddOptions, ErrorAction, Filter, HostTaskId, ListUpdate, ManagedProfile,
+    Activity, AddOptions, ErrorAction, FileChoice, Filter, HostTaskId, ListUpdate, ManagedProfile,
     NetworkCapability, NetworkConditions, NetworkLimits, NetworkSettings, PrincipalId,
     ProfileError, ProfileOptions, QueueMove, ReadStatus, Session, SharingGoal, SharingPolicy,
     ShutdownState, TaskEdit, TaskLimits, Torrent, UploadState, WaitReason,
@@ -118,9 +118,9 @@ fn add_download(
     // The host supplies the original bytes for v1, v2 and hybrid torrents.
     // Ito selects the wire topic and retains the complete content identity.
     let torrent = Torrent::parse(TORRENT)?;
-    let [file] = torrent.files() else {
-        return Err("expected one selectable file".into());
-    };
+    // Padding and links have no selectable FileId. Choose the first
+    // payload for the reader, but submit the entire selection at once.
+    let file = torrent.files().first().ok_or("no selectable payload")?;
     // Persist a fresh UUID and the original input and options per addition.
     let key: HostTaskId = "54de75d0-3a58-4ca5-bbaf-189ebcc324f4".parse()?;
     save(&database.join("download"), key, TORRENT)?;
@@ -128,7 +128,7 @@ fn add_download(
     let receipt = client.add(
         key,
         &torrent,
-        AddOptions::default()
+        AddOptions::new(FileChoice::All)
             .output(downloads.clone())
             .sharing(upload.clone()),
     )?;
@@ -156,6 +156,8 @@ fn add_download(
     let files = client.files(receipt.task)?;
     assert_eq!(files[0].path, "a");
     assert!(files[0].selected && !files[0].missing);
+    // Larger selections can contain reservations with saved_path=None
+    // and missing=false until the first write creates a physical file.
     let saved = files[0].saved_path.as_ref().ok_or("missing output")?;
     assert!(saved.is_absolute() && saved.ends_with("downloads/a"));
     // An external player needs a completed file. The path proves no progress.

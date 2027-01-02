@@ -34,7 +34,7 @@ fn a_missing_or_replaced_payload_retires_the_unsent_choice_and_keeps_its_claim()
             let receipt = t
                 .host
                 .files(&t.root)
-                .select(request, input.clone())
+                .select(request.clone(), input.clone())
                 .expect("pending");
             let pending = t.snapshot();
             let (_, base, files) = t

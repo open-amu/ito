@@ -80,8 +80,8 @@ fn preferences_are_canonical_even_before_dispatch() {
         Err(StoreFailure::InvalidPlan.into())
     );
     assert_eq!(
-        app.preferred(&task, &[last; ito_ports::files::MAX_TARGETS + 1]),
-        Err(StoreFailure::OutOfRange.into())
+        app.preferred(&task, &[last; 257]),
+        Err(StoreFailure::InvalidPlan.into())
     );
     assert_eq!(app.task(id), Ok(task));
     assert_eq!(fixture::window(&app), before);

@@ -35,7 +35,7 @@ projections, events, receipts and witnesses.
 - Snapshots rebuild through legal transitions. Impossible facts are corruption.
 - Error text never contains SQL, paths or request values.
 
-Version 17 includes [larger checkpoints and metadata](../../adapters/ito-sqlite/migrations/057_import_limits.sql). [Task commands](../../adapters/ito-sqlite/migrations/051_task_commands.sql)
+Version 17 includes [larger checkpoints and metadata](../../adapters/ito-sqlite/migrations/057_import_limits.sql), [paged members](../../adapters/ito-sqlite/migrations/058_file_members.sql), [reservations](../../adapters/ito-sqlite/migrations/059_named_members.sql) and [deletion evidence](../../adapters/ito-sqlite/migrations/060_member_evidence.sql). [Task commands](../../adapters/ito-sqlite/migrations/051_task_commands.sql)
 extend both discriminants and restore the event guards in that transaction.
 [Task settings](../../adapters/ito-sqlite/migrations/052_task_settings.sql)
 keep the accepted operands and [queue order](../../adapters/ito-sqlite/src/projection/queue.rs).

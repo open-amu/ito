@@ -10,7 +10,7 @@ mod writeback;
 
 pub use payload::PayloadHandle;
 
-use std::{path::Path, sync::Arc};
+use std::{collections::BTreeSet, path::Path, sync::Arc};
 
 use ito_ports::{
     files::{FileId, ManagedWrite, Manifest, PayloadInstallation},
@@ -21,12 +21,12 @@ use crate::{
     Result,
     container::{Access, Container},
     os::LeaseMode,
-    pin::Pin,
+    pin::{Pin, Place, Window},
     root::Anchor,
 };
 
 /// One driver owns a private directory lock, a base group and at most one
-/// installed selection. Each group has up to MAX_TARGETS files. On Windows
+/// installed selection. Both share a limited set of open files. On Windows
 /// the writer owns at most one more file and a worker for early writeback.
 /// Drop joins it without reporting errors. Prefer explicit close. If early
 /// writeback fails, retire this writer and reconcile before reopening.
@@ -40,8 +40,13 @@ pub struct WriteHandle {
     // Drop joins the worker before releasing any original pin or lease.
     #[cfg(windows)]
     writeback: writeback::Writeback,
+    changed: BTreeSet<Place>,
+    // A failed selection change revokes transfer authority without
+    // surrendering custody of an unsynced file.
+    blocked: Option<StoreFailure>,
     files: Vec<Pin>,
     payloads: Option<PayloadHandle>,
+    window: Window,
     container: Container,
 }
 
@@ -55,21 +60,38 @@ impl WriteHandle {
 
     pub(super) fn open(anchor: Arc<Anchor>, manifest: &Manifest) -> Result<Self> {
         let container = Container::open(anchor, manifest, Some(LeaseMode::Exclusive))?;
-        let mut files = Vec::with_capacity(manifest.artifacts.len());
-        for (index, artifact) in manifest.artifacts.iter().enumerate() {
-            files.push(Pin::open(&container, index, artifact, Access::Write)?);
-        }
+        let (window, files) = Window::base(&container, manifest, Access::Write, 0)?;
         container.check()?;
         Ok(Self {
             #[cfg(windows)]
             writeback: writeback::Writeback::default(),
+            window,
+            changed: BTreeSet::new(),
+            blocked: None,
             files,
             payloads: None,
             container,
         })
     }
 
+    fn transfers(&self) -> Result<()> {
+        self.blocked.map_or(Ok(()), Err)
+    }
+
+    // Preserve an uncertain error across all later calls. A retirement can
+    // still sync other dirty members, but can never certify this writer.
+    fn checked(&mut self, result: Result<()>) -> Result<()> {
+        if result == Err(StoreFailure::OutcomeUnknown) {
+            self.blocked = Some(StoreFailure::OutcomeUnknown);
+        }
+        if self.blocked == Some(StoreFailure::OutcomeUnknown) {
+            return Err(StoreFailure::OutcomeUnknown);
+        }
+        result
+    }
+
     fn check_writeback(&mut self) -> Result<()> {
+        self.transfers()?;
         #[cfg(windows)]
         self.writeback.check()?;
         Ok(())
@@ -85,6 +107,7 @@ impl WriteHandle {
     /// reconcile against the file before deciding whether to append again.
     pub fn write_all(&mut self, index: usize, bytes: &[u8]) -> Result<()> {
         self.check_writeback()?;
+        self.touch(Place::Base(index), true)?;
         self.files
             .get_mut(index)
             .ok_or(StoreFailure::OutOfRange)?
@@ -92,49 +115,70 @@ impl WriteHandle {
     }
 
     /// Consume the selection authorized for this writer under its existing
-    /// writer lock. Stop payload I/O before switching. A failure retires
-    /// the old pins and leaves the payload barrier closed. Inspect before
-    /// retrying an uncertain flush.
+    /// writer lock. Stop payload I/O before switching. A failed sync keeps
+    /// the original pins fenced. Retry only OutputFull. Otherwise retire
+    /// without a seal and inspect the result before resuming.
     pub fn install_payloads(&mut self, payloads: PayloadHandle) -> Result<()> {
         match self.try_install_payloads(payloads)? {
             PayloadInstallation::Installed => Ok(()),
             PayloadInstallation::Pending(_) => {
                 // The consuming entry has no owner for a pending audit.
-                self.payloads = None;
+                self.forget_payloads();
                 Err(StoreFailure::Unavailable)
             }
         }
     }
 
-    /// Report local descriptor custody only. A driver must also account for
-    /// incoming transfers and outstanding jobs before reporting a clean fence.
+    /// Report an installed selection. A failed exchange can retain physical
+    /// pins without an installed selection. Only retirement releases them
+    /// after an uncertain sync.
     pub fn has_payloads(&self) -> bool {
-        self.payloads.is_some()
+        self.blocked.is_none() && self.payloads.is_some()
     }
 
     /// Revoke this writer's selected group after stopping payload I/O. Keep
     /// the base lock and auxiliary handles. A failed flush requires inspection
     /// before a restored host can trust the writer again.
     pub fn detach_payloads(&mut self) -> Result<()> {
-        self.stop_writeback()
-            .and(self.payloads.take().map_or(Ok(()), PayloadHandle::close))
+        self.finish_payload_writes(true)?;
+        let audit = self.payloads.as_ref().map_or(Ok(()), PayloadHandle::audit);
+        self.forget_payloads();
+        audit
     }
 
-    fn selected(
-        payloads: &mut Option<PayloadHandle>,
-        file_id: FileId,
-    ) -> Result<(&mut Pin<FileId>, &Container)> {
-        payloads
+    fn finish_payload_writes(&mut self, withdrawing: bool) -> Result<()> {
+        let stopped = self.stop_writeback();
+        let synced = self
+            .payloads
             .as_mut()
-            .ok_or(StoreFailure::Unauthorized)?
-            .selected(file_id)
+            .map_or(Ok(()), PayloadHandle::sync_pins);
+        let result = finish([stopped, synced], std::convert::identity);
+        if withdrawing && result == Err(StoreFailure::OutputFull) && self.blocked.is_none() {
+            self.blocked = Some(StoreFailure::OutputFull);
+        }
+        self.checked(result)
+    }
+
+    fn forget_payloads(&mut self) {
+        // Return the allocation only after dropping the corresponding pins.
+        self.payloads = None;
+        self.blocked = None;
+        self.window.detach();
+        self.changed.retain(|place| matches!(place, Place::Base(_)));
+    }
+
+    fn install(&mut self, mut payloads: PayloadHandle) {
+        self.forget_payloads();
+        self.window.install(&mut payloads.window);
+        self.payloads = Some(payloads);
     }
 
     /// Append only to an installed file ID after confirming the selection.
     /// As for [Self::write_all], inspect uncertain writes before retrying.
     pub fn write_payload(&mut self, file_id: FileId, bytes: &[u8]) -> Result<()> {
         self.check_writeback()?;
-        let (file, container) = Self::selected(&mut self.payloads, file_id)?;
+        let slot = self.select(file_id, true, None)?;
+        let (file, container) = Self::selected(&mut self.payloads, slot)?;
         file.append(container, bytes)
     }
 
@@ -149,15 +193,14 @@ impl WriteHandle {
     fn sync_all(&mut self) -> Result<()> {
         #[cfg(windows)]
         let drained = self.writeback.drain();
-        let payloads = self
-            .payloads
-            .as_mut()
-            .map_or(Ok(()), PayloadHandle::sync_pins);
-        let base = finish(&mut self.files, Pin::sync);
-        let synced = finish([payloads, base], std::convert::identity);
+        let resident = self.window.resident();
+        let synced = finish(resident, |item| match item {
+            Place::Base(i) => self.files[i].sync(),
+            Place::Payload(i) => Self::selected(&mut self.payloads, i)?.0.sync(),
+        });
         #[cfg(windows)]
         let synced = finish([drained, synced], std::convert::identity);
-        synced
+        self.checked(synced)
     }
 
     fn audit_base(&self) -> Result<()> {
@@ -165,6 +208,7 @@ impl WriteHandle {
     }
 
     fn audit(&self) -> Result<()> {
+        self.transfers()?;
         self.payloads
             .as_ref()
             .map_or(Ok(()), PayloadHandle::audit)

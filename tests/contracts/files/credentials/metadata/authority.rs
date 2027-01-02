@@ -2,10 +2,7 @@
 //! resulting credentials to the current authorization, writer and output.
 
 use super::*;
-use ito_ports::{
-    files::MAX_SLOTS,
-    sources::{MAX_SOURCES, MetadataAdmission, MetadataPlan, SourceVault},
-};
+use ito_ports::sources::{MAX_SOURCES, MetadataAdmission, MetadataPlan, SourceVault};
 
 #[test]
 fn an_unrelated_scope_binding_source_or_directory_cannot_reach_the_profile_key() {
@@ -65,7 +62,7 @@ fn an_unrelated_scope_binding_source_or_directory_cannot_reach_the_profile_key()
 }
 
 #[test]
-fn the_second_batch_has_its_own_slot_limit_and_cannot_supply_explicit_peers() {
+fn the_second_batch_can_cross_8192_slots_but_cannot_supply_explicit_peers() {
     let (_db, host, client, _dir, root) = setup();
     let keys = MemoryKeys::default();
     let vault = Vault::new(&keys, client.scope.profile, key_version(1));
@@ -76,7 +73,7 @@ fn the_second_batch_has_its_own_slot_limit_and_cannot_supply_explicit_peers() {
         .create(client.create(1, 2, 3), &targets(), &trackers(SECRET))
         .expect("initial");
     let (_writer, binding) = bind(&host, client, &root, first);
-    let mut slots = vec![LayoutEntry::Padding { bytes: 1 }; MAX_SLOTS];
+    let mut slots = vec![LayoutEntry::Padding { bytes: 1 }; 8192];
     slots[0] = LayoutEntry::Payload {
         file_id: FileId::new(1).expect("file"),
         bytes: 1,
@@ -87,8 +84,11 @@ fn the_second_batch_has_its_own_slot_limit_and_cannot_supply_explicit_peers() {
     let full = input(binding, wide(&slots));
     slots.push(LayoutEntry::Padding { bytes: 1 });
     assert_eq!(
-        MetadataInput::new(binding, SourceId::new(2).expect("source"), wide(&slots)),
-        Err(StoreFailure::OutOfRange)
+        MetadataInput::new(binding, SourceId::new(2).expect("source"), wide(&slots))
+            .expect("padding beyond 8192")
+            .manifest()
+            .slot_count(),
+        8193
     );
     let submit = |list: &SourceList| sources.supplement(client.scope, full.clone(), list);
     let mut explicit = SourceList::new();

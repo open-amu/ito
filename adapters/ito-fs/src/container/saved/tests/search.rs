@@ -1,4 +1,4 @@
-//! A directory entry is a hint only. The search allowance is shared by
+//! A directory entry is a hint only. One search covers
 //! all missing names under one pinned parent, even across intervening IDs.
 
 use super::*;
@@ -148,7 +148,7 @@ fn the_same_inode_number_cannot_lend_a_stamp_to_another_member() {
 }
 
 #[test]
-fn the_last_entry_in_budget_is_verified_and_the_next_needs_its_original_path() {
+fn renamed_members_past_four_thousand_entries_are_found_by_one_scan_even_at_recheck() {
     let (scratch, base, root) = output();
     reserve(&root, &base, None, &[(1, "Album/start")]).expect("directory");
     fs::remove_file(scratch.0.join("Album/start")).expect("empty directory");
@@ -188,7 +188,7 @@ fn the_last_entry_in_budget_is_verified_and_the_next_needs_its_original_path() {
             parent: owner,
             identity: file.artifact.identity,
             path: format!("Album/missing-{slot}"),
-            inode: *inode,
+            inode: std::num::NonZeroU128::new(*inode),
         });
         files.push(file);
     }
@@ -197,16 +197,21 @@ fn the_last_entry_in_budget_is_verified_and_the_next_needs_its_original_path() {
     SCANS.set(0);
     assert_eq!(
         root.locate(&base, &files).expect("renamed"),
-        [Some(end.clone()), None]
+        [Some(end.clone()), Some(next.clone())]
     );
     assert_eq!(SCANS.get(), 1);
-    assert_eq!(
-        ito_ports::files::DrainLease::acquire(&root, base.clone())
-            .expect("exclusive")
-            .replace_missing(files.clone(), &[])
-            .err(),
-        Some(StoreFailure::QuotaExceeded)
+    SCANS.set(0);
+    drop(
+        root.pin_payloads(&base, &files)
+            .expect("adopt both on initial pin"),
     );
+    assert_eq!(SCANS.get(), 1);
+    let recovery = ito_ports::files::DrainLease::acquire(&root, base.clone())
+        .expect("exclusive")
+        .replace_missing(files.clone(), &[])
+        .expect("both current");
+    assert!(recovery.verified().3 == files);
+    drop(recovery);
     assert!(!scratch.0.join("Album/missing-3").exists());
     files[1].saved.as_mut().expect("location").path = next.clone();
     assert_eq!(

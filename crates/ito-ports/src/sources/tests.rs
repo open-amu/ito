@@ -102,7 +102,7 @@ fn input_limits_apply_even_to_duplicates_and_failed_insertions_preserve_order() 
 }
 
 #[test]
-fn optional_inputs_share_the_manual_budget_but_only_retained_entries_are_authenticated() {
+fn optional_inputs_count_rejections_but_only_retained_entries_are_authenticated() {
     fn authenticated(list: &SourceList) -> alloc::vec::Vec<u8> {
         let mut bytes = vec![];
         list.authenticate(|part| bytes.extend_from_slice(part));
@@ -126,7 +126,7 @@ fn optional_inputs_share_the_manual_budget_but_only_retained_entries_are_authent
     );
     assert_eq!(
         extracted.consider(WebSeed, 0, Some(&vec![255; MAX_SOURCE_BYTES + 1])),
-        Err(SourceError::Limit)
+        Ok(false)
     );
     assert_eq!(
         extracted.consider(Tracker, 0, Some(URL.as_bytes())),
@@ -137,20 +137,36 @@ fn optional_inputs_share_the_manual_budget_but_only_retained_entries_are_authent
         Ok(false)
     );
     strict.push(Tracker, 0, URL).expect("manual");
-    assert_eq!(extracted.discarded(), 5);
+    assert_eq!(extracted.discarded(), 6);
     assert_eq!(authenticated(&strict), authenticated(&extracted));
     for _ in 7..MAX_SOURCES {
         extracted
             .push(Tracker, 0, URL)
             .expect("shared input budget");
     }
-    assert_eq!(
-        extracted.consider(Tracker, 0, None),
-        Err(SourceError::Limit)
-    );
+    assert_eq!(extracted.consider(Tracker, 0, None), Ok(false));
     assert_eq!(extracted.push(WebSeed, 0, URL), Err(SourceError::Limit));
-    assert_eq!(extracted.discarded(), 5);
+    assert_eq!(extracted.discarded(), 7);
     assert_eq!(authenticated(&strict), authenticated(&extracted));
+}
+
+#[test]
+fn a_full_optional_batch_does_not_change_the_role_of_a_source() {
+    let mut list = SourceList::new();
+    for n in 0..MAX_SOURCES {
+        list.push(Tracker, 0, &format!("{URL}/{n}"))
+            .expect("full batch");
+    }
+    assert_eq!(
+        list.consider(WebSeed, 1, Some(URL.as_bytes())),
+        Err(SourceError::Invalid)
+    );
+    assert_eq!(list.consider(Tracker, 128, Some(URL.as_bytes())), Ok(false));
+    assert_eq!(
+        list.consider(Tracker, 128, Some(format!("{URL}/0").as_bytes())),
+        Ok(false)
+    );
+    assert_eq!(list.discarded(), 1);
 }
 
 #[test]
@@ -309,13 +325,18 @@ fn untrusted_display_rows_cannot_escape_the_title_or_change_slot_order() {
         assert!(TaskTitle::new(bad).is_err(), "{bad:?}");
         assert!(names(vec![entry(1, bad)]).is_err(), "{bad:?}");
     }
+    assert!(
+        names(vec![])
+            .expect("hidden-only layout")
+            .files()
+            .is_empty()
+    );
     for rows in [
-        vec![],
         vec![entry(2, "a"), entry(2, "b")],
         vec![entry(3, "b"), entry(2, "a")],
         vec![entry(2, "a"), entry(3, "a/b")],
         vec![entry(1, "a"), entry(3, "a")],
-        vec![entry(8193, "a")],
+        vec![entry(u64::MAX, "a")],
     ] {
         assert!(names(rows).is_err());
     }
@@ -324,6 +345,6 @@ fn untrusted_display_rows_cannot_escape_the_title_or_change_slot_order() {
     assert_eq!(&*title, max);
     assert!(!format!("{title:?}").contains("題"));
     assert!(TaskTitle::new(&(max + "x")).is_err());
-    assert!(names(vec![entry(1, "a"), entry(8192, "b")]).is_ok());
+    assert!(names(vec![entry(1, "a"), entry(100_000, "b")]).is_ok());
     assert!(TorrentNames::new("a".into(), false, vec![entry(1, "b")]).is_err());
 }

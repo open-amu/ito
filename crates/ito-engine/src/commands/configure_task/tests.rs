@@ -44,8 +44,11 @@ fn each_live_delivery_preserves_the_writer_and_run_intent_across_settings() {
                 TaskSetting::Trackers(TrackerBatch::of(None)),
             ] {
                 let command = configure(current, setting);
-                assert_eq!(Command::ConfigureTask(command).id(), command.request);
-                let plan = plan_configure_task(command, Some(current)).expect("edit");
+                assert_eq!(
+                    Command::ConfigureTask(command.clone()).id(),
+                    command.request
+                );
+                let plan = plan_configure_task(command.clone(), Some(current)).expect("edit");
                 let claim = Claim::held_by(current);
                 assert!(plan.matches(Some(current), claim));
                 assert!(!plan.matches(Some(current), Claim::Free(current.download().output)));
@@ -53,7 +56,7 @@ fn each_live_delivery_preserves_the_writer_and_run_intent_across_settings() {
                 assert_eq!(plan.reconciliation_keys().count(), 0);
                 assert_eq!(
                     plan.write(),
-                    &Write::ConfigureTask(command.request, command.setting)
+                    &Write::ConfigureTask(command.request, command.setting.clone())
                 );
                 let next = plan.next();
                 assert_eq!(
@@ -71,7 +74,7 @@ fn each_live_delivery_preserves_the_writer_and_run_intent_across_settings() {
                 assert_eq!(next.is_frozen(), current.is_frozen());
                 assert!(!plan.matches(Some(next), claim));
                 assert_eq!(
-                    plan_configure_task(command, Some(next)),
+                    plan_configure_task(command.clone(), Some(next)),
                     Err(DomainError::VersionConflict {
                         expected: command.expected,
                         actual: next.control_version(),
@@ -99,7 +102,7 @@ fn admission_requires_a_visible_target_and_refuses_every_completed_seed_policy()
     let current = ready();
     let command = configure(&current, sharing(SharingPolicy::Disabled));
     assert_eq!(
-        plan_configure_task(command, None),
+        plan_configure_task(command.clone(), None),
         Err(PlanError::TaskNotFound)
     );
     let foreign = ConfigureTask {

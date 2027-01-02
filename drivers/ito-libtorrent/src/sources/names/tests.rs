@@ -3,7 +3,7 @@
 
 use super::canonical_encoding;
 use ito_ports::files::{
-    FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_PATH_BYTES, MAX_SLOTS, Target, check_keys,
+    FileKind, MAX_COMPONENT_BYTES, MAX_DEPTH, MAX_PATH_BYTES, Target, check_keys,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -194,20 +194,24 @@ fn long_components_truncate_before_the_suffix_and_never_exceed_the_tree_budget()
 
 #[test]
 fn repeated_slots_share_a_large_directory_and_do_not_exhaust_numbered_suffixes() {
+    const COUNT: usize = 100_000;
     let directory = "長".repeat(100_000);
-    let raw = vec![vec![directory.as_bytes(), b"x.mkv"]; MAX_SLOTS];
+    let raw = vec![vec![directory.as_bytes(), b"x.mkv"]; COUNT];
     let (_, paths) = clean(None, b"title", &raw);
-    assert_eq!(paths.len(), MAX_SLOTS);
+    assert_eq!(paths.len(), COUNT);
     assert!(paths.iter().all(|name| name.capacity() <= MAX_PATH_BYTES));
     assert!(
         paths
             .last()
             .expect("last")
-            .ends_with(&format!("/x({}).mkv", MAX_SLOTS - 1))
+            .ends_with(&format!("/x({}).mkv", COUNT - 1))
     );
     assert_eq!(
-        super::clean(None, b"title", &vec![Vec::new(); MAX_SLOTS + 1]),
-        Err(ito_ports::sources::SourceError::Limit)
+        super::clean(None, b"title", &vec![Vec::new(); 8193])
+            .expect("empty names")
+            .1
+            .len(),
+        8193
     );
 }
 

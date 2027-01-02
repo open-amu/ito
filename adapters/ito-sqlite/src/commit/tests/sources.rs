@@ -62,11 +62,12 @@ fn sources(binding: SourceBinding, tag: u8, ciphertext: u8) -> SealedSources {
 fn managed_replay_binds_the_tag_and_order_but_never_replaces_randomized_ciphertext() -> Result<()> {
     let (directory, mode, request, plan) = example();
     let path = directory.path().join("profile.db");
-    let binding = owner(request, &plan);
+    let binding = owner(request.clone(), &plan);
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let prepare = || store.prepare_sourced_files(request, root(), vec![target()], None);
-    let submit =
-        |sealed| store.commit_sourced_files(request, plan.clone(), manifest(), sealed, None);
+    let prepare = || store.prepare_sourced_files(request.clone(), root(), vec![target()], None);
+    let submit = |sealed| {
+        store.commit_sourced_files(request.clone(), plan.clone(), manifest(), sealed, None)
+    };
     assert!(matches!(prepare(), Ok(Admission::Create {task, ..}) if task == binding.task));
     let receipt = submit(sources(binding, 1, 2)).expect("accept");
     assert_eq!(prepare(), Ok(Admission::Replay(receipt)));
@@ -87,17 +88,20 @@ fn managed_replay_binds_the_tag_and_order_but_never_replaces_randomized_cipherte
     )
     .expect("changed order");
     assert_eq!(submit(changed), Err(StoreFailure::RequestConflict));
-    assert_eq!(store.prepare(request), Err(StoreFailure::RequestConflict));
     assert_eq!(
-        store.commit(request, plan.clone()),
+        store.prepare(request.clone()),
         Err(StoreFailure::RequestConflict)
     );
     assert_eq!(
-        store.prepare_files(request, root(), vec![target()], None),
+        store.commit(request.clone(), plan.clone()),
         Err(StoreFailure::RequestConflict)
     );
     assert_eq!(
-        store.commit_files(request, plan.clone(), manifest(), None),
+        store.prepare_files(request.clone(), root(), vec![target()], None),
+        Err(StoreFailure::RequestConflict)
+    );
+    assert_eq!(
+        store.commit_files(request.clone(), plan.clone(), manifest(), None),
         Err(StoreFailure::RequestConflict)
     );
     assert_acceptance(&open::reader(&path)?, 1);
@@ -115,16 +119,16 @@ fn plain_files_cannot_gain_an_attachment_on_early_or_racing_replay() -> Result<(
     let (directory, mode, request, plan) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let binding = owner(request, &plan);
-    let prepare = || store.prepare_sourced_files(request, root(), vec![target()], None);
+    let binding = owner(request.clone(), &plan);
+    let prepare = || store.prepare_sourced_files(request.clone(), root(), vec![target()], None);
     assert!(matches!(prepare(), Ok(Admission::Create { .. })));
     let receipt = store
-        .commit_files(request, plan.clone(), manifest(), None)
+        .commit_files(request.clone(), plan.clone(), manifest(), None)
         .expect("plain winner");
     assert_eq!(prepare(), Err(StoreFailure::RequestConflict));
     assert_eq!(
         store.commit_sourced_files(
-            request,
+            request.clone(),
             plan.clone(),
             manifest(),
             sources(binding, 1, 2),
@@ -145,7 +149,7 @@ fn a_wrong_binding_cannot_consume_a_reservation_or_borrow_a_receipt() -> Result<
     let (directory, mode, request, plan) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let bound = owner(request, &plan);
+    let bound = owner(request.clone(), &plan);
     let wrong = [
         SourceBinding {
             profile: ProfileId::new(99).expect("other"),
@@ -162,7 +166,7 @@ fn a_wrong_binding_cannot_consume_a_reservation_or_borrow_a_receipt() -> Result<
     ];
     let submit = |binding| {
         store.commit_sourced_files(
-            request,
+            request.clone(),
             plan.clone(),
             manifest(),
             sources(binding, 1, 2),
@@ -185,7 +189,7 @@ fn a_maximum_set_reopens_in_ordinal_order_only_for_the_authorized_owner() -> Res
     let (directory, mode, request, plan) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let binding = owner(request, &plan);
+    let binding = owner(request.clone(), &plan);
     let entries = (0..MAX_SOURCES)
         .map(|tier| {
             SealedEntry::new(
@@ -198,7 +202,7 @@ fn a_maximum_set_reopens_in_ordinal_order_only_for_the_authorized_owner() -> Res
         .collect();
     let sealed = SealedSources::new(binding, [0; 32], entries).expect("maximum set");
     store
-        .commit_sourced_files(request, plan, manifest(), sealed, None)
+        .commit_sourced_files(request.clone(), plan, manifest(), sealed, None)
         .expect("accepted");
     store.close()?;
     let store = SqliteStore::open(&path, mode, FixedClock)?;

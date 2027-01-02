@@ -9,8 +9,7 @@ use ito_domain::{ExecutionId, TaskId};
 use ito_ports::{
     acceptance::{Admission, Command, Receipt, Request},
     files::{
-        DrainLease, FileIdentity, FileRoot, FileStore, MAX_TARGETS, Manifest, ManifestHeader,
-        Target, WriteLease,
+        DrainLease, FileIdentity, FileRoot, FileStore, Manifest, ManifestHeader, Target, WriteLease,
     },
     sources::{ContentId, MetainfoBytes, SealedSources},
     store::{CommitPlan, History, StoreFailure},
@@ -45,7 +44,7 @@ impl SqliteStore {
         if !matches!(request.command, Command::Create(_)) {
             return Err(StoreFailure::InvalidPlan);
         }
-        if targets.is_empty() || targets.len() > MAX_TARGETS {
+        if targets.is_empty() {
             return Err(StoreFailure::OutOfRange);
         }
         for target in &targets {

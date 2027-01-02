@@ -93,7 +93,7 @@ impl ProfileClient {
             }
             original != SharingIntent::default()
         } else {
-            match store.setting_changes(self.scope, current, setting) {
+            match store.setting_changes(self.scope, current, setting.clone()) {
                 Ok(false) => return Ok(expected),
                 Ok(true) => false,
                 Err(StoreFailure::StalePlan) => return Err(StoreFailure::Busy.into()),
@@ -108,15 +108,19 @@ impl ProfileClient {
                 request,
                 task,
                 expected,
-                setting,
+                setting: setting.clone(),
             })
         })?;
         let result = if matches!(setting, TaskSetting::Trackers(_)) {
-            match self.shared.service.submit_trackers(request, batch.clone()) {
+            match self
+                .shared
+                .service
+                .submit_trackers(request.clone(), batch.clone())
+            {
                 Err(ServiceError::Storage(StoreFailure::OutcomeUnknown)) => {
                     // Even a removal of the last tracker needs its exact
                     // attachment checked. Never resubmit an uncertain edit.
-                    match store.prepare_trackers(request, batch) {
+                    match store.prepare_trackers(request.clone(), batch) {
                         Ok(Admission::Replay(receipt)) => Ok(receipt),
                         _ => return Err(StoreFailure::OutcomeUnknown.into()),
                     }
@@ -124,7 +128,7 @@ impl ProfileClient {
                 other => other,
             }
         } else {
-            self.shared.service.submit(request)
+            self.shared.service.submit(request.clone())
         };
         if matches!(result, Err(ServiceError::Storage(StoreFailure::StalePlan))) {
             return Err(StoreFailure::Busy.into());

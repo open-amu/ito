@@ -10,9 +10,9 @@ fn replays_include_root_order_spelling_roles_and_managed_mode() {
     let request = client.create(1, 2, 3);
     let (first, original) = accepted(&host, client, &root);
     let files = host.files(&root);
-    assert_eq!(files.create(request, &targets()), Ok(first));
+    assert_eq!(files.create(request.clone(), &targets()), Ok(first));
     let conflict = Err(ServiceError::Storage(StoreFailure::RequestConflict));
-    assert_eq!(host.service.submit(request), conflict);
+    assert_eq!(host.service.submit(request.clone()), conflict);
     let mut renamed = targets();
     renamed[0].path = "data/Payload".into();
     let mut changed = targets();
@@ -20,10 +20,13 @@ fn replays_include_root_order_spelling_roles_and_managed_mode() {
     let mut reversed = targets();
     reversed.reverse();
     for other in [renamed, changed, reversed] {
-        assert_eq!(files.create(request, &other), conflict);
+        assert_eq!(files.create(request.clone(), &other), conflict);
     }
     let (_sibling, other) = ito_contracts::managed_root(host.history.profile);
-    assert_eq!(host.files(&other).create(request, &targets()), conflict);
+    assert_eq!(
+        host.files(&other).create(request.clone(), &targets()),
+        conflict
+    );
     assert_eq!(db.totals(), Totals::created(1));
     assert_eq!(counts(&db), (1, 2, 2));
     // Owner seal, a single group lock and a single container.
@@ -43,7 +46,7 @@ fn replays_include_root_order_spelling_roles_and_managed_mode() {
     assert_ne!(original.name(), fresh.name());
     assert!(dir.path().join(original.name()).exists());
     let plain = client.create(4, 5, 6);
-    host.service.submit(plain).expect("plain task");
+    host.service.submit(plain.clone()).expect("plain task");
     assert_eq!(files.create(plain, &targets()), conflict);
 }
 
@@ -58,7 +61,7 @@ fn a_failed_or_silently_skipped_member_rolls_back_the_entire_group() {
             WHEN NEW.ordinal=1 BEGIN SELECT {failure}; END;"
         ))
         .expect("install");
-        assert!(host.files(&root).create(input, &targets()).is_err());
+        assert!(host.files(&root).create(input.clone(), &targets()).is_err());
         assert_eq!(db.totals(), Totals::default());
         assert_eq!(counts(&db), (0, 0, 0));
         assert_eq!(
@@ -160,7 +163,7 @@ fn name_limits_apply_to_spelling_not_to_expanded_comparison_keys() {
     let request = client.create(1, 2, 3);
     let receipt = host
         .files(&root)
-        .create(request, &input)
+        .create(request.clone(), &input)
         .expect("valid raw spelling");
     let manifest = host
         .store

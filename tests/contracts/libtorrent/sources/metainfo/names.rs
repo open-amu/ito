@@ -56,19 +56,25 @@ fn v1_keeps_empty_files_and_prefers_utf8_names_while_native_padding_has_no_name(
 }
 
 #[test]
-fn display_names_follow_the_layout_limit_even_when_not_every_file_can_be_selected() {
-    use ito_ports::files::MAX_SLOTS;
-    let (info, _) = Metainfo::extract(&admission::metadata(MAX_SLOTS)).expect("maximum layout");
-    let names = info.names().expect("maximum names");
-    assert_eq!(names.files().len(), MAX_SLOTS);
+fn display_names_cover_more_than_eight_thousand_slots() {
+    const SLOTS: usize = 8192;
+    let (info, _) = Metainfo::extract(&admission::metadata(SLOTS)).expect("former upper bound");
+    let names = info.names().expect("all payload names");
+    assert_eq!(names.files().len(), SLOTS);
     for (index, row) in names.files().iter().enumerate() {
         assert_eq!(row.file_id, file(index as u64 + 1));
         assert_eq!(row.path, index.to_string());
         assert_eq!(row.bytes, 1);
     }
     assert_eq!(
-        Metainfo::extract(&admission::metadata(MAX_SLOTS + 1)).err(),
-        Some(SourceError::Invalid)
+        Metainfo::extract(&admission::metadata(SLOTS + 1))
+            .expect("longer layout")
+            .0
+            .names()
+            .expect("all names")
+            .files()
+            .len(),
+        SLOTS + 1
     );
 }
 

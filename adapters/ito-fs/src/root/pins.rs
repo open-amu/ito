@@ -2,14 +2,32 @@
 //! of this registration. A count is a resource estimate, never a lease.
 
 use super::{Anchor, Root};
-use crate::{PayloadGuard, PayloadHandle, ReadGroup, Result, container::Container};
+use crate::{OpenFiles, PayloadGuard, PayloadHandle, ReadGroup, Result, container::Container};
 use ito_ports::{
-    files::{FileId, Manifest, Payload, PayloadRoot},
+    files::{FileId, Manifest, MaterializationStore, OPEN_FILES, Payload, PayloadRoot},
     store::StoreFailure,
 };
 use std::sync::{Arc, atomic::Ordering};
 
+pub(super) struct FilePolicy {
+    store: Arc<dyn MaterializationStore>,
+    files: OpenFiles,
+}
+
 impl Root {
+    /// Configure the managed root once, before dispatching any work. Standalone
+    /// roots create every file immediately and use the platform open limit.
+    pub fn configure_files(
+        &self,
+        store: Arc<dyn MaterializationStore>,
+        files: OpenFiles,
+    ) -> Result<()> {
+        self.anchor
+            .files
+            .set(FilePolicy { store, files })
+            .map_err(|_| StoreFailure::InvalidPlan)
+    }
+
     /// Number of selected files being opened or held through this root.
     /// A replacement and its predecessor both count until release. Other
     /// threads can change the result as soon as this method returns.
@@ -27,12 +45,25 @@ impl Root {
 }
 
 impl Anchor {
+    pub(crate) fn open_files(&self) -> OpenFiles {
+        self.files
+            .get()
+            .map_or_else(|| OpenFiles::new(OPEN_FILES), |config| config.files.clone())
+    }
+
+    pub(crate) fn file_store(&self) -> Option<&dyn MaterializationStore> {
+        self.files.get().map(|config| config.store.as_ref())
+    }
+
     pub(crate) fn acquire_pins(&self, count: usize) {
         self.pinned.fetch_add(count, Ordering::Relaxed);
     }
 
-    pub(crate) fn refused_pins(&self) {
-        let count = self.pinned.load(Ordering::Relaxed);
+    pub(crate) fn refused_pins(&self, additional: usize) {
+        let count = self
+            .pinned
+            .load(Ordering::Relaxed)
+            .saturating_add(additional);
         self.refused.fetch_max(count, Ordering::Relaxed);
     }
 
@@ -64,9 +95,6 @@ impl PayloadRoot for Root {
     }
 
     fn locate(&self, base: &Manifest, payloads: &[Payload]) -> Result<Vec<Option<String>>> {
-        if payloads.len() > ito_ports::files::MAX_SLOTS {
-            return Err(StoreFailure::OutOfRange);
-        }
         Container::locations(Arc::clone(&self.anchor), base, payloads)
     }
 

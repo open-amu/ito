@@ -83,12 +83,12 @@ fn a_clean_close_seals_the_last_event_releases_ownership_and_preserves_run_inten
     assert_eq!(marker(&db), (false, 0));
     let client = host.client(1);
     let request = client.create(10, 20, 30);
-    let first = host.service.submit(request).expect("initial");
+    let first = host.service.submit(request.clone()).expect("initial");
     let expected = host.snapshot(client.scope, first.task);
     close(&host);
     assert_eq!(marker(&db), (true, 1));
     assert_eq!(
-        host.service.submit(request),
+        host.service.submit(request.clone()),
         Err(ServiceError::Storage(StoreFailure::Closed))
     );
     let next = db.reopen();
@@ -113,12 +113,12 @@ fn shutdown_has_dedicated_capacity_and_can_retry_after_a_slow_response_disconnec
         .expect("initial");
     let mut held = Vec::new();
     let ordinary = client.create(2, 11, 21);
-    while let Ok(pending) = host.service.enqueue(ordinary) {
+    while let Ok(pending) = host.service.enqueue(ordinary.clone()) {
         held.push(pending);
     }
     assert_eq!(held.len(), 960);
     let remove = client.remove(3, first.task, first.control_version);
-    while let Ok(pending) = host.service.enqueue(remove) {
+    while let Ok(pending) = host.service.enqueue(remove.clone()) {
         held.push(pending);
     }
     assert_eq!(held.len(), 1024);

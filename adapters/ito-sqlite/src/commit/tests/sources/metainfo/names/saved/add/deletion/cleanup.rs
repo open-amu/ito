@@ -23,7 +23,7 @@ fn lease_list_epoch_and_revision_are_rechecked_after_release_and_each_refusal() 
     let (dir, mode, request, create) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let removal = granted(&store, request, create)?;
+    let removal = granted(&store, request.clone(), create)?;
     let history = store.history();
     let task = removal.next().execution().task;
     assert!(matches!(store.next_deletion(history, None), Ok(None)));
@@ -46,7 +46,7 @@ fn lease_list_epoch_and_revision_are_rechecked_after_release_and_each_refusal() 
             claim: FileIdentity::new(21).expect("claim"),
             identity: FileIdentity::new(21).expect("stamp"),
             parent: FileIdentity::new(19).expect("parent"),
-            inode: u128::MAX - 1,
+            inode: core::num::NonZeroU128::new(u128::MAX - 1),
             folders: vec![digest("Album"), digest("bonus")],
             leaf: digest("a"),
         }
@@ -172,20 +172,26 @@ fn lease_list_epoch_and_revision_are_rechecked_after_release_and_each_refusal() 
 fn a_forged_member_or_lost_entry_cannot_become_cleanup_work() -> Result<()> {
     for (trigger, statement) in [
         (
-            "protect_deletion_grant",
+            "protect_removal_review",
             "UPDATE deletion_grants SET control_version=control_version+1",
         ),
         (
-            "protect_deletion",
+            "protect_reviewed_object",
             "UPDATE deletions SET leaf=zeroblob(32) WHERE file_id IS NOT NULL",
         ),
-        ("protect_deletion", "UPDATE deletions SET phase='removed'"),
-        ("retain_deletion", "DELETE FROM deletions WHERE ordinal=0"),
+        (
+            "protect_reviewed_object",
+            "UPDATE deletions SET phase='removed'",
+        ),
+        (
+            "retain_reviewed_object",
+            "DELETE FROM deletions WHERE ordinal=0",
+        ),
     ] {
         let (dir, mode, request, create) = example();
         let path = dir.path().join("profile.db");
         let store = SqliteStore::open(&path, mode, FixedClock)?;
-        let plan = granted(&store, request, create)?;
+        let plan = granted(&store, request.clone(), create)?;
         release(&store, &plan);
         let db = Connection::open(&path)?;
         assert!(db.execute(statement, []).is_err());

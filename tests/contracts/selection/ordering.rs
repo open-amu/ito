@@ -90,7 +90,7 @@ fn removal_during_an_uncertain_selection_retires_the_action_without_confirming_i
     let receipt = t
         .host
         .files(&t.root)
-        .select(request, input.clone())
+        .select(request.clone(), input.clone())
         .expect("selection");
     let worker = t.host.controls(&t.driver);
     t.driver.response.replace(Some(Outcome::Unknown));

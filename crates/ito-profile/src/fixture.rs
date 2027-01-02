@@ -143,14 +143,17 @@ pub(crate) fn unscheduled() -> (tempfile::TempDir, ProfileClient, Receipt) {
     let output = options
         .create_roots(store.history().profile)
         .expect("register");
-    let shared = Arc::new(Shared::new(
-        store,
-        lock,
-        output,
-        options,
-        ito_tracker::Client::new(Duration::from_secs(1)).expect("tracker"),
-        Announcers::new().expect("announcers"),
-    ));
+    let shared = Arc::new(
+        Shared::new(
+            store,
+            lock,
+            output,
+            options,
+            ito_tracker::Client::new(Duration::from_secs(1)).expect("tracker"),
+            Announcers::new().expect("announcers"),
+        )
+        .expect("file policy"),
+    );
     let client = ProfileClient { shared, scope };
     let input =
         b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:12345678901234567890ee";

@@ -84,9 +84,12 @@ fn remove_during_create_survives_restart() {
         .into_view(scope)
         .expect("view");
     host.files(&root)
-        .create(create, &targets)
+        .create(create.clone(), &targets)
         .expect("lost receipt");
-    let first = host.files(&root).create(create, &targets).expect("replay");
+    let first = host
+        .files(&root)
+        .create(create.clone(), &targets)
+        .expect("replay");
     assert_eq!(
         host.files(&root)
             .create(client.create(10, 21, 30), &targets),

@@ -57,7 +57,7 @@ fn reserve_at(path: &std::path::Path) -> (OpenMode, Request, CommitPlan) {
     };
     let Admission::Create {
         task, execution, ..
-    } = store.prepare(request).expect("reserve")
+    } = store.prepare(request.clone()).expect("reserve")
     else {
         unreachable!("first request");
     };
@@ -111,8 +111,11 @@ fn second_writer_is_rejected_and_shutdown_releases_ownership() {
     ));
     store.close().expect("explicit shutdown");
     store.close().expect("idempotent shutdown");
-    assert_eq!(store.prepare(request), Err(StoreFailure::Closed));
-    assert_eq!(store.commit(request, plan), Err(StoreFailure::Closed));
+    assert_eq!(store.prepare(request.clone()), Err(StoreFailure::Closed));
+    assert_eq!(
+        store.commit(request.clone(), plan),
+        Err(StoreFailure::Closed)
+    );
     let reopened = SqliteStore::open(&path, mode, FixedClock).expect("new owner");
     assert!(matches!(
         reopened.prepare(request),
@@ -125,7 +128,7 @@ fn unsigned_identifiers_outside_sqlites_range_are_rejected_without_writes() {
     let (directory, mode, request, _) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock).expect("writer");
-    let mut overflow = request;
+    let mut overflow = request.clone();
     overflow.window.serial = std::num::NonZeroU64::MAX;
     assert_eq!(store.prepare(overflow), Err(StoreFailure::OutOfRange));
     let oversized = TaskId::new(u64::MAX).expect("valid Rust task ID");
@@ -147,7 +150,9 @@ fn retrying_a_v3_reservation_binds_its_output_without_charging_a_second_slot() {
     store
         .set_reservation_limit(request.scope.principal, Some(0))
         .expect("no new reservations");
-    let Admission::Create { task, .. } = store.prepare(request).expect("original preparation")
+    let Admission::Create { task, .. } = store
+        .prepare(request.clone())
+        .expect("original preparation")
     else {
         unreachable!("pending create")
     };

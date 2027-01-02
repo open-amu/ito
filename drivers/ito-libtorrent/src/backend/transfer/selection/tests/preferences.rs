@@ -267,7 +267,7 @@ fn a_queue_edit_keeps_the_dht_permit_but_a_policy_round_trip_cannot() {
     assert_eq!(service.family_status(true), None);
     observed(&driver, &queue);
     let mut changed = prepare(history, binding, 3, FilePreference::default());
-    changed.transfer = queue.transfer;
+    changed.transfer = queue.transfer.clone();
     changed.stage = NetworkStage::Prepare(open);
     changed.policy = queue
         .policy
@@ -339,7 +339,7 @@ fn a_paused_recheck_fences_the_old_send_and_accepts_a_fresh_order_after_resume()
     let (driver, pause, choice) = selected(writer(2), SINGLE_BYTE);
     let (history, binding) = (pause.history, pause.binding);
     let first = FilePreference::new(choice.files(), choice.files()).expect("first");
-    let old = activate(&driver, prepare(history, binding, 1, first));
+    let old = activate(&driver, prepare(history, binding, 1, first.clone()));
     observed(&driver, &old);
     driver.control(pause, PAGE);
     wait(|| (driver.inspect_control(pause, PAGE).outcome == Outcome::Applied).then_some(()));
@@ -360,7 +360,7 @@ fn a_paused_recheck_fences_the_old_send_and_accepts_a_fresh_order_after_resume()
         .then_some(())
     });
     inspect(&driver, binding, 0);
-    let blocked = activate(&driver, prepare(history, binding, 3, first));
+    let blocked = activate(&driver, prepare(history, binding, 3, first.clone()));
     assert_eq!(
         driver.inspect_network(&blocked),
         NetworkInspection::Fenced(blocked)
@@ -427,7 +427,7 @@ fn a_preparation_before_selection_cannot_promote_a_file_after_installation() {
     let payload = FileId::new(1).expect("payload");
     let choice = Selection::new(&layout, layout.manifest_id(), &[payload]).expect("choice");
     let first = FilePreference::new(choice.files(), &[payload]).expect("first");
-    let old = prepare(history, binding, 1, first);
+    let old = prepare(history, binding, 1, first.clone());
     driver.apply_network(&old);
     observed(&driver, &old);
     let select = Action {

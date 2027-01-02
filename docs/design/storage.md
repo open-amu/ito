@@ -78,7 +78,7 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 ## 升级
 
 - 打开旧版本的库时自动升级。升级前先在旁边留一份备份，名字以 `.before-v<旧版本>.bak` 结尾，已有同名文件就加序号。升级事务失败时恢复原状。升级成功后旧版程序打不开新库。需要退回时，用升级前的那份备份走还原流程。不能靠修改版本号降级。
-- 当前格式是第 17 版，共有 56 个迁移脚本。已经发布的脚本不再修改，摘要见 [migrations.sha256](../../adapters/ito-sqlite/migrations.sha256)。
+- 当前格式是第 17 版，共有 60 个迁移脚本。已经发布的脚本不再修改，摘要见 [migrations.sha256](../../adapters/ito-sqlite/migrations.sha256)。
 - 从第 16 版升级时，[040](../../adapters/ito-sqlite/migrations/040_completion_invalidations.sql) 增加空表 `completion_invalidations`，记录[直接播放](playback.md)时发现的损坏。[041](../../adapters/ito-sqlite/migrations/041_torrent_names.sql) 增加任务标题和文件名。[042](../../adapters/ito-sqlite/migrations/042_saved_files.sql) 记录[保存位置](file-ownership.md#文件被改名或移走)。[043](../../adapters/ito-sqlite/migrations/043_host_tasks.sql) 保存应用任务编号，重建任务和事件表，让首次选集与创建共用回执。[044](../../adapters/ito-sqlite/migrations/044_source_keys.sql) 保存[来源密钥版本](sources-and-credentials.md#受管配置的默认能力)，还原只保留生效的版本。[045](../../adapters/ito-sqlite/migrations/045_recheck.sql) 保存[主动复检](task-lifecycle.md#主动复检)的回执、派发意图和结束位置。[046](../../adapters/ito-sqlite/migrations/046_replacement.sql) 限制补建文件时能变更的标识。[047](../../adapters/ito-sqlite/migrations/047_exit_reviews.sql) 保存旧进程的确认记录。
 - [048](../../adapters/ito-sqlite/migrations/048_sharing_intents.sql) 按控制版本保存[受管上传策略](seeding.md)和首次封存的达标原因。打开数据库和订阅回放时会核对每条策略变更事件的摘要，即使前一条事件已清理。升级不替旧任务开启上传。[049](../../adapters/ito-sqlite/migrations/049_exports.sql) 记录导出阶段和副本证明。[050](../../adapters/ito-sqlite/migrations/050_deletions.sql) 记录[删除授权和逐项清理结果](export-and-delete.md)。还原前未完成的许可失效。旧任务保留原进度，不推测原先的名字或编号。
 - [051](../../adapters/ito-sqlite/migrations/051_task_commands.sql) 在同一次升级中扩展命令和事件种类，保留原有回执和事件检查。[052](../../adapters/ito-sqlite/migrations/052_task_settings.sql) 保存[任务设置](task-management.md)的原始参数和队列顺序。[053](../../adapters/ito-sqlite/migrations/053_transfer_continuity.sql) 限制可以沿用原传输的控制版本范围。[054](../../adapters/ito-sqlite/migrations/054_tracker_edits.sql) 单独保存修改后的跟踪器密文，保留首次添加时的凭据，供重复请求核对。[055](../../adapters/ito-sqlite/migrations/055_optional_rates.sql) 区分关闭、有限速和不限速。原来保存的限速值全部保留，即使填的是允许的最大值。未打开联网的配置仍保持关闭。
@@ -102,7 +102,7 @@ macOS 使用第 2 版[锁记录](../../adapters/ito-sqlite/src/process_lock/file
 
 ## 备份和还原
 
-`backup` 可以在运行时调用，得到一份独立的文件，写完并检查通过才会出现在目标位置，不覆盖已有文件。不要直接复制数据库文件，那样会漏掉日志里的内容。备份包含任务标题和未放开文件的任务的元信息、文件名。每个任务的元信息最多 100 MiB，显示名和分配的相对路径正文各占最多 8 MiB，索引和数据库页另计。放开文件不会清除旧备份或已交给应用的列表，注意保护这些副本。
+`backup` 可以在运行时调用，得到一份独立的文件，写完并检查通过才会出现在目标位置，不覆盖已有文件。不要直接复制数据库文件，那样会漏掉日志里的内容。备份包含任务标题和未放开文件的任务的元信息、文件名。每个任务的元信息最多 100 MiB，文件名和保存路径按实际条数占用空间，单条最多 1,024 字节，索引和数据库页另计。放开文件不会清除旧备份或已交给应用的列表，注意保护这些副本。
 
 多次备份依次执行，普通查询、订阅和播放无需等备份结束。`SqliteStore::close` 会等备份完成。受管配置[关停](running-and-shutdown.md#正常关闭)时，两个只读连接共用一个等待期限。超时会保留配置锁，可以再次关停。Ito 先关闭备份连接，再关闭普通读连接，最后释放配置锁。
 

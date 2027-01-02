@@ -185,7 +185,7 @@ fn ordinary_saturation_cannot_starve_an_independent_group_release() {
 
     // Size the ordinary lane to fill its byte and message budgets together.
     let request = client.create(4, 5, 6);
-    let sample = host.service.enqueue(request).expect("one request");
+    let sample = host.service.enqueue(request.clone()).expect("one request");
     let charge = host.scheduler.usage().expect("charge");
     assert_eq!(charge.messages, 1);
     drop(sample);
@@ -205,7 +205,7 @@ fn ordinary_saturation_cannot_starve_an_independent_group_release() {
     let service = Service::new(host.store.clone(), host.session, &scheduler);
     let files = Files::new(&*host.store, host.history, &root, host.session, &scheduler);
     let queued: Vec<_> = (0..full.messages)
-        .map(|_| service.enqueue(request).expect("available"))
+        .map(|_| service.enqueue(request.clone()).expect("available"))
         .collect();
     assert_eq!(scheduler.usage(), Ok(full));
     assert_eq!(

@@ -45,6 +45,16 @@ pub(crate) fn write_failure(error: std::io::Error) -> ito_ports::store::StoreFai
     }
 }
 
+// Preparatory syncs may also run on the first write. A space error
+// cannot prove that the output directory remained unchanged.
+fn sync_failure(error: std::io::Error) -> ito_ports::store::StoreFailure {
+    use ito_ports::store::StoreFailure;
+    match write_failure(error) {
+        StoreFailure::OutputFull => StoreFailure::OutputFull,
+        _ => StoreFailure::Unavailable,
+    }
+}
+
 pub(crate) use backend::{
     GROUP_FORMAT, INODE_BYTES, Lineage, PinnedFile, ROOT_FORMAT, VolumeId, append, append_inode,
     check_empty, check_identity, check_private, check_stamp_absent, create_directory, create_file,

@@ -15,7 +15,7 @@ use ito_domain::FileId;
 use ito_fs::{Root, WriteHandle};
 use ito_ports::{
     files::{
-        FileKind, FileRoot, MAX_TARGETS, ManagedPayload, ManagedWrite, Manifest, Payload,
+        FileKind, FileRoot, ManagedPayload, ManagedWrite, Manifest, OPEN_FILES, Payload,
         PayloadLease, PayloadRoot, Target,
     },
     store::StoreFailure::{Busy, InvalidPlan, OutOfRange, Unauthorized},
@@ -82,7 +82,10 @@ fn the_managed_writer_audits_both_groups_without_releasing_any_pin_during_flush(
         path(&temp, &group, &files[1]),
         temp.path().join(group.name()).join("boundary"),
     ] {
+        ManagedWrite::write_payload_at(&mut writer, selected[1], 0, b"ef").expect("new payload");
+        ManagedWrite::write_boundary_at(&mut writer, 0, 0, b"cd").expect("new boundary");
         let drift = Drift::new(&original, None);
+        assert!(ManagedWrite::check_pins(&writer).is_err());
         assert!(ManagedWrite::flush(&mut writer).is_err());
         assert!(ManagedWrite::has_payloads(&writer));
         assert_eq!(root.write_handle(&group).err(), Some(Busy));
@@ -244,7 +247,8 @@ fn uncommitted_candidates_never_become_a_retry_target_by_name() {
 }
 
 #[test]
-fn invalid_sets_are_rejected_before_allocating_and_the_payload_limit_is_separate() {
+fn invalid_sets_are_rejected_but_the_open_limit_allows_larger_selections() {
+    const CHOSEN: usize = 257;
     let (temp, root) = registered();
     let group = base(&root);
     let count = || {
@@ -253,10 +257,9 @@ fn invalid_sets_are_rejected_before_allocating_and_the_payload_limit_is_separate
             .count()
     };
     let before = count();
-    let ids: Vec<_> = (1..=MAX_TARGETS as u64 + 1).map(file_id).collect();
+    let ids: Vec<_> = (1..=CHOSEN as u64 + 1).map(file_id).collect();
     for (missing, error) in [
         (&[][..], OutOfRange),
-        (&ids[..], OutOfRange),
         (&[file_id(3), file_id(3)], InvalidPlan),
         (&[file_id(3), file_id(2)], InvalidPlan),
     ] {
@@ -268,31 +271,36 @@ fn invalid_sets_are_rejected_before_allocating_and_the_payload_limit_is_separate
     assert_eq!(root.pin_payloads(&group, &[]).err(), Some(OutOfRange));
     assert_eq!(count(), before);
     let mut files = root
-        .prepare_payloads(&group, &ids[..MAX_TARGETS], None)
-        .expect("exact limit");
-    assert_eq!(files.len(), MAX_TARGETS);
-    assert_eq!(count(), before + MAX_TARGETS);
+        .prepare_payloads(&group, &ids[..CHOSEN], None)
+        .expect("above the old selection limit");
+    assert_eq!(files.len(), CHOSEN);
+    assert_eq!(count(), before + CHOSEN);
     let mut writer = root.write_handle(&group).expect("auxiliary handles");
     let pins = root.pin_payloads(&group, &files).expect("all selected");
     writer.install_payloads(pins).expect("full selection");
     writer
-        .write_payload(ids[MAX_TARGETS - 1], b"last")
+        .write_payload(ids[CHOSEN - 1], b"last")
         .expect("last selected");
     writer.close().expect("close full selection");
     let reader = root.read_group(&group, &files).expect("full read group");
     assert_eq!(
-        ito_ports::files::ManagedRead::payload_length(&reader, ids[MAX_TARGETS - 1]),
+        ito_ports::files::ManagedRead::payload_length(&reader, ids[CHOSEN - 1]),
         Ok(4)
     );
     ito_ports::files::ReadHandle::close(reader).expect("release full group");
-    // A later selection may add a file even though past selections have
-    // already reserved MAX_TARGETS. Only the concurrently pinned set is bounded.
+    // A later selection can add files without funding one handle per claim.
     files.extend(
-        root.prepare_payloads(&group, &ids[MAX_TARGETS..], None)
+        root.prepare_payloads(&group, &ids[CHOSEN..], None)
             .expect("additional file"),
     );
-    assert_eq!(root.pin_payloads(&group, &files).err(), Some(OutOfRange));
-    assert_eq!(root.read_group(&group, &files).err(), Some(OutOfRange));
+    let pins = root.pin_payloads(&group, &files).expect("expanded writer");
+    assert!(root.pinned_payloads() <= OPEN_FILES);
+    pins.close().expect("release");
+    let reader = root
+        .read_group(&group, &files)
+        .expect("expanded read group");
+    assert!(root.pinned_payloads() <= OPEN_FILES);
+    ito_ports::files::ReadHandle::close(reader).expect("release");
     root.pin_payloads(&group, &files[1..])
         .expect("new selection")
         .close()

@@ -45,58 +45,29 @@ fn every_v1_piece_width_admits_a_writer_up_to_the_exact_count_and_byte_limits() 
 }
 
 #[test]
-fn slot_and_group_limits_apply_independently_including_padding_and_empty_files() {
-    let mut entries: Vec<_> = (1..=MAX_TARGETS + 1)
-        .map(|index| payload(index as u64, 1))
-        .collect();
+fn slot_count_is_independent_of_payload_count_and_both_can_span_pages() {
+    const COUNT: usize = 257;
+    let mut entries: Vec<_> = (1..=COUNT).map(|index| payload(index as u64, 1)).collect();
     entries.push(payload(u64::MAX, 0));
-    entries.resize(MAX_SLOTS, padding(1));
+    entries.resize(8193, padding(1));
     let manifest = layout(BLOCK, &entries);
     let mut writer = Writer::new();
-    writer.base_count = MAX_TARGETS;
-    let mut disk = ManagedDisk::new(writer, &manifest, EDGE).expect("exact slot and base limits");
-    let mut selected: Vec<_> = (1..=MAX_TARGETS as u64).collect();
-    let exact = choice(&manifest, &selected);
-    disk.install(&exact, Pins::for_selection(&exact))
-        .expect("exact selection limit");
-    selected.push((MAX_TARGETS + 1) as u64);
-    let excessive = choice(&manifest, &selected);
-    let pins = Pins::for_selection(&excessive);
-    let closed = pins.closed.clone();
-    assert_eq!(
-        disk.install(&excessive, pins),
-        Err(StoreFailure::OutOfRange)
-    );
-    assert!(closed.load(Ordering::SeqCst));
-    assert!(disk.has_payloads());
-    assert!(!disk.has_data());
-    assert_eq!(
-        disk.begin_reselection(&excessive),
-        Err(StoreFailure::OutOfRange)
-    );
-    disk.write(0, &[4; MAX_TARGETS + 1])
-        .expect("original group");
+    writer.base_count = COUNT;
+    let mut disk = ManagedDisk::new(writer, &manifest, EDGE).expect("large group");
+    let selected: Vec<_> = (1..=COUNT as u64).collect();
+    let all = choice(&manifest, &selected);
+    disk.install(&all, Pins::for_selection(&all))
+        .expect("all files");
+    disk.write(0, &[4; COUNT]).expect("original group");
     let next = choice(&manifest, &selected[1..]);
-    disk.begin_reselection(&next)
-        .expect("exact reselection limit");
+    disk.begin_reselection(&next).expect("reselect");
     assert!(disk.stage_verified(0, &next).expect("have"));
     disk.reinstall(&next, Pins::for_selection(&next))
-        .expect("exact replacement limit");
+        .expect("replacement");
     let bytes = disk.read_staged(0).expect("candidate");
-    assert_eq!(&bytes[..MAX_TARGETS + 1], &[4; MAX_TARGETS + 1]);
-    assert!(bytes[MAX_TARGETS + 1..].iter().all(|&byte| byte == 0));
+    assert_eq!(&bytes[..COUNT], &[4; COUNT]);
+    assert!(bytes[COUNT..].iter().all(|&byte| byte == 0));
     disk.close().expect("release");
-
-    let mut oversized = Writer::new();
-    oversized.base_count = MAX_TARGETS + 1;
-    rejected(oversized, &manifest, EDGE, StoreFailure::OutOfRange);
-    entries.push(padding(1));
-    rejected(
-        Writer::new(),
-        &layout(BLOCK, &entries),
-        EDGE,
-        StoreFailure::OutOfRange,
-    );
 }
 
 #[test]

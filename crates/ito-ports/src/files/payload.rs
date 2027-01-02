@@ -3,7 +3,7 @@
 
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 
-use super::{Artifact, FileId, FileIdentity, FileKind, FileRoot, MAX_TARGETS, Manifest, Target};
+use super::{Artifact, FileId, FileIdentity, FileKind, FileRoot, Manifest, Target};
 use crate::store::{ProfileId, StoreFailure};
 
 /// Untrusted association between an ID in the content manifest and one physical
@@ -93,7 +93,7 @@ fn check_input(
     base: &Manifest,
     ids: impl ExactSizeIterator<Item = FileId>,
 ) -> Result<(), StoreFailure> {
-    if !(1..=MAX_TARGETS).contains(&ids.len()) {
+    if ids.len() == 0 {
         return Err(StoreFailure::OutOfRange);
     }
     base.check()?;
@@ -121,7 +121,7 @@ pub trait PayloadRoot: FileRoot {
     /// changing any file or granting the right to write.
     type PayloadGuard;
 
-    /// Pins for at most [MAX_TARGETS] payloads. They block drain until closed
+    /// Custody of the full selection. These guards block drain until closed
     /// or dropped but grant no write authority on their own.
     type PayloadHandle;
 

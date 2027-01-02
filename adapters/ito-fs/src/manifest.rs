@@ -4,7 +4,7 @@
 use std::fs::File;
 
 use ito_ports::{
-    files::{Artifact, MAX_TARGETS, Manifest, Target, check_keys},
+    files::{Artifact, Manifest, Target, check_keys},
     store::StoreFailure,
 };
 use unicode_normalization::UnicodeNormalization;
@@ -44,9 +44,6 @@ pub(super) fn collision_key(path: &str) -> Result<String> {
 }
 
 fn preflight(targets: &[Target]) -> Result<Vec<String>> {
-    if targets.len() > MAX_TARGETS {
-        return Err(StoreFailure::OutOfRange);
-    }
     let mut keys = Vec::with_capacity(targets.len());
     let mut collisions = Vec::with_capacity(targets.len());
     for target in targets {

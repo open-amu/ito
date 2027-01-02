@@ -89,13 +89,13 @@ fn queued_commands_and_unsent_success_and_error_replies_keep_their_slots() {
     let totals = db.totals();
     let third = client.create(3, 13, 23);
     assert_eq!(
-        endpoint.submit(third),
+        endpoint.submit(third.clone()),
         Err(ServiceError::Storage(StoreFailure::Busy))
     );
     assert_eq!(db.totals(), totals);
     drop(rejection);
     let cancelled = endpoint
-        .enqueue(third)
+        .enqueue(third.clone())
         .expect("slot returned on disconnect");
     drop(cancelled);
     assert_eq!(db.totals(), totals);
@@ -112,12 +112,12 @@ fn payload_bytes_can_run_out_before_slots_and_are_held_through_handoff() {
     let scheduler = scheduler(100, 1024, 1);
     let endpoint = Service::new(host.store.clone(), host.session, &scheduler);
     let first = client.create(1, 10, 20);
-    let reply = endpoint.enqueue(first).expect("first slot").run();
+    let reply = endpoint.enqueue(first.clone()).expect("first slot").run();
     let receipt = reply.result().expect("create");
     let charge = scheduler.usage().expect("one response").bytes;
     let mut replies = vec![reply];
     for _ in 1..1024 / charge {
-        replies.push(endpoint.enqueue(first).expect("replay slot").run());
+        replies.push(endpoint.enqueue(first.clone()).expect("replay slot").run());
     }
     assert!(replies.len() < 100);
     assert_eq!(

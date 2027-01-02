@@ -60,7 +60,7 @@ impl KeyVersion {
     }
 }
 
-/// Applies before deduplication as well as to the durable ordered list.
+/// The durable source count. Magnets and manual insertion also cap input fields.
 pub const MAX_SOURCES: usize = 128;
 /// Maximum size of a decoded source in bytes.
 pub const MAX_SOURCE_BYTES: usize = 4096;

@@ -8,6 +8,7 @@ use ito_ports::deletion::{
 };
 
 mod cleanup;
+mod reserved;
 
 fn managed() -> Manifest {
     let mut group = manifest();
@@ -29,10 +30,20 @@ fn prepare(
     request: Request,
     create: CommitPlan,
 ) -> Result<(Request, CommitPlan)> {
+    prepare_with(store, request, create, payload(3, "Album/c"))
+}
+
+fn prepare_with(
+    store: &SqliteStore,
+    request: Request,
+    create: CommitPlan,
+    last: Payload,
+) -> Result<(Request, CommitPlan)> {
     let first = create
         .with_initial(initial(Start::Paused))
         .expect("initial");
     let task = first.next().clone();
+    let copied = request.clone();
     store.writer.transact(move |db| {
         let group = ManagedFiles {
             manifest: &managed(),
@@ -40,10 +51,10 @@ fn prepare(
             metainfo: Some(&crate::sources::metainfo::Record::new(named("Album"))),
             payloads: Some(&[payload(1, "Album/bonus/a")]),
         };
-        accept_with_files(db, &FixedClock, request, &first, Some(group))
+        accept_with_files(db, &FixedClock, copied, &first, Some(group))
     })?;
-    let next = Choice::choose(request, &task, 6, &[file(3)]);
-    next.submit(store, vec![payload(3, "Album/c")])?;
+    let next = Choice::choose(request.clone(), &task, 6, &[file(3)]);
+    next.submit(store, vec![last])?;
     Ok(remove(request, next.plan.next()))
 }
 
@@ -73,7 +84,7 @@ fn release(store: &SqliteStore, plan: &CommitPlan) {
 
 #[test]
 fn oversized_review_fields_are_refused_before_a_removal_can_enter_the_writer() -> Result<()> {
-    use ito_ports::files::{MAX_KEY_BYTES, MAX_PATH_BYTES, MAX_SLOTS};
+    use ito_ports::files::{MAX_KEY_BYTES, MAX_PATH_BYTES};
     let (dir, mode, request, create) = example();
     let store = SqliteStore::open(&dir.path().join("profile.db"), mode, FixedClock)?;
     let (request, plan) = prepare(&store, request, create)?;
@@ -87,10 +98,10 @@ fn oversized_review_fields_are_refused_before_a_removal_can_enter_the_writer() -
             0 => wrong[0].saved.as_mut().expect("saved").path = oversized.clone(),
             1 => wrong[0].artifact.target.path = oversized.clone(),
             2 => wrong[0].artifact.key = "b".repeat(MAX_KEY_BYTES + 1),
-            _ => wrong.resize(MAX_SLOTS + 1, files[0].clone()),
+            _ => wrong.resize(8193, files[0].clone()),
         }
         assert_eq!(
-            store.commit_deletion(request, plan.clone(), &wrong),
+            store.commit_deletion(request.clone(), plan.clone(), &wrong),
             Err(StoreFailure::OutOfRange)
         );
         assert_eq!(store.receipt(request.scope, request.command.id()), Ok(None));
@@ -124,7 +135,7 @@ fn a_single_consent_covers_every_reserved_member_including_deselected_ones() -> 
         store.commit_deletion(
             Request {
                 scope: other,
-                ..request
+                ..request.clone()
             },
             plan.clone(),
             &files
@@ -137,7 +148,7 @@ fn a_single_consent_covers_every_reserved_member_including_deselected_ones() -> 
         vec![payload(1, "Album/a"), files[1].clone()],
     ] {
         assert_eq!(
-            store.commit_deletion(request, plan.clone(), &wrong),
+            store.commit_deletion(request.clone(), plan.clone(), &wrong),
             Err(StoreFailure::StalePlan)
         );
     }
@@ -147,7 +158,7 @@ fn a_single_consent_covers_every_reserved_member_including_deselected_ones() -> 
             "CREATE TRIGGER suppress BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END"
         ))?;
         assert_eq!(
-            store.commit_deletion(request, plan.clone(), &files),
+            store.commit_deletion(request.clone(), plan.clone(), &files),
             Err(StoreFailure::Corrupt)
         );
         db.execute_batch("DROP TRIGGER suppress")?;
@@ -158,10 +169,10 @@ fn a_single_consent_covers_every_reserved_member_including_deselected_ones() -> 
         }
     }
     let accepted = store
-        .commit_deletion(request, plan.clone(), &files)
+        .commit_deletion(request.clone(), plan.clone(), &files)
         .expect("delete");
     assert_eq!(
-        store.commit_deletion(request, plan.clone(), &files),
+        store.commit_deletion(request.clone(), plan.clone(), &files),
         Ok(accepted)
     );
     let Command::Remove(mut different) = request.command else {
@@ -170,12 +181,15 @@ fn a_single_consent_covers_every_reserved_member_including_deselected_ones() -> 
     different.request = RequestId::new(333).expect("other request");
     let unrelated = CommitPlan::remove(&prior, different).expect("other plan");
     assert_eq!(
-        store.commit_deletion(request, unrelated, &files),
+        store.commit_deletion(request.clone(), unrelated, &files),
         Err(StoreFailure::InvalidPlan)
     );
-    assert_eq!(store.prepare(request), Err(StoreFailure::RequestConflict));
     assert_eq!(
-        store.commit(request, plan.clone()),
+        store.prepare(request.clone()),
+        Err(StoreFailure::RequestConflict)
+    );
+    assert_eq!(
+        store.commit(request.clone(), plan.clone()),
         Err(StoreFailure::RequestConflict)
     );
     assert!(matches!(
@@ -193,7 +207,7 @@ fn a_single_consent_covers_every_reserved_member_including_deselected_ones() -> 
         Ok(None)
     ));
     assert_eq!(
-        store.commit_deletion(request, plan.clone(), &files),
+        store.commit_deletion(request.clone(), plan.clone(), &files),
         Ok(accepted)
     );
     release(&store, &plan);
@@ -204,11 +218,11 @@ fn a_single_consent_covers_every_reserved_member_including_deselected_ones() -> 
     drop(db);
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     assert_eq!(
-        store.commit_deletion(request, plan.clone(), &files),
+        store.commit_deletion(request.clone(), plan.clone(), &files),
         Ok(accepted)
     );
     let mut changed = files;
-    changed[0].saved.as_mut().expect("named").inode = 33;
+    changed[0].saved.as_mut().expect("named").inode = core::num::NonZeroU128::new(33);
     assert_eq!(
         store.commit_deletion(request, plan.clone(), &changed),
         Err(StoreFailure::RequestConflict)
@@ -235,9 +249,11 @@ fn ordinary_removal_cannot_be_upgraded_to_delete_user_files_on_replay() -> Resul
     let (request, plan) = prepare(&store, request, create)?;
     let task = plan.next().execution().task;
     let (_, _, files) = store.deletion_review(request.scope, task).expect("review");
-    let receipt = store.commit(request, plan.clone()).expect("plain removal");
+    let receipt = store
+        .commit(request.clone(), plan.clone())
+        .expect("plain removal");
     assert_eq!(
-        store.commit_deletion(request, plan.clone(), &files),
+        store.commit_deletion(request.clone(), plan.clone(), &files),
         Err(StoreFailure::RequestConflict)
     );
     assert!(matches!(
@@ -247,9 +263,9 @@ fn ordinary_removal_cannot_be_upgraded_to_delete_user_files_on_replay() -> Resul
     release(&store, &plan);
     store.close()?;
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    assert_eq!(store.commit(request, plan.clone()), Ok(receipt));
+    assert_eq!(store.commit(request.clone(), plan.clone()), Ok(receipt));
     assert_eq!(
-        store.commit_deletion(request, plan, &files),
+        store.commit_deletion(request.clone(), plan, &files),
         Err(StoreFailure::RequestConflict)
     );
     assert_eq!(

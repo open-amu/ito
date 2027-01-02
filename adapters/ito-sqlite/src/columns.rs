@@ -28,6 +28,15 @@ pub(super) fn fixed<const N: usize>(row: &Row<'_>, name: &str) -> Result<[u8; N]
         .map_err(|_| StoreError::Corrupt)
 }
 
+pub(super) fn inode(row: &Row<'_>) -> Result<Option<core::num::NonZeroU128>> {
+    if matches!(row.get_ref("inode")?, rusqlite::types::ValueRef::Null) {
+        return Ok(None);
+    }
+    core::num::NonZeroU128::new(u128::from_be_bytes(fixed(row, "inode")?))
+        .map(Some)
+        .ok_or(StoreError::Corrupt)
+}
+
 pub(super) fn flag(value: i64) -> Result<bool> {
     match value {
         0 => Ok(false),

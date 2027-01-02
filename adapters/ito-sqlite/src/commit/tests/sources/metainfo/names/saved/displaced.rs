@@ -6,7 +6,7 @@ use ito_domain::SelectionStatus;
 use ito_ports::{acceptance::Resume, delivery::DeliveryStore, store::SelectionRejection};
 
 pub(super) fn pending(store: &SqliteStore, request: Request, plan: CommitPlan) -> Result<Task> {
-    let first = Choice::first(store, request, plan);
+    let first = Choice::first(store, request.clone(), plan);
     first.submit(store, vec![payload(3, "Album (1)/c")])?;
     let task = first.plan.next();
     let command = Resume {
@@ -60,7 +60,7 @@ fn a_new_choice_blocks_a_stale_return_even_if_the_old_version_was_never_sent() -
     let (directory, mode, request, plan) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let live = pending(&store, request, plan)?;
+    let live = pending(&store, request.clone(), plan)?;
     let key = live.latest_selection().expect("pending");
     let binding = live.writers().bindings().next().expect("live");
     store

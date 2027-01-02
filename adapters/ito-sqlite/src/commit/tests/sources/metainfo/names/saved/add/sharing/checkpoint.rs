@@ -11,7 +11,7 @@ fn an_explicit_stop_fences_old_settings_and_even_a_new_conflicting_capture() -> 
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let history = store.history();
-    let (receipt, task) = add(&store, request, create, Start::Run)?;
+    let (receipt, task) = add(&store, request.clone(), create, Start::Run)?;
     let running = confirmed(&store, &task)?;
     let binding = running.writers().bindings().next().expect("writer");
     let (choice, _, _) = store.group(history, &running).expect("confirmed");
@@ -47,7 +47,9 @@ fn an_explicit_stop_fences_old_settings_and_even_a_new_conflicting_capture() -> 
         seed.clone(),
     )
     .expect("old grant");
-    let accepted = store.commit(off, disable.clone()).expect("explicit stop");
+    let accepted = store
+        .commit(off.clone(), disable.clone())
+        .expect("explicit stop");
     let stopped = disable.next();
     assert_eq!(configured.checkpoint_serial(), stopped.checkpoint_serial());
     assert_eq!(configured.completion(), stopped.completion());

@@ -20,10 +20,10 @@ fn an_incomplete_or_silently_skipped_seal_rolls_back_the_entire_create() -> Resu
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let db = Connection::open(&path)?;
-    let binding = owner(request, &plan);
+    let binding = owner(request.clone(), &plan);
     let submit = || {
         store.commit_sourced_files(
-            request,
+            request.clone(),
             plan.clone(),
             manifest(),
             sources(binding, 1, 2),
@@ -51,7 +51,7 @@ fn constrained_entries_cannot_form_a_sparse_or_unbound_set() -> Result<()> {
     let (directory, mode, request, plan) = example();
     let mut db = open::writer(&directory.path().join("profile.db"), mode)?;
     let tx = db.transaction()?;
-    let binding = owner(request, &plan);
+    let binding = owner(request.clone(), &plan);
     let id = binding.task.get();
     accept(&tx, &FixedClock, request, &plan)?;
     for values in [
@@ -109,7 +109,7 @@ fn neither_update_delete_append_nor_replace_can_change_accepted_sources() -> Res
     let (directory, mode, request, plan) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let binding = owner(request, &plan);
+    let binding = owner(request.clone(), &plan);
     store
         .commit_sourced_files(request, plan, manifest(), sources(binding, 1, 2), None)
         .expect("accepted");
@@ -161,9 +161,15 @@ fn cold_reads_reject_damaged_positions_and_owners_without_asking_for_a_key() -> 
         let (directory, mode, request, plan) = example();
         let path = directory.path().join("profile.db");
         let store = SqliteStore::open(&path, mode, FixedClock)?;
-        let binding = owner(request, &plan);
+        let binding = owner(request.clone(), &plan);
         store
-            .commit_sourced_files(request, plan, manifest(), sources(binding, 1, 2), None)
+            .commit_sourced_files(
+                request.clone(),
+                plan,
+                manifest(),
+                sources(binding, 1, 2),
+                None,
+            )
             .expect("accepted");
         let db = Connection::open(&path)?;
         let definition: String = db.query_row(
@@ -174,7 +180,7 @@ fn cold_reads_reject_damaged_positions_and_owners_without_asking_for_a_key() -> 
         db.execute_batch(&format!("DROP TRIGGER {trigger}; {sql}; {definition}"))?;
         drop(db);
         assert_eq!(
-            store.prepare_sourced_files(request, root(), vec![target()], None),
+            store.prepare_sourced_files(request.clone(), root(), vec![target()], None),
             Err(StoreFailure::Corrupt),
             "{sql}"
         );

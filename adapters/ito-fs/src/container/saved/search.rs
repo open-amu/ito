@@ -1,4 +1,4 @@
-//! Only a verified parent can supply a new leaf. Share its bounded cursor
+//! Only a verified parent can supply a new leaf. Share its cursor
 //! across members, never their stamps, handles or output slots.
 
 use super::{File, OpenMode, Output, Payload, Result, SavedFile, StoreFailure, identity, os};
@@ -6,7 +6,11 @@ use ito_ports::files::{MAX_COMPONENT_BYTES, MAX_PATH_BYTES};
 use std::ffi::OsStr;
 use unicode_normalization::UnicodeNormalization;
 
-const SEARCH: usize = 4096;
+pub(super) enum Lookup {
+    Observe,
+    Acquire,
+    Replace,
+}
 
 struct Wanted<'a> {
     payload: &'a Payload,
@@ -38,7 +42,7 @@ impl<'a> Wanted<'a> {
             self.saved,
             OpenMode::Audit,
         )?;
-        if identity(&file)?.inode() != self.saved.inode {
+        if Some(identity(&file)?.inode()) != self.saved.inode.map(|n| n.get()) {
             return Err(StoreFailure::Unauthorized);
         }
         Ok(file)
@@ -85,7 +89,7 @@ impl<'a> Wanted<'a> {
         let path = self.spelling(output, name, true)?;
         let leaf = path.rsplit('/').next().ok_or(StoreFailure::InvalidPlan)?;
         let file = os::open_file(parent, leaf, OpenMode::Audit)?;
-        if identity(&file)?.inode() != self.saved.inode {
+        if Some(identity(&file)?.inode()) != self.saved.inode.map(|n| n.get()) {
             return Err(StoreFailure::Unauthorized);
         }
         let stamp = output.file_stamp(
@@ -122,32 +126,19 @@ impl<'a> Wanted<'a> {
 }
 
 impl Output<'_> {
-    pub(super) fn locate(&self, payload: &Payload) -> Result<String> {
-        let mut path = None;
-        let mut member = Wanted::new(payload, &mut path)?;
-        match member.original(self) {
-            Err(StoreFailure::Unauthorized) => {
-                self.search(std::slice::from_mut(&mut member), false)?
-            }
-            result => return result,
-        }
-        path.ok_or(StoreFailure::Unauthorized)
-    }
-
-    pub(super) fn locations(&self, files: &[Payload]) -> Result<Vec<Option<String>>> {
-        self.lookup(files, false)
-    }
-
-    pub(super) fn lookup(
-        &self,
-        files: &[Payload],
-        require_complete: bool,
-    ) -> Result<Vec<Option<String>>> {
+    pub(super) fn lookup(&self, files: &[Payload], mode: Lookup) -> Result<Vec<Option<String>>> {
+        let require_complete = matches!(mode, Lookup::Replace);
         let mut names = vec![None; files.len()];
         let mut pending = Vec::new();
         for (payload, slot) in files.iter().zip(&mut names) {
+            if matches!(mode, Lookup::Acquire) && payload.saved.is_none() {
+                continue;
+            }
             let member = Wanted::new(payload, slot)?;
-            if cfg!(windows) || require_complete {
+            if member.saved.inode.is_none() {
+                continue;
+            }
+            if cfg!(windows) || !matches!(mode, Lookup::Observe) {
                 match member.original(self) {
                     Ok(path) => {
                         let mut resolved = member;
@@ -171,7 +162,7 @@ impl Output<'_> {
             self.search(group, require_complete)?;
             #[cfg(unix)]
             for member in group.iter_mut().filter(|m| m.slot.is_some()) {
-                // A valid original beyond the search budget is still usable.
+                // Only the verified original can survive an incomplete observation.
                 member.accept(member.original(self))?;
             }
         }
@@ -193,34 +184,28 @@ impl Output<'_> {
         let mut remaining = group.len();
         #[cfg(test)]
         super::tests::search::scanning();
-        let mut left = SEARCH;
-        os::entries(
-            &parent,
-            SEARCH + usize::from(require_complete),
-            |name, inode| {
-                left = left.checked_sub(1).ok_or(StoreFailure::QuotaExceeded)?;
-                let start = group.partition_point(|m| m.saved.inode < inode);
-                if group
-                    .get(start)
-                    .is_none_or(|m| m.saved.inode != inode || m.slot.is_none())
-                {
-                    return Ok(false);
+        os::entries(&parent, usize::MAX, |name, inode| {
+            let start = group.partition_point(|m| m.saved.inode.map_or(0, |n| n.get()) < inode);
+            if group
+                .get(start)
+                .is_none_or(|m| m.saved.inode.map_or(0, |n| n.get()) != inode || m.slot.is_none())
+            {
+                return Ok(false);
+            }
+            // Reuse after unlink can put several claims under this number.
+            // Each is authorized independently, at most once.
+            for member in group[start..]
+                .iter_mut()
+                .take_while(|m| m.saved.inode.map_or(0, |n| n.get()) == inode)
+            {
+                if require_complete {
+                    member.inspect(self, &parent, name)?;
+                } else {
+                    member.accept(member.candidate(self, name))?;
                 }
-                // Reuse after unlink can put several claims under this number.
-                // Each is authorized independently, at most once.
-                for member in group[start..]
-                    .iter_mut()
-                    .take_while(|m| m.saved.inode == inode)
-                {
-                    if require_complete {
-                        member.inspect(self, &parent, name)?;
-                    } else {
-                        member.accept(member.candidate(self, name))?;
-                    }
-                    remaining = remaining.checked_sub(1).ok_or(StoreFailure::InvalidPlan)?;
-                }
-                Ok(remaining == 0)
-            },
-        )
+                remaining = remaining.checked_sub(1).ok_or(StoreFailure::InvalidPlan)?;
+            }
+            Ok(remaining == 0)
+        })
     }
 }

@@ -19,6 +19,10 @@ fn space_errors_after_output_io_are_distinct_from_rollback_and_lost_storage() {
     use crate::os::write_failure;
     for errno in [Errno::NOSPC, Errno::DQUOT] {
         assert_eq!(write_failure(errno.into()), StoreFailure::OutputFull);
+        assert_eq!(
+            crate::os::sync_failure(errno.into()),
+            StoreFailure::OutputFull
+        );
     }
     assert_eq!(
         write_failure(Errno::IO.into()),

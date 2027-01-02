@@ -79,29 +79,28 @@ pub(crate) fn persist(
     )?)?;
     let existing = read::existing(db, owner, choice.files())?;
     let mut names = saved::names(db, task.execution(), choice, &existing)?;
-    for item in payloads {
-        let raw = item.file_id.get().to_be_bytes();
-        match existing.binary_search_by_key(&item.file_id.get(), |p| p.file_id.get()) {
-            Ok(index) if &existing[index] != item => return Err(StoreError::InvalidPlan),
-            Ok(_) => {}
-            Err(_) => {
-                let token = item.artifact.identity.get().to_be_bytes();
-                inserted(db.execute(
-                    "INSERT INTO payloads(execution_id,file_id,file_token) VALUES(?1,?2,?3)",
-                    params![execution, raw, token],
-                )?)?;
-                inserted(db.execute(
-                    "INSERT INTO payload_claims(execution_id,file_token) VALUES(?1,?2)",
-                    params![execution, token],
-                )?)?;
-                saved::insert(db, receipt.task, item, names.as_mut())?;
+    let mut new_payload = db
+        .prepare_cached("INSERT INTO payloads(execution_id,file_id,file_token) VALUES(?1,?2,?3)")?;
+    let mut claim =
+        db.prepare_cached("INSERT INTO payload_claims(execution_id,file_token) VALUES(?1,?2)")?;
+    let mut select = db.prepare_cached(
+        "INSERT INTO selection_members(execution_id,selection_version,file_id) VALUES(?1,?2,?3)",
+    )?;
+    for page in payloads.chunks(crate::member_pages::SIZE) {
+        for item in page {
+            let raw = item.file_id.get().to_be_bytes();
+            match existing.binary_search_by_key(&item.file_id.get(), |p| p.file_id.get()) {
+                Ok(index) if &existing[index] != item => return Err(StoreError::InvalidPlan),
+                Ok(_) => {}
+                Err(_) => {
+                    let token = item.artifact.identity.get().to_be_bytes();
+                    inserted(new_payload.execute(params![execution, raw, token])?)?;
+                    inserted(claim.execute(params![execution, token])?)?;
+                    saved::insert(db, receipt.task, item, names.as_mut())?;
+                }
             }
+            inserted(select.execute(params![execution, version, raw])?)?;
         }
-        inserted(db.execute(
-            "INSERT INTO selection_members(execution_id,selection_version,file_id)
-            VALUES(?1,?2,?3)",
-            params![execution, version, raw],
-        )?)?;
     }
     if initial {
         inserted(db.execute(

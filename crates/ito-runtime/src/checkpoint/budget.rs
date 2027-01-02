@@ -11,7 +11,7 @@ use super::{
 use crate::files::{LAYOUT_SLOT_BYTES, group_bytes};
 use ito_ports::{
     checkpoint::{GroupSize, MAX_PIECES},
-    files::{MAX_SLOTS, MAX_TARGETS, Manifest, Payload},
+    files::{Manifest, Payload},
 };
 
 // A restart can inspect an already sealed group during an unresolved
@@ -35,14 +35,13 @@ const PAYLOAD_PATH_BYTES: usize = 64;
 // Charge one relative name in addition to the immutable token keys. Bound the
 // payload count across older selections too, using the immutable slot count.
 fn layout_bytes(size: GroupSize) -> Result<usize, StoreFailure> {
-    if !(1..=MAX_SLOTS).contains(&size.slot_count) {
+    if size.slot_count == 0 {
         return Err(StoreFailure::OutOfRange);
     }
     // The selected file counts coexist with their final shared slice
     // during conversion. No bitmap is retained by an observation.
     let payload_bytes = size
         .slot_count
-        .min(MAX_TARGETS)
         .checked_mul(
             size_of::<Payload>()
                 + 2 * PAYLOAD_PATH_BYTES

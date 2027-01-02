@@ -3,7 +3,7 @@
 
 use super::{DrainLease, FileRoot, Manifest, ProfileId, StoreFailure};
 use crate::files::{ManagedRead, Payload};
-use alloc::{sync::Arc, vec::Vec};
+use alloc::{string::String, sync::Arc, vec::Vec};
 
 /// A drain that can replace absent named members of its own group.
 /// Keep exclusive custody in the returned pins and release it on drop.
@@ -17,12 +17,11 @@ pub trait ReplaceMissing: Sized {
         self,
         base: &Manifest,
         selected: &[Payload],
-        reserved: &[[u8; 32]],
+        reserved: &[String],
     ) -> Result<(Self::Pins, Vec<Payload>), StoreFailure>;
 }
 
-/// The host retains up to MAX_TARGETS selected members and MAX_TARGETS
-/// auxiliary pins until commit or cancellation. Drop releases exclusive
+/// The host retains custody of all selected members and auxiliary files until commit or cancellation. Drop releases exclusive
 /// custody. Uncommitted objects never confer access.
 ///
 /// ```
@@ -59,7 +58,7 @@ where
     pub fn replace_missing(
         self,
         selected: Vec<Payload>,
-        reserved: &[[u8; 32]],
+        reserved: &[String],
     ) -> Result<ReplacementLease<F>, StoreFailure> {
         let (pins, after) = self
             ._drain
@@ -89,8 +88,8 @@ where
     }
 }
 
-/// The original group, selected identities and all reserved path digests.
-pub type ReplacementFiles = (Manifest, Vec<Payload>, Vec<[u8; 32]>);
+/// The original group, selected identities and all reserved paths.
+pub type ReplacementFiles = (Manifest, Vec<Payload>, Vec<String>);
 
 /// A voluntary check can recreate missing selected members only under
 /// the exact unsent execution, an active grant and exclusive custody.

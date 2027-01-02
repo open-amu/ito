@@ -4,7 +4,7 @@
 mod topic;
 
 use ito_lt_sys::validate_topics;
-use ito_ports::sources::{MAX_SOURCE_BYTES, SourceError, SourceKind, SourceList};
+use ito_ports::sources::{MAX_SOURCE_BYTES, MAX_SOURCES, SourceError, SourceKind, SourceList};
 
 /// Bound the original URI including ignored extensions.
 pub const MAX_MAGNET_BYTES: usize = 64 * 1024;
@@ -37,6 +37,7 @@ impl Magnet {
         let query = input.strip_prefix("magnet:?").ok_or(SourceError::Invalid)?;
         let mut sources = SourceList::new();
         let mut topics = String::from("magnet:?");
+        let mut endpoints = 0;
         let mut tier = 0u16;
         for (index, field) in query.split_terminator('&').enumerate() {
             if index >= MAX_MAGNET_FIELDS {
@@ -56,7 +57,16 @@ impl Magnet {
                     !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
                 })
                 .map_or(name, |(base, _)| base);
-            match name.to_ascii_lowercase().as_str() {
+            // Magnets retain their separate field budget, including
+            // rejected and duplicate input values.
+            let name = name.to_ascii_lowercase();
+            if matches!(name.as_str(), "tr" | "ws" | "x.pe") {
+                endpoints += 1;
+                if endpoints > MAX_SOURCES {
+                    return Err(SourceError::Limit);
+                }
+            }
+            match name.as_str() {
                 "xt" => {
                     let bytes = decode(raw)?.ok_or(SourceError::Invalid)?;
                     let exact = String::from_utf8(bytes).map_err(|_| SourceError::Invalid)?;

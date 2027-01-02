@@ -12,7 +12,6 @@ use ito_ports::{
     sources::FileName,
     store::{ProfileId, StoreFailure},
 };
-use sha2::{Digest, Sha256};
 use std::{io::Read, time::Instant};
 
 const BATCH: usize = 128;
@@ -66,9 +65,7 @@ fn prepare(root: &Root, base: &Manifest, files: usize) -> Result<Vec<Payload>, S
             if payload.file_id != name.file_id || saved.path != name.path {
                 return Err(StoreFailure::Corrupt);
             }
-            names
-                .reserved
-                .push(Sha256::digest(saved.path.as_bytes()).into());
+            names.reserved.push(saved.path.clone());
         }
         names.reserved.sort_unstable();
         names.folder = Some("Album".into());

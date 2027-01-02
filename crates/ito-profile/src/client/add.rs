@@ -5,7 +5,7 @@ use super::ProfileClient;
 use crate::torrent::FIRST;
 use crate::{ControlVersion, FileId, HostTaskId, ProfileError, StoreFailure, TaskId, Torrent};
 use ito_domain::Start;
-use ito_ports::files::{InitialSelection, MAX_TARGETS, SelectionInput};
+use ito_ports::files::{InitialSelection, SelectionInput};
 use ito_runtime::AddInput;
 use std::{num::NonZeroU64, path::PathBuf};
 
@@ -92,15 +92,10 @@ impl AddOptions {
         let sharing = super::sharing::managed(&self.sharing)?;
         let all_files = self.files == FileChoice::All;
         let members = match self.files {
-            FileChoice::All => {
-                if torrent.files().len() > MAX_TARGETS {
-                    return Err(StoreFailure::OutOfRange.into());
-                }
-                torrent.files().iter().map(|file| file.file_id).collect()
-            }
+            FileChoice::All => torrent.files().iter().map(|file| file.file_id).collect(),
             FileChoice::Only(files) => files,
         };
-        if members.is_empty() || members.len() > MAX_TARGETS {
+        if members.is_empty() {
             return Err(StoreFailure::OutOfRange.into());
         }
         Ok(InitialSelection {

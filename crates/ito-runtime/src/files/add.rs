@@ -127,10 +127,11 @@ impl<S: AddStore, F: PayloadRoot> Files<'_, S, F> {
         let reserve = || match sourced {
             false => self
                 .store
-                .prepare_files(request, root, targets.to_vec(), content),
-            true => self
-                .store
-                .prepare_sourced_files(request, root, targets.to_vec(), content),
+                .prepare_files(request.clone(), root, targets.to_vec(), content),
+            true => {
+                self.store
+                    .prepare_sourced_files(request.clone(), root, targets.to_vec(), content)
+            }
         };
         let reserved = reserve()?;
         if matches!(reserved, Admission::Replay(_)) {

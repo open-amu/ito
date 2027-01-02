@@ -64,7 +64,10 @@ where
         if scope.history() != self.history || self.root.profile() != scope.profile {
             return Err(StoreFailure::Unauthorized);
         }
-        let permit = self.scheduler.ordinary(selection_bytes()?)?;
+        let header = self
+            .store
+            .manifest_header(self.history, task.execution().task)?;
+        let permit = self.scheduler.ordinary(selection_bytes(header.width())?)?;
         let slot = permit.file_drain()?;
         let _admission = self.scheduler.begin_admission()?;
         let base = self.store.manifest(self.history, task.execution().task)?;

@@ -65,9 +65,9 @@ pub(super) fn admit(
     let root = FileIdentity::new(9).expect("root");
     let content = ContentId::V1([5; 20]);
     let admission = if sources.is_some() {
-        store.prepare_sourced_files(request, root, vec![target.clone()], Some(content))
+        store.prepare_sourced_files(request.clone(), root, vec![target.clone()], Some(content))
     } else {
-        store.prepare_files(request, root, vec![target.clone()], Some(content))
+        store.prepare_files(request.clone(), root, vec![target.clone()], Some(content))
     };
     let Admission::Create {
         task, execution, ..

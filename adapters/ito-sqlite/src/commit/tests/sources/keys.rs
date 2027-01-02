@@ -18,10 +18,10 @@ fn a_released_batch_still_prevents_provisioning_a_different_replay_key() -> Resu
     assert!(before.can_provision());
     let receipt = store
         .commit_sourced_files(
-            request,
+            request.clone(),
             plan.clone(),
             manifest(),
-            sources(owner(request, &plan), 1, 2),
+            sources(owner(request.clone(), &plan), 1, 2),
             None,
         )
         .expect("create");
@@ -58,7 +58,7 @@ fn a_released_batch_still_prevents_provisioning_a_different_replay_key() -> Resu
     assert_eq!(reopened.publish_key(next), Ok(()));
     assert_eq!(
         reopened.commit_sourced_files(
-            request,
+            request.clone(),
             plan.clone(),
             manifest(),
             sources(owner(request, &plan), 1, 3),
@@ -75,7 +75,7 @@ fn metadata_alone_also_blocks_new_replay_material() -> Result<()> {
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     store
-        .commit_files(request, plan.clone(), manifest(), None)
+        .commit_files(request.clone(), plan.clone(), manifest(), None)
         .expect("bare");
     let before = store.reserve_key().expect("empty");
     assert!(before.can_provision());
@@ -94,7 +94,7 @@ fn metadata_alone_also_blocks_new_replay_material() -> Result<()> {
         .writer
         .transact(move |db| dispatch_files(db, &dispatch, &manifest(), None))?;
     store.commit_transition(store.history(), bind)?;
-    let identity = owner(request, &plan);
+    let identity = owner(request.clone(), &plan);
     let manifest_id = ManifestId::new(1).expect("manifest");
     let layout = FileManifest::new(
         manifest_id,

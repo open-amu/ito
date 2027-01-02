@@ -310,10 +310,8 @@ fn empty_choices_and_unavailable_keys_cannot_leave_a_source_free_task() {
 
 #[test]
 fn the_full_source_batch_and_first_file_choice_fit_together() {
-    use ito_ports::{
-        files::MAX_TARGETS,
-        sources::{MAX_SOURCE_BYTES, MAX_SOURCES},
-    };
+    const FILES: usize = 256;
+    use ito_ports::sources::{MAX_SOURCE_BYTES, MAX_SOURCES};
     use std::fmt::Write;
 
     let input = |count: usize| {
@@ -324,16 +322,14 @@ fn the_full_source_batch_and_first_file_choice_fit_together() {
             write!(raw, "{}:{url}", url.len()).expect("entry");
         }
         raw.push_str("ee4:infod5:filesl");
-        for index in 0..MAX_TARGETS {
+        for index in 0..FILES {
             write!(raw, "d6:lengthi1e4:pathl4:{index:04}ee").expect("file");
         }
         raw.push_str("e4:name4:show12:piece lengthi16384e6:pieces20:abcdefghijklmnopqrstee");
         Torrent::parse(raw.as_bytes())
     };
-    assert_eq!(
-        input(MAX_SOURCES + 1).err(),
-        Some(ProfileError::Source(SourceError::Limit))
-    );
+    let trimmed = input(MAX_SOURCES + 1).expect("one excess endpoint");
+    assert_eq!(trimmed.files().len(), FILES);
     let db = Database::temporary();
     let root = ManagedDir::new().expect("root");
     let keys = Arc::new(Keys::default());
@@ -341,7 +337,7 @@ fn the_full_source_batch_and_first_file_choice_fit_together() {
     let profile = ManagedProfile::create(options).expect("create");
     let app = client(&profile);
     let key = host_id();
-    let max = input(MAX_SOURCES).expect("parse both limits");
+    let max = input(MAX_SOURCES).expect("kept endpoints");
     let add = || app.add(key, &max, AddOptions::default().paused());
     let start = Instant::now();
     let row = add().expect("both limits in one transaction");
@@ -349,8 +345,12 @@ fn the_full_source_batch_and_first_file_choice_fit_together() {
     let begin = Instant::now();
     assert_eq!(add(), Ok(row));
     let replay = begin.elapsed();
+    assert_eq!(
+        app.add(key, &trimmed, AddOptions::default().paused()),
+        Ok(row)
+    );
     let files = app.files(row.task).expect("selected");
-    assert_eq!(files.len(), MAX_TARGETS);
+    assert_eq!(files.len(), FILES);
     assert!(files.iter().all(|file| file.selected && !file.missing));
     assert_eq!(db.totals(), Totals::created(1));
     let db = rusqlite::Connection::open(db.path()).expect("inspect");
@@ -362,5 +362,5 @@ fn the_full_source_batch_and_first_file_choice_fit_together() {
     assert_eq!(rows, MAX_SOURCES);
     drop(db);
     assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
-    eprintln!("files={MAX_TARGETS} sources={MAX_SOURCES} add={elapsed:?} replay={replay:?}");
+    eprintln!("files={FILES} sources={MAX_SOURCES} add={elapsed:?} replay={replay:?}");
 }

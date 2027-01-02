@@ -1,7 +1,7 @@
 //! Preferences borrow a complete, bounded slot mask. Never retain a
 //! pointer across calls, including a readback after a lost result.
 
-use super::{MAX_FILES, NativeError, Torrent, flag, limit, status};
+use super::{MAX_TOKENS, NativeError, Torrent, flag, limit, status};
 
 // SAFETY: Both declarations match ito_lt.h. Calls use the validated
 // session generation and return before any input lifetime ends.
@@ -17,13 +17,13 @@ unsafe extern "C" {
 
 impl Torrent {
     pub(crate) fn prefer_files(&mut self, preferred: &[u8]) -> Result<(), NativeError> {
-        let n = limit(preferred.len(), MAX_FILES)?;
+        let n = limit(preferred.len(), MAX_TOKENS)?;
         // SAFETY: Exactly n readable bytes, borrowed until the owner returns.
         status(unsafe { ito_lt_torrent_prefer_files(self.0.get(), preferred.as_ptr(), n) })
     }
 
     pub(crate) fn inspect_preferences(&mut self, preferred: &[u8]) -> Result<bool, NativeError> {
-        let n = limit(preferred.len(), MAX_FILES)?;
+        let n = limit(preferred.len(), MAX_TOKENS)?;
         let mut matched = 0;
         // SAFETY: The scalar output is disjoint from n borrowed input bytes.
         status(unsafe {

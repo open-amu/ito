@@ -161,11 +161,11 @@ pub(crate) fn check_empty(directory: &File) -> Result<()> {
 
 pub(crate) fn sync_directory(directory: &File) -> Result<()> {
     let handle = open::flush_handle(directory).map_err(|_| StoreFailure::Unavailable)?;
-    flush_directory(&handle).map_err(|_| StoreFailure::Unavailable)
+    flush_directory(&handle).map_err(super::sync_failure)
 }
 
 pub(crate) fn sync_file(file: &File) -> Result<()> {
-    file.sync_all().map_err(|_| StoreFailure::Unavailable)
+    file.sync_all().map_err(super::sync_failure)
 }
 
 fn stream(kind: StampKind) -> Stream {

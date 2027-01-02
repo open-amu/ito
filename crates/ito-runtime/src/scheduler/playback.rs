@@ -14,6 +14,7 @@ pub(super) struct Media {
     tasks: BTreeSet<u64>,
     bytes: usize,
     tables: usize,
+    layouts: usize,
 }
 
 /// One demand owner per task. Last-reader close releases the registration.
@@ -58,6 +59,7 @@ pub(crate) struct Reservation {
     scheduler: Scheduler,
     bytes: usize,
     table: usize,
+    layout: usize,
 }
 
 impl Reservation {
@@ -70,6 +72,7 @@ impl Reservation {
             scheduler: scheduler.clone(),
             bytes: 0,
             table: 0,
+            layout: 0,
         }
     }
 
@@ -102,6 +105,35 @@ impl Reservation {
         ledger.bytes = next;
         self.bytes = size;
         Ok(())
+    }
+
+    // A parsed index may dwarf its bencoded input. Keep at least one full
+    // oversize index without displacing regular readers. Return the regular
+    // charge for the caller to include with its delivery reservation.
+    pub(crate) fn layout(&mut self, slots: usize) -> Result<usize, StoreFailure> {
+        use crate::files::{ENVELOPE_TOKENS, LAYOUT_SLOT_BYTES};
+        let budget = ENVELOPE_TOKENS * LAYOUT_SLOT_BYTES;
+        let bytes = slots
+            .checked_mul(LAYOUT_SLOT_BYTES)
+            .filter(|&n| n <= budget)
+            .ok_or(StoreFailure::OutOfRange)?;
+        let (regular, bytes) = if bytes <= ito_engine::playback::CACHE_BYTES as usize {
+            (bytes, 0)
+        } else {
+            (0, bytes)
+        };
+        let mut ledger = self
+            .scheduler
+            .0
+            .media
+            .lock()
+            .map_err(|_| StoreFailure::Closed)?;
+        ledger.layouts = (ledger.layouts - self.layout)
+            .checked_add(bytes)
+            .filter(|&n| n <= budget)
+            .ok_or(StoreFailure::Busy)?;
+        self.layout = bytes;
+        Ok(regular)
     }
 
     /// Keep unusually large authenticated hash tables separate from
@@ -137,6 +169,7 @@ impl Drop for Reservation {
             .unwrap_or_else(PoisonError::into_inner);
         ledger.bytes -= self.bytes;
         ledger.tables -= self.table;
+        ledger.layouts -= self.layout;
     }
 }
 

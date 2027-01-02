@@ -24,15 +24,31 @@ fn check_soft_limit() {
     assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "256");
 }
 
-fn running(app: &ProfileClient) -> Vec<(Binding, ControlVersion)> {
-    let torrent = Torrent::parse(TORRENT).expect("torrent without tracker addresses");
-    let file = FileId::new(2).expect("one-byte payload");
+fn running(app: &ProfileClient, large: bool) -> Vec<(Binding, ControlVersion)> {
+    let (torrent, choice) = if large {
+        use std::fmt::Write;
+        let mut raw = String::from("d4:infod5:filesl");
+        for index in 0..257 {
+            write!(raw, "d6:lengthi1e4:pathl8:{index:04}.mkvee").expect("file");
+        }
+        raw.push_str("e4:name4:Show12:piece lengthi16384e6:pieces20:01234567890123456789ee");
+        (
+            Torrent::parse(raw.as_bytes()).expect("large task"),
+            FileChoice::All,
+        )
+    } else {
+        let file = FileId::new(2).expect("one-byte payload");
+        (
+            Torrent::parse(TORRENT).expect("torrent without tracker addresses"),
+            FileChoice::Only(vec![file]),
+        )
+    };
     let queued: Vec<_> = (0..8)
         .map(|_| {
             app.add(
                 host_id(),
                 &torrent,
-                AddOptions::new(FileChoice::Only(vec![file])).paused(),
+                AddOptions::new(choice.clone()).paused(),
             )
             .expect("independent choice")
         })
@@ -136,14 +152,23 @@ fn eight_writers_with_a_full_peer_budget_can_pause_and_release_at_256_descriptor
     isolated(
         "budget::eight_writers_with_a_full_peer_budget_can_pause_and_release_at_256_descriptors",
         Child::Current,
-        exercise,
+        || exercise(false),
     );
 }
 
-fn exercise() {
+#[test]
+fn eight_large_tasks_keep_every_member_at_256_descriptors() {
+    isolated(
+        "budget::eight_large_tasks_keep_every_member_at_256_descriptors",
+        Child::Current,
+        || exercise(true),
+    );
+}
+
+fn exercise(large: bool) {
     check_soft_limit();
     let (_sessions, temp, host, app) = profile();
-    let writers = running(&app);
+    let writers = running(&app, large);
     let requested = NetworkSettings::new(
         [
             NetworkCapability::OutboundTcp,
@@ -192,8 +217,15 @@ fn exercise() {
         let entries = app.files(task).expect("audit under peer pressure");
         let mut selected = entries.into_iter().filter(|file| file.selected);
         let file = selected.next().expect("selected payload");
-        assert!(selected.next().is_none());
-        assert_eq!(file.file_id.get(), 2);
+        if large {
+            let rest: Vec<_> = selected.collect();
+            assert_eq!(rest.len(), 256);
+            assert!(rest.iter().all(|member| !member.missing));
+            assert_eq!(file.file_id.get(), 1);
+        } else {
+            assert!(selected.next().is_none());
+            assert_eq!(file.file_id.get(), 2);
+        }
         assert_eq!(file.bytes, 1);
         assert!(!file.missing);
         let path = file.saved_path.expect("authorized location");

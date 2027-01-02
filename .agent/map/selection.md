@@ -49,7 +49,7 @@ Keep every slice of the piece through verification, then deliver just the reques
 Before a new writer is dispatched, the [inherited group](../../adapters/ito-sqlite/src/selection/inherited.rs)
 rebuilds the predecessor's default choice under the successor's own key and live claims.
 A [direct grant](../../adapters/ito-sqlite/src/playback/direct.rs) also requires
-stored metainfo, completed selection coverage and [writer absence](../../crates/ito-domain/src/task/checkpoint.rs).
+stored metainfo, sealed coverage of every piece overlapping the requested file and [writer absence](../../crates/ito-domain/src/task/checkpoint.rs).
 Replacing the default withdraws that authority even if both versions are one.
 
 ## Must not break
@@ -107,7 +107,7 @@ Replacing the default withdraws that authority even if both versions are one.
 - Files chosen earlier stay reserved and protected until release. After release the historical
   mapping is still checked even if the successor never acquired a binding.
 - A new mapping drops old block coverage. Retained bytes count again only after native verification.
-- Limits: 8,192 layout slots, padding included. A magnet has no selection until its metadata is verified.
+- Retain every native slot, including padding and hidden links. Compare all priority pages before activation. A magnet has no selection until its metadata is verified.
 
 ## Missing selected members
 

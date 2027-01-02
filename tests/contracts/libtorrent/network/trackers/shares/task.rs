@@ -33,11 +33,11 @@ impl Pair {
             }),
         };
         let submit = |request| self.t.host.service.submit(request);
-        let receipt = submit(request).expect("one durable edit");
+        let receipt = submit(request.clone()).expect("one durable edit");
         assert_eq!(receipt.task, task);
         assert_eq!(receipt.control_version.get(), expected.get() + 1);
         assert_eq!(receipt.revision.get(), original.task.revision().get() + 1);
-        assert_eq!(submit(request), Ok(receipt));
+        assert_eq!(submit(request.clone()), Ok(receipt));
         let stale = Request {
             command: Command::ConfigureTask(ConfigureTask {
                 request: RequestId::new(number + 1).expect("late edit"),

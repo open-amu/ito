@@ -3,10 +3,10 @@
 
 use super::{File, Result, StoreFailure, os};
 use crate::manifest::collision_key;
-use ito_ports::files::{MAX_COMPONENT_BYTES, MAX_SLOTS, device_name};
+use ito_ports::files::{MAX_COMPONENT_BYTES, device_name};
 use unicode_normalization::UnicodeNormalization;
 
-const ENTRIES: usize = 2 * MAX_SLOTS;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[cfg(test)]
 mod tests;
@@ -84,7 +84,7 @@ impl Room {
     }
 }
 
-fn fold(name: &str) -> String {
+pub(super) fn fold(name: &str) -> String {
     name.nfd()
         .flat_map(char::to_lowercase)
         .nfd()
@@ -97,79 +97,96 @@ fn fold(name: &str) -> String {
 fn suffix(stem: &str) -> Option<usize> {
     let (_, digits) = stem.strip_suffix(')')?.rsplit_once('(')?;
     let index = digits.parse().ok()?;
-    (1..=ENTRIES).contains(&index).then_some(index)
+    (index > 0).then_some(index)
 }
 
 pub(super) fn available(parent: &File, original: &str, room: Room) -> Result<String> {
-    choose(parent, original, room, |_| false, |_| Ok(None)).map(|(name, _)| name)
+    Directory::scan(parent)?.pick(Some(parent), original, room, |_| false)
 }
 
-// One scan and one byte per possible suffix, independent of name length.
-// A verified earlier folder wins even if an occupied lower number is now free.
-pub(super) fn choose(
-    parent: &File,
-    original: &str,
-    room: Room,
-    reserved: impl Fn(&str) -> bool,
-    mut reuse: impl FnMut(&str) -> Result<Option<File>>,
-) -> Result<(String, Option<File>)> {
-    let plain = room.fit(original, "")?;
-    let key = fold(&plain);
-    let mut used = vec![false; ENTRIES + 1];
-    let mut left = ENTRIES;
-    let mut prior: Option<(usize, String, File)> = None;
-    os::entries(parent, ENTRIES + 1, |entry, _| {
-        left = left.checked_sub(1).ok_or(StoreFailure::QuotaExceeded)?;
-        let Some(name) = entry.to_str() else {
-            return Ok(false);
-        };
-        let observed = fold(name);
-        // A suffix sits immediately before the final extension, or at
-        // the end if the extension no longer fits. Recompute the candidate
-        // to distinguish a real collision from unrelated numbered entries.
-        let indices = [
-            (observed == key).then_some(0),
-            suffix(&observed),
-            observed.rsplit_once('.').and_then(|(head, _)| suffix(head)),
-        ];
-        for index in indices.into_iter().flatten() {
-            let candidate = if index == 0 {
-                plain.clone()
+// Snapshot each parent once. Include reserved spellings even when there is
+// no on-disk entry yet. This is a naming aid only, never open authority.
+#[derive(Default)]
+pub(super) struct Directory {
+    names: HashSet<String>,
+    suffixes: BTreeSet<usize>,
+    next: HashMap<String, usize>,
+}
+
+impl Directory {
+    pub(super) fn scan(parent: &File) -> Result<Self> {
+        let mut index = Self::default();
+        os::entries(parent, usize::MAX, |entry, _| {
+            if let Some(name) = entry.to_str() {
+                index.claim(name);
+            }
+            Ok(false)
+        })?;
+        Ok(index)
+    }
+
+    fn claim(&mut self, name: &str) {
+        let key = fold(name);
+        self.suffixes.extend(suffix(&key));
+        self.suffixes
+            .extend(key.rsplit_once('.').and_then(|(stem, _)| suffix(stem)));
+        self.names.insert(key);
+    }
+
+    // A stamped earlier folder wins even if a lower suffix is now free.
+    // Numbered entries can be unrelated, so recompute the candidate.
+    pub(super) fn folder(
+        &self,
+        original: &str,
+        room: Room,
+        mut reuse: impl FnMut(&str) -> Result<Option<File>>,
+    ) -> Result<Option<(String, File)>> {
+        for index in std::iter::once(0).chain(self.suffixes.iter().copied()) {
+            let name = if index == 0 {
+                room.fit(original, "")?
             } else {
-                let Ok(candidate) = room.fit(original, &format!("({index})")) else {
+                let Ok(name) = room.fit(original, &format!("({index})")) else {
                     continue;
                 };
-                if fold(&candidate) != observed {
-                    continue;
-                }
-                candidate
+                name
             };
-            used[index] = true;
-            if prior.as_ref().is_none_or(|(n, _, _)| index < *n)
-                && let Some(folder) = reuse(&candidate)?
+            if self.names.contains(&fold(&name))
+                && let Some(folder) = reuse(&name)?
             {
-                prior = Some((index, candidate, folder));
-                return Ok(index == 0);
+                return Ok(Some((name, folder)));
             }
-            break;
         }
-        Ok(false)
-    })?;
-    if let Some((_, name, folder)) = prior {
-        return Ok((name, Some(folder)));
+        Ok(None)
     }
-    for (index, occupied) in used.into_iter().enumerate() {
-        if occupied {
-            continue;
+
+    pub(super) fn pick(
+        &mut self,
+        parent: Option<&File>,
+        original: &str,
+        room: Room,
+        reserved: impl Fn(&str) -> bool,
+    ) -> Result<String> {
+        let start = self.next.get(original).copied().unwrap_or_default();
+        for index in start..usize::MAX {
+            let candidate = if index == 0 {
+                room.fit(original, "")?
+            } else {
+                room.fit(original, &format!("({index})"))?
+            };
+            if self.names.contains(&fold(&candidate)) || reserved(&candidate) {
+                continue;
+            }
+            if let Some(parent) = parent
+                && os::entry_exists(parent, &candidate)?
+            {
+                continue;
+            }
+            self.claim(&candidate);
+            if index > 0 {
+                self.next.insert(original.to_owned(), index + 1);
+            }
+            return Ok(candidate);
         }
-        let candidate = if index == 0 {
-            plain.clone()
-        } else {
-            room.fit(original, &format!("({index})"))?
-        };
-        if !reserved(&candidate) && !os::entry_exists(parent, &candidate)? {
-            return Ok((candidate, None));
-        }
+        Err(StoreFailure::QuotaExceeded)
     }
-    Err(StoreFailure::QuotaExceeded)
 }

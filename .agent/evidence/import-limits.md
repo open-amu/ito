@@ -26,7 +26,33 @@ raising the byte limit.
 All 256 members worked, 257, 2,000 and 8,192 failed as `OutOfRange` after parsing.
 Selecting the last of 8,192 read back one payload byte after 8,191 contiguous boundary bytes.
 The first change removes the 19 width, three count, two byte and 3,000,000 token differences.
-Duplicate keys remain intentionally ambiguous and refused.
+The second change at parent 9b3a875b started with 19 invalid and six limit errors.
+It leaves only duplicate keys on the difference list. Two readers could select
+different authority from the same bytes. Padding-only input parses but offers no
+transfer. Links consume a hidden slot and create no filesystem entry. A private
+flag other than canonical zero disables public discovery. Test extra encodings,
+including leading zero string lengths and a 100 MiB input with a label. Retain
+the original info even when adding an encoding hint would exceed the envelope.
+
+On 2027-01-02 managed add, listing, creation counts and replay passed at
+256, 257, 2,000, 8,192, 8,193 and 100,000. In a separate 8,192-slot selection
+only the last byte is selected. Check that the first 8,191 bytes route to the
+boundary file before the selected byte. A 2,000-member selection also changes
+priority, reopens and removes. Eight 257-member tasks ran together under a soft
+limit of 256 descriptors. The [rotation evidence](file-reopen.md) distinguishes
+preparation, open handles, sync and recovery.
+
+## Playing one episode
+
+At 9b3a875b on 2027-01-01, [one of 24](../../crates/ito-profile/src/playback/tests/completion/episodes.rs)
+plays during download and after pause. Initially the paused and shared-piece
+cases returned StalePlan. The queued task still had a writer and restart waited
+for the whole choice. The [handoff](../../crates/ito-profile/src/playback/tests/completion/episodes/handoff.rs)
+now switches the same reader to a writer. The [restart barrier](../../crates/ito-profile/src/playback/tests/completion/episodes/restart.rs)
+allows reading the verified episode while the rest awaits verification without
+network activity. Check the complete [shared piece](../../crates/ito-profile/src/playback/tests/completion/episodes/boundary.rs)
+and [changes of priority](../../crates/ito-profile/src/playback/tests/completion/episodes/switch.rs)
+while retaining the remaining work.
 
 ## Linux arm64 release measurement
 

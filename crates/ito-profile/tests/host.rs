@@ -168,7 +168,7 @@ fn the_host_can_name_provider_errors_without_a_restore_provider() {
 }
 
 #[test]
-fn the_host_can_request_finite_limits_and_reject_an_invalid_tracker() {
+fn finite_limits_allow_skipping_malformed_tracker_lists_but_never_duplicate_keys() {
     let limits = NetworkLimits::new(Some(8), Some(65_536), Some(4_096)).expect("positive limits");
     let capabilities = NetworkCapabilities::from([
         NetworkCapability::OutboundTcp,
@@ -176,9 +176,16 @@ fn the_host_can_request_finite_limits_and_reject_an_invalid_tracker() {
     ]);
     let settings = NetworkSettings::new(capabilities, limits).expect("requested network");
     assert_eq!(settings.limits(), Some(limits));
-    let invalid = b"d13:announce-listi1e4:infod6:lengthi1e4:name1:x12:piece lengthi16384e6:pieces20:01234567890123456789ee";
+    let info = "4:infod6:lengthi1e4:name1:x12:piece lengthi16384e6:pieces20:01234567890123456789ee";
+    let skipped = format!("d13:announce-listi1e{info}");
+    let torrent = ito_profile::Torrent::parse(skipped.as_bytes()).expect("skip malformed list");
+    assert_eq!(torrent.title(), "x");
+    assert_eq!(torrent.files().len(), 1);
+    assert_eq!(torrent.files()[0].bytes, 1);
+
+    let duplicate = format!("d13:announce-listi1e13:announce-listle{info}");
     assert_eq!(
-        ito_profile::Torrent::parse(invalid).err(),
+        ito_profile::Torrent::parse(duplicate.as_bytes()).err(),
         Some(ProfileError::Source(SourceError::Invalid))
     );
 }

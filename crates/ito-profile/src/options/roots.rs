@@ -128,7 +128,7 @@ impl OutputRoot {
         Ok(Self {
             token: root.identity()?,
             // Strip redundant separators before constructing absolute file
-            // names for a listing of up to 8192 files.
+            // names for a listing.
             path: path.components().collect(),
             root: Arc::new(root),
         })
@@ -138,6 +138,18 @@ impl OutputRoot {
 pub(crate) struct OutputRoots(Vec<OutputRoot>);
 
 impl OutputRoots {
+    pub(crate) fn configure_files(
+        &self,
+        store: Arc<dyn ito_ports::files::MaterializationStore>,
+        free: Option<u32>,
+    ) -> Result<(), StoreFailure> {
+        let files = ito_fs::OpenFiles::new(ito_engine::network::file_headroom(free));
+        for output in &self.0 {
+            output.root.configure_files(store.clone(), files.clone())?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn take_payload_pressure(&self) -> u32 {
         self.0.iter().fold(0, |count, entry| {
             let pins = u32::try_from(entry.root.take_payload_pressure()).unwrap_or(u32::MAX);

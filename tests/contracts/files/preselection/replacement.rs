@@ -12,7 +12,7 @@ fn queue(host: &Host, client: Client, root: &Root) -> [(Request, SelectionInput,
         .expect("create");
     let first = request(client, created);
     let initial = input.select(1);
-    let receipt = files.select(first, initial.clone()).expect("first");
+    let receipt = files.select(first.clone(), initial.clone()).expect("first");
     let next = input
         .select(2)
         .replace_before_dispatch(initial.choice().key())
@@ -28,7 +28,7 @@ fn queue(host: &Host, client: Client, root: &Root) -> [(Request, SelectionInput,
         .expect("pause");
     let replace = change(client, paused, 4);
     let accepted = files
-        .select(replace, next.clone())
+        .select(replace.clone(), next.clone())
         .expect("queued replacement");
     assert_eq!(accepted.revision.get(), paused.revision.get() + 1);
     assert_eq!(
@@ -87,7 +87,7 @@ fn replacing_a_paused_choice_keeps_both_claims_without_manufacturing_an_observat
     let totals = db.totals();
     for (key, input, receipt) in requests {
         let files = host.files(&root);
-        assert_eq!(files.select(key, input.clone()), Ok(receipt));
+        assert_eq!(files.select(key.clone(), input.clone()), Ok(receipt));
         let forged = SelectionInput::new(binding, input.choice().clone()).expect("wrong origin");
         assert_eq!(
             files.select(key, forged),
@@ -121,7 +121,10 @@ fn release_before_dispatch_preserves_every_choice_and_refuses_reordered_receipts
     let totals = db.totals();
     assert_eq!(totals.claims, 0);
     for (key, input, receipt) in &requests {
-        assert_eq!(host.files(&root).select(*key, input.clone()), Ok(*receipt));
+        assert_eq!(
+            host.files(&root).select(key.clone(), input.clone()),
+            Ok(*receipt)
+        );
     }
     assert_eq!(db.totals(), totals);
     host.close();

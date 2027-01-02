@@ -51,7 +51,9 @@ fn identical_initial_and_late_urls_require_distinct_authority_and_preserve_both_
     let request = client.create(1, 2, 3);
     let list = trackers(SECRET);
     let sources = files.sources(&vault);
-    let first = sources.create(request, &targets(), &list).expect("initial");
+    let first = sources
+        .create(request.clone(), &targets(), &list)
+        .expect("initial");
     let initial = load(&host, client, first);
     let (_writer, binding) = bind(&host, client, &root, first);
     let content = manifest(5, 9);

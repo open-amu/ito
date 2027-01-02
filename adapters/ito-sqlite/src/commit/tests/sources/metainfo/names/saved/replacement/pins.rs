@@ -58,7 +58,7 @@ impl ReplaceMissing for Probe {
         mut self,
         _: &Manifest,
         _: &[Payload],
-        _: &[[u8; 32]],
+        _: &[String],
     ) -> StdResult<(Self, Vec<Payload>), StoreFailure> {
         let selected = std::mem::take(&mut self.1);
         Ok((self, selected))

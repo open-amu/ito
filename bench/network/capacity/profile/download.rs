@@ -4,6 +4,7 @@
 mod manual;
 mod pieces;
 mod playback;
+mod reopen;
 
 use super::*;
 use ito_domain::FileId;
@@ -125,7 +126,7 @@ pub(crate) fn run(mode: &str) {
         "manual" | "connections" => manual::run(workload, grant),
         "limited" => managed(workload, "managed"),
         "pieces" => pieces::run(workload),
-        "managed" | "control" | "linear" | "seek" => managed(workload, mode),
+        "managed" | "files" | "control" | "linear" | "seek" => managed(workload, mode),
         _ => panic!("unknown candidate"),
     }
 }
@@ -133,6 +134,7 @@ pub(crate) fn run(mode: &str) {
 fn managed(work: Workload, mode: &str) {
     let db = tempfile::tempdir().expect("database");
     let options = ProfileOptions::new(db.path().join("state.db"), work.root).keys(work.keys);
+    let reopen = (mode == "files").then(|| options.clone());
     let profile = ManagedProfile::create(options).expect("create");
     let owner = client(&profile);
     let task_id = add(&owner, &work.torrent, 1);
@@ -140,12 +142,24 @@ fn managed(work: Workload, mode: &str) {
     profile
         .configure_network(work.settings, Default::default())
         .expect("grant");
-    if mode == "managed" {
+    if matches!(mode, "managed" | "files") {
         download(&owner, task_id);
     } else {
         playback::measure(&owner, task_id, mode);
     }
     assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
+    if let Some(options) = reopen {
+        let options = options.expected(profile.profile_id());
+        drop(owner);
+        drop(profile);
+        let (profile, owner, opened, elapsed) = reopen::checked(options, task_id);
+        let files = owner.files(task_id).expect("original members");
+        assert_eq!(files.len(), 2000);
+        assert!(files.iter().all(|file| file.selected && !file.missing));
+        assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
+        sample("opened", opened);
+        sample("rechecked", elapsed);
+    }
 }
 
 fn download(owner: &ProfileClient, task_id: TaskId) {

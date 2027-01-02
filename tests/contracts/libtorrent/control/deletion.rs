@@ -58,7 +58,9 @@ fn delete_candidate(picker: Picker) {
     let input = SelectionInput::new(binding, choice.clone()).expect("choice");
     let files = t.host.files(&t.root);
     let request = t.request(4);
-    let receipt = files.select(request, input.clone()).expect("requested");
+    let receipt = files
+        .select(request.clone(), input.clone())
+        .expect("requested");
     let proposed = inspect();
     let proposal = Proposal::for_binding(&proposed.task, binding).expect("selection");
     let (_, base, payloads) = store

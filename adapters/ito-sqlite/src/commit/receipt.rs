@@ -67,7 +67,7 @@ pub(super) fn lookup(
     if row.get::<_, i64>("canonical_version")? != CANONICAL_VERSION {
         return Err(StoreError::UnsupportedFormat);
     }
-    if let Some((input, deleting)) = replay
+    if let Some((input, deleting)) = replay.clone()
         && (window != input.window
             || row.get::<_, [u8; 17]>("fingerprint")? != canonical(input.command, deleting))
     {
@@ -185,24 +185,27 @@ impl crate::SqliteStore {
             else {
                 return Ok(None);
             };
-            let mut query = db.prepare_cached(
-                "SELECT m.file_id,s.member_count FROM selections s JOIN selection_members m
-                   USING(execution_id,selection_version)
-                 WHERE s.operation_id=?1 ORDER BY m.file_id",
-            )?;
-            let mut rows = query.query([receipt.operation.get()])?;
-            if members.is_empty() || members.len() > ito_ports::files::MAX_TARGETS {
+            if members.is_empty() {
                 return Err(StoreError::RequestConflict);
             }
-            for member in members {
-                let row = rows.next()?.ok_or(StoreError::RequestConflict)?;
-                if row.get::<_, [u8; 8]>(0)? != member.get().to_be_bytes()
-                    || row.get::<_, usize>(1)? != members.len()
-                {
-                    return Err(StoreError::RequestConflict);
-                }
-            }
-            if rows.next()?.is_some() {
+            let mut requested = members.iter();
+            crate::member_pages::scan(
+                db,
+                "SELECT m.file_id,s.member_count FROM selections s JOIN selection_members m
+                   USING(execution_id,selection_version)
+                 WHERE s.operation_id=?1 AND m.file_id>?2 ORDER BY m.file_id LIMIT ?3",
+                &[receipt.operation.get()],
+                |row| {
+                    let id = row.get::<_, [u8; 8]>(0)?;
+                    if requested.next().map(|file| file.get().to_be_bytes()) != Some(id)
+                        || row.get::<_, usize>(1)? != members.len()
+                    {
+                        return Err(StoreError::RequestConflict);
+                    }
+                    Ok(id)
+                },
+            )?;
+            if requested.next().is_some() {
                 return Err(StoreError::RequestConflict);
             }
             Ok(Some(receipt))

@@ -27,7 +27,14 @@ fn suppressing_the_last_name_aborts_the_receipt_and_all_claims() -> Result<()> {
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let db = Connection::open(&path)?;
-    let submit = |title| store.commit_files(request, plan.clone(), manifest(), Some(named(title)));
+    let submit = |title| {
+        store.commit_files(
+            request.clone(),
+            plan.clone(),
+            manifest(),
+            Some(named(title)),
+        )
+    };
     db.execute_batch(
         "CREATE TRIGGER suppress_name BEFORE INSERT ON task_file_names
            WHEN NEW.file_id=3 BEGIN SELECT RAISE(IGNORE); END;",
@@ -71,36 +78,39 @@ fn suppressing_the_last_name_aborts_the_receipt_and_all_claims() -> Result<()> {
 fn a_damaged_name_never_becomes_an_authorized_file_on_reopen() -> Result<()> {
     for (guard, sql) in [
         (
-            "retain_file_name",
+            "retain_member_name",
             "DELETE FROM task_file_names WHERE file_id=1",
         ),
         (
-            "protect_file_name",
+            "protect_member_name",
             "UPDATE task_file_names SET path='aux' WHERE file_id=3",
         ),
         (
-            "protect_file_name",
+            "protect_member_name",
             "UPDATE task_file_names SET path='d' WHERE file_id=3",
         ),
         (
-            "protect_file_name",
+            "protect_member_name",
             "UPDATE task_file_names SET bytes=2 WHERE file_id=1",
         ),
         (
-            "protect_task_title",
+            "protect_counted_title",
             "PRAGMA ignore_check_constraints=ON; UPDATE task_titles SET file_digest=zeroblob(31)",
         ),
         (
-            "protect_task_title",
+            "protect_counted_title",
             "PRAGMA ignore_check_constraints=ON; UPDATE task_titles SET multi_file=2",
         ),
-        ("protect_task_title", "UPDATE task_titles SET title='other'"),
+        (
+            "protect_counted_title",
+            "UPDATE task_titles SET title='other'",
+        ),
     ] {
         let (directory, mode, request, plan) = example();
         let path = directory.path().join("profile.db");
         let store = SqliteStore::open(&path, mode, FixedClock)?;
         let first = store
-            .commit_files(request, plan, manifest(), Some(named("first")))
+            .commit_files(request.clone(), plan, manifest(), Some(named("first")))
             .expect("admit");
         damage(&Connection::open(&path)?, guard, sql)?;
         assert!(

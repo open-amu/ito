@@ -62,7 +62,7 @@ fn setup() -> (Arc<Store>, Service<Store>) {
     let request = Request {
         scope,
         window,
-        command: Command::ConfigureTask(edit),
+        command: Command::ConfigureTask(edit.clone()),
     };
     let committed = Receipt {
         request: edit.request,
@@ -145,19 +145,22 @@ impl AcceptanceStore for Store {
 #[test]
 fn a_sharing_policy_retries_only_a_known_race_and_replays_under_current_authority() {
     let (store, service) = setup();
-    let reply = service.enqueue(store.request).expect("queued").run();
+    let reply = service
+        .enqueue(store.request.clone())
+        .expect("queued")
+        .run();
     assert_eq!(reply.result(), Err(StoreFailure::OutcomeUnknown.into()));
     assert_eq!(store.prepares.load(SeqCst), 2);
     assert_eq!(store.commits.load(SeqCst), 2);
     assert_eq!(
-        service.enqueue(store.request).err(),
+        service.enqueue(store.request.clone()).err(),
         Some(StoreFailure::Busy.into())
     );
     drop(reply);
-    assert_eq!(service.submit(store.request), Ok(store.committed));
+    assert_eq!(service.submit(store.request.clone()), Ok(store.committed));
     store.revoked.store(true, SeqCst);
     assert_eq!(
-        service.submit(store.request),
+        service.submit(store.request.clone()),
         Err(StoreFailure::Unauthorized.into())
     );
     assert_eq!(store.prepares.load(SeqCst), 4);
@@ -168,18 +171,18 @@ fn a_sharing_policy_retries_only_a_known_race_and_replays_under_current_authorit
 #[test]
 fn cancelled_or_sealed_sharing_commands_return_every_byte_without_admission() {
     let (store, service) = setup();
-    let pending = service.enqueue(store.request).expect("queued");
+    let pending = service.enqueue(store.request.clone()).expect("queued");
     let bytes = size_of::<Request>() + size_of::<Result<Receipt, ServiceError>>();
     assert_eq!(
         service.scheduler.usage(),
         Ok(Capacity { messages: 1, bytes })
     );
     drop(pending);
-    let pending = service.enqueue(store.request).expect("returned");
+    let pending = service.enqueue(store.request.clone()).expect("returned");
     service.scheduler.seal().expect("shutdown");
     assert_eq!(pending.run().result(), Err(StoreFailure::Closed.into()));
     assert_eq!(
-        service.submit(store.request),
+        service.submit(store.request.clone()),
         Err(StoreFailure::Closed.into())
     );
     assert_eq!(store.prepares.load(SeqCst), 0);
@@ -196,13 +199,13 @@ fn a_tracker_header_cannot_reserve_a_queued_slot_or_replay_without_its_batch() {
         TrackerBatch::of(None),
         TrackerBatch::new(1, [1; 32]).expect("sealed"),
     ] {
-        let mut request = store.request;
+        let mut request = store.request.clone();
         let Command::ConfigureTask(command) = &mut request.command else {
             unreachable!()
         };
         command.setting = TaskSetting::Trackers(batch);
         assert!(matches!(
-            service.enqueue(request),
+            service.enqueue(request.clone()),
             Err(ServiceError::Storage(StoreFailure::InvalidPlan))
         ));
         assert_eq!(

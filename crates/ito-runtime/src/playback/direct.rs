@@ -60,10 +60,10 @@ fn reserve(
     if large {
         reservation.table(envelope)?;
     }
-    let total = slots
-        .checked_mul(crate::files::LAYOUT_SLOT_BYTES)
+    let index = reservation.layout(slots)?;
+    let total = (working as usize)
+        .checked_add(index)
         .and_then(|n| n.checked_add(if large { 0 } else { envelope }))
-        .and_then(|n| n.checked_add(working as usize))
         .ok_or(StoreFailure::OutOfRange)?;
     reservation.resize(total)?;
     Ok(buffer as usize)
@@ -86,7 +86,10 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
             return Ok(None);
         }
         let permit = self.scheduler.ordinary(size_of::<Direct<F::ReadGroup>>())?;
-        let _scratch = self.scheduler.ordinary(selection_bytes()?)?;
+        let header = self
+            .store
+            .manifest_header(self.scope.history(), self.task)?;
+        let _scratch = self.scheduler.ordinary(selection_bytes(header.width())?)?;
         let (choice, base, payloads) = self.store.direct_files(self.scope, grant)?;
         let layout = choice.manifest();
         if layout.piece_length() > PIECE_BYTES {

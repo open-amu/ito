@@ -7,6 +7,7 @@
 #include "torrent/collection_notices.hpp"
 #include "torrent/envelope.hpp"
 #include "torrent/playback.hpp"
+#include "torrent/pages.hpp"
 #include "torrent/preferences.hpp"
 #include "torrent/read_health.hpp"
 #include "torrent/receive.hpp"
@@ -57,7 +58,7 @@ void validate_inputs()
     link.insert(link.find("6:length"), "4:attr1:l");
     verify(load(current, link) == ITO_LT_INVALID, "symlink accepted");
     only_clean_envelopes_are_admitted(current);
-    metainfo_requires_a_payload_but_identity_does_not_require_piece_layers(current);
+    inspect_hidden_entries_without_granting_registration(current);
 
     ito_lt_file slot{7, 2, 3};
     ito_lt_snapshot snapshot{};
@@ -67,7 +68,7 @@ void validate_inputs()
            "unloaded readback accepted");
     verify(load(current, metadata()) == ITO_LT_OK && load(current, metadata()) == ITO_LT_INVALID,
            "duplicate admission changed owner");
-    for (auto capacity : {0u, 8193u, UINT32_MAX})
+    for (auto capacity : {0u, ITO_LT_MAX_TOKENS + 1u, UINT32_MAX})
         verify(ito_lt_torrent_inspect(current, &snapshot, &slot, capacity) == ITO_LT_INVALID,
                "invalid layout capacity accepted");
     auto* overlap = reinterpret_cast<ito_lt_file*>(&snapshot);
@@ -82,7 +83,7 @@ void validate_inputs()
     verify(ito_lt_torrent_pause(current, 2) == ITO_LT_INVALID
            && ito_lt_torrent_select(current, nullptr, 1) == ITO_LT_INVALID
            && ito_lt_torrent_select(current, &enabled, 0) == ITO_LT_INVALID
-           && ito_lt_torrent_select(current, &enabled, ITO_LT_MAX_FILES + 1) == ITO_LT_INVALID
+           && ito_lt_torrent_select(current, &enabled, ITO_LT_MAX_TOKENS + 1) == ITO_LT_INVALID
            && ito_lt_torrent_have(current, 0, nullptr) == ITO_LT_INVALID
            && ito_lt_torrent_have(current, UINT32_MAX, &have) == ITO_LT_INVALID && have == 91
            && ito_lt_torrent_piece(current, 0, nullptr, 3) == ITO_LT_INVALID
@@ -229,6 +230,7 @@ try {
     metainfo_requires_bounded_disjoint_storage();
     offline_comparison_rejects_bad_counts_before_hashing();
     validate_inputs();
+    only_a_complete_mask_can_change_the_picker();
     a_lost_startup_batch_cannot_certify_an_empty_worker();
     an_overfull_handshake_sample_never_yields_a_prefix();
     controlled_peers_cannot_expand_the_network();

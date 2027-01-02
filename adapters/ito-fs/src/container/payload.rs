@@ -96,37 +96,3 @@ impl Container {
         check_identity(&current, identity(&file)?)
     }
 }
-
-// The group owns its container until every payload pin has dropped.
-// A partial open drops the same number it charged before the first pin.
-impl Container {
-    pub(crate) fn pin_payloads(
-        &mut self,
-        payloads: &[Payload],
-        access: Access,
-    ) -> Result<Vec<crate::pin::Pin<FileId>>> {
-        let anchor = self.guard.anchor();
-        anchor.acquire_pins(payloads.len());
-        self.selected += payloads.len();
-        let mut files = Vec::with_capacity(payloads.len());
-        for payload in payloads {
-            let file = crate::pin::Pin::payload(self, payload, access).inspect_err(|cause| {
-                if *cause == ito_ports::store::StoreFailure::Busy {
-                    // Charge the complete demand before the partial group
-                    // unwinds, even if every retry falls between samples.
-                    anchor.refused_pins();
-                }
-            })?;
-            files.push(file);
-        }
-        Ok(files)
-    }
-}
-
-impl Drop for Container {
-    fn drop(&mut self) {
-        if self.selected != 0 {
-            self.guard.anchor().release_pins(self.selected);
-        }
-    }
-}

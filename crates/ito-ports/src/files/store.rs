@@ -39,6 +39,16 @@ pub struct ManifestHeader {
     pub root: FileIdentity,
     /// Size of the immutable base group, excluding selected payloads.
     pub target_count: usize,
+    /// Stored content slots including padding, zero before first selection.
+    /// A waiting successor can refer to its predecessor's immutable layout.
+    pub slot_count: usize,
+}
+
+impl ManifestHeader {
+    /// Upper bound for either group when materializing base and payloads.
+    pub fn width(self) -> usize {
+        self.target_count.max(self.slot_count)
+    }
 }
 
 /// Trusted host access. Ordinary acceptance and delivery must reject a

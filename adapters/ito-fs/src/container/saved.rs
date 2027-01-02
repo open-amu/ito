@@ -3,6 +3,7 @@
 
 mod allocate;
 mod replacement;
+mod reservation;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -28,8 +29,8 @@ impl Container {
         }
     }
 
-    pub(crate) fn locate(&self, payload: &Payload) -> Result<String> {
-        self.output().locate(payload)
+    pub(crate) fn initial_paths(&self, files: &[Payload]) -> Result<Vec<Option<String>>> {
+        self.output().lookup(files, search::Lookup::Acquire)
     }
 
     pub(crate) fn open_saved(
@@ -63,7 +64,7 @@ impl Container {
             anchor: guard.anchor(),
             token: &token,
         };
-        let names = output.locations(files)?;
+        let names = output.lookup(files, search::Lookup::Observe)?;
         guard.check()?;
         Ok(names)
     }
@@ -158,6 +159,8 @@ impl Output<'_> {
             return Err(StoreFailure::Unauthorized);
         }
         let created = os::create_artifact(parent, name, FileKind::Payload)?;
+        #[cfg(test)]
+        tests::reservations::before_stamp();
         self.file_stamp(parent, payload.file_id, &payload.artifact, object)?
             .install(&created)?;
         os::sync_file(&created)?;
@@ -166,7 +169,10 @@ impl Output<'_> {
             parent: token,
             identity: object,
             path,
-            inode: identity(&created)?.inode(),
+            inode: Some(
+                std::num::NonZeroU128::new(identity(&created)?.inode())
+                    .ok_or(StoreFailure::Unauthorized)?,
+            ),
         };
         saved.check()?;
         let current = self.open(

@@ -13,10 +13,15 @@ fn url(index: usize) -> String {
 }
 
 pub(super) fn compare(cases: &mut Comparison) {
+    mixed_sources(cases);
     let ordered = "6:lengthi1e4:name1:x";
     for (case, info) in [
         ("unsorted", INFO.replace(ordered, "4:name1:x6:lengthi1e")),
         ("leading zero", INFO.replace("i1e", "i01e")),
+        (
+            "leading zero in string length",
+            INFO.replace("4:name1:x", "04:name01:x"),
+        ),
         ("duplicate", INFO.replace("4:name", "4:name1:y4:name")),
         (
             "inner tracker",
@@ -35,7 +40,9 @@ pub(super) fn compare(cases: &mut Comparison) {
             assert_eq!(list.discarded(), 0);
         }
     }
-    for flag in ["i0e", "i1e", "i2e", "i-1e", "1:0", "i00e"] {
+    for flag in [
+        "i0e", "i1e", "i2e", "i-1e", "1:0", "i00e", "i-0e", "le", "de",
+    ] {
         let input = format!("d4:info{}7:private{flag}ee", &INFO[..INFO.len() - 1]);
         if cases
             .accepted(&format!("private-{flag}"), input.as_bytes(), SINGLE, 1)
@@ -111,5 +118,50 @@ pub(super) fn compare(cases: &mut Comparison) {
             assert_eq!(list.entries().len(), 1);
             assert!(list.entries()[0].value() == url);
         }
+    }
+}
+
+fn mixed_sources(cases: &mut Comparison) {
+    let first = string(&url(0));
+    let duplicates = format!("l{first}e").repeat(300);
+    let trackers: String = (1..126).map(|n| string(&url(n))).collect();
+    let seeds: String = (126..129).map(|n| string(&url(n))).collect();
+    let oversized = string(&format!("{}{}", url(300), "x".repeat(4096)));
+    let info = INFO.replacen(
+        'd',
+        &format!("d7:privatei00e8:announce{}", string(&url(301))),
+        1,
+    );
+    let input = format!(
+        "d8:announce{}13:announce-listli1el{oversized}e{duplicates}l{trackers}ee4:info{info}8:url-listl{seeds}ee",
+        string(&url(302))
+    );
+    cases
+        .accepted(
+            "usable sources across malformed tiers and duplicates",
+            input.as_bytes(),
+            SINGLE,
+            1,
+        )
+        .expect("tolerant parser");
+    let (metadata, list) = Metainfo::extract(input.as_bytes()).expect("sources");
+    assert!(metadata.is_private());
+    assert_eq!(
+        metadata.metainfo_bytes().bytes(),
+        format!("d4:info{info}e").as_bytes()
+    );
+    assert_eq!(list.discarded(), 2);
+    assert_eq!(list.entries().len(), 128);
+    for (n, entry) in list.entries().iter().enumerate() {
+        assert_eq!(
+            entry.kind(),
+            if n < 126 {
+                SourceKind::Tracker
+            } else {
+                SourceKind::WebSeed
+            }
+        );
+        assert_eq!(entry.tier(), u16::from((1..126).contains(&n)));
+        assert!(entry.value() == url(n));
     }
 }

@@ -51,7 +51,7 @@ pub fn validate_tracker_metainfo(input: &[u8]) -> bool {
     check_envelope(input, Some(false))
 }
 
-/// Only explicitly private metadata may use a site-only grant.
+/// Only metadata with a non-public privacy field may use a site-only grant.
 pub fn validate_private_metainfo(input: &[u8]) -> bool {
     check_envelope(input, Some(true))
 }
@@ -66,14 +66,14 @@ fn check_envelope(input: &[u8], privacy: Option<bool>) -> bool {
     let Some(mut fields) = info.dictionary() else {
         return false;
     };
-    // Routing keys in info cannot be stripped without changing the identity.
+    // Ignore routing keys inside info. Removing them would change its identity.
     let (mut v1_layout, mut pieces) = (false, false);
     let (mut tree, mut v2) = (false, false);
     let mut private = false;
     if fields.any(|(name, value)| match name {
         b"private" => {
-            private = value.integer() == Some(1);
-            !matches!(value.integer(), Some(0 | 1))
+            private = value.encoded() != b"i0e";
+            false
         }
         b"length" | b"files" if privacy.is_some() => {
             if v1_layout {
@@ -102,9 +102,6 @@ fn check_envelope(input: &[u8], privacy: Option<bool>) -> bool {
             let version = value.integer();
             v2 = version == Some(2);
             !matches!(version, Some(1 | 2))
-        }
-        b"announce" | b"announce-list" | b"nodes" | b"url-list" | b"httpseeds" | b"magnet-uri" => {
-            true
         }
         _ => false,
     }) {

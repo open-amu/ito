@@ -35,7 +35,7 @@ profile.shutdown(timeout)?;                             // 没有完成时可以
 - 用 `profile.set_task_limit(principal, Some(n))` 限制尚未放开文件的任务数，含暂停和移除中。授权前可设，零禁止新增，`None` 取消上限。调低不移除任务，不影响原回执。还原后沿用备份的上限。
 - 移除之后想重新添加同一个种子，要用新编号。
 - 从备份还原后，编号仍指向备份里的那个任务。备份里没有的编号按新任务处理。
-- `FileChoice::All` 超过 256 个文件时，在写入任何东西之前拒绝。这个上限[以后取消](../sessions-and-seeding/many-files.md)。
+- `FileChoice::All` 可一次选择全部可下载文件。[按需打开](../sessions-and-seeding/many-files.md)只限制同时持有的句柄。
 - 种子缺少必需的分片层时，`Torrent::parse` 直接报错，不用应用另外检查。
 - 需要保存来源而密钥不可用时，整个 `add` 失败，不会丢掉来源再添加。
 - `AddOptions` 装下全部选项：选哪些文件、添加后是运行还是暂停、[下载时的上传策略](../sessions-and-seeding/seeding.md#应用怎样使用)和[保存目录](../../design/task-management.md#保存目录)。增加选项时不改 `add`。默认添加后就运行。选项也算在“最初的输入”里。

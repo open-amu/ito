@@ -58,7 +58,11 @@ pub(super) fn check(
     let group = selection::inherited_group(db, task)?;
     let choice = &group.0;
     let file = grant.file.file_id();
-    if !choice.files().contains(&file) {
+    if choice
+        .files()
+        .binary_search_by_key(&file.get(), |id| id.get())
+        .is_err()
+    {
         return Err(StoreError::Unauthorized);
     }
     if choice

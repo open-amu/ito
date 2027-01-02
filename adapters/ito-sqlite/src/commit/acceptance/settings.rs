@@ -25,7 +25,7 @@ pub(super) fn persist(
                 .ok_or(StoreError::InvalidPlan)?
                 .apply(db)?;
         }
-        _ if !settings::changes(db, scope, previous, *setting)? => {
+        _ if !settings::changes(db, scope, previous, setting.clone())? => {
             return Err(StoreError::InvalidPlan);
         }
         TaskSetting::Sharing(policy) => {
@@ -33,5 +33,5 @@ pub(super) fn persist(
         }
         TaskSetting::Limits(_) | TaskSetting::Files { .. } | TaskSetting::Trackers(_) => {}
     }
-    settings::save(db, scope.principal, receipt, *setting)
+    settings::save(db, scope.principal, receipt, setting.clone())
 }

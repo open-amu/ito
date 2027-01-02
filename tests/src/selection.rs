@@ -30,7 +30,7 @@ pub fn verify_selection<D: SelectionDriver<PayloadHandle>>(
     let before = host.snapshot(request.scope, task);
     let receipt = host
         .files(root)
-        .select(request, input.clone())
+        .select(request.clone(), input.clone())
         .expect("durable reservation");
     let pending = host.snapshot(request.scope, task);
     assert_eq!(pending.selection(), Some(SelectionStatus::Pending(key)));
@@ -41,7 +41,7 @@ pub fn verify_selection<D: SelectionDriver<PayloadHandle>>(
     );
     assert_eq!(pending.control_version(), receipt.control_version);
     assert_eq!(pending.revision(), receipt.revision);
-    assert_eq!(host.files(root).select(request, input), Ok(receipt));
+    assert_eq!(host.files(root).select(request.clone(), input), Ok(receipt));
     let worker = host.controls(driver);
     let step = worker
         .drive_selection(binding, root)

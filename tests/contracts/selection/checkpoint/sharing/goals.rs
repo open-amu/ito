@@ -16,7 +16,7 @@ fn configure(t: &Trial, number: u64, policy: &SharingPolicy) {
         request: request.command.id(),
         setting: ito_ports::acceptance::TaskSetting::Sharing(SharingIntent::new(policy)),
     });
-    let receipt = t.host.service.submit(request).expect("configure");
+    let receipt = t.host.service.submit(request.clone()).expect("configure");
     assert_eq!(t.host.service.submit(request), Ok(receipt));
 }
 

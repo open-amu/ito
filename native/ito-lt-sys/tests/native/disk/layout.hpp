@@ -47,17 +47,18 @@ inline void the_layout_limit_counts_padding_and_empty_files()
     lt::file_storage source;
     source.add_file("tree/payload", block + 7);
     source.add_file("tree/pad", block - 7, lt::file_storage::flag_pad_file);
-    for (int i = 2; i < ITO_LT_MAX_FILES; ++i)
+    for (int i = 2; i < 8192; ++i)
         source.add_file("tree/empty-" + std::to_string(i), 0);
     source.set_piece_length(block);
     source.set_num_pieces(2);
     auto const layout = ito::native::disk::Layout::capture(source);
-    verify(layout && layout->num_files() == ITO_LT_MAX_FILES, "file budget shortened");
+    verify(layout && layout->num_files() == 8192, "file budget shortened");
     for (auto piece : source.piece_range()) {
         verify(layout->piece_size(piece) == source.piece_size(piece)
                && layout->piece_size2(piece) == source.piece_size2(piece), "geometry mismatch");
     }
     source.add_file("tree/one-too-many", 0);
-    verify(!ito::native::disk::Layout::capture(source), "file budget exceeded");
+    auto const larger = ito::native::disk::Layout::capture(source);
+    verify(larger && larger->num_files() == 8193, "native slot count truncated");
 }
 }

@@ -1,15 +1,17 @@
 //! Allocate a private directory per multi-file task. Reuse an earlier
 //! directory only under its own stamp. Never truncate an occupied file.
 
+mod batch;
 mod spelling;
 
 use super::{Container, File, Output, Result, SavedFile, StoreFailure, identity, os};
+pub(super) use batch::Batch;
 use ito_ports::{
     files::{Payload, PayloadNames},
     sources::TaskTitle,
 };
-use sha2::{Digest, Sha256};
-use spelling::{Room, available, choose};
+use spelling::{Directory, Room, available};
+use std::collections::HashSet;
 
 impl Container {
     pub(in crate::container) fn allocate(
@@ -17,8 +19,7 @@ impl Container {
         names: &PayloadNames,
         payloads: &mut [Payload],
     ) -> Result<()> {
-        if names.reserved.len() > ito_ports::files::MAX_SLOTS
-            || !names.reserved.is_sorted()
+        if !names.reserved.is_sorted()
             || names
                 .files
                 .iter()
@@ -27,6 +28,7 @@ impl Container {
         {
             return Err(StoreFailure::InvalidPlan);
         }
+        let prior = Reserved::new(&names.reserved)?;
         let output = self.output();
         let first = names.files.first().ok_or(StoreFailure::InvalidPlan)?;
         let title = first.path.split_once('/').map(|(name, _)| name);
@@ -65,11 +67,31 @@ impl Container {
             (Some(_), None) => return Err(StoreFailure::InvalidPlan),
         };
 
-        for (file, payload) in names.files.iter().zip(payloads) {
-            let (parent, path, name) =
-                output.place(folder.as_deref(), &file.path, &names.reserved)?;
-            payload.saved =
-                Some(output.create(&parent, path, &name, payload, payload.artifact.identity)?);
+        // Two storage pages fit one initial commit. Avoid a transaction on
+        // each first write for small selections, independently of the number
+        // of descriptors the group can retain.
+        const BATCH: usize = 256;
+        let deferred = output.anchor.file_store().is_some() && payloads.len() > BATCH;
+        let mut batch = Batch::default();
+        // Keep a small initial set immediately visible. Empty members receive
+        // no write request and therefore always need a file at selection.
+        const INITIAL: usize = 16;
+        for (index, (file, payload)) in names.files.iter().zip(payloads).enumerate() {
+            let pending = deferred && index >= INITIAL && file.bytes != 0;
+            let (parent, token, path, name) =
+                batch.place(&output, folder.as_deref(), &file.path, &prior, pending)?;
+            payload.saved = Some(if pending {
+                SavedFile {
+                    parent: token,
+                    identity: payload.artifact.identity,
+                    path,
+                    inode: None,
+                }
+            } else {
+                output.create(parent, path, &name, payload, payload.artifact.identity)?
+            });
+            #[cfg(test)]
+            super::tests::reservations::after_creation(index + 1);
         }
         Ok(())
     }
@@ -95,97 +117,23 @@ impl Output<'_> {
         os::check_identity(&current, identity(&folder)?)?;
         Ok(current)
     }
+}
 
-    // Keep a fitting full name intact. A suffix can make its final
-    // component too long only after the directory lookup. Retry placement
-    // with room for the longest suffix, before creating any payload.
-    fn place(
-        &self,
-        top: Option<&str>,
-        path: &str,
-        prior: &[[u8; 32]],
-    ) -> Result<(File, String, String)> {
-        let candidate = |minimum| {
-            let (parent, prefix, leaf) = self.prepare_parent(top, path, minimum)?;
-            let name = self.leaf(&parent, &prefix, leaf, prior, None)?;
-            Ok((parent, format!("{prefix}{name}"), name))
-        };
-        match candidate(1) {
-            Err(StoreFailure::OutOfRange) if top.is_some() => candidate(16),
-            other => other,
+// A pending name is absent from the directory. Carry the same comparison
+// rules across later selections and recovery of missing originals.
+pub(super) struct Reserved(HashSet<String>);
+
+impl Reserved {
+    pub(super) fn new(names: &[String]) -> Result<Self> {
+        let mut taken = HashSet::with_capacity(names.len());
+        for name in names {
+            SavedFile::check_path(name)?;
+            taken.insert(spelling::fold(name));
         }
+        Ok(Self(taken))
     }
 
-    pub(super) fn leaf(
-        &self,
-        parent: &File,
-        prefix: &str,
-        leaf: &str,
-        prior: &[[u8; 32]],
-        own: Option<&str>,
-    ) -> Result<String> {
-        let room = self.room(prefix, 0)?;
-        let reserved = |candidate: &str| {
-            if own == Some(candidate) {
-                return false;
-            }
-            let key = Sha256::new()
-                .chain_update(prefix.as_bytes())
-                .chain_update(candidate.as_bytes())
-                .finalize()
-                .into();
-            prior.binary_search(&key).is_ok()
-        };
-        choose(parent, leaf, room, reserved, |_| Ok(None)).map(|(name, _)| name)
-    }
-
-    fn prepare_parent<'a>(
-        &self,
-        top: Option<&str>,
-        path: &'a str,
-        minimum: usize,
-    ) -> Result<(File, String, &'a str)> {
-        let root = self.anchor.downloads()?;
-        let Some(folder) = top else {
-            return Ok((os::reopen_directory(root)?, String::new(), path));
-        };
-        let mut parts = path.split('/');
-        let title = parts.next().ok_or(StoreFailure::InvalidPlan)?;
-        let mut parent = self.folder(root, folder, Some(title))?;
-        let mut prefix = format!("{folder}/");
-        let leaf = parts.next_back().ok_or(StoreFailure::InvalidPlan)?;
-        // A relocated root or collision suffix can reduce available space.
-        // Discard excess ancestors before shortening the leaf extension.
-        let reserve = leaf
-            .len()
-            .clamp(minimum, 16)
-            .checked_add(1)
-            .ok_or(StoreFailure::OutOfRange)?;
-        for part in parts {
-            let Ok(room) = self.room(&prefix, reserve) else {
-                break;
-            };
-            if !room.fits(part) {
-                break;
-            }
-            let (next, existing) = choose(
-                &parent,
-                part,
-                room,
-                |_| false,
-                |name| match self.folder(&parent, name, Some(part)) {
-                    Ok(dir) => Ok(Some(dir)),
-                    Err(StoreFailure::Unauthorized) => Ok(None),
-                    Err(error) => Err(error),
-                },
-            )?;
-            parent = match existing {
-                Some(dir) => dir,
-                None => self.create_folder(&parent, &next, part)?,
-            };
-            prefix.push_str(&next);
-            prefix.push('/');
-        }
-        Ok((parent, prefix, leaf))
+    fn contains(&self, prefix: &str, name: &str) -> bool {
+        !self.0.is_empty() && self.0.contains(&spelling::fold(&format!("{prefix}{name}")))
     }
 }

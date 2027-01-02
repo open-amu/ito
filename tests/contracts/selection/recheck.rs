@@ -52,7 +52,7 @@ fn only_confirmed_pause_allows_a_fresh_check_of_the_same_files() {
     let request = t.request(4);
     let files = t.host.files(&t.root);
     let receipt = files
-        .select(request, t.input(retry.clone()))
+        .select(request.clone(), t.input(retry.clone()))
         .expect("recheck");
     assert_eq!(
         t.snapshot().selection(),

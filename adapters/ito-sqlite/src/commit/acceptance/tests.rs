@@ -49,7 +49,7 @@ pub(crate) fn bound_task(store: &SqliteStore) -> (Request, Binding, CommitPlan) 
     let Admission::Create {
         task, execution, ..
     } = store
-        .prepare_files(request, root, vec![target.clone()], None)
+        .prepare_files(request.clone(), root, vec![target.clone()], None)
         .expect("prepare")
     else {
         panic!("expected fresh assignment")
@@ -77,7 +77,7 @@ pub(crate) fn bound_task(store: &SqliteStore) -> (Request, Binding, CommitPlan) 
         number: Attempt::new(1).expect("attempt"),
     };
     store
-        .commit_files(request, initial.clone(), base.clone(), None)
+        .commit_files(request.clone(), initial.clone(), base.clone(), None)
         .expect("accept");
     let sent = CommitPlan::dispatch(initial.next(), attempt).expect("plan dispatch");
     let binding = Binding {
@@ -150,9 +150,13 @@ fn bare_replay_and_a_different_choice_at_the_same_version_cannot_bypass_acceptan
     let changed = choice(binding, FileId::new(2).expect("second"));
     let plan = CommitPlan::select(bound.next(), command, input.choice()).expect("plan");
     let bare = || {
-        assert_eq!(store.prepare(request), Err(StoreFailure::InvalidPlan));
+        let request = request.clone();
         assert_eq!(
-            store.commit(request, plan.clone()),
+            store.prepare(request.clone()),
+            Err(StoreFailure::InvalidPlan)
+        );
+        assert_eq!(
+            store.commit(request.clone(), plan.clone()),
             Err(StoreFailure::InvalidPlan)
         );
         let bare_plan = plan.clone();
@@ -163,7 +167,7 @@ fn bare_replay_and_a_different_choice_at_the_same_version_cannot_bypass_acceptan
             Err(StoreError::InvalidPlan)
         ));
     };
-    let submit = |attached| submit(&store, request, &plan, attached);
+    let submit = |attached| submit(&store, request.clone(), &plan, attached);
     bare();
     assert!(matches!(submit(&changed), Err(StoreError::InvalidPlan)));
     assert_eq!(store.receipt(request.scope, command.request), Ok(None));
@@ -177,7 +181,7 @@ fn bare_replay_and_a_different_choice_at_the_same_version_cannot_bypass_acceptan
     assert_eq!(submit(&input)?, receipt);
     assert!(matches!(submit(&changed), Err(StoreError::RequestConflict)));
     let prepare =
-        |candidate| store.read(|db| prepare_selection(db, &FixedClock, request, candidate));
+        |candidate| store.read(|db| prepare_selection(db, &FixedClock, request.clone(), candidate));
     assert_eq!(prepare(&input)?, Admission::Replay(receipt));
     assert!(matches!(
         prepare(&changed),
@@ -211,7 +215,7 @@ fn a_suppressed_selection_event_rolls_back_the_entire_group_and_receipt() -> Res
         Ok(())
     })?;
     assert!(matches!(
-        submit(&store, request, &plan, &input),
+        submit(&store, request.clone(), &plan, &input),
         Err(StoreError::Corrupt)
     ));
     assert_eq!(store.receipt(request.scope, command.request), Ok(None));
@@ -248,7 +252,7 @@ fn a_suppressed_selection_event_rolls_back_the_entire_group_and_receipt() -> Res
     store
         .writer
         .transact(|db| Ok(db.execute_batch("DROP TRIGGER skip_choice")?))?;
-    let receipt = submit(&store, request, &plan, &input)?;
+    let receipt = submit(&store, request.clone(), &plan, &input)?;
     assert_eq!(receipt.sequence.get(), 4);
     assert_eq!(
         store.task(request.scope, command.task),

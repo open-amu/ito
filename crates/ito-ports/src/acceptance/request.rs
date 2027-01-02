@@ -62,7 +62,7 @@ impl Scope {
 
 /// Fixed-width business inputs. The store must also check any attached
 /// creation, selection or tracker batch on every submission.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Command {
     /// Create a task.
     Create(Create),
@@ -83,7 +83,7 @@ pub enum Command {
 impl Command {
     /// These headers require their own acceptance path on first submission
     /// and replay. Clearing a tracker batch still checks an explicit absence.
-    pub fn requires_attachment(self) -> bool {
+    pub fn requires_attachment(&self) -> bool {
         match self {
             Self::Select(_) => true,
             Self::ConfigureTask(edit) => match edit.setting {
@@ -102,7 +102,7 @@ impl Command {
     }
 
     /// Unique across all command kinds in this profile and principal.
-    pub fn id(self) -> RequestId {
+    pub fn id(&self) -> RequestId {
         match self {
             Self::Create(create) => create.request,
             Self::Pause(pause) => pause.request,
@@ -116,7 +116,7 @@ impl Command {
 }
 
 /// Retrying callers retain both the original window and command.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Request {
     /// Current host authorization and targeted history.
     pub scope: Scope,

@@ -62,9 +62,9 @@ pub trait CheckpointDriver: DriverSession {
         flush: bool,
     ) -> Result<Capture, StoreFailure>;
 
-    /// Fence outstanding disk writes, flush and audit the installed group
-    /// without changing user intent or relying on a recorded pause. Return
-    /// Busy if a consistent sample cannot be obtained on this turn.
+    /// Fence outstanding writes, validate custody of all open handles and
+    /// flush and audit changes since the last seal. Do not reopen untouched
+    /// members or change intent. Return Busy if the sample is inconsistent.
     fn capture_running(
         &self,
         _history: History,

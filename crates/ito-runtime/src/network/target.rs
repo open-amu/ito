@@ -101,7 +101,7 @@ impl<S: NetworkSessionStore, R: ?Sized> Network<'_, S, R> {
             expected: expected.clone(),
             binding,
             control_version: current.facts.task.control_version(),
-            transfer: current.facts.transfer,
+            transfer: current.facts.transfer.clone(),
             previous: current
                 .status
                 .latest

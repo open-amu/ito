@@ -209,6 +209,9 @@ const SCHEMA: &[Migration] = &[
             include_str!("../../../migrations/055_optional_rates.sql"),
             include_str!("../../../migrations/056_session_grants.sql"),
             include_str!("../../../migrations/057_import_limits.sql"),
+            include_str!("../../../migrations/058_file_members.sql"),
+            include_str!("../../../migrations/059_named_members.sql"),
+            include_str!("../../../migrations/060_member_evidence.sql"),
         ],
         before: None,
         after: Some(|db, _| {

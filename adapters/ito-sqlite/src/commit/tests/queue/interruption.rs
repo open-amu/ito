@@ -13,7 +13,7 @@ fn move_to_front(request: Request, task: &Task) -> (Request, CommitPlan) {
     };
     (
         Request {
-            command: Command::ConfigureTask(edit),
+            command: Command::ConfigureTask(edit.clone()),
             ..request
         },
         CommitPlan::configure_task(task, edit).expect("move"),
@@ -47,8 +47,8 @@ fn cut(committed: bool, test: &str) -> Result<()> {
         let path = std::path::Path::new(&target);
         let (mode, request, create) = reserve_at(path);
         let store = SqliteStore::open(path, mode, FixedClock)?;
-        let first = store.commit(request, create).expect("create").task;
-        let second = append(&store, request, 10);
+        let first = store.commit(request.clone(), create).expect("create").task;
+        let second = append(&store, request.clone(), 10);
         let task = store
             .task(request.scope, second)
             .expect("lookup")
@@ -126,28 +126,28 @@ fn a_duplicate_move_never_overtakes_a_subsequent_command() -> Result<()> {
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let a = create.next().clone();
-    store.commit(request, create).expect("first");
-    let b = append(&store, request, 10);
+    store.commit(request.clone(), create).expect("first");
+    let b = append(&store, request.clone(), 10);
     let (first, old) = move_to_front(
-        request,
+        request.clone(),
         &store
             .task(request.scope, b)
             .expect("lookup")
             .expect("second"),
     );
-    let receipt = store.commit(first, old.clone()).expect("move");
+    let receipt = store.commit(first.clone(), old.clone()).expect("move");
     let (mut later, _) = move_to_front(request, &a);
     let Command::ConfigureTask(ref mut change) = later.command else {
         unreachable!()
     };
     change.request = RequestId::new(13).expect("later");
-    let plan = CommitPlan::configure_task(&a, *change).expect("later");
+    let plan = CommitPlan::configure_task(&a, change.clone()).expect("later");
     store.commit(later, plan).expect("restore original order");
     let db = open::reader(&path)?;
     assert_eq!(order(&db)?, [a.execution().task, b]);
     for _ in 0..2 {
-        assert_eq!(store.prepare(first), Ok(Admission::Replay(receipt)));
-        assert_eq!(store.commit(first, old.clone()), Ok(receipt));
+        assert_eq!(store.prepare(first.clone()), Ok(Admission::Replay(receipt)));
+        assert_eq!(store.commit(first.clone(), old.clone()), Ok(receipt));
     }
     let mut conflict = first;
     let Command::ConfigureTask(ref mut edit) = conflict.command else {

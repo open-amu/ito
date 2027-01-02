@@ -18,7 +18,11 @@ for native resources, above the [observed baseline](../evidence/managed-profile-
 Allow for old and new pins plus a reader per writer. Reserve at least
 one such triple per writer. Count live pins across roots, including
 pending groups, before using a third of remaining space for connections.
-Above eight full connection grants keep three full selections per writer.
+Budget three hot windows per writer, including a reader and a pending
+replacement. Size them by `OPEN_FILES`. Count the two baseline internal
+files in the per-writer reserve. After allowing one payload per group and
+the initial peer grant, share remaining [credits](../../adapters/ito-fs/src/open_files.rs)
+across roots. Shrinking a window rotates descriptors without a reselection.
 [File pressure](../map/network-budgets.md#connections) changes the same
 versioned divisor and totals through the existing membership batch.
 Keep the peak demand of a refused group through that batch. Releasing

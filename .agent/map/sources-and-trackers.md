@@ -4,7 +4,7 @@
 
 - Port: [sources.rs](../../crates/ito-ports/src/sources.rs) (`SourceVault`, `SourceStore`), [network/tracker.rs](../../crates/ito-ports/src/network/tracker.rs)
 - Runtime: [files/sources.rs](../../crates/ito-runtime/src/files/sources.rs) (`create`, `create_with_metainfo`), [files/sources/metadata.rs](../../crates/ito-runtime/src/files/sources/metadata.rs) (`supplement`), [network/discovery.rs](../../crates/ito-runtime/src/network/discovery.rs) (`announce`)
-- [sources/metainfo.rs](../../crates/ito-ports/src/sources/metainfo.rs) separates the routing-free envelope, its content ID and the legacy supply contract from credentials.
+- [sources/metainfo.rs](../../crates/ito-ports/src/sources/metainfo.rs) separates usable outer sources from identity bytes. Keep addresses inside info opaque and inert.
 - [Registration](../../adapters/ito-sqlite/src/sources/metainfo/registration.rs) checks the live claim and finds the original manifest even after a refused choice. [Legacy supply](../../adapters/ito-sqlite/src/sources/metainfo/supply.rs) compares the complete layout before attaching bytes.
 - [Version publication](../../crates/ito-profile/src/shared/keys.rs) and [reservation](../../adapters/ito-sqlite/src/keys.rs)
   under the same [admission](../../crates/ito-runtime/src/scheduler/metainfo.rs) as [add](../../crates/ito-runtime/src/files/add.rs)
@@ -59,7 +59,7 @@ concrete client per request. Route peers found by trackers, DHT, PEX or local di
   another site can receive a request. Desktop [startup](../../crates/ito-profile/src/profile/startup.rs)
   attempts platform trust. Missing roots block HTTPS alone. See the [Linux test](../../tests/contracts/libtorrent/profile/keys/trust.rs).
   A blocked private endpoint stays blocked even when another slot works.
-- The native session never receives a tracker URL. It gets numeric candidates only.
+- Never configure a tracker URL on the native session. Pass only numeric candidates.
 - [Confirmed insertion](../decisions/managed-keys.md) precedes publication. A restored backup
   may be older than the lost replay slot. Never provision from its absence.
 - A lost key is never regenerated. Replay and encryption keys are separate slots, inserts never overwrite.

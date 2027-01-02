@@ -27,9 +27,12 @@ played before its siblings. It gives no authority to resume a task, claim
 the whole selection complete or authorize network activity during recheck.
 
 **Memory.** Allow the maximum bitmap to coexist with its decoded copy and
-the previous observation. The default message budget is 5 MiB plus three bytes
-per permitted piece, including the existing stop reserve. Charge a large
-direct verifier table separately, up to the size of one metainfo envelope.
+the previous observation. Keep 5 MiB plus three bytes per permitted piece
+for regular messages including the stop reserve. Larger layouts share the
+[extra workspace](../map/scheduler.md) without raising the limit on a group of
+small messages. Reserve a worst case until the mapping is known. Size vectors
+from actual members, even for oversized priority replies. Charge direct verifier tables and layout indexes over 4 MiB separately,
+up to one envelope each. Ordinary readers retain the delivery allowance.
 A small piece may keep a whole copy. The [measurements](../evidence/import-limits.md)
 describe the additional write credits for one offline replay and its memory cost.
 

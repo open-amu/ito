@@ -62,7 +62,7 @@ pub(super) fn listing(
             return Ok(None);
         };
         let progress = checkpoint::file_progress(db, scope.history(), &task)?;
-        let locations = saved::locations(db, &task, names.files().len())?;
+        let locations = saved::locations(db, &task)?;
         (names.into_files(), progress, locations)
     };
     Ok(Some(FileListing {
@@ -82,15 +82,17 @@ pub(super) fn insert(
     let mut query = db.prepare_cached(
         "INSERT INTO task_file_names(task_id,file_id,path,bytes) VALUES(?1,?2,?3,?4)",
     )?;
-    for file in names.files() {
-        if query.execute(params![
-            task.get(),
-            file.file_id.get(),
-            file.path,
-            file.bytes
-        ])? != 1
-        {
-            return Err(StoreError::Corrupt);
+    for page in names.files().chunks(crate::member_pages::SIZE) {
+        for file in page {
+            if query.execute(params![
+                task.get(),
+                file.file_id.get(),
+                file.path,
+                file.bytes
+            ])? != 1
+            {
+                return Err(StoreError::Corrupt);
+            }
         }
     }
     if db.execute(

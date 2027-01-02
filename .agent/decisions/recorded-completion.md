@@ -12,7 +12,7 @@ After [unsealed retirement](retire-changed-paths.md), the saved bitmap is a coun
 It cannot tell whether the retiring writer still had that content. An interrupted recheck may
 already have found more missing bytes than the previous seal allows. Neither fact can be
 reconstructed from the old seal. Computing snapshots by decoding every layout and bitmap
-(up to 128 KiB per task) would also hold the read transaction through thousands of old tasks.
+(up to 256 KiB per packed bitmap) would also hold the read transaction through thousands of old tasks.
 
 Compute the three values once per observation from distinct logical pieces. Only a change
 to a complete verdict calls for an immediate running seal. Ordinary byte deltas do not write

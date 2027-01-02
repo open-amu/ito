@@ -56,10 +56,10 @@ Keep both root and internal directory pinned. A shared lease survives loss of a 
 [Selection preparation](../../adapters/ito-sqlite/src/selection/saved.rs) returns names for
 missing IDs and prior reservations. Compare both reads before
 [allocation](../../adapters/ito-fs/src/container/saved/allocate.rs).
-Only a checked [physical group](../../adapters/ito-fs/src/container/saved.rs) may reach commit.
+[Deferred creation](../../adapters/ito-fs/src/container/saved/reservation.rs) requires [confirmation](../../adapters/ito-sqlite/src/selection/saved/materialize.rs) before any write.
 Use the internal token for checkpoint equality. Verify the native ID and the stamp for a name.
 [Location reads](../../crates/ito-runtime/src/files/metainfo.rs) recheck authority after I/O.
-See the [decision](../decisions/saved-files.md) for the two search bounds.
+[Rotating handles](../../adapters/ito-fs/src/pin/window.rs) retain the same stamp and identity. Only a new lease may resolve a [rename](../decisions/saved-files.md).
 The [complete inventory](../../adapters/ito-fs/src/container/saved/search.rs) before
 [replacement](../decisions/replacing-missing-files.md) must resolve each matching file
 number. Never treat an unreadable name, object or stamp as proof of absence.
@@ -79,7 +79,7 @@ inspection. It has no playback authority and cannot read selected files or auxil
 
 Without a writer, [direct playback](../../crates/ito-runtime/src/playback/direct.rs)
 shares one [ReadGroup](../../adapters/ito-fs/src/read_group.rs) across readers.
-Pin the entire auxiliary base and the exact selected payloads read-only. Hold shared
+Retain custody of the entire auxiliary base and the selected payloads read-only. Hold shared
 locks against both drain and new writers. The writer lock covers the pinned directory
 on [Unix](../../adapters/ito-fs/src/os/unix.rs) and a separate byte of the original
 lease on [Windows](../../adapters/ito-fs/src/os/windows/locks.rs). Keep both locks
@@ -105,7 +105,7 @@ verification and a fresh [playback](playback.md) decision can authorize delivery
 - The monotonic [lease](../../crates/ito-runtime/src/playback/lease.rs) lasts 30 seconds from open or the last successful owned copy. Expiry never proves a physical close.
 - `request_writeback` only starts writing. It makes no durability promise.
 - On Windows a [full batch](../../adapters/ito-fs/src/write_handle/writeback/worker.rs) blocks I/O until the owner drains it. Join before retiring any selection. A lost reply or join leaves the writer uncertain.
-- Up to 256 base targets and 256 selected payloads, 32 path components, 1,024 path bytes and 128 ancestor directories. On Windows allow 259 UTF-16 units for the whole visible path, including any generated private directory.
+- No independent member limit. Base and selected handles share a rotating window (128 desktop or 32 mobile). At most 32 path components, 1,024 path bytes and 128 ancestor directories. On Windows allow 259 UTF-16 units for the whole visible path, including any generated private directory.
 - [New names](../../adapters/ito-fs/src/manifest.rs) use a stricter collision check on both platforms. Stored keys and replay inputs retain their original semantics.
 
 Supported today: APFS and journaled HFS+ on macOS, ext4, XFS and Btrfs on Linux,

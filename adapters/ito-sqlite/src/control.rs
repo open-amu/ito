@@ -11,7 +11,9 @@ mod tests;
 
 use ito_domain::{Binding, Task};
 use ito_ports::{
-    control::{Action, ActionKind, ControlSnapshot, ControlStore, Progress, Proposal, Report},
+    control::{
+        Action, ActionKind, ControlSnapshot, ControlStore, Pending, Progress, Proposal, Report,
+    },
     files::{Manifest, Payload},
     store::{History, StoreFailure},
 };
@@ -82,13 +84,22 @@ impl ControlStore for SqliteStore {
         self.read(|db| {
             authority::check_history(db, history)?;
             let (task, retired) = target(db, binding)?;
+            let pending = if retired { None } else { action::pending(db, history, binding)? };
+            let inspection_slots = match pending {
+                Some(Pending::Inspect { action: Action { kind: ActionKind::Select(key), .. }, .. }) => {
+                    let length = db.query_row(
+                        "SELECT length(layout) FROM content_layouts WHERE execution_id=?1 AND manifest_id=?2",
+                        [binding.attempt.execution.id.get(), key.manifest_id.get()],
+                        |row| row.get(0),
+                    )?;
+                    crate::selection::slot_count(length)?
+                }
+                _ => 0,
+            };
             Ok(ControlSnapshot {
                 claim: projection::claim(db, task.download().output)?,
-                pending: if retired {
-                    None
-                } else {
-                    action::pending(db, history, binding)?
-                },
+                pending,
+                inspection_slots,
                 recovery_required: !recovery::can_dispatch(db)?,
                 task,
                 retired,

@@ -63,6 +63,9 @@ inline void even_rejected_mutations_invalidate_the_previous_readback()
         ito_lt_snapshot snapshot{};
         return owner.inspect(snapshot, &test.slot, 0);
     }), ITO_LT_INVALID, "undersized layout");
+    ito_lt_snapshot count{};
+    changed(ito_lt_torrent_inspect(s, &count, nullptr, 0), ITO_LT_OK, "count kept authority");
+    verify(count.file_count == 1 && !count.checked && !count.priorities, "count disclosed evidence");
     // The count query has no readback. The copy and paused queries do.
     uint8_t candidate = 0;
     verify(ito_lt_torrent_capture(s, nullptr, 0, &value) == ITO_LT_OK && value == 1 && !test.collect()

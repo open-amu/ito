@@ -44,7 +44,7 @@ fn retire(t: &Trial, request: Request, selected: Selection) {
     let sends = t.driver.sends.get();
     let receipt = h
         .files(&t.root)
-        .select(request, t.input(selected.clone()))
+        .select(request.clone(), t.input(selected.clone()))
         .expect("requested");
     let task = receipt.task;
     let before = t.snapshot();

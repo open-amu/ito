@@ -67,7 +67,7 @@ fn bind(store: &SqliteStore, number: u64) -> Binding {
     };
     let Admission::Create {
         task, execution, ..
-    } = store.prepare(input).expect("reserve")
+    } = store.prepare(input.clone()).expect("reserve")
     else {
         unreachable!("new task");
     };

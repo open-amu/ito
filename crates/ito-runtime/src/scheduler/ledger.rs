@@ -17,6 +17,7 @@ pub(super) struct Ledger {
     pub(super) sending: Vec<Binding>,
     ordinary: Capacity,
     urgent: Capacity,
+    bulk: Capacity,
     instances: HashMap<InstanceId, Calls>,
 }
 
@@ -56,7 +57,7 @@ impl Ledger {
         // Both lanes share the validated profile ceilings.
         Capacity {
             messages: self.ordinary.messages + self.urgent.messages,
-            bytes: self.ordinary.bytes + self.urgent.bytes,
+            bytes: self.ordinary.bytes + self.urgent.bytes + self.bulk.bytes,
         }
     }
 
@@ -87,7 +88,7 @@ impl Ledger {
         if let Some(instance) = instance {
             self.check_call(limits, lane, instance)?;
         }
-        self.include(limits, lane, bytes)?;
+        self.include(limits, lane, 0, bytes)?;
         self.lane(lane).messages += 1;
         if let Some(instance) = instance {
             *self.instances.entry(instance).or_default().count(lane) += 1;
@@ -95,26 +96,55 @@ impl Ledger {
         Ok(())
     }
 
+    // Growing a permit through the ordinary ceiling transfers its entire
+    // charge atomically. A failed attempt leaves the prior charge untouched.
     pub(super) fn include(
         &mut self,
         limits: Limits,
         lane: Lane,
-        bytes: usize,
+        prior: usize,
+        total: usize,
     ) -> Result<(), StoreFailure> {
-        if bytes > limits.total.bytes - self.used().bytes
-            || (matches!(lane, Lane::Ordinary)
-                && bytes > limits.ordinary.bytes - self.ordinary.bytes)
-        {
-            return Err(StoreFailure::Busy);
+        let extra = total - prior;
+        if limits.large(total) {
+            let moving = !limits.large(prior);
+            let needed = if moving { total } else { extra };
+            if needed > limits.bulk.bytes - self.bulk.bytes
+                || (moving && self.bulk.messages >= limits.bulk.messages)
+            {
+                return Err(StoreFailure::Busy);
+            }
+            if moving {
+                self.lane(lane).bytes -= prior;
+                self.bulk.messages += 1;
+            }
+            self.bulk.bytes += needed;
+        } else {
+            if extra > limits.total.bytes - self.ordinary.bytes - self.urgent.bytes
+                || (matches!(lane, Lane::Ordinary)
+                    && extra > limits.ordinary.bytes - self.ordinary.bytes)
+            {
+                return Err(StoreFailure::Busy);
+            }
+            self.lane(lane).bytes += extra;
         }
-        self.lane(lane).bytes += bytes;
         Ok(())
     }
 
-    pub(super) fn release(&mut self, lane: Lane, bytes: usize, instance: Option<InstanceId>) {
-        let reserved = self.lane(lane);
-        reserved.messages -= 1;
-        reserved.bytes -= bytes;
+    pub(super) fn release(
+        &mut self,
+        limits: Limits,
+        lane: Lane,
+        bytes: usize,
+        instance: Option<InstanceId>,
+    ) {
+        self.lane(lane).messages -= 1;
+        if limits.large(bytes) {
+            self.bulk.messages -= 1;
+            self.bulk.bytes -= bytes;
+        } else {
+            self.lane(lane).bytes -= bytes;
+        }
         if let Some(instance) = instance {
             self.finish_call(lane, instance);
         }

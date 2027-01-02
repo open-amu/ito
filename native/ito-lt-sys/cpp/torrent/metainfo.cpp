@@ -18,12 +18,21 @@ static_assert(sizeof(ito_lt_piece_hashes) == 64 && offsetof(ito_lt_piece_hashes,
 extern "C" uint32_t ito_lt_torrent_inspect_metainfo(uint8_t const* meta, uint32_t length,
     ito_lt_metainfo* result, ito_lt_metainfo_file* files, uint32_t capacity) noexcept
 try {
-    if (!length || length > ITO_LT_MAX_META || !capacity || capacity > ITO_LT_MAX_FILES
-        || !disjoint(result, files, capacity) || !disjoint(result, meta, length)
-        || !disjoint(files, capacity, meta, length)) return ITO_LT_INVALID;
+    if (!length || length > ITO_LT_MAX_META || !disjoint(result, meta, length))
+        return ITO_LT_INVALID;
+    if (capacity ? capacity > ITO_LT_MAX_TOKENS || !disjoint(result, files, capacity)
+        || !disjoint(files, capacity, meta, length) : files != nullptr) return ITO_LT_INVALID;
     if (!ito_lt_library_version()) return ITO_LT_FAILED;
-    auto const parsed = ito::native::torrent::parse_metainfo(meta, length);
-    if (!parsed || static_cast<uint32_t>(parsed->num_files()) > capacity) return ITO_LT_INVALID;
+    ito::native::torrent::Members members;
+    auto const parsed = ito::native::torrent::parse_metainfo(meta, length, members);
+    if (!parsed) return ITO_LT_INVALID;
+    auto const count = static_cast<uint32_t>(parsed->num_files());
+    if (!capacity) {
+        *result = {};
+        result->file_count = count;
+        return ITO_LT_OK;
+    }
+    if (count > capacity) return ITO_LT_INVALID;
 
     auto const& hashes = parsed->info_hashes();
     if (!hashes.has_v1() && !hashes.has_v2()) return ITO_LT_INVALID;
@@ -40,7 +49,7 @@ try {
     slots.reserve(output.file_count);
     for (auto slot : layout.file_range()) {
         auto const size = static_cast<uint64_t>(layout.file_size(slot));
-        ito_lt_metainfo_file item{{size, layout.pad_file_at(slot), 0}, {}};
+        ito_lt_metainfo_file item{{size, members.hidden(slot), 0}, {}};
         if (hashes.has_v2() && !item.file.padding && size) {
             auto const root = layout.root(slot);
             std::copy(root.begin(), root.end(), item.root);

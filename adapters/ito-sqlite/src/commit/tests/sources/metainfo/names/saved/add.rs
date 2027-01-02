@@ -12,6 +12,7 @@ use ito_ports::{
 mod deletion;
 mod export;
 mod live;
+mod many;
 mod sharing;
 mod windows;
 
@@ -49,6 +50,7 @@ fn add_with(
 ) -> Result<(Receipt, Task)> {
     let plan = plan.with_initial(initial).expect("initial selection");
     let task = plan.next().clone();
+    let copied = request.clone();
     let receipt = store.writer.transact(move |db| {
         let group = ManagedFiles {
             manifest: &manifest(),
@@ -56,7 +58,7 @@ fn add_with(
             metainfo: Some(&crate::sources::metainfo::Record::new(named("Album"))),
             payloads: Some(&[payload(1, "Album/a")]),
         };
-        accept_with_files(db, &FixedClock, request, &plan, Some(group))
+        accept_with_files(db, &FixedClock, copied, &plan, Some(group))
     })?;
     assert_eq!(
         store.task(request.scope, receipt.task).expect("current"),
@@ -97,7 +99,7 @@ fn an_initial_pause_permits_many_replacements_but_only_the_last_reaches_the_writ
     let (dir, mode, request, plan) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let (receipt, mut task) = add(&store, request, plan, Start::Paused)?;
+    let (receipt, mut task) = add(&store, request.clone(), plan, Start::Paused)?;
     let db = Connection::open(&path)?;
     assert_acceptance(&db, 1);
     assert!(
@@ -114,7 +116,7 @@ fn an_initial_pause_permits_many_replacements_but_only_the_last_reaches_the_writ
         } else {
             (1, "Album/a")
         };
-        let next = Choice::choose(request, &task, serial, &[file(slot)]);
+        let next = Choice::choose(request.clone(), &task, serial, &[file(slot)]);
         let accepted = next.submit(&store, vec![payload(slot, path)])?;
         task = next.plan.next().clone();
         events.push(Projection::from_task(&task, accepted.sequence));
@@ -163,7 +165,7 @@ fn an_initial_pause_permits_many_replacements_but_only_the_last_reaches_the_writ
         .expect("pruned list");
     assert_eq!(snapshot.high_water, 8);
     assert_eq!(snapshot.rows, &events[7..]);
-    original(&store, request, Start::Paused, receipt);
+    original(&store, request.clone(), Start::Paused, receipt);
     let command = Resume {
         request: RequestId::new(12).expect("resume"),
         task: receipt.task,
@@ -208,7 +210,7 @@ fn an_initial_pause_permits_many_replacements_but_only_the_last_reaches_the_writ
         bound.next().selection(),
         Some(SelectionStatus::Pending(key))
     );
-    original(&store, request, Start::Paused, receipt);
+    original(&store, request.clone(), Start::Paused, receipt);
     store.close()?;
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     assert_eq!(
@@ -239,7 +241,7 @@ fn releasing_a_never_dispatched_add_retains_the_first_receipt_after_pruning() ->
         let (dir, mode, request, plan) = example();
         let path = dir.path().join("profile.db");
         let store = SqliteStore::open(&path, mode, FixedClock)?;
-        let (receipt, task) = add(&store, request, plan, start)?;
+        let (receipt, task) = add(&store, request.clone(), plan, start)?;
         let command = Remove {
             request: RequestId::new(6).expect("remove"),
             task: receipt.task,
@@ -290,7 +292,7 @@ fn retiring_the_first_writer_can_inherit_selection_one_at_control_version_one() 
     let (dir, mode, request, plan) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let (receipt, task) = add(&store, request, plan, Start::Run)?;
+    let (receipt, task) = add(&store, request.clone(), plan, Start::Run)?;
     let bound = bind(&store, dispatch(&store, &task)?.next())?;
     assert_eq!(bound.selection(), task.selection());
     let ready = retire_writer(&store, &bound)?;
@@ -318,7 +320,7 @@ fn restore_holds_the_initial_choice_and_replays_only_after_reauthorization() -> 
         let path = dir.path().join("profile.db");
         let copy = dir.path().join("snapshot.db");
         let store = SqliteStore::open(&path, mode, FixedClock)?;
-        let (receipt, task) = add(&store, request, plan, start)?;
+        let (receipt, task) = add(&store, request.clone(), plan, start)?;
         store.backup(&copy)?;
         store.close()?;
         let restored = SqliteStore::restore(&path, &copy, None, FixedClock)?;
@@ -335,7 +337,7 @@ fn restore_holds_the_initial_choice_and_replays_only_after_reauthorization() -> 
             scope: restored.authorize(request.scope.principal)?,
             ..request
         };
-        original(&restored, fresh, start, receipt);
+        original(&restored, fresh.clone(), start, receipt);
         let held = task.freeze_after_restore().expect("hold");
         assert_eq!(current(&restored, &task)?, held);
         restored.close()?;
@@ -400,7 +402,7 @@ fn an_old_paused_dispatch_cannot_count_for_a_later_check_after_pruning() -> Resu
     let (dir, mode, request, plan) = example();
     let path = dir.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let (receipt, original) = add(&store, request, plan, Start::Paused)?;
+    let (receipt, original) = add(&store, request.clone(), plan, Start::Paused)?;
     let ask = |task: &Task, serial| {
         let command = Recheck {
             task: receipt.task,

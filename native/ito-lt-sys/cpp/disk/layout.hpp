@@ -25,7 +25,7 @@ class Layout {
 public:
     static std::unique_ptr<Layout const> capture(lt::file_storage const& layout)
     {
-        if (!layout.is_valid() || layout.total_size() <= 0 || layout.num_files() > ITO_LT_MAX_FILES
+        if (!layout.is_valid() || layout.total_size() <= 0
             || layout.num_pieces() > ITO_LT_MAX_PIECES || layout.piece_length() <= 0
             || layout.piece_length() > ITO_LT_MAX_PIECE
             || layout.num_pieces() != 1 + (layout.total_size() - 1) / layout.piece_length())
@@ -35,7 +35,7 @@ public:
         int64_t offset = 0;
         for (auto index : layout.file_range()) {
             auto const bytes = layout.file_size(index);
-            if (layout.file_flags(index) & lt::file_storage::flag_symlink
+            if ((bytes && (layout.file_flags(index) & lt::file_storage::flag_symlink))
                 || layout.file_offset(index) != offset || bytes < 0 || bytes > layout.total_size() - offset)
                 return {};
             offset += bytes;

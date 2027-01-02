@@ -32,7 +32,7 @@ fn queue(store: &SqliteStore, request: Request, task: &Task, serial: u64) -> Tas
         command: Command::Recheck(command),
         ..request
     };
-    let receipt = store.commit(ask, plan.clone()).expect("requested");
+    let receipt = store.commit(ask.clone(), plan.clone()).expect("requested");
     assert_eq!(store.commit(ask, plan.clone()), Ok(receipt));
     plan.next().clone()
 }
@@ -43,10 +43,10 @@ fn only_a_queued_choice_can_reserve_the_current_group_and_the_unselected_spellin
     let (directory, mode, request, plan) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let first = Choice::first(&store, request, plan);
+    let first = Choice::first(&store, request.clone(), plan);
     let previous = payload(3, "Album/c");
     first.submit(&store, vec![previous.clone()])?;
-    let one = Choice::choose(request, first.plan.next(), 7, &[file(1)]);
+    let one = Choice::choose(request.clone(), first.plan.next(), 7, &[file(1)]);
     let mut current = payload(1, "Album/a");
     // The old c was deleted before a was allocated. Native numbers can
     // be reused. The claims and stamps must still differ.
@@ -57,7 +57,7 @@ fn only_a_queued_choice_can_reserve_the_current_group_and_the_unselected_spellin
         store.replacement_files(request.scope, before),
         Err(StoreFailure::StalePlan)
     ));
-    let task = queue(&store, request, before, 8);
+    let task = queue(&store, request.clone(), before, 8);
     assert_eq!(
         store.task(request.scope, task.execution().task),
         Ok(Some(task.clone()))
@@ -72,6 +72,7 @@ fn only_a_queued_choice_can_reserve_the_current_group_and_the_unselected_spellin
     assert!(base == manifest() && group == [current.clone()]);
     assert!(reserved.is_sorted());
     assert_eq!(reserved.len(), 2);
+    assert_eq!(reserved, ["Album/a", "Album/c"]);
     assert!(
         one.listing(&store).expect("recorded").locations
             == Some((manifest(), vec![current, previous]))
@@ -107,7 +108,7 @@ fn fresh(old: &Payload, object: u128, path: &str) -> Payload {
     item.saved = Some(SavedFile {
         parent: old.saved.as_ref().expect("parent").parent,
         identity: FileIdentity::new(object).expect("new object"),
-        inode: object + 100,
+        inode: core::num::NonZeroU128::new(object + 100),
         path: path.into(),
     });
     item
@@ -118,12 +119,12 @@ fn a_forged_or_interrupted_replacement_keeps_every_slot_and_the_previous_revisio
     let (directory, mode, request, plan) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let first = Choice::first(&store, request, plan);
+    let first = Choice::first(&store, request.clone(), plan);
     let old = vec![payload(1, "Album/a"), payload(3, "Album/c")];
     first.submit(&store, vec![old[1].clone()])?;
-    let both = Choice::choose(request, first.plan.next(), 7, &[file(1), file(3)]);
+    let both = Choice::choose(request.clone(), first.plan.next(), 7, &[file(1), file(3)]);
     both.submit(&store, old.clone())?;
-    let task = queue(&store, request, both.plan.next(), 8);
+    let task = queue(&store, request.clone(), both.plan.next(), 8);
     let change = CommitPlan::replace_missing(&task).expect("exclusive");
     let new = vec![
         fresh(&old[0], 91, "Album/a(1)"),
@@ -142,7 +143,7 @@ fn a_forged_or_interrupted_replacement_keeps_every_slot_and_the_previous_revisio
         assert!(listing.locations == Some((manifest(), old.clone())));
     };
     let mut forged = old.clone();
-    forged[0].saved.as_mut().expect("candidate").inode = 555;
+    forged[0].saved.as_mut().expect("candidate").inode = core::num::NonZeroU128::new(555);
     assert_eq!(submit(&forged, &new), Err(StoreFailure::StalePlan));
     unchanged();
     let mut moved = new[1].clone();
@@ -202,7 +203,7 @@ fn a_retired_never_sent_choice_can_replace_only_its_own_missing_member() -> Resu
     let (directory, mode, request, plan) = example();
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
-    let bound = displaced::pending(&store, request, plan)?;
+    let bound = displaced::pending(&store, request.clone(), plan)?;
     let binding = bound.writers().bindings().next().expect("bound");
     let key = bound.latest_selection().expect("pending");
     store
@@ -211,7 +212,7 @@ fn a_retired_never_sent_choice_can_replace_only_its_own_missing_member() -> Resu
     let rejected = current(&store, &bound)?;
     assert_eq!(rejected.selection(), None);
     let ready = retire_writer(&store, &rejected)?;
-    let queued = queue(&store, request, &ready, 8);
+    let queued = queue(&store, request.clone(), &ready, 8);
     let (_, before, _) = store
         .replacement_files(request.scope, &queued)
         .expect("displaced");

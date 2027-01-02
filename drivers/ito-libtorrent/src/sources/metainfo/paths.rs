@@ -28,7 +28,7 @@ pub(super) fn names(meta: &Metainfo) -> Result<TorrentNames, SourceError> {
     } else {
         tree_paths(info, meta)?
     };
-    let multi_file = !paths.is_empty();
+    let multi_file = !paths.is_empty() || meta.files.iter().all(|file| file.padding);
     let (title, mut paths) = clean(encoding, title, &paths)?;
     if !multi_file {
         paths.push(title.clone());
@@ -59,6 +59,9 @@ fn tree_paths<'a>(info: Bencode<'a>, meta: &Metainfo) -> Result<Vec<Vec<&'a [u8]
         .filter(|(file, _)| !file.padding);
     let mut paths = Vec::new();
     visit(tree, &mut Vec::new(), &mut |path, entry| {
+        if is_link(entry) {
+            return Ok(());
+        }
         let (file, digest) = slots.next().ok_or(Invalid)?;
         check_length(entry, file)?;
         if file.bytes != 0
@@ -95,6 +98,12 @@ fn v1_paths<'a>(
     let mut paths = Vec::new();
     for file in slots {
         let entry = entries.next().ok_or(Invalid)?;
+        if is_link(entry) {
+            if !file.padding || file.bytes != 0 {
+                return Err(Invalid);
+            }
+            continue;
+        }
         check_length(entry, file)?;
         if !file.padding {
             paths.push(v1_path(entry).ok_or(Invalid)?);
@@ -104,6 +113,12 @@ fn v1_paths<'a>(
         return Err(Invalid);
     }
     Ok(paths)
+}
+
+fn is_link(entry: Bencode<'_>) -> bool {
+    field(entry, b"attr")
+        .and_then(Bencode::bytes)
+        .is_some_and(|flags| flags.contains(&b'l'))
 }
 
 fn check_length(entry: Bencode<'_>, file: &TorrentFile) -> Result<(), SourceError> {

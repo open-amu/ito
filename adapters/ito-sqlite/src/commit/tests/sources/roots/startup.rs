@@ -69,7 +69,7 @@ fn damaged_claim(damage: &str) -> Result<()> {
     let (store, lock) = ProcessLock::open(&path, None, FixedClock)?;
     store.backup(&backup)?;
     let first = store
-        .commit_files(request, plan.clone(), manifest(), None)
+        .commit_files(request.clone(), plan.clone(), manifest(), None)
         .expect("first group");
     let other = FileIdentity::new(u128::MAX).expect("second root");
     second_claim(&store, request, &plan, other);
@@ -120,7 +120,7 @@ fn replacement(in_backup: bool, released: bool) -> Result<()> {
         store.backup(&backup)?;
     }
     let receipt = store
-        .commit_files(request, plan.clone(), manifest(), None)
+        .commit_files(request.clone(), plan.clone(), manifest(), None)
         .expect("group");
     if in_backup {
         store.backup(&backup)?;
