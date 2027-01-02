@@ -2,6 +2,8 @@
 //! Never recreate it on lookup. Deleting a payload cannot conceal an open
 //! descriptor, and draining never requires opening an untrusted replacement.
 
+#[cfg(all(test, unix))]
+pub(crate) mod children;
 mod replacement;
 
 use std::{fs::File, sync::Arc};
@@ -72,6 +74,8 @@ pub(super) struct Guard {
     object: Object,
     name: String,
     anchor: Arc<Anchor>,
+    #[cfg(all(test, unix))]
+    _pins: children::Pins,
 }
 
 impl Guard {
@@ -87,6 +91,8 @@ impl Guard {
         let name = name(&manifest.name());
         #[cfg(windows)]
         anchor.check_lease(&name)?;
+        #[cfg(all(test, unix))]
+        let pins = children::Pins::enter();
         let mut lock = open_file(lease_root(&anchor)?, &name, OpenMode::Read)?;
         lock_lease(&lock, mode)?;
         check_record(&mut lock, manifest)?;
@@ -95,6 +101,8 @@ impl Guard {
             lock,
             name,
             anchor,
+            #[cfg(all(test, unix))]
+            _pins: pins,
         };
         guard.check_lock(lease_root(&guard.anchor)?)?;
         Ok(guard)

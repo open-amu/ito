@@ -35,6 +35,35 @@ pub(crate) fn group(count: usize) -> (Scratch, Root, Manifest, Vec<Payload>) {
     (dir, root, base, files)
 }
 
+#[cfg(unix)]
+#[test]
+fn a_child_start_must_leave_the_last_directory_close_with_the_reader() {
+    use crate::guard::children::{Pins, before_spawn};
+
+    let (_dir, root, base, files) = group(1);
+    let reader = root.read_group(&base, &files).expect("lease");
+    // A fork duplicates the same open description until close-on-exec.
+    let inherited = (reader.container.inherited_directory(), Pins::enter());
+    drop(reader);
+    assert!(matches!(root.write_handle(&base), Err(StoreFailure::Busy)));
+    drop(inherited);
+    drop(root.write_handle(&base).expect("writer after exec"));
+
+    let reader = root.read_group(&base, &files).expect("second lease");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|threads| {
+        threads.spawn(move || {
+            let _quiet = before_spawn(|| tx.send("waiting").expect("wait"));
+            tx.send("launch").expect("go");
+        });
+        let first = rx.recv();
+        drop(reader);
+        assert_eq!(first, Ok("waiting"));
+        assert_eq!(rx.recv(), Ok("launch"));
+    });
+    drop(root.write_handle(&base).expect("writer"));
+}
+
 #[test]
 fn an_evicted_read_pin_still_excludes_a_writer_and_checks_each_reopen() {
     let (dir, root, base, files) = group(130);
