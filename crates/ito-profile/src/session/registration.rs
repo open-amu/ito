@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::{Metainfo, client::manifest, shared::RegistrationPath};
-use ito_ports::sources::ContentId;
 
 // Close can start after the worker exits but before the coordinator
 // joins it. Carry proof of a returned reservation across that gap.
@@ -20,13 +19,13 @@ impl SessionWorker<'_> {
         signal: &Signal,
     ) -> Result<SessionExit, ProfileError> {
         let cleanup = Cleanup(shared, task_id);
-        let root = shared.root()?;
         // Close can also start this worker to settle a proven old exit.
         // Keep its slot until the initial read can classify the reservation.
         let task = reread(shared, || shared.task(task_id))?;
         if task.is_released() {
             return Ok(SessionExit::Finished);
         }
+        let root = reread(shared, || shared.output(task_id))?.root;
         let session = match shared.registration_path(&task) {
             RegistrationPath::Skip => return Ok(SessionExit::Finished),
             RegistrationPath::SettleExit => {
@@ -38,10 +37,20 @@ impl SessionWorker<'_> {
             RegistrationPath::Driver => shared.registration(&task)?,
         };
         let history = shared.store.history();
-        let bytes = shared
-            .files(&root)
-            .registration_metainfo(task.execution())?
-            .ok_or(ProfileError::Missing)?;
+        // Loading the largest envelope reserves the entire metainfo budget.
+        // Keep this place through a refusal. An inherited binding cannot
+        // give it to a new download before settling its own registration.
+        let bytes = reread(shared, || {
+            if shared.task(task_id)? != task {
+                return Ok(None);
+            }
+            let bytes = shared
+                .files(&root)
+                .registration_metainfo(task.execution())?
+                .ok_or(ProfileError::Missing)?;
+            Ok(Some(bytes))
+        })?
+        .ok_or(StoreFailure::StalePlan)?;
         let (info, _) = Metainfo::extract(bytes.bytes())?;
         if info.metainfo_bytes().content_id() != bytes.content_id() {
             return Err(StoreFailure::Corrupt.into());
@@ -54,10 +63,23 @@ impl SessionWorker<'_> {
             SourcePrivacy::Public
         };
         let manifest = manifest(shared, &task)?;
-        let build = match info.metainfo_bytes().content_id() {
-            ContentId::V2(_) => Driver::new,
-            ContentId::V1(_) | ContentId::Hybrid { .. } if private => Driver::with_private_trackers,
-            ContentId::V1(_) | ContentId::Hybrid { .. } => Driver::with_trackers,
+        let build = if private {
+            Driver::with_private_trackers
+        } else {
+            Driver::with_trackers
+        };
+        let discover = !private;
+        #[cfg(test)]
+        let (build, discover) = if shared.offline_v2
+            && !private
+            && matches!(
+                info.metainfo_bytes().content_id(),
+                ito_ports::sources::ContentId::V2(_)
+            ) {
+            // The playback fixture supplies pieces directly to an offline driver.
+            (Driver::new as _, false)
+        } else {
+            (build, discover)
         };
         shared.lock.register(session)?;
         let driver = match build(
@@ -67,7 +89,14 @@ impl SessionWorker<'_> {
             manifest,
             info.into_bytes(),
             256,
-        ) {
+        )
+        .and_then(|driver| {
+            if discover {
+                driver.with_discovery(shared.discovery.config())
+            } else {
+                Ok(driver)
+            }
+        }) {
             Ok(driver) => Arc::new(driver),
             Err(error) => {
                 shared.lock.retire(session)?;
@@ -85,6 +114,13 @@ impl SessionWorker<'_> {
         // consumes the owner, an unproven join must keep its reservation.
         owner.close()?;
         shared.lock.retire(session)?;
+        // A failed worker can still join its own driver. A skipped restart
+        // cannot speak for an older registration of the same task.
+        shared
+            .configuration
+            .lock()
+            .map_err(|_| ProfileError::Thread)?
+            .joined(session);
         result.map(|()| SessionExit::Finished)
     }
 }
@@ -113,6 +149,7 @@ fn run(
         privacy,
         signal,
         checkpoints,
+        received: 0,
         checked: false,
         inspection: None,
         waiter: None,
@@ -135,7 +172,10 @@ fn run(
                         // The grant committed. Recover on this exact driver.
                         break;
                     }
-                    if current != *task || shared.closing.load(Ordering::Acquire) {
+                    // An admitted legacy binding still owes a verified close.
+                    // A sibling may have taken the proposed execution number.
+                    // Retry this registration only with the same snapshot.
+                    if current != *task || shared.abandoned.load(Ordering::Acquire) {
                         return Err(StoreFailure::StalePlan.into());
                     }
                     std::thread::park_timeout(delay);

@@ -101,3 +101,47 @@ occupied on each filesystem. Exactly one distinct successor opened each profile 
 
 Physical hot removal, changes to a real multi-device Btrfs array, power loss and a deployment
 with hidden procfs entries remain unverified. These checks do not cover Windows or mobile exit proof.
+
+## Concurrent child startup
+
+2026-12-30. The [ext4 replay](https://github.com/open-amu/ito/actions/runs/52767909592/job/163324899732)
+on Linux x64 at 1af7315d reported `Busy` from the interrupted owner replacement
+test. It had no process or syscall trace. The exact inheriting process is unknown.
+
+The same production lock path at 572230e3 reproduced the failure under a
+[controlled interleaving](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/handoff.rs).
+Kill a bound writer, then kill its successor before the owner write. Recover,
+hold a duplicate of the lifetime descriptor through startup cancellation and
+immediately recover again. On Linux arm64 Btrfs a separate child kept that
+description until the second open returned. It got `Busy`. Closing the store
+had already released the database lock. The synced owner record had changed.
+
+An ordinary SQLite open after a certified shutdown also returned `Busy`.
+On macOS arm64 and Linux arm64, duplicates held over a rejected startup,
+successful close and [root registration](../../adapters/ito-fs/src/root/tests.rs)
+showed the same delay. A managed open can exhaust its budget in this interval.
+
+At 0004383a the two root, two host lock and 39 SQLite lock tests passed on
+isolated Linux arm64 Btrfs in debug and again in release with one test thread.
+macOS arm64 debug passed 38 corresponding cases and 53 root contracts.
+Confirmed immediate handoff while the child lived, the original double recovery,
+continued exclusion when the owner died, an outstanding check and failed sync.
+Readers and writers still prevented drain after registration changed hands.
+No timing inference, physical disconnect or live kernel trace of the CI failure.
+
+## File group handoff
+
+2027-01-02, base 815f5f3b. Core Linux run 53265169190 failed at
+`reservations.rs:107` with `writer: Busy` during parallel child fixtures.
+The log identifies no individual lock holder. On macOS arm64 and isolated Linux
+arm64 Btrfs, duplicating the read group's directory description across drop
+reproduced that failure. The copy models inheritance up to close-on-exec.
+After its last close the same writer succeeds. Before tracking leases the
+synchronized probe received `launch` when it expected `waiting`.
+
+Unix fixture launch now waits for the last test lease and excludes acquisition
+only through spawn. The application parent test and pending audits cover their
+own pins. No release, retry or deadline changed in the adapter. See
+[the probe](../../adapters/ito-fs/src/read_group/tests.rs) and [launch](../../adapters/ito-fs/src/guard/children.rs).
+Ran `cargo test -p ito-fs --offline --locked --lib --test pending_audits`
+on macOS (99 + 3) and Linux (97 + 3, five runs with 24 threads and one with 1).

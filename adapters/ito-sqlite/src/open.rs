@@ -16,10 +16,13 @@ use crate::{Result, StoreError};
 
 pub(crate) use backup::backup;
 use file::local_path;
+#[cfg(not(windows))]
+pub(crate) use file::lock_options;
 #[cfg(windows)]
 pub(crate) use file::windows::{Directory, profile_lock, read_file, sidecar_lock};
 pub use profile::ProfileIdentity;
 pub(crate) use profile::Startup;
+pub use restore::RestoreInventory;
 #[cfg(test)]
 pub(crate) use schema::activate;
 
@@ -99,3 +102,5 @@ pub(crate) fn reader(path: &Path) -> Result<Connection> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::interruption::{TARGET, interrupt_test, wait_for_kill};

@@ -36,10 +36,13 @@ fn a_failed_positional_write_discards_the_audit_permit_and_requires_reconciliati
     let file = File::open(std::env::current_exe().expect("test executable")).expect("read only");
     let member = FileId::new(9).expect("file");
     let mut pin = Pin {
-        object: identity(&file).expect("identity"),
-        file: crate::os::pin_file(file, member.into()),
+        charge: None,
+        changes: super::Changes::Clean,
+        binding: super::Binding::Held(identity(&file).expect("identity")),
+        file: Some(crate::os::pin_file(file, member.into())),
         artifact: Payload::new(member, FileIdentity::new(1).expect("token")).artifact,
         member,
+        saved: None,
         audit: Some((Instant::now(), AUDIT_BYTES)),
         #[cfg(windows)]
         since_writeback: 0,
@@ -49,4 +52,31 @@ fn a_failed_positional_write_discards_the_audit_permit_and_requires_reconciliati
         Err(StoreFailure::OutcomeUnknown)
     );
     assert!(pin.audit.is_none());
+}
+
+thread_local! {
+    static LOST_SYNC: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+    static SYNC: std::cell::Cell<(usize,bool)> = const {std::cell::Cell::new((0,false))};
+}
+
+pub(crate) fn observe_sync(full: bool) -> usize {
+    SYNC.replace((0, full)).0
+}
+
+pub(crate) fn lose_one_sync() {
+    observe_sync(false);
+    LOST_SYNC.set(true);
+}
+
+pub(super) fn before_sync() -> crate::Result<()> {
+    let (count, full) = SYNC.get();
+    SYNC.set((count + 1, full));
+    if LOST_SYNC.replace(false) {
+        return Err(crate::os::write_failure(std::io::ErrorKind::Other.into()));
+    }
+    if full {
+        Err(StoreFailure::OutputFull)
+    } else {
+        Ok(())
+    }
 }

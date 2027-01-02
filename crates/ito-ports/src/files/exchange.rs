@@ -5,7 +5,7 @@ use super::FileId;
 use crate::store::StoreFailure;
 use alloc::boxed::Box;
 
-/// A pending group of up to [super::MAX_TARGETS] payload pins. The driver
+/// The complete group of pending payload identities. The driver
 /// either transfers the entire group once or closes it. Drop abandons the
 /// group without a final audit. The pins alone cannot authorize I/O.
 pub trait ManagedPayload: Send + 'static {

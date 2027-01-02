@@ -4,7 +4,7 @@
 use super::{
     Reservation,
     identity::{self, Pair},
-    record::{Mark, Record},
+    record::{Mark, Previous, Record},
 };
 use crate::{Result, SqliteStore, StoreError, process_lock::survey::Prior};
 use ito_process_sys::ProcessIdentity;
@@ -30,9 +30,9 @@ fn new_mark() -> Result<Mark> {
 
 fn coverage(
     store: &SqliteStore,
-    previous: Option<Record>,
+    previous: Option<Previous>,
     binding: [u8; 32],
-) -> Result<(Mark, u64)> {
+) -> Result<(Mark, u64, Prior)> {
     let (last, saved): (u64, Option<Mark>) = store.read(|db| {
         Ok(db.query_row(
             "SELECT (SELECT coalesce(max(execution_id),0) FROM executions),mark
@@ -41,10 +41,22 @@ fn coverage(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?)
     })?;
-    if let (Some(old), Some(mark)) = (previous, saved)
-        && let Some(floor) = old.continued(mark, binding, last)
-    {
-        return Ok((mark, floor));
+    let mut prior = Prior::default();
+    if let (Some(previous), Some(mark)) = (previous, saved) {
+        match previous {
+            Previous::Qualified(old) => {
+                if let Some(floor) = old.continued(mark, binding, last) {
+                    return Ok((mark, floor, Prior::load(store, floor)?));
+                }
+            }
+            Previous::Pending(old, holder) => {
+                if let Some(floor) = old.continued(mark, binding, last) {
+                    // Keep only the exact questions from this opening. The new
+                    // persistent mark excludes all of them, even after a crash.
+                    prior = Prior::pending(store, floor, holder, new_mark()?)?;
+                }
+            }
+        }
     }
     let mark = new_mark()?;
     store.writer.transact(move |db| {
@@ -55,15 +67,19 @@ fn coverage(
     })?;
     #[cfg(test)]
     super::tests::cut("mark");
-    Ok((mark, last))
+    Ok((mark, last, prior))
 }
 
 impl Stamp {
+    pub(super) fn qualified(&self) -> bool {
+        self.record.marked()
+    }
+
     pub(super) fn install(
         path: &Path,
         lock: &Reservation,
         store: &SqliteStore,
-        previous: Option<Record>,
+        previous: Option<Previous>,
         owner: ProcessIdentity,
     ) -> Result<(Self, Prior)> {
         let file = lock.descriptor()?;
@@ -71,8 +87,7 @@ impl Stamp {
         let pair = Pair::read(path, file)?;
         let (record, prior) = match pair.binding(&directory, store.history())? {
             Some(binding) => {
-                let (mark, floor) = coverage(store, previous, binding)?;
-                let prior = Prior::load(store, floor)?;
+                let (mark, floor, prior) = coverage(store, previous, binding)?;
                 (
                     Record::new(floor, mark, binding, owner, Record::disk(file)),
                     prior,

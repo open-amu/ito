@@ -8,9 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
 impl ManagedProfile {
     /// Stop admission and interrupt outstanding waits. A clean shutdown
-    /// releases the store, output root and process lock even if old clients,
+    /// releases the store, output roots and process lock even if old clients,
     /// subscriptions and readers remain alive. Concurrent callers share
     /// the final result. On `TimedOut`, retry on this profile.
     pub fn shutdown(&self, timeout: Duration) -> Result<ShutdownState, ProfileError> {
@@ -50,7 +51,9 @@ impl ManagedProfile {
         self.publish(CoordinatorState::Joined(result.clone()))?;
         result.map(|()| ShutdownState::Clean)
     }
+}
 
+impl ManagedProfile {
     fn publish(&self, next: CoordinatorState) -> Result<(), ProfileError> {
         *self.coordinator.lock().map_err(|_| ProfileError::Thread)? = next;
         self.changed.notify_all();

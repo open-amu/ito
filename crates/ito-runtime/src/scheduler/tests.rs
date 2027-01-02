@@ -1,6 +1,7 @@
 //! A smaller profile may replay a choice without admitting work that its
 //! driver can never send. Only competing reservations justify a retry.
 
+mod drain;
 mod sending;
 
 use super::{Capacity, Limits, REQUEST_BYTES, Scheduler};
@@ -73,6 +74,7 @@ fn fresh(task: TaskId, instance: InstanceId) -> SelectionAdmission {
             artifacts: Vec::new(),
         },
         existing: Vec::new(),
+        names: None,
     }
 }
 
@@ -92,7 +94,7 @@ fn a_replay_needs_only_the_command_budget_even_when_new_choices_cannot_fit() {
         revision: Revision::new(4).expect("revision"),
         sequence: NonZeroU64::MIN,
     });
-    let input = selection_bytes().expect("layout");
+    let input = selection_bytes(1).expect("layout");
     let bytes = REQUEST_BYTES + input;
     let small = budget(bytes - 1);
     assert_eq!(
@@ -102,9 +104,9 @@ fn a_replay_needs_only_the_command_budget_even_when_new_choices_cannot_fit() {
     assert_eq!(small.usage(), Ok(Capacity::default()));
     let exact = budget(bytes);
     let permit = exact.request(&request, input).expect("exact command");
-    assert_eq!(permit.check_selection_budget(&replay), Ok(()));
+    assert_eq!(permit.check_selection_budget(&replay, 1), Ok(()));
     assert_eq!(
-        permit.check_selection_budget(&SelectionAdmission::Missing),
+        permit.check_selection_budget(&SelectionAdmission::Missing, 1),
         Ok(())
     );
     assert_eq!(exact.usage(), Ok(Capacity { messages: 1, bytes }));
@@ -129,36 +131,36 @@ fn fresh_admission_checks_the_larger_phase_without_holding_two_reservations() {
         manifest_id: ManifestId::new(15).expect("manifest"),
         selection_version: SelectionVersion::INITIAL,
     });
-    let input = selection_bytes().expect("layout");
+    let input = selection_bytes(1).expect("layout");
     let command_bytes = REQUEST_BYTES + input;
     let reference = Scheduler::default();
-    let send = reference.control(instance, action).expect("driver call");
+    let send = reference.control(instance, action, 1).expect("driver call");
     let send_bytes = reference.usage().expect("call reservation").bytes;
     drop(send);
     assert!(send_bytes > command_bytes);
     let small = budget(send_bytes - 1);
     let permit = small.request(&request, input).expect("command fits");
     assert_eq!(
-        permit.check_selection_budget(&admission),
+        permit.check_selection_budget(&admission, 1),
         Err(StoreFailure::OutOfRange)
     );
     drop(permit);
     assert_eq!(
-        small.control(instance, action).err(),
+        small.control(instance, action, 1).err(),
         Some(StoreFailure::OutOfRange)
     );
     assert_eq!(small.usage(), Ok(Capacity::default()));
 
     let exact = budget(send_bytes);
     let permit = exact.request(&request, input).expect("command fits");
-    assert_eq!(permit.check_selection_budget(&admission), Ok(()));
+    assert_eq!(permit.check_selection_budget(&admission, 1), Ok(()));
     assert_eq!(exact.usage().expect("command only").bytes, command_bytes);
     assert_eq!(
-        exact.control(instance, action).err(),
+        exact.control(instance, action, 1).err(),
         Some(StoreFailure::Busy)
     );
     drop(permit);
-    let send = exact.control(instance, action).expect("exact dispatch");
+    let send = exact.control(instance, action, 1).expect("exact dispatch");
     assert_eq!(exact.usage().expect("dispatch only").bytes, send_bytes);
     drop(send);
     assert_eq!(exact.usage(), Ok(Capacity::default()));
@@ -201,12 +203,12 @@ fn a_single_slot_writer_can_stop_between_recheck_turns_even_with_a_full_workspac
     let workspace = scheduler.ordinary(4096).expect("all ordinary bytes");
     let turn = workspace.driver_turn(instance).expect("poll");
     assert!(matches!(
-        scheduler.control(instance, ActionKind::Stop),
+        scheduler.control(instance, ActionKind::Stop, 1),
         Err(StoreFailure::Busy)
     ));
     drop(turn);
     let stop = scheduler
-        .control(instance, ActionKind::Stop)
+        .control(instance, ActionKind::Stop, 1)
         .expect("urgent stop");
     assert!(matches!(
         workspace.driver_turn(instance),
@@ -261,4 +263,116 @@ fn shutdown_reserves_locks_once_and_rejects_a_permanently_oversized_flush() {
     drop(permit);
     drop(final_pass);
     assert!(scheduler.shutdown_budget(8192).is_ok());
+}
+
+#[test]
+fn one_export_leaves_room_for_its_own_direct_group_and_an_urgent_stop() {
+    let scheduler = Scheduler::default();
+    let baseline = scheduler.usage().expect("ledger");
+    let copy = scheduler.export_slot().expect("copy");
+    assert!(matches!(scheduler.export_slot(), Err(StoreFailure::Busy)));
+    let scratch = scheduler
+        .ordinary(selection_bytes(crate::files::ENVELOPE_TOKENS).expect("whole selection"))
+        .expect("direct reader");
+    let stop = scheduler.urgent(512 * 1024).expect("stop");
+    drop((scratch, stop));
+    assert!(
+        !scheduler
+            .drain(std::time::Duration::ZERO)
+            .expect("copy still held")
+    );
+    drop(copy);
+    assert_eq!(scheduler.usage(), Ok(baseline));
+    let _next = scheduler.export_slot().expect("release");
+}
+
+#[test]
+fn a_preference_pays_for_its_variable_operand_only_once() {
+    use ito_domain::FileId;
+    use ito_ports::{
+        acceptance::{ConfigureTask, TaskSetting},
+        files::FilePreference,
+    };
+    let mut request = request();
+    let Command::Select(select) = request.command else {
+        panic!("select")
+    };
+    let ids = (1..=100_000)
+        .map(|i| FileId::new(i).expect("file"))
+        .collect::<Vec<_>>();
+    let first = FilePreference::new(&ids, &[ids[99_999]]).expect("last member");
+    let bytes = REQUEST_BYTES + first.bytes().len();
+    request.command = Command::ConfigureTask(ConfigureTask {
+        request: select.request,
+        expected: select.expected,
+        task: select.task,
+        setting: TaskSetting::Files {
+            execution: ExecutionId::new(7).expect("execution"),
+            selection: SelectionKey {
+                manifest_id: ManifestId::new(8).expect("manifest"),
+                selection_version: SelectionVersion::INITIAL,
+            },
+            first,
+        },
+    });
+    let scheduler = budget(bytes);
+    let permit = scheduler.request(&request, 0).expect("exact");
+    assert_eq!(scheduler.usage().expect("charged").bytes, bytes);
+    assert_eq!(
+        budget(bytes - 1).request(&request, 0).err(),
+        Some(StoreFailure::OutOfRange)
+    );
+    drop(permit);
+    assert_eq!(scheduler.usage(), Ok(Capacity::default()));
+}
+
+#[test]
+fn a_large_layout_cannot_give_small_messages_a_larger_queue() {
+    let scheduler = Scheduler::default();
+    let ordinary = (5 << 20) + 3 * ito_ports::checkpoint::MAX_PIECES - (512 << 10);
+    let small = scheduler.ordinary(ordinary).expect("message budget");
+    assert!(matches!(scheduler.ordinary(1), Err(StoreFailure::Busy)));
+    let bulk = scheduler
+        .ordinary(selection_bytes(crate::files::ENVELOPE_TOKENS).expect("pins"))
+        .expect("file workspace");
+    let stop = scheduler.urgent(512 << 10).expect("reserved stop");
+    assert!(matches!(scheduler.urgent(1), Err(StoreFailure::Busy)));
+    assert!(matches!(
+        scheduler.ordinary(selection_bytes(crate::files::ENVELOPE_TOKENS).expect("pins")),
+        Err(StoreFailure::Busy)
+    ));
+    drop((bulk, small, stop));
+    let mut checkpoint = scheduler.ordinary(1024).expect("checkpoint");
+    checkpoint.charge(ordinary).expect("grow to a large layout");
+    let other = scheduler.ordinary(ordinary).expect("original lane freed");
+    assert_eq!(
+        scheduler.usage().expect("all charges").bytes,
+        ordinary * 2 + 1024
+    );
+    drop((checkpoint, other));
+    assert_eq!(scheduler.usage(), Ok(Capacity::default()));
+}
+
+#[test]
+fn a_wide_recheck_does_not_block_another_layout_or_a_small_selection() {
+    let scheduler = Scheduler::default();
+    let checks = (0..8)
+        .map(|_| scheduler.ordinary(24 << 20).expect("live recheck"))
+        .collect::<Vec<_>>();
+    let action = ActionKind::Select(SelectionKey {
+        manifest_id: ManifestId::new(1).expect("mapping"),
+        selection_version: SelectionVersion::INITIAL,
+    });
+    let instance = InstanceId::new(7).expect("instance");
+    let dispatch = scheduler
+        .control(instance, action, 1)
+        .expect("independent selection");
+    drop(dispatch);
+    let direct = scheduler
+        .ordinary(selection_bytes(8193).expect("pins"))
+        .expect("direct read");
+    drop((checks, direct));
+    assert_eq!(scheduler.usage(), Ok(Capacity::default()));
+    let tight = budget(8 << 20);
+    assert!(tight.control(instance, action, 1).is_ok());
 }

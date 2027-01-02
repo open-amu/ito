@@ -10,7 +10,7 @@ mod verification;
 
 use super::{DriverError, Live, Result, Selection, TicketPolicy};
 use crate::backend::audit::AuditRetry;
-use ito_ports::files::{MAX_TARGETS, ManagedPayload, ManagedWrite};
+use ito_ports::files::{ManagedPayload, ManagedWrite};
 use ito_ports::store::StoreFailure;
 use refusal::Refusal;
 use std::time::Instant;
@@ -127,6 +127,11 @@ impl<P: ManagedPayload> Change<P> {
                 }
                 if live.disk.has_data() && !snapshot.paused {
                     return Ok(Step::PauseRequired);
+                }
+                // A closed preparation can still carry a delayed activation
+                // for positions in the old choice, even before first use.
+                if matches!(live.route, super::network::Route::Installed { .. }) {
+                    live.withdraw_local()?;
                 }
                 if snapshot.paused && live.installed.is_some() {
                     live.disk

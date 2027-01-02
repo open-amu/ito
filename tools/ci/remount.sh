@@ -3,14 +3,22 @@
 # the caller and keeps its original manifest outside the mounted volume.
 set -eu
 
-if [ "$#" -ne 2 ] || [ ! -f "$1" ] || [ ! -x "$1" ]; then
-    echo "Usage: $0 /path/to/remount_probe core|native" >&2
+usage() {
+    echo "Usage: $0 /path/to/remount_probe {core [xfs|ext4|btrfs]|native}" >&2
     exit 2
+}
+
+if [ "$#" -lt 2 ] || [ ! -f "$1" ] || [ ! -x "$1" ]; then
+    usage
 fi
 probe=$1
-case "$2" in
-    core|native) lane=$2 ;;
-    *) exit 2 ;;
+lane=$2
+# Independent core runners each own one volume. The native build stays
+# on one runner and must exercise the whole list.
+case "$#:$lane:${3-}" in
+    2:core:|2:native:) set -- xfs ext4 btrfs ;;
+    3:core:xfs|3:core:ext4|3:core:btrfs) set -- "$3" ;;
+    *) usage ;;
 esac
 owner=$(id -u)
 group=$(id -g)
@@ -36,17 +44,15 @@ disconnect() {
         admin umount -- "$volume" || return 1
         mounted=no
     fi
+    # A failed or interrupted detach is ambiguous. Preserve the image
+    # for inspection and never send a second detach to a recycled slot.
+    [ -z "$pending" ] || return 1
     if [ -n "$device" ]; then
-        admin losetup --detach "$device" || return 1
-        detached=$device
+        pending=$device
         device=
-        # A udev reader can delay destruction. Never detach a slot again
-        # once it might belong to someone else.
-        admin udevadm settle --timeout=10 || return 1
-        if [ -e "/sys/class/block/${detached##*/}/loop/backing_file" ]; then
-            echo "$detached is still attached" >&2
-            return 1
-        fi
+        admin losetup --detach "$pending" || return 1
+        python3 -I tools/ci/loop_detach.py "$pending" "$image" || return 1
+        pending=
     fi
 }
 
@@ -126,8 +132,10 @@ mount_loop() {
 attach() {
     # Do not claim the slot for cleanup until losetup succeeds. A competing
     # process may have taken it since --find, in which case the job fails.
-    admin losetup "$1" "$image"
+    pending=$1
+    admin losetup "$1" "$image" || return 1
     device=$1
+    pending=
     mount_loop
 }
 
@@ -168,9 +176,12 @@ check_lazy_unmount() {
 }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/ito-remount.XXXXXXXX")
+# sysfs reports the physical absolute name even for a relative TMPDIR.
+work=$(CDPATH= cd -P -- "$work" && pwd -P)
 volume=$work/volume
 root=$volume/downloads
 device=
+pending=
 mounted=no
 check_pid=
 trap cleanup EXIT
@@ -183,7 +194,7 @@ if [ "$lane" = core ]; then
     cc -std=c11 -Wall -Wextra -Werror -O2 -pthread adapters/ito-volume-sys/tests/late-writes.c \
         -o "$work/late-writes"
 fi
-for fs in xfs ext4 btrfs; do
+for fs in "$@"; do
     image=$work/$fs.img
     manifest=$work/$fs.manifest
     truncate -s 2G "$image"

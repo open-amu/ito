@@ -19,7 +19,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: target/native-src/*.tar.bz2
-        key: boost-source-${{ runner.os }}-${{ hashFiles('native/ito-lt-sys/sources.lock') }}
+        key: ${{ github.job }}-boost-source-${{ runner.os }}-${{ hashFiles('native/ito-lt-sys/sources.lock') }}
     - name: Prepare the exact Git revisions and Boost headers
       shell: pwsh
       run: python -X utf8 -B tools/native/fetch.py
@@ -31,12 +31,13 @@ runs:
       run: |
         . ./tools/windows/msvc.ps1
         python -X utf8 -B tools/windows/native_cache.py $env:MODE
+    # Both suites in each mode can use exactly the same toolset and SDK.
     - name: Restore matching MSVC objects
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/ccache
-        key: ${{ steps.scope.outputs.prefix }}${{ hashFiles('native/ito-lt-sys/build.rs', 'native/ito-lt-sys/build/**', 'native/ito-lt-sys/CMakeLists.txt', 'native/ito-lt-sys/cmake/**', 'native/ito-lt-sys/cpp/**', 'native/ito-lt-sys/include/**', 'native/ito-lt-sys/probe/**', 'native/ito-lt-sys/tests/native/**', 'native/ito-lt-sys/sources.lock', 'limits/**', 'tools/native/*.py', 'tools/windows/**') }}
-        restore-keys: ${{ steps.scope.outputs.prefix }}
+        key: ${{ github.job }}-${{ steps.scope.outputs.prefix }}${{ hashFiles('native/ito-lt-sys/build.rs', 'native/ito-lt-sys/build/**', 'native/ito-lt-sys/CMakeLists.txt', 'native/ito-lt-sys/cmake/**', 'native/ito-lt-sys/cpp/**', 'native/ito-lt-sys/include/**', 'native/ito-lt-sys/probe/**', 'native/ito-lt-sys/tests/native/**', 'native/ito-lt-sys/sources.lock', 'limits/**', 'tools/native/*.py', 'tools/windows/**') }}
+        restore-keys: ${{ github.job }}-${{ steps.scope.outputs.prefix }}
     - name: Disable Cargo downloads and reset compiler statistics
       shell: pwsh
       run: |

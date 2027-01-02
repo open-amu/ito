@@ -72,6 +72,49 @@ fn only_clean_shutdown_and_returning_every_registration_allow_reopening() -> Res
 }
 
 #[test]
+fn returning_an_old_epoch_twice_never_reclaims_the_replacement_or_a_ninth_place() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("capacity.db");
+    let (store, lock) = ProcessLock::create(&path, Fixed)?;
+    let limit = u64::from(Session::MAX_DOWNLOADS.get());
+    assert_eq!(limit, 8);
+    for number in 1..=limit {
+        lock.register(session(number))?;
+    }
+    let old = session(1);
+    let next = Session {
+        epoch: InstanceEpoch::new(2).expect("next session"),
+        ..old
+    };
+    assert!(matches!(lock.register(next), Err(StoreError::Busy)));
+    lock.retire(old)?;
+    lock.register(next)?;
+    for _ in 0..2 {
+        assert!(matches!(
+            lock.retire(old),
+            Err(StoreError::UnmatchedBinding)
+        ));
+        assert!(matches!(
+            lock.register(session(limit + 1)),
+            Err(StoreError::Busy)
+        ));
+    }
+    for number in 2..=limit {
+        lock.retire(session(number))?;
+    }
+    finish(&store);
+    assert!(matches!(lock.close(), Err(StoreError::Busy)));
+    assert!(matches!(lock.cancel_startup(), Err(StoreError::Busy)));
+    lock.retire(next)?;
+    lock.close()?;
+    let (reopened, owner) = ProcessLock::open(&path, None, Fixed)?;
+    assert!(reopened.previously_clean());
+    assert_eq!(reopened.history(), store.history());
+    finish(&reopened);
+    owner.close()
+}
+
+#[test]
 fn an_inherited_owner_value_cannot_register_or_close_for_the_parent() -> Result<()> {
     let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("host.db");
@@ -127,5 +170,71 @@ fn abandonment_keeps_the_descriptor_but_releases_the_record_after_the_last_check
         ProcessLock::open(&path, None, Fixed),
         Err(StoreError::Busy)
     ));
+    Ok(())
+}
+
+#[test]
+fn a_restore_inventory_requires_the_clean_displaced_database_and_ends_on_close() -> Result<()> {
+    for mode in ["clean", "dirty", "missing", "ordinary", "replaced"] {
+        let directory = crate::fixture::tempdir()?;
+        let path = directory.path().join("tasks.db");
+        let backup = directory.path().join("backup.db");
+        let (store, lock) = ProcessLock::create(&path, Fixed)?;
+        let previous = store.history();
+        let marked = store.read(|db| {
+            Ok(db.query_row(
+                "SELECT mark IS NOT NULL FROM process_lock WHERE singleton=1",
+                [],
+                |r| r.get::<_, bool>(0),
+            )?)
+        })?;
+        store.backup(&backup)?;
+        if mode == "dirty" {
+            store.close()?;
+            lock.cancel_startup()?;
+        } else {
+            finish(&store);
+            lock.close()?;
+        }
+        let path = if mode == "missing" {
+            directory.path().join("new.db")
+        } else {
+            path
+        };
+        match mode {
+            "ordinary" => SqliteStore::open(&path, None, Fixed)?.close()?,
+            "replaced" => {
+                let life = path.with_extension("db.ito-life");
+                let saved = path.with_extension("old");
+                std::fs::rename(&life, &saved)?;
+                std::fs::copy(&saved, &life)?;
+            }
+            _ => {}
+        }
+        let (store, lock) = ProcessLock::restore(&path, &backup, Some(previous.profile), Fixed)?;
+        let current = store.history();
+        assert_ne!(current, previous);
+        assert!(matches!(
+            lock.restore_inventory(previous),
+            Err(StoreError::WrongEpoch)
+        ));
+        let found = lock.restore_inventory(current)?;
+        assert_eq!(found.is_some(), mode == "clean" && marked, "{mode}");
+        if let Some(found) = found {
+            assert_eq!(found.previous, previous);
+            assert!(found.sessions.is_empty() && found.containers.is_empty());
+            assert_eq!(
+                found.nonce,
+                lock.restore_inventory(current)?.expect("same open").nonce
+            );
+        }
+        store.close()?;
+        lock.cancel_startup()?;
+        let (store, lock) = ProcessLock::open(&path, Some(previous.profile), Fixed)?;
+        assert_eq!(store.history(), current);
+        assert!(lock.restore_inventory(current)?.is_none());
+        store.close()?;
+        lock.cancel_startup()?;
+    }
     Ok(())
 }

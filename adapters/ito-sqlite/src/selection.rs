@@ -1,12 +1,16 @@
 //! The current selection is a bounded projection. The physical mappings
 //! and exact operation fingerprints remain immutable across reselection.
 
+mod add;
+mod displaced;
 mod inherited;
 mod layout;
 mod persist;
 mod preselection;
 mod projection;
 mod read;
+mod requested;
+pub(crate) mod saved;
 mod validate;
 
 #[cfg(test)]
@@ -24,11 +28,15 @@ use ito_ports::{
 };
 use rusqlite::Connection;
 
+pub(crate) use add::{host_digest, start, validate as validate_add};
+pub(crate) use displaced::{displaced, displaced_choice};
+pub(crate) use inherited::{inherited_base, inherited_group};
 pub(crate) use layout::{decode as decode_layout, encode as encode_layout, slot_count};
 pub(crate) use persist::persist;
-pub(crate) use preselection::{bind, validate_default};
+pub(crate) use preselection::{bind, default_source, effective, validate_default};
 pub(crate) use projection::{confirm, invalidate, rebuild, reject};
-pub(crate) use read::{check_replay, files, span};
+pub(crate) use read::{check_replay, existing, files, span};
+pub(crate) use saved::{replace_missing, replacement_files};
 pub(crate) use validate::validate;
 
 fn check_owner(
@@ -121,21 +129,24 @@ impl SelectionStore for SqliteStore {
         input: &SelectionInput,
     ) -> Result<SelectionAdmission, StoreFailure> {
         self.read(|db| {
-            let task = match commit::prepare_selection(db, self.clock.as_ref(), request, input)? {
-                Admission::Replay(receipt) => return Ok(SelectionAdmission::Replay(receipt)),
-                Admission::Intent(None) => return Ok(SelectionAdmission::Missing),
-                Admission::Intent(Some(task)) => task,
-                _ => return Err(StoreError::InvalidPlan),
-            };
+            let task =
+                match commit::prepare_selection(db, self.clock.as_ref(), request.clone(), input)? {
+                    Admission::Replay(receipt) => return Ok(SelectionAdmission::Replay(receipt)),
+                    Admission::Intent(None) => return Ok(SelectionAdmission::Missing),
+                    Admission::Intent(Some(task)) => task,
+                    _ => return Err(StoreError::InvalidPlan),
+                };
             check_owner(db, request.scope.history(), &task, input)?;
             let execution = task.execution().id;
             let base = files::load(db, execution)?.ok_or(StoreError::InvalidPlan)?;
             files::check_held(db, execution, &base)?;
             let existing = read::existing(db, execution, input.choice().files())?;
+            let names = saved::names(db, task.execution(), input.choice(), &existing)?;
             Ok(SelectionAdmission::Fresh {
                 task: Box::new(task),
                 base,
                 existing,
+                names,
             })
         })
         .map_err(Into::into)
@@ -158,12 +169,13 @@ impl SelectionStore for SqliteStore {
             .transact(move |db| {
                 // Check authority and replay before the pin. An earlier attempt
                 // could already have committed and even released this claim.
-                let task = match commit::prepare_selection(db, clock.as_ref(), request, &input)? {
-                    Admission::Replay(receipt) => return Ok(receipt),
-                    Admission::Intent(Some(task)) => task,
-                    Admission::Intent(None) => return Err(StoreError::Unauthorized),
-                    _ => return Err(StoreError::InvalidPlan),
-                };
+                let task =
+                    match commit::prepare_selection(db, clock.as_ref(), request.clone(), &input)? {
+                        Admission::Replay(receipt) => return Ok(receipt),
+                        Admission::Intent(Some(task)) => task,
+                        Admission::Intent(None) => return Err(StoreError::Unauthorized),
+                        _ => return Err(StoreError::InvalidPlan),
+                    };
                 check_owner(db, request.scope.history(), &task, &input)?;
                 files::check_held(db, task.execution().id, &pinned.0)?;
                 commit::accept_selection(db, clock.as_ref(), request, &plan, &input, &pinned.1)

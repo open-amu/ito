@@ -20,7 +20,7 @@ fn interrupted(pausing: bool) {
     let second = restart::handoff(&trial, &picker);
     let mut worker = trial.host.checkpoints(&picker);
     for _ in 0..8 {
-        if worker.recheck(second).expect("recheck") {
+        if worker.recheck(second, None).expect("recheck") {
             break;
         }
     }
@@ -121,7 +121,7 @@ fn interrupted(pausing: bool) {
     assert_eq!(after.writers().binding_paused(third), Some(true));
     let mut worker = trial.host.checkpoints(&fresh);
     for _ in 0..8 {
-        if worker.recheck(third).expect("finish") {
+        if worker.recheck(third, None).expect("finish") {
             break;
         }
     }

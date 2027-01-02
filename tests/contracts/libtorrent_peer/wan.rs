@@ -94,7 +94,7 @@ fn configure<D>(
     let settings = if open {
         NetworkSettings::new(
             caps,
-            NetworkLimits::new(4, 2_000_000, 1_000_000).expect("limits"),
+            NetworkLimits::new(Some(4), Some(2_000_000), Some(1_000_000)).expect("limits"),
         )
         .expect("policy")
     } else {
@@ -124,9 +124,9 @@ fn configure<D>(
                 assert_eq!(actual, settings);
                 Some(())
             }
-            NetworkProgress::Deferred(ito_ports::network::NetworkHold::Cooldown(delay))
-                if open && !available =>
-            {
+            NetworkProgress::Deferred(ito_ports::network::NetworkHold::ListenerUnavailable(
+                delay,
+            )) if open && !available => {
                 assert!(!delay.is_zero() && delay <= std::time::Duration::from_secs(30));
                 Some(())
             }

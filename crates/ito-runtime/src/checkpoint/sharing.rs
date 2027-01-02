@@ -20,7 +20,8 @@ use ito_ports::{
 
 impl<S: SharingStore, R: DriverResolver<Driver: SharingDriver> + ?Sized> Checkpoints<'_, S, R> {
     /// Read the durable policy for the current host history. This is not
-    /// evidence of an active sender. Backup activation defaults to disabled.
+    /// evidence of an active sender. Backup activation drops
+    /// writer settings but retains explicit application commands.
     pub fn sharing_policy(&self, binding: Binding) -> Result<SharingPolicy, WorkerError> {
         let task = self.task(binding.attempt.execution.task)?;
         let _workspace = self.selection(&task, binding, false)?;
@@ -71,15 +72,16 @@ impl<S: SharingStore, R: DriverResolver<Driver: SharingDriver> + ?Sized> Checkpo
     pub fn drive_sharing(&self, binding: Binding) -> Result<SharingReply, WorkerError> {
         self.sharing_turn(binding, |driver, task, choice| {
             let status = self.store.sharing_status(self.history, &task)?;
+            let policy = status.effective_policy();
             if let Some(previous) = status.latest
                 && let Some(reply) =
-                    self.inspect_setting(driver, &task, &choice, &status.policy, previous)?
+                    self.inspect_setting(driver, &task, &choice, &policy, previous)?
             {
                 self.unchanged(&task)?;
                 return Ok(After::Observed(reply));
             }
             let (actual, baseline) = self.fenced(driver, &task, binding, &choice)?;
-            let plan = plan_sharing(self.history, &task, choice, actual, baseline, status.policy)?;
+            let plan = plan_sharing(self.history, &task, choice, actual, baseline, policy)?;
             let Write::Sharing(_, SharingDirective::Authorize(_, action)) = plan.write() else {
                 return Err(StoreFailure::InvalidPlan.into());
             };

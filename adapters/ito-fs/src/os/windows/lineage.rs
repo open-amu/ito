@@ -1,13 +1,17 @@
 //! Each child is opened under a live parent. The registration lock belongs
 //! to the host alone. Ancestor locks survive in every outstanding lease.
 
-use std::{ffi::OsString, fs::File, path::Path};
+use std::{
+    ffi::{OsStr, OsString},
+    fs::File,
+    path::Path,
+};
 
 use ito_ports::store::StoreFailure;
 use ito_winfs_sys::{handles, open};
 
 use super::{
-    create_child, directory, entry_exists, failure, identity,
+    StampKind, check_stamp_absent, create_child, directory, entry_exists, failure, identity,
     locks::LockDirectory,
     paths::{self, DrivePath},
     volume_id,
@@ -30,8 +34,22 @@ pub(crate) struct Lineage {
 }
 
 impl Lineage {
+    pub(crate) fn share_parent(&self) -> Result<File> {
+        self.locks.acquire(identity(&self.root)?, false)
+    }
+
     pub(crate) fn check_target(&self, path: &str) -> Result<()> {
         paths::check_target(self.root_units, path)
+    }
+
+    pub(crate) fn payload_bytes(&self) -> usize {
+        // The drive prefix counts against UTF-16 units only.
+        ito_ports::files::MAX_PATH_BYTES
+    }
+
+    pub(crate) fn payload_units(&self) -> usize {
+        // Reserve the separator after the registered drive path.
+        (paths::MAX_UNITS - 1).saturating_sub(self.root_units)
     }
 
     pub(crate) fn check_lease(&self, name: &str) -> Result<()> {
@@ -44,14 +62,42 @@ impl Lineage {
 }
 
 pub(crate) fn open_lineage(path: &Path, marker: &str) -> Result<Lineage> {
-    traverse(path, marker, false)
+    traverse(path, marker, Leaf::Open)
 }
 
 pub(crate) fn create_lineage(path: &Path, marker: &str) -> Result<Lineage> {
-    traverse(path, marker, true)
+    traverse(path, marker, Leaf::Create)
 }
 
-fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
+pub(crate) fn register_lineage(path: &Path, marker: &str) -> Result<Lineage> {
+    traverse(path, marker, Leaf::Register)
+}
+
+enum Leaf {
+    Open,
+    Create,
+    Register,
+}
+
+impl Leaf {
+    fn resolve(&self, parent: &File, name: &OsStr) -> Result<File> {
+        let create = match self {
+            Self::Open => false,
+            Self::Create => true,
+            Self::Register => !open::entry_exists(parent, name).map_err(failure)?,
+        };
+        if create {
+            // A cloud refusal must leave the requested name available.
+            open::check_local_directory(parent).map_err(failure)?;
+            return create_child(parent, name, open::Kind::CreateDirectory);
+        }
+        let root = directory(parent, name)?;
+        open::check_local_directory(&root).map_err(failure)?;
+        Ok(root)
+    }
+}
+
+fn traverse(path: &Path, marker: &str, leaf: Leaf) -> Result<Lineage> {
     let path = DrivePath::parse(path)?;
     let root_units = path.with_child(marker)?;
     let mut parent = open::volume_root(path.drive()).map_err(failure)?;
@@ -61,10 +107,8 @@ fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
     let mut steps = Vec::with_capacity(path.names().len());
     for (index, &name) in path.names().iter().enumerate() {
         let last = index + 1 == path.names().len();
-        let child = if last && create {
-            // A refusal must leave the requested name available for retry.
-            open::check_local_directory(&parent).map_err(failure)?;
-            create_child(&parent, name)?
+        let child = if last {
+            leaf.resolve(&parent, name)?
         } else {
             directory(&parent, name)?
         };
@@ -76,6 +120,7 @@ fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
             if entry_exists(&child, marker)? {
                 return Err(StoreFailure::Unauthorized);
             }
+            check_stamp_absent(&child, StampKind::Root)?;
             Some(lock)
         };
         steps.push(Step {
@@ -85,9 +130,6 @@ fn traverse(path: &Path, marker: &str, create: bool) -> Result<Lineage> {
             _ancestor: ancestor,
         });
         parent = child;
-    }
-    if !create {
-        open::check_local_directory(&parent).map_err(failure)?;
     }
     let sensitive = handles::case_sensitive(&parent).map_err(failure)?;
     Ok(Lineage {
@@ -115,4 +157,23 @@ pub(crate) fn verified_root(lineage: &Lineage) -> Result<&File> {
         }
     }
     Ok(&lineage.root)
+}
+
+// Each step reads only one entry. Never open other users' files to get
+// their numbers or pull another name after exhausting the search budget.
+pub(crate) fn entries(
+    parent: &File,
+    limit: usize,
+    mut visit: impl FnMut(&OsStr, u128) -> Result<bool>,
+) -> Result<()> {
+    if limit == 0 {
+        return Ok(());
+    }
+    for entry in open::entries(parent).map_err(failure)?.take(limit) {
+        let (name, inode) = entry.map_err(failure)?;
+        if visit(&name, inode)? {
+            break;
+        }
+    }
+    Ok(())
 }

@@ -4,10 +4,38 @@ use super::{NetworkAction, NetworkDriver, PeerFamilies};
 use crate::sources::{SealedMetadata, SealedSources};
 use alloc::vec::Vec;
 use core::{net::SocketAddr, num::NonZeroU16};
-use ito_domain::SelectionKey;
+use ito_domain::{NetworkCapability, SelectionKey};
 
 /// Candidate cap per announce. Enforce separate limits on the whole wire reply.
 pub const MAX_TRACKER_PEERS: usize = 128;
+
+/// Opaque, profile-keyed correspondence for a single task and address.
+/// Keep in memory only. It never replaces source or route authentication.
+///
+/// ```
+/// use ito_ports::network::TrackerKey;
+/// let first = TrackerKey::new([1; 32]);
+/// assert!(first == first);
+/// ```
+/// ```compile_fail
+/// use ito_ports::network::TrackerKey;
+/// let first = TrackerKey::new([1; 32]);
+/// let _ = first.0;
+/// ```
+/// ```compile_fail
+/// use ito_ports::network::TrackerKey;
+/// let _ = format!("{:?}", TrackerKey::new([1; 32]));
+/// ```
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct TrackerKey([u8; 32]);
+
+impl TrackerKey {
+    /// Wrap the trusted vault's address tag. Never use a source ordinal,
+    /// the batch commitment, or a public digest of the tracker URL.
+    pub const fn new(tag: [u8; 32]) -> Self {
+        Self(tag)
+    }
+}
 
 /// One-based position in a single writer's authenticated batch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,6 +55,17 @@ pub enum TrackerProtocol {
     Https,
     /// Direct UDP announce.
     Udp,
+}
+
+impl TrackerProtocol {
+    /// The permission required for an authenticated tracker of this kind.
+    pub const fn capability(self) -> NetworkCapability {
+        match self {
+            Self::Http => NetworkCapability::HttpTracker,
+            Self::Https => NetworkCapability::HttpsTracker,
+            Self::Udp => NetworkCapability::UdpTracker,
+        }
+    }
 }
 
 /// One observation of a public transfer, never an instruction to a writer.
@@ -54,7 +93,7 @@ pub struct Announce {
     pub families: PeerFamilies,
     /// Must match the decrypted tracker scheme.
     pub protocol: TrackerProtocol,
-    /// Wire hash for this transfer.
+    /// Wire topic. Use v1 when present, otherwise the first 20 bytes of v2.
     pub info_hash: [u8; 20],
     /// The same identity used in the peer handshake.
     pub peer_id: [u8; 20],
@@ -95,7 +134,8 @@ pub enum TrackerError {
     KeyUnavailable,
     /// Repair platform trust and rebuild the client before retrying HTTPS.
     TrustUnavailable,
-    /// All local client slots are occupied. Retry this site later.
+    /// Local capacity or resolution is pending. No tracker was contacted.
+    /// Retry this site later.
     Busy,
     /// Retry this site after backoff. The route cannot establish a site failure.
     RouteUnavailable,
@@ -121,7 +161,7 @@ pub struct TrackerIdentity {
     pub port: Option<NonZeroU16>,
     /// Verified first hop for both tracker and peer traffic. None requires a direct transport.
     pub proxy: Option<super::ProxyEndpoint>,
-    /// The actual torrent wire identity.
+    /// The first outbound handshake topic, never proof of full content identity.
     pub info_hash: [u8; 20],
     /// Must agree with the handshake on this session.
     pub peer_id: [u8; 20],
@@ -182,6 +222,13 @@ pub enum TrackerSources<'a> {
 
 /// Trusted host transport. No plaintext endpoint crosses this port.
 pub trait TrackerClient {
+    /// Bind scheduling for an editable public tracker to its authenticated
+    /// address. The client must reject a different batch before sending.
+    /// Immutable sources and private writers retain their original slots.
+    fn tracker_key(&self) -> Option<TrackerKey> {
+        None
+    }
+
     /// Non-blocking withdrawal before I/O or peer handoff. Cannot authorize delivery.
     fn is_cancelled(&self) -> bool {
         false

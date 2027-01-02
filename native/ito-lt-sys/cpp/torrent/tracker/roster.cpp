@@ -7,6 +7,7 @@
 #include <libtorrent/aux_/session_impl.hpp>
 #include <libtorrent/peer_connection.hpp>
 #include <libtorrent/torrent.hpp>
+#include <algorithm>
 #include <bitset>
 #include <future>
 
@@ -24,26 +25,34 @@ bool eligible_from(uint32_t source, ito_lt_endpoint const& peer)
     return eligible(peer);
 }
 
+uint32_t Roster::Entry::origin() const
+{
+    // Count the strongest current source once, even after a withdrawal.
+    for (auto bit : {4u, 1u, 2u, 8u, 16u, 32u})
+        if (sources & bit) return bit;
+    return connected;
+}
+
 uint32_t Roster::origin(Endpoint const& endpoint) const
 {
     for (auto const& entry : entries_)
-        if (entry.peer == endpoint) return entry.origin;
+        if (entry.peer == endpoint) return entry.origin();
     return 0;
 }
 
 uint32_t Roster::append(uint32_t source, ito_lt_endpoint const* peers, uint32_t count,
                         std::set<Endpoint> const& live)
 {
-    if (!peers || !count || count > maximum || !source || source > 32 || (source & (source - 1)))
+    if (!peers || !count || count > batch_limit || !valid_origin(source))
         return ITO_LT_INVALID;
-    auto const families = PeerFamilies::granted(listener_);
+    auto const granted = families();
     std::set<Endpoint> batch;
     std::vector<Endpoint> incoming;
     for (uint32_t i = 0; i < count; ++i) {
         if (!eligible_from(source, peers[i])) return ITO_LT_INVALID;
         if (source == 32 && !local_peer(listener_, peers[i])) return ITO_LT_INVALID;
         Endpoint const peer(network::decode(peers[i]), uint16_t(peers[i].port));
-        if (!families.allows(peer.address().is_v6())) return ITO_LT_INVALID;
+        if (!granted.allows(peer.address().is_v6())) return ITO_LT_INVALID;
         if (batch.insert(peer).second && !origin(peer)) incoming.push_back(peer);
     }
 
@@ -60,16 +69,14 @@ uint32_t Roster::append(uint32_t source, ito_lt_endpoint const* peers, uint32_t 
         }
     }
 
-    // Preserve admission order and the strongest origin of each survivor
-    // in this grant (HTTPS, HTTP, UDP, DHT, PEX).
-    auto const rank = [](uint32_t bit) { return bit == 4 ? 0u : bit; };
+    // Preserve admission order and every independent origin of a survivor.
     std::vector<Entry> retained;
     retained.reserve(std::min<std::size_t>(needed, maximum));
     for (std::size_t i = 0; i < entries_.size(); ++i) {
         if (retired.test(i)) continue;
-        auto const& entry = entries_[i];
-        auto const promote = batch.count(entry.peer) && rank(source) < rank(entry.origin);
-        retained.push_back({entry.peer, promote ? source : entry.origin});
+        auto entry = entries_[i];
+        if (batch.count(entry.peer)) entry.sources |= source;
+        retained.push_back(entry);
     }
     if (retained.size() == maximum && incoming.size() == batch.size()) return ITO_LT_ROSTER_FULL;
     for (auto const& peer : incoming) {
@@ -106,7 +113,8 @@ void Roster::connect(lt::torrent_handle const& handle) const
 {
     // This is the only admission site. No tracker URL or opaque peer
     // exchange data reaches libtorrent. Never generate an address cross product.
-    for (auto const& entry : entries_) handle.connect_peer(entry.peer, {}, {});
+    for (auto const& entry : entries_)
+        if (entry.sources) handle.connect_peer(entry.peer, {}, {});
 }
 
 void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
@@ -125,7 +133,11 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
             if (filter.access(uint16_t(port)) != expected.access(uint16_t(port))) return false;
         if (!binding(listener_).matches(*session)) return false;
         readback.listener = listener_;
-        auto const families = PeerFamilies::granted(listener_);
+        // A connected-only entry can remain until the next rotation.
+        // Count it only while its original socket is still present.
+        readback.candidates = static_cast<uint32_t>(std::count_if(entries_.begin(), entries_.end(),
+            [](auto const& entry) { return entry.sources != 0; }));
+        auto const granted = families();
         // Incoming connections exist before their first handshake names
         // a torrent. The single-torrent session is the accounting boundary.
         for (auto const& peer : session->ito_connections()) {
@@ -137,7 +149,7 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
             } else if (proxy_port || lt::aux::socket_type_idx(peer->get_socket()) != lt::socket_type_t::tcp)
                 return false;
             auto const ip = peer->remote().address();
-            if (!families.allows(ip.is_v6())) return false;
+            if (!granted.allows(ip.is_v6())) return false;
             if (ip.is_v6()) ++readback.ipv6;
             else if (!network::public_endpoint(ip.to_v4().to_uint(), 1024)) ++readback.local;
             if (!peer->is_outgoing()) {
@@ -147,7 +159,11 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
                 continue;
             }
             if (utp) ++readback.utp_out;
-            auto const source = origin(peer->remote());
+            auto const entry = std::find_if(entries_.begin(), entries_.end(),
+                [&](auto const& row) { return row.peer == peer->remote(); });
+            if (entry == entries_.end()) return false;
+            if (!entry->sources) ++readback.candidates;
+            auto const source = entry->origin();
             if (source == 1) ++readback.http;
             else if (source == 2) ++readback.udp;
             else if (source == 4) ++readback.https;
@@ -156,7 +172,6 @@ void Roster::inspect(lt::session& backend, lt::torrent_handle const& handle,
             else if (source == 32) ++readback.multicast;
             else return false;
         }
-        readback.candidates = static_cast<uint32_t>(entries_.size());
         auto const total = readback.http + readback.udp + readback.https + readback.dht + readback.pex
             + readback.multicast + readback.inbound;
         return total <= readback.transport.connections && total == uint32_t(session->num_connections());

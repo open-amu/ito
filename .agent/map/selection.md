@@ -6,15 +6,57 @@
 - Port: [files/selection.rs](../../crates/ito-ports/src/files/selection.rs), [control/selection.rs](../../crates/ito-ports/src/control/selection.rs)
 - Runtime: `Files::select` in [files/selection.rs](../../crates/ito-runtime/src/files/selection.rs), then `Controls::drive_selection`
 - Storage: [selection.rs](../../adapters/ito-sqlite/src/selection.rs), [control/selection.rs](../../adapters/ito-sqlite/src/control/selection.rs)
-- Driver: [backend/transfer/selection.rs](../../drivers/ito-libtorrent/src/backend/transfer/selection.rs), [disk/reselection.rs](../../drivers/ito-libtorrent/src/disk/reselection.rs), [disk/routing.rs](../../drivers/ito-libtorrent/src/disk/routing.rs)
+- The driver installs priorities in [backend/transfer/selection.rs](../../drivers/ito-libtorrent/src/backend/transfer/selection.rs) and switches mappings in [disk/reselection.rs](../../drivers/ito-libtorrent/src/disk/reselection.rs).
+- A [file preference](../../crates/ito-ports/src/files/preference.rs) identifies positions
+  in the ordered selection. [Reconstruction](../../adapters/ito-sqlite/src/projection/settings.rs)
+  clears it on an explicit new choice, including a subsequently refused choice.
+  A handoff of the same group preserves it. Only the [driver](driver.md)
+  expands those positions into native slots.
 
 ## Owns
 
 The immutable content layout, the versioned choice of files, its physical reservations, and
 the confirmation by a full priority readback from the live writer.
 
+## File progress
+
+[Managed file entries](../../crates/ito-profile/src/torrent.rs) use the
+[admission names](../decisions/torrent-names.md) and [exact seal](../../adapters/ito-sqlite/src/checkpoint/files.rs).
+The [picker](../../crates/ito-runtime/src/checkpoint/picker.rs) computes the same
+[payload intersections](../../crates/ito-domain/src/selection/progress.rs) on live samples.
+Recheck the binding, choice and seal serial. A stale picker cannot supply old counts.
+A rejected replacement can restore the previous confirmed choice.
+
+[Displaced choices](../../adapters/ito-sqlite/src/selection/displaced.rs) can supply
+unknown file counts after a refusal with no send or fallback. Retain the command.
+[Probe](../../crates/ito-profile/src/session/retirement.rs) the group before a normal
+retirement, then [audit](../../crates/ito-profile/src/coordinator/admission/inherited.rs)
+the entire group before dispatch. Recheck the source and handoff inside the dispatch
+transaction. [Rebuild](../../adapters/ito-sqlite/src/projection/read/retirement.rs)
+only the inherited first version. A newer choice supersedes the dormant group.
+
+## Piece layout
+
+[Routes](../../crates/ito-ports/src/files/routing.rs) maps pieces intersecting the
+selection for [disk writes](../../drivers/ito-libtorrent/src/disk/write.rs),
+[native reads](../../drivers/ito-libtorrent/src/disk/read.rs),
+[reselection](../../drivers/ito-libtorrent/src/disk/reselection/staged.rs) and
+[direct playback](../../crates/ito-runtime/src/playback/direct.rs). A selected file
+uses file-relative offsets. Unselected neighbours use absolute torrent offsets in
+the sparse boundary file. Only virtual padding can supply zeros without a read.
+Keep every slice of the piece through verification, then deliver just the requested range.
+
+Before a new writer is dispatched, the [inherited group](../../adapters/ito-sqlite/src/selection/inherited.rs)
+rebuilds the predecessor's default choice under the successor's own key and live claims.
+A [direct grant](../../adapters/ito-sqlite/src/playback/direct.rs) also requires
+stored metainfo, sealed coverage of every piece overlapping the requested file and [writer absence](../../crates/ito-domain/src/task/checkpoint.rs).
+Replacing the default withdraws that authority even if both versions are one.
+
 ## Must not break
 
+- [An addition](commands.md) binds selection one to its create receipt. [Rebuild](../../adapters/ito-sqlite/src/selection/add.rs)
+  authenticates the first intent and its members after trimming, including on a released task.
+  Never count the initial choice or pause as another command. Independent creates can have no selection.
 - [Queued choices](../../adapters/ito-sqlite/src/selection/preselection.rs) authenticate the stored
   content before pinning and at commit. Replacing a pending explicit choice requires a paused
   task and no dispatch attempt in this execution. [History](../../adapters/ito-sqlite/src/selection/validate/history.rs)
@@ -25,7 +67,7 @@ the confirmation by a full priority readback from the live writer.
   only if the successor has no explicit choice.
 - The [first confirmation](../../crates/ito-domain/src/task/checkpoint.rs) on a successor
   requires a [recheck](../decisions/full-recheck-after-restart.md) at any version.
-- A choice counts only after the original writer read back every priority for that exact version.
+- A new choice counts only after the original writer read back every priority for that exact version.
 - Before the grant, [check the registered root](../../crates/ito-runtime/src/control/selection.rs)
   before pinning and again before rejecting denied pins. An [unavailable root](../../tests/contracts/selection/rejection/pinning.rs)
   leaves the requested choice intact. A different verified root still fails authorization.
@@ -65,11 +107,24 @@ the confirmation by a full priority readback from the live writer.
 - Files chosen earlier stay reserved and protected until release. After release the historical
   mapping is still checked even if the successor never acquired a binding.
 - A new mapping drops old block coverage. Retained bytes count again only after native verification.
-- Unselected neighbours of a boundary piece go into one sparse boundary file, never into a user file.
-- Limits: 8,192 layout slots, padding included. A magnet has no selection until its metadata is verified.
+- Retain every native slot, including padding and hidden links. Compare all priority pages before activation. A magnet has no selection until its metadata is verified.
+
+## Missing selected members
+
+[Inspection](../../crates/ito-profile/src/coordinator/admission/recheck.rs)
+requires the owner's current grant and no attempt. A
+[replacement](../../crates/ito-runtime/src/files/replacement.rs) owns
+the ordinary permit and the complete group. Preserve at most one candidate
+while the store refuses a write. Retry the original pins and grant on the
+same snapshot. After a lost reply check the next scan's revision first.
+Release the reservation before removal or shutdown. The
+[physical update](../../adapters/ito-sqlite/src/selection/saved/replacement.rs)
+keeps the logical mapping and unselected spellings. See
+[interruption coverage](../evidence/replacing-missing-files.md).
 
 ## Tests
 
+- [Cross-file reads and boundary repair](../../tests/contracts/libtorrent/playback/direct.rs), [v2 and hybrid layers](../../tests/contracts/libtorrent/playback/direct/layers.rs) and [full recheck by a fresh writer](../../tests/contracts/libtorrent/playback/direct/repair.rs)
 - [After release](../../tests/contracts/selection/checkpoint/shutdown/retirement/released.rs)
 - [selection.rs](../../tests/contracts/selection.rs) and `tests/contracts/selection/`
 - [Before dispatch](../../tests/contracts/files/preselection.rs), [kill before dispatch](../../tests/faults/managed/metainfo.rs)

@@ -3,6 +3,8 @@
 
 #[path = "gateway/unconfirmed.rs"]
 mod unconfirmed;
+#[path = "gateway/wire.rs"]
+mod wire;
 
 use super::*;
 use ito_domain::NetworkCapability::{HttpTracker, Listen, OutboundTcp, PortMapping, Utp};
@@ -15,11 +17,12 @@ use std::{
 
 const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 168, 253, 1);
 const GATEWAY: Ipv4Addr = Ipv4Addr::new(192, 168, 253, 2);
-const TCP: u8 = 2;
-const UDP: u8 = 1;
+pub(super) const TCP: u8 = 2;
+pub(super) const UDP: u8 = 1;
 
-struct Gateway {
+pub(super) struct Gateway {
     socket: UdpSocket,
+    local: Ipv4Addr,
     port: u16,
     external: u16,
     lifetime: u32,
@@ -57,10 +60,6 @@ pub(super) fn interrupt(cut: &cut::Cut) -> ! {
 
 impl Gateway {
     fn bind() -> Self {
-        let socket = UdpSocket::bind((GATEWAY, 5351)).expect("isolated gateway");
-        socket
-            .set_read_timeout(Some(Duration::from_secs(8)))
-            .expect("deadline");
         let port = (0..16)
             .find_map(|_| {
                 let tcp = TcpListener::bind((LOCAL, 0)).expect("isolated listener");
@@ -70,49 +69,7 @@ impl Gateway {
                     .then_some(candidate)
             })
             .expect("free TCP and UDP port");
-        Self {
-            socket,
-            port,
-            external: if port == 48001 { 48002 } else { 48001 },
-            lifetime: 7200,
-            renewing: false,
-            client: None,
-        }
-    }
-
-    fn exchange(&mut self, protocol: u8, delete: bool, accepted: bool) {
-        let mut request = [0; 13];
-        let (size, source) = self
-            .socket
-            .recv_from(&mut request)
-            .expect("mapping request");
-        assert_eq!(size, 12);
-        assert_eq!(source.ip(), LOCAL);
-        assert_eq!(*self.client.get_or_insert(source), source);
-        assert_eq!(&request[..4], &[0, protocol, 0, 0]);
-        assert_eq!(request[4..6], self.port.to_be_bytes());
-        let proposed = if delete {
-            0
-        } else if self.renewing {
-            self.external
-        } else {
-            self.port
-        };
-        let lifetime: u32 = if delete { 0 } else { 7200 };
-        assert_eq!(request[6..8], proposed.to_be_bytes());
-        assert_eq!(request[8..12], lifetime.to_be_bytes());
-        let mut response = [0; 16];
-        response[1] = 128 + protocol;
-        response[3] = u8::from(!accepted);
-        response[4..8].copy_from_slice(&100u32.to_be_bytes());
-        response[8..10].copy_from_slice(&self.port.to_be_bytes());
-        if !delete {
-            response[10..12].copy_from_slice(&self.external.to_be_bytes());
-            response[12..].copy_from_slice(&self.lifetime.to_be_bytes());
-        }
-        self.socket
-            .send_to(&response, source)
-            .expect("mapping response");
+        Self::bind_for(LOCAL, GATEWAY, port)
     }
 
     fn open(&mut self, storage: &Profile, id: ito_domain::TaskId) -> Trial<()> {
@@ -131,6 +88,7 @@ impl Gateway {
         self.external = 48003;
         thread::scope(|scope| {
             scope.spawn(|| {
+                self.query(true);
                 self.exchange(TCP, false, true);
                 self.exchange(UDP, false, true);
             });
@@ -154,6 +112,7 @@ impl Gateway {
         let caps = [OutboundTcp, Listen, Utp, PortMapping, HttpTracker].into();
         thread::scope(|scope| {
             scope.spawn(|| {
+                self.query(true);
                 self.exchange(TCP, false, true);
                 self.exchange(UDP, false, true);
             });

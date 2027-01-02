@@ -4,17 +4,28 @@
 //! and request windows. Inject the shared store through
 //! [`ito_ports::acceptance::AcceptanceStore`]. Call [`SqliteStore::close`] to drain
 //! the writer before replacing the file. No method invokes a download driver.
+//!
+//! On Android and iOS, supply absolute paths in dedicated app-private
+//! directories. Keep those paths stable and exclusive to this app while
+//! in use. Opening, creating, backing up and restoring check the parent
+//! and existing files for ownership, links and untrusted write access.
+//! Shared storage and App Groups are outside this contract.
 #![forbid(unsafe_code)]
 
 mod authority;
 mod checkpoint;
+mod columns;
 mod commit;
 mod control;
+mod deletion;
 mod delivery;
 mod error;
+mod export;
 mod files;
 #[cfg(test)]
 mod fixture;
+mod keys;
+mod member_pages;
 mod network;
 mod open;
 mod playback;
@@ -34,9 +45,11 @@ use rusqlite::Connection;
 use std::{path::Path, sync::Arc};
 
 pub use error::StoreError;
-pub use open::{OpenMode, ProfileIdentity};
-pub use process_lock::ProcessLock;
+pub use keys::KeyReservation;
+pub use open::{OpenMode, ProfileIdentity, RestoreInventory};
+pub use process_lock::{ExitReview, HolderStart, ProcessLock, Registration};
 pub use projection::InventoryTicket;
+pub use sources::metainfo::TaskDetails;
 type Result<T> = std::result::Result<T, StoreError>;
 
 /// The host shares one store per profile through `Arc`. Each store owns one
@@ -113,7 +126,7 @@ impl SqliteStore {
     /// Ordinary reads continue. A running backup cannot be cancelled.
     /// [`Self::close`] waits for it to finish.
     /// An ordinary error leaves the connection available for another backup.
-    /// On Windows the destination directory must also be private. If its
+    /// On Windows, Android and iOS the destination must also be private. If its
     /// flush fails after publication, [`StoreError::OutcomeUnknown`] leaves
     /// the complete file in place. Inspect it before choosing a new name.
     pub fn backup(&self, destination: &Path) -> Result<()> {

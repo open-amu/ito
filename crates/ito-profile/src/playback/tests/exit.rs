@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-    Receipt, ShutdownState,
+    AddReceipt, ShutdownState,
     fixture::{add, eventually, profile},
 };
 
@@ -11,13 +11,13 @@ fn payload() -> FileId {
     FileId::new(2).expect("one byte file")
 }
 
-fn failed_worker(app: &ProfileClient, failure: fn() -> Result<(), ProfileError>) -> Receipt {
+fn failed_worker(app: &ProfileClient, failure: fn() -> Result<(), ProfileError>) -> AddReceipt {
     let row = add(app, payload().get());
     eventually(|| {
         let task = app.task(row.task).expect("live task");
         task.checkpoint_serial().is_some() && !task.writers().all_paused()
     });
-    app.open_reader(row.task, payload())
+    app.open_reader(row.task, payload(), Duration::from_secs(10))
         .expect("reader")
         .cancel();
     let readers = &app.shared.playback;
@@ -42,11 +42,13 @@ fn busy_is_reported_once_then_the_same_session_accepts_and_releases_a_reader() {
     let row = failed_worker(&app, || Err(StoreFailure::Busy.into()));
     let before = app.task(row.task).expect("live task");
     assert!(matches!(
-        app.open_reader(row.task, payload()),
+        app.open_reader(row.task, payload(), Duration::ZERO),
         Err(ProfileError::Storage(StoreFailure::Busy))
     ));
     assert!(app.shared.playback.idle(row.task));
-    let reader = app.open_reader(row.task, payload()).expect("reopened");
+    let reader = app
+        .open_reader(row.task, payload(), Duration::from_secs(10))
+        .expect("reopened");
     assert!(!app.shared.playback.idle(row.task));
     let mut output = [7];
     assert_eq!(
@@ -70,12 +72,8 @@ fn busy_is_reported_once_then_the_same_session_accepts_and_releases_a_reader() {
 fn a_playback_error_without_another_open_does_not_block_removal() {
     let (_sessions, _temp, host, app) = profile();
     let removed = failed_worker(&app, || Err(StoreFailure::Unavailable.into()));
-    app.remove(
-        app.request().expect("key"),
-        removed.task,
-        removed.control_version,
-    )
-    .expect("remove");
+    app.remove(removed.task, Some(removed.control_version))
+        .expect("remove");
     eventually(|| app.task(removed.task).expect("task").is_released());
     assert_eq!(
         host.shutdown(Duration::from_secs(15)),
@@ -136,7 +134,7 @@ fn a_panicked_worker_cannot_be_replaced_or_certified_as_clean() {
     let row = failed_worker(&app, || panic!("playback worker lost"));
     for _ in 0..2 {
         assert!(matches!(
-            app.open_reader(row.task, payload()),
+            app.open_reader(row.task, payload(), Duration::from_secs(10)),
             Err(ProfileError::Thread)
         ));
         assert!(!app.shared.playback.idle(row.task));

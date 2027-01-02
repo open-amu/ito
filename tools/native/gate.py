@@ -11,38 +11,55 @@ import sys
 
 SCOPES = ("native", "platform", "windows", "macos", "macos_release")
 WINDOWS_SECTIONS = {
-    "windows_release": ("native", "local", "admin"),
-    "windows_address": ("native",),
+    "windows_workspace": ("native", "local", "admin"),
+    "windows_contracts": ("native",),
+    "windows_address_workspace": ("native",),
+    "windows_address_contracts": ("native",),
 }
-JOBS = ("core", "windows_core", "native", "network", "platforms", *WINDOWS_SECTIONS, "macos")
-MACOS_SECTIONS = ("darwin", "ios", "simulator", "core", "debug", "release")
+REQUIRED_SECTIONS = {**WINDOWS_SECTIONS, "macos_core": ("core",), "macos_debug": ("debug",),
+                     "macos_release": ("release",)}
+JOBS = ("core", "core_replay", "windows_core", "native", "native_replay", "network", "platforms",
+        "android", *REQUIRED_SECTIONS, "macos_ios")
+
+
+def full_run(event: str, ref: str) -> bool:
+    return event == "workflow_dispatch" or (event == "push" and ref == "refs/heads/main")
 
 
 def requirements(scope: dict[str, bool], event: str, ref: str) -> tuple[dict[str, bool], dict[str, bool]]:
     """Which jobs and macOS sections must succeed for this plan and GitHub event."""
-    address = event == "workflow_dispatch" or (event == "push" and ref == "refs/heads/main")
+    # Independently check the Release job guard. A stale plan must not
+    # turn a skipped Release into a successful manual run.
+    full = full_run(event, ref)
     jobs = {
         "core": True,
+        "core_replay": True,
         "windows_core": True,
         "native": scope["native"],
+        "native_replay": scope["native"],
         "network": scope["native"],
         "platforms": scope["platform"],
-        "windows_release": scope["windows"],
-        "windows_address": scope["windows"] and address,
-        "macos": scope["macos"],
+        "android": scope["native"],
+        "windows_workspace": scope["windows"],
+        "windows_contracts": scope["windows"],
+        "windows_address_workspace": scope["windows"] and full,
+        "windows_address_contracts": scope["windows"] and full,
+        "macos_core": scope["macos"],
+        "macos_debug": scope["macos"] and scope["native"],
+        "macos_ios": scope["macos"] and (scope["platform"] or scope["native"]),
+        "macos_release": scope["native"] and full,
     }
     sections = {
         "darwin": scope["platform"],
         "ios": scope["platform"],
         "simulator": scope["platform"],
-        "core": True,
-        "debug": scope["native"],
-        "release": scope["native"] and scope["macos_release"],
+        "device_engine": scope["native"],
+        "sim_engine": scope["native"],
     }
     return jobs, sections
 
 
-def problems(needs: dict, event: str, ref: str) -> list[str]:
+def problems(needs: dict, event: str, ref: str, draft: str) -> list[str]:
     if not event or not ref:
         return ["missing GitHub event or ref"]
     plan = needs.get("plan") or {}
@@ -69,23 +86,27 @@ def problems(needs: dict, event: str, ref: str) -> list[str]:
             errors.append(f"{label}: expected {wanted}, got {actual!r}")
 
     jobs, sections = requirements(scope, event, ref)
+    if event == "pull_request" and draft != ("false" if scope["macos"] else "true"):
+        errors.append("plan.macos: inconsistent with pull request draft status")
+    if not scope["macos"] and full_run(event, ref):
+        errors.append("plan.macos: a full run requires Apple checks")
     for job in JOBS:
         report = needs.get(job) or {}
         expect(job, report.get("result"), jobs[job])
-        if jobs[job] and job in WINDOWS_SECTIONS:
+        if jobs[job] and job in REQUIRED_SECTIONS:
             steps = report.get("outputs") or {}
-            for section in WINDOWS_SECTIONS[job]:
+            for section in REQUIRED_SECTIONS[job]:
                 expect(f"{job}.{section}", steps.get(section), True)
-    if scope["macos"]:
-        steps = (needs.get("macos") or {}).get("outputs") or {}
-        for section in MACOS_SECTIONS:
-            expect(f"macos.{section}", steps.get(section), sections[section])
+    if jobs["macos_ios"]:
+        steps = (needs.get("macos_ios") or {}).get("outputs") or {}
+        for section, required in sections.items():
+            expect(f"macos_ios.{section}", steps.get(section), required)
     return errors
 
 
 if __name__ == "__main__":
     found = problems(json.loads(os.environ["NEEDS"]), os.environ.get("GITHUB_EVENT_NAME", ""),
-                     os.environ.get("GITHUB_REF", ""))
+                     os.environ.get("GITHUB_REF", ""), os.environ.get("PR_DRAFT", ""))
     for problem in found:
         print(f"::error::{problem}")
     if found:

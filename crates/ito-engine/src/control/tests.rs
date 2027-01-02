@@ -19,6 +19,7 @@ fn snapshot(task: Task) -> ControlSnapshot {
     ControlSnapshot {
         claim: Claim::held_by(&task),
         pending: None,
+        inspection_slots: 0,
         retired: false,
         recovery_required: false,
         task,

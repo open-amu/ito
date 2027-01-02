@@ -1,7 +1,12 @@
 //! The coordinator owns shutdown across all caller deadlines. Only the
 //! final watermark releases the process lock. Drop signals abandonment.
 
+mod deletion;
+pub use deletion::DeletionReview;
 mod network;
+mod quota;
+mod restore;
+pub use restore::RestoreReview;
 mod shutdown;
 mod startup;
 #[cfg(test)]
@@ -11,8 +16,6 @@ use crate::{
     PrincipalId, ProfileClient, ProfileError, ProfileId, Shared, ShutdownState,
     coordinator::Coordinator,
 };
-use ito_ports::recovery::RecoverySurvey;
-use ito_runtime::Recovery;
 use std::{
     path::Path,
     sync::{
@@ -28,7 +31,8 @@ use std::{
 /// without [Self::shutdown] requests an unclean shutdown. The owner
 /// joins one coordinator through one final result slot. It owns at most
 /// eight sessions, four announcement workers and one playback worker per
-/// active session. Shutdown signals cancellation before awaiting their joins.
+/// active session. It holds up to eight private directory registrations
+/// through shutdown. Shutdown signals cancellation before awaiting joins.
 ///
 /// ```
 /// use ito_profile::{ManagedProfile, ProfileId};
@@ -38,9 +42,9 @@ use std::{
 /// use ito_profile::ManagedProfile;
 /// fn detach(profile: ManagedProfile) { drop(profile.coordinator); }
 /// ```
+#[cfg_attr(feature = "bindings", derive(uniffi::Object))]
 pub struct ManagedProfile {
     shared: Arc<Shared>,
-    configuration: Mutex<()>,
     coordinator: Mutex<CoordinatorState>,
     changed: Condvar,
 }
@@ -78,12 +82,14 @@ impl ManagedProfile {
         };
         Ok(Self {
             shared,
-            configuration: Mutex::new(()),
             coordinator: Mutex::new(CoordinatorState::Running { worker, finished }),
             changed: Condvar::new(),
         })
     }
+}
 
+#[cfg_attr(feature = "bindings", uniffi::export)]
+impl ManagedProfile {
     /// Identity to compare with an optional expected value on later opens.
     pub fn profile_id(&self) -> ProfileId {
         self.shared.store.history().profile
@@ -92,18 +98,32 @@ impl ManagedProfile {
     /// Authorize a trusted host principal. Existing clients for this
     /// principal lose access. Clone the returned client to share a grant.
     pub fn client(&self, principal: PrincipalId) -> Result<ProfileClient, ProfileError> {
-        self.shared.ensure_open()?;
-        let scope = self.shared.store.authorize(principal)?;
-        Ok(ProfileClient {
-            shared: self.shared.clone(),
-            scope,
+        self.shared.call(|| {
+            let scope = self.shared.store.authorize(principal)?;
+            Ok(ProfileClient {
+                shared: self.shared.clone(),
+                scope,
+            })
         })
     }
 
     /// Revoke an existing authorization. A later grant has a new version.
     pub fn revoke(&self, principal: PrincipalId) -> Result<(), ProfileError> {
-        self.shared.ensure_open()?;
-        Ok(self.shared.store.revoke(principal)?)
+        self.shared.call(|| self.shared.revoke(principal))
+    }
+}
+
+impl ManagedProfile {
+    /// Initialize the profile keys or replace the encryption key for future
+    /// additions. Keep every old slot for current tasks and backups. A failed
+    /// insertion may leave an unused key. Never remove or reuse that slot.
+    /// On an unknown publication outcome, reopen before requesting a new rotation.
+    pub fn rotate_key(&self) -> Result<crate::KeyVersion, ProfileError> {
+        let mut inserted = None;
+        self.shared.call(|| {
+            let _admission = self.shared.scheduler.admit_metainfo()?;
+            Ok(self.shared.rotate(&mut inserted)?)
+        })
     }
 
     /// Take a local backup on a dedicated connection. Backups wait for each
@@ -111,22 +131,8 @@ impl ManagedProfile {
     /// cancelled. If [`Self::shutdown`] times out, retry it on this profile
     /// after backup finishes. Inspect the destination after a backup error.
     pub fn backup(&self, destination: &Path) -> Result<(), ProfileError> {
-        self.shared.ensure_open()?;
-        Ok(self.shared.store.backup(destination)?)
-    }
-
-    /// Supply independent evidence covering every restored session.
-    /// False leaves the restore barrier in place for another survey.
-    pub fn verify_restore(&self, survey: &dyn RecoverySurvey) -> Result<bool, ProfileError> {
-        let shared = &self.shared;
-        shared.ensure_open()?;
-        Ok(Recovery::new(
-            &*shared.store,
-            shared.store.history(),
-            survey,
-            &shared.scheduler,
-        )
-        .verify_restore()?)
+        self.shared
+            .call(|| Ok(self.shared.store.backup(destination)?))
     }
 }
 

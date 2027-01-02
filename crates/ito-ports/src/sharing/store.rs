@@ -6,7 +6,9 @@ use crate::{
     checkpoint::{Checkpoint, CheckpointStore},
     store::{CommitPlan, History, StoreFailure},
 };
-use ito_domain::{Binding, CheckpointSerial, DomainError, SelectionProgress, SharingPolicy, Task};
+use ito_domain::{
+    Binding, CheckpointSerial, DomainError, SelectionProgress, SharingEnd, SharingPolicy, Task,
+};
 
 /// Host configuration is not a send right. Each physical transition needs
 /// its own durable checkpoint and can be inspected after a lost response.
@@ -25,9 +27,22 @@ pub struct SharingStatus {
     pub policy: SharingPolicy,
     /// None if no setting has been sent under this control version.
     pub latest: Option<SharingAction>,
+    /// A prior seal met the current application goal. A later change
+    /// of counters alone can never request a second start.
+    pub reached: Option<SharingEnd>,
 }
 
 impl SharingStatus {
+    /// The policy to use when planning a fresh action or inspecting a
+    /// retained one. Keep the requested policy intact for the host.
+    pub fn effective_policy(&self) -> SharingPolicy {
+        if self.reached.is_some() {
+            SharingPolicy::Disabled
+        } else {
+            self.policy.clone()
+        }
+    }
+
     /// Reconstruct a matching inspection key. The store checks provenance,
     /// the current control version and ownership before returning this view.
     pub fn rebuild(
@@ -53,6 +68,7 @@ impl SharingStatus {
         }
         Ok(Self {
             policy,
+            reached: None,
             latest: Some(SharingAction {
                 history,
                 binding,

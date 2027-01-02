@@ -48,10 +48,10 @@ impl Decision {
             return Ok(None);
         };
         // PlaybackStore::recheck_playback still compares the entire
-        // grant, including writer, control version and file coordinates.
+        // grant, including source, control version and file coordinates.
         Ok((stamp == version
             && owner == scope
-            && grant.binding.attempt.execution.task == task
+            && grant.execution().task == task
             && grant.selection == selection
             && grant.file.file_id() == file)
             .then_some(grant))

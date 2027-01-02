@@ -3,23 +3,41 @@
 
 use super::{NativeError, TorrentSession};
 
-/// A verified closure or a finite, outbound-only TCP configuration.
-/// All rates are in bytes per second.
+/// A verified closure or an outbound TCP configuration. Connections
+/// always have a positive ceiling. Each absent rate is unlimited.
+///
+/// ```
+/// use ito_lt_sys::Transport;
+/// let grant = Transport::outbound_tcp(1, None, Some(1024)).expect("bounded upload");
+/// assert_eq!(grant.limits(), Some((1, None, Some(1024))));
+/// assert_eq!(Transport::CLOSED.limits(), None);
+/// ```
+///
+/// ```compile_fail
+/// use ito_lt_sys::Transport;
+/// let invalid = Transport(Some((0, None, Some(0))));
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Transport(Option<(u32, u32, u32)>);
+pub struct Transport(Option<(u32, Option<u32>, Option<u32>)>);
 
 impl Transport {
     /// Disable the transport and retain the closed address filters.
     pub const CLOSED: Self = Self(None);
 
+    pub(crate) const MAX_SESSION_CONNECTIONS: u32 =
+        include!("../../../../limits/bt_session_connections.inc");
     pub(crate) const MAX_RATE: u32 = include!("../../../../limits/bt_session_rate.inc");
 
-    /// Use the receive budget and finite rate ceiling shared with the native build.
-    pub fn outbound_tcp(connections: u32, download: u32, upload: u32) -> Option<Self> {
-        const MAX: u32 = include!("../../../../limits/bt_session_connections.inc");
-        if !(1..=MAX).contains(&connections)
-            || !(1..=Self::MAX_RATE).contains(&download)
-            || !(1..=Self::MAX_RATE).contains(&upload)
+    /// Finite rates are in bytes per second. Reject zero and values
+    /// beyond the per-session limits in the native build.
+    pub fn outbound_tcp(
+        connections: u32,
+        download: Option<u32>,
+        upload: Option<u32>,
+    ) -> Option<Self> {
+        if !(1..=Self::MAX_SESSION_CONNECTIONS).contains(&connections)
+            || download.is_some_and(|rate| !(1..=Self::MAX_RATE).contains(&rate))
+            || upload.is_some_and(|rate| !(1..=Self::MAX_RATE).contains(&rate))
         {
             return None;
         }
@@ -27,7 +45,7 @@ impl Transport {
     }
 
     /// Connection, download and upload limits. Closed sessions grant none.
-    pub const fn limits(self) -> Option<(u32, u32, u32)> {
+    pub const fn limits(self) -> Option<(u32, Option<u32>, Option<u32>)> {
         self.0
     }
 }

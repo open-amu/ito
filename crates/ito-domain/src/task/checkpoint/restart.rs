@@ -154,6 +154,11 @@ impl Task {
             writers: Writers::new(new).dispatch(attempt.number)?,
             selection: Some(Head::restart(key.manifest_id)),
             checkpoint: State::Inherited(binding.attempt.execution.id, progress),
+            recheck: if self.recheck_requested() {
+                super::super::Recheck::Scanning
+            } else {
+                super::super::Recheck::Idle
+            },
             ..self.next_revision()?
         })
     }
@@ -161,7 +166,11 @@ impl Task {
     /// A complete inventory must have returned the same replacement
     /// to Ready. Retrying advances the attempt, never the generation.
     pub fn retry_restart(&self) -> Result<(Self, CreateAttempt), DomainError> {
-        if !self.rechecking() || self.is_frozen() || self.creation() != Creation::Ready {
+        if !matches!(self.checkpoint, State::Inherited(..))
+            || !self.rechecking()
+            || self.is_frozen()
+            || self.creation() != Creation::Ready
+        {
             return Err(DomainError::NotReady);
         }
         let prior = self.last_attempt().ok_or(DomainError::UnexpectedAttempt)?;

@@ -37,9 +37,9 @@ impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
         targets: &[Target],
         metainfo: Option<&MetainfoBytes>,
     ) -> Result<Receipt, ServiceError> {
-        self.with_targets(request, targets, 0, metainfo, |command, root| {
+        self.with_targets(request.clone(), targets, 0, metainfo, |command, root| {
             let admission = self.store.prepare_files(
-                request,
+                request.clone(),
                 root,
                 targets.to_vec(),
                 metainfo.map(MetainfoBytes::content_id),
@@ -78,7 +78,15 @@ impl<S: FileStore, F: FileRoot> Files<'_, S, F> {
         }
         let _permit = self.scheduler.request(&request, bytes)?;
         let _metainfo = metainfo
-            .map(|value| self.scheduler.metainfo(value.bytes().len()))
+            // The caller owns the names and the envelope. Share one set
+            // through admission, exclusive with any other bulk read.
+            .map(|value| {
+                self.scheduler.metainfo(if value.names().is_some() {
+                    ito_ports::sources::MAX_METAINFO_BYTES
+                } else {
+                    value.bytes().len()
+                })
+            })
             .transpose()?;
         let _admission = self.scheduler.begin_admission()?;
         // A newer name policy can reject an already accepted group. Probe

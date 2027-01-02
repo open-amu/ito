@@ -1,6 +1,10 @@
 //! Only the application confirms the current network. The profile drives
 //! transfer, verification, announcement, cancellation and clean closure.
 
+#[path = "managed/exit.rs"]
+mod exit;
+#[path = "managed/listening.rs"]
+mod listening;
 #[path = "managed/private.rs"]
 pub(super) mod private;
 #[path = "managed/reconnect.rs"]
@@ -9,27 +13,30 @@ pub(super) mod reconnect;
 mod subscription;
 #[path = "managed/tracker.rs"]
 mod tracker;
+#[path = "managed/upload.rs"]
+mod upload;
 
 use super::{ManagedDir, Peer, isolated, peer, poll, slots};
 use ito_domain::{
     NetworkCapability::{HttpTracker, OutboundTcp},
     NetworkLimits,
 };
-use ito_ports::sources::{SourceError, SourceKind};
+use ito_ports::sources::SourceError;
 use ito_profile::{
-    Activity, CreationStage, Discovery, FileId, KeySlot, KeyStore, KeyVersion, ManagedProfile,
-    Metainfo, NetworkSettings, PrincipalId, ProfileClient, ProfileId, ProfileOptions, ReadStatus,
-    Receipt, SecretKey, SelectionStatus, ShutdownState, TaskBlocker,
+    Activity, AddOptions, AddReceipt, CreationStage, Discovery, FileId, HostTaskId, KeySlot,
+    KeyStore, ManagedProfile, NetworkSettings, PrincipalId, ProfileClient, ProfileId,
+    ProfileOptions, ReadStatus, SecretKey, SelectionStatus, ShutdownState, TaskBlocker, Torrent,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tracker::{Tracker, outbound};
+use tracker::Tracker;
+pub(super) use tracker::outbound;
 
-const WAIT: Duration = Duration::from_secs(15);
-const PARTIAL: usize = peer::PREFIX_PIECES * peer::PIECE_BYTES;
+pub(super) const WAIT: Duration = Duration::from_secs(15);
+pub(super) const PARTIAL: usize = peer::PREFIX_PIECES * peer::PIECE_BYTES;
 
 #[derive(Default)]
 struct Keys(Mutex<HashMap<(ProfileId, KeySlot), SecretKey>>);
@@ -59,55 +66,52 @@ impl KeyStore for Keys {
     }
 }
 
-fn options(db: &ManagedDir, root: &ManagedDir) -> ProfileOptions {
-    ProfileOptions::new(db.path().join("tasks.db"), root.path()).keys(
-        Arc::new(Keys::default()),
-        KeyVersion::new(1).expect("version"),
-    )
+pub(super) fn options(db: &ManagedDir, root: &ManagedDir) -> ProfileOptions {
+    ProfileOptions::new(db.path().join("tasks.db"), root.path()).keys(Arc::new(Keys::default()))
 }
 
 fn network() -> NetworkSettings {
     NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+        NetworkLimits::new(Some(16), Some(2_000_000), Some(1_000_000)).expect("rates"),
     )
     .expect("HTTP and TCP")
 }
 
-fn client(profile: &ManagedProfile) -> ProfileClient {
+pub(super) fn client(profile: &ManagedProfile) -> ProfileClient {
     profile
         .client(PrincipalId::new(1).expect("local owner"))
         .expect("client")
 }
 
-fn file() -> FileId {
+pub(super) fn file() -> FileId {
     FileId::new(1).expect("single file")
 }
 
-fn accepted(mut submit: impl FnMut() -> Result<Receipt, ito_profile::ProfileError>) -> Receipt {
-    poll("admission budget", || match submit() {
-        Ok(receipt) => Some(receipt),
-        Err(ito_profile::ProfileError::Storage(ito_ports::store::StoreFailure::Busy)) => None,
-        Err(error) => panic!("unexpected admission failure: {error:?}"),
-    })
-}
-
-fn select(client: &ProfileClient, tracker: &Tracker) -> Receipt {
+fn select(client: &ProfileClient, tracker: &Tracker) -> AddReceipt {
     select_from(client, &peer::metainfo(), &tracker.url())
 }
 
-fn select_from(client: &ProfileClient, metadata: &[u8], endpoint: &str) -> Receipt {
-    let (info, mut sources) = Metainfo::extract(metadata).expect("torrent");
-    sources
-        .push(SourceKind::Tracker, 0, endpoint)
-        .expect("only source");
-    let add = client.request().expect("create key");
-    let first = accepted(|| client.create(add, &info, &sources));
-    let select = client.request().expect("select key");
-    accepted(|| client.select(select, first.task, first.control_version, &[file()]))
+fn select_from(client: &ProfileClient, metadata: &[u8], endpoint: &str) -> AddReceipt {
+    let mut bytes = format!("d8:announce{}:{endpoint}", endpoint.len()).into_bytes();
+    bytes.extend_from_slice(&metadata[1..]);
+    add(client, &bytes)
 }
 
-fn ready(client: &ProfileClient, accepted: Receipt) {
+pub(super) fn add(client: &ProfileClient, bytes: &[u8]) -> AddReceipt {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let key =
+        HostTaskId::from_bytes(u128::from(NEXT.fetch_add(1, Ordering::Relaxed)).to_be_bytes());
+    let torrent = Torrent::parse(bytes).expect("source and layout");
+    assert_eq!(torrent.files().len(), 1);
+    assert_eq!(torrent.files()[0].file_id, file());
+    client
+        .add(key, &torrent, AddOptions::default())
+        .expect("select")
+}
+
+pub(super) fn ready(client: &ProfileClient, accepted: AddReceipt) {
     poll("local verification without a network grant", || {
         let view = client.task_view(accepted.task).expect("task");
         let task = view.record;
@@ -158,7 +162,7 @@ fn reopen(playback: Playback) {
         .expect("first grant");
     let announced = tracker.answer(&partial);
     let reader = original
-        .open_reader(accepted.task, file())
+        .open_reader(accepted.task, file(), WAIT)
         .expect("first reader");
     let mut prefix = vec![0; PARTIAL];
     assert_eq!(reader.read_at(0, &mut prefix, WAIT), Ok(ReadStatus::Ready));
@@ -181,7 +185,7 @@ fn reopen(playback: Playback) {
     let current = client(&second);
     ready(&current, accepted);
     let reader = current
-        .open_reader(accepted.task, file())
+        .open_reader(accepted.task, file(), WAIT)
         .expect("new reader");
     let mut buffer = vec![0; expected.len()];
     assert_eq!(
@@ -285,11 +289,7 @@ fn silent_announces(remove_first: bool) {
     if remove_first {
         let first = accepted[0];
         owner
-            .remove(
-                owner.request().expect("remove key"),
-                first.task,
-                first.control_version,
-            )
+            .remove(first.task, Some(first.control_version))
             .expect("remove");
         poll("release under four outstanding requests", || {
             assert!(started.elapsed() < WAIT, "removal waited for the tracker");

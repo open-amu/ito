@@ -66,7 +66,7 @@ fn a_late_writer_invalidates_retry_plans_and_blocks_fresh_dispatch() {
         number: Attempt::new(2).expect("new delivery"),
         ..attempt
     };
-    let retry = plan_dispatch(ready, second, claim).expect("eligible before conflict");
+    let retry = plan_dispatch(ready, second, claim, None).expect("eligible before conflict");
     let removal = plan_remove(case.remove, Some(ready)).expect("remove before conflict");
     let quarantine = observe(ready, Bound(case.binding));
     let blocked = quarantine.next();
@@ -90,7 +90,7 @@ fn a_late_writer_invalidates_retry_plans_and_blocks_fresh_dispatch() {
     assert!(!quarantine.matches(Some(retry.next()), claim));
     assert!(!quarantine.matches(Some(ready), Claim::Unknown));
     assert_eq!(
-        plan_dispatch(blocked, second, claim),
+        plan_dispatch(blocked, second, claim, None),
         Err(DomainError::NotReady.into())
     );
     assert_eq!(

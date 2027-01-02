@@ -10,6 +10,9 @@ use ito_ports::control::Progress;
 use ito_ports::shutdown::ShutdownStore;
 use ito_runtime::Controls;
 
+mod observation;
+mod uploads;
+
 type Sample = (Activity, Discovery);
 
 struct Samples {
@@ -78,7 +81,7 @@ fn sample(switching: bool) -> Samples {
     let network = Network::new(&*shared.store, shared.store.history(), &shared.scheduler);
     let settings = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("budget"),
     )
     .expect("transport");
     let conditions = crate::NetworkConditions {
@@ -98,10 +101,17 @@ fn sample(switching: bool) -> Samples {
     let task = row.task;
     let (selecting, selected, resuming, resumed) = writer(&app, task, |worker, binding| {
         let selecting = restrict(&app, worker, binding);
+        assert_eq!(
+            app.task_view(task)
+                .expect("selection pending")
+                .status
+                .network,
+            None
+        );
         select(worker, binding);
         let selected = status(&app, worker, binding);
-        let key = || app.request().expect("request");
-        let pause = app.pause(key(), task, row.control_version).expect("pause");
+
+        let pause = app.pause(task, Some(row.control_version)).expect("pause");
         let controls = Controls::new(
             &*shared.store,
             shared.store.history(),
@@ -117,8 +127,7 @@ fn sample(switching: bool) -> Samples {
             .progress
             .expect("coverage");
         assert_eq!((saved.verified_bytes(), saved.wanted_bytes()), (0, 1));
-        app.resume(key(), task, pause.control_version)
-            .expect("resume");
+        app.resume(task, Some(pause)).expect("resume");
         assert!(app.task(task).expect("paused").writers().all_paused());
         let resuming = restrict(&app, worker, binding);
         eventually(|| controls.drive(binding).expect("resume") == Progress::Applied);
@@ -141,7 +150,7 @@ fn sample(switching: bool) -> Samples {
         eventually(|| controls.drive(binding).expect("pause for recheck") == Progress::Applied);
         let inherited = restrict(&app, worker, binding);
         select(worker, binding);
-        assert_eq!(worker.checkpoints.recheck(binding), Ok(false));
+        assert_eq!(worker.checkpoints.recheck(binding, None), Ok(false));
         let checking = status(&app, worker, binding);
         let view = app.task_view(task).expect("checking");
         assert_eq!(
@@ -152,7 +161,13 @@ fn sample(switching: bool) -> Samples {
             })
         );
         assert_eq!(view.status.traffic, None);
-        eventually(|| worker.checkpoints.recheck(binding).expect("finish recheck"));
+        assert_eq!(view.status.network, None);
+        eventually(|| {
+            worker
+                .checkpoints
+                .recheck(binding, None)
+                .expect("finish recheck")
+        });
         (inherited, checking)
     });
     shared.stop();
@@ -183,7 +198,7 @@ fn writer<T>(
     let task = app.task(task_id).expect("queued");
     let store = &*shared.store;
     let history = store.history();
-    let root = shared.root().expect("root");
+    let root = shared.output(task_id).expect("root").root;
     let session = task.execution().session;
     shared.lock.register(session).expect("register");
     let driver = Arc::new(
@@ -205,6 +220,7 @@ fn writer<T>(
         privacy: SourcePrivacy::Public,
         signal: &Signal::new(),
         checkpoints: Checkpoints::new(store, history, &*driver, &shared.scheduler, &shared.clock),
+        received: 0,
         checked: false,
         inspection: None,
         waiter: None,
@@ -273,14 +289,7 @@ fn status(app: &ProfileClient, worker: &SessionWorker<'_>, binding: Binding) -> 
     let (task, _, pending) = worker.snapshot(Some(binding)).expect("snapshot");
     assert!(!pending);
     assert_eq!(worker.network.changed(shared, &task), Ok(false));
-    shared.parking.set(
-        &task,
-        Report::Live(
-            worker.hold,
-            worker.network.fact(shared, &task),
-            worker.observation(&task, pending),
-        ),
-    );
+    shared.parking.set(&task, worker.report(&task, pending));
     let status = app.task_view(worker.task_id).expect("status").status;
     (status.activity, status.discovery)
 }

@@ -16,9 +16,13 @@ use crate::{Result, object::Object};
 mod lineage;
 mod locks;
 mod paths;
+#[cfg(test)]
+mod tests;
 mod transfer;
 
-pub(crate) use lineage::{Lineage, create_lineage, open_lineage, registration, verified_root};
+pub(crate) use lineage::{
+    Lineage, create_lineage, entries, open_lineage, register_lineage, registration, verified_root,
+};
 pub(crate) use locks::{lock_lease, lock_member, lock_writer};
 pub(crate) use transfer::{
     PinnedFile, append, pin_file, pinned_length, read, read_at, read_record, record_length,
@@ -46,6 +50,12 @@ pub(crate) fn volume_id(root: &File) -> Result<VolumeId> {
 pub(crate) fn identity(file: &File) -> Result<Object> {
     let (volume, id) = handles::identity(file).map_err(failure)?;
     Ok(Object::new(volume, id))
+}
+
+// A case-insensitive lookup or a short name can point at a different
+// spelling. Recheck this component under the original parent before use.
+pub(crate) fn stored_name(file: &File) -> Result<std::ffi::OsString> {
+    handles::normalized_name(file).map_err(failure)
 }
 
 pub(crate) fn append_inode(bytes: &mut Vec<u8>, object: Object) -> Result<()> {
@@ -87,19 +97,27 @@ pub(crate) fn directory(parent: &File, name: &OsStr) -> Result<File> {
     open::child(parent, name, Kind::Directory).map_err(failure)
 }
 
-fn create_child(parent: &File, name: &OsStr) -> Result<File> {
-    let directory = open::child(parent, name, Kind::CreateDirectory).map_err(failure)?;
+fn create_child(parent: &File, name: &OsStr, kind: Kind) -> Result<File> {
+    let directory = open::child(parent, name, kind).map_err(failure)?;
     check_private(&directory, identity(parent)?.device())?;
     sync_directory(parent)?;
     Ok(directory)
 }
 
-pub(crate) fn create_directory(parent: &File, name: &str) -> Result<()> {
-    create_child(parent, name.as_ref()).map(drop)
+pub(crate) fn create_directory(parent: &File, name: &str) -> Result<File> {
+    create_child(parent, name.as_ref(), Kind::CreateDirectory)
+}
+
+pub(crate) fn create_hidden_directory(parent: &File, name: &str) -> Result<File> {
+    create_child(parent, name.as_ref(), Kind::CreateHiddenDirectory)
 }
 
 pub(crate) fn create_file(parent: &File, name: &str) -> Result<File> {
     checked_file(parent, name, Kind::CreateFile)
+}
+
+pub(crate) fn create_hidden_file(parent: &File, name: &str) -> Result<File> {
+    checked_file(parent, name, Kind::CreateHiddenFile)
 }
 
 pub(crate) fn create_artifact(parent: &File, name: &str, kind: FileKind) -> Result<File> {
@@ -143,11 +161,11 @@ pub(crate) fn check_empty(directory: &File) -> Result<()> {
 
 pub(crate) fn sync_directory(directory: &File) -> Result<()> {
     let handle = open::flush_handle(directory).map_err(|_| StoreFailure::Unavailable)?;
-    flush_directory(&handle).map_err(|_| StoreFailure::Unavailable)
+    flush_directory(&handle).map_err(super::sync_failure)
 }
 
 pub(crate) fn sync_file(file: &File) -> Result<()> {
-    file.sync_all().map_err(|_| StoreFailure::Unavailable)
+    file.sync_all().map_err(super::sync_failure)
 }
 
 fn stream(kind: StampKind) -> Stream {
@@ -157,8 +175,8 @@ fn stream(kind: StampKind) -> Stream {
     }
 }
 
-pub(crate) fn check_stamp_support(root: &File) -> Result<()> {
-    open::check_stream_support(root).map_err(failure)
+pub(crate) fn check_stamp_absent(file: &File, kind: StampKind) -> Result<()> {
+    open::check_stream_absent(file, stream(kind)).map_err(failure)
 }
 
 pub(crate) fn create_stamp(file: &File, kind: StampKind, bytes: &[u8]) -> Result<()> {
@@ -166,10 +184,21 @@ pub(crate) fn create_stamp(file: &File, kind: StampKind, bytes: &[u8]) -> Result
 }
 
 pub(crate) fn read_stamp(file: &File, kind: StampKind, bytes: &mut [u8]) -> Result<()> {
-    open::read_stream(file, stream(kind), bytes).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData => {
+    open::read_stream(file, stream(kind), bytes).map_err(stamp_error)
+}
+
+// Only a missing stream or a different length proves a mismatch.
+fn stamp_error(error: io::Error) -> StoreFailure {
+    // Match open::check_stream_absent. NotFound includes a lost path.
+    const ERROR_FILE_NOT_FOUND: i32 = 2;
+    match (error.raw_os_error(), error.kind()) {
+        (Some(ERROR_FILE_NOT_FOUND), _)
+        | (None, io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData) => {
             StoreFailure::Unauthorized
         }
-        _ => failure(error),
-    })
+        _ => match failure(error) {
+            StoreFailure::Unauthorized => StoreFailure::Unavailable,
+            failure => failure,
+        },
+    }
 }

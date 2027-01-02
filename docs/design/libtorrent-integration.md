@@ -40,23 +40,23 @@ Ito 用 libtorrent 收发数据，但不让它决定文件写到哪里、什么�
 ## 磁盘请求
 
 - 一次请求最多 1 MiB，不跨分片。相邻的读或写会合并。
-- 排队的写入和校验超过 64 个时，网络一侧放慢接收，避免数据堆在内存里。
+- 待完成的写入和校验达到 64 个时，网络一侧放慢接收，等这些请求全部完成或取消后再恢复。
 - 校验时一边读下一兆，一边算上一兆，用两个 1 MiB 的缓冲。
 - 分片校验失败，这一片重新下载。
 - 取消时先收回交出去的请求，再等磁盘线程结束，最后释放内存。
 
-libtorrent 会在内存里跳过它认为已有的数据。Ito 只承认自己写过并核对过的部分，没写过的区域读出来是零，不能算数。
+libtorrent 会在内存里跳过它认为已有的数据。Ito 只承认自己写过并核对过的部分，未写过的区域即使读出了零也不算完成。
 
 ## 错误和丢失通知
 
 - C++ 的异常不会越过桥，都变成错误码。指针只在一次调用内有效。
 - libtorrent 的通知可能因为队列满而丢失。发现丢失后，先关闭传输，重新查询实际状态，再继续。不会根据“没有新通知”作判断。
-- 桥和 Rust 两边的接口版本不一致时拒绝启动。当前版本是 20。
+- 桥和 Rust 两边的接口版本不一致时拒绝启动。版本号见[桥的头文件](../../native/ito-lt-sys/include/ito_lt.h)。
 
 ## 构建时的保证
 
 - libtorrent 固定在 v2.0.16，作为子模块放在 `native/ito-lt-sys/vendor/libtorrent`，从不直接修改。
-- 需要的几处改动在编译时生成到输出目录：查看握手中的连接（[handshake_source.py](../../tools/native/handshake_source.py)）、标记为上传而发起的磁盘读取（[peer_source.py](../../tools/native/peer_source.py)）、检查 DHT 的目标地址（[dht_source.py](../../tools/native/dht_source.py)）。上游代码对不上时编译失败。
+- 需要的几处改动在编译时生成到输出目录：查看握手中的连接（[handshake_source.py](../../tools/native/handshake_source.py)）、标记为上传而发起的磁盘读取（[peer_source.py](../../tools/native/peer_source.py)）、检查 DHT 的目标地址（[dht_source.py](../../tools/native/dht_source.py)）并丢弃过期查询的答复（[dht_transactions.py](../../tools/native/dht_transactions.py)）。上游代码对不上时编译失败。
 - 来源、版本和摘要写在 [sources.lock](../../native/ito-lt-sys/sources.lock)，编译前逐一核对，不会使用系统里已安装的 libtorrent。
 - 一个程序只能链接一份 libtorrent，检查脚本会核对符号和编译参数。
 - 不使用 OpenSSL。HTTPS 只用于跟踪器，由 Rust 一侧处理。

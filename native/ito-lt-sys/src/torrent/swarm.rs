@@ -4,7 +4,29 @@
 use super::{NativeError, Torrent, TorrentSession, TorrentSlot};
 use core::num::NonZeroU16;
 
-/// Current evidence from a controlled loopback session. Counter baselines
+/// One completed handshake at the time of an explicit inspection. Never
+/// persist it or use the observation as authority to connect.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ConnectedPeer {
+    /// Remote endpoint observed on this connection.
+    pub address: core::net::SocketAddr,
+    /// Untrusted display name. Empty if absent, unsafe or over 64 bytes.
+    pub client: String,
+    /// Advertised piece fraction in millionths, independent of local verification.
+    pub progress_ppm: u32,
+    /// Current download payload rate from this peer.
+    pub download_bytes_per_second: u32,
+    /// Current upload payload rate to this peer.
+    pub upload_bytes_per_second: u32,
+}
+
+impl core::fmt::Debug for ConnectedPeer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ConnectedPeer").finish_non_exhaustive()
+    }
+}
+
+/// Current evidence from a controlled peer session. Counter baselines
 /// are per session and never imply permission to share a piece.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SwarmStatus {
@@ -19,6 +41,9 @@ pub struct SwarmStatus {
     pub accepted_bytes: u64,
     /// Subset of connected peers that initiated the connection.
     pub incoming_peers: u32,
+    /// Outgoing peers with a completed handshake, negotiated `ut_pex` and
+    /// current authorization to supply suggestions, regardless of origin.
+    pub pex_peers: u32,
     /// Current authorization for verified, selected pieces.
     pub upload_enabled: bool,
     /// Upload is authorized and at least one complete selected piece is held.
@@ -31,10 +56,10 @@ pub struct SwarmStatus {
     pub upload_rejected: u64,
     /// An upload read or verification failed. Recheck before reauthorizing.
     pub upload_fault: bool,
-    /// Effective download ceiling in bytes per second.
-    pub download_limit: u32,
-    /// Effective upload ceiling in bytes per second.
-    pub upload_limit: u32,
+    /// Physical download ceiling in bytes per second, or None when unlimited.
+    pub download_limit: Option<u32>,
+    /// Physical upload ceiling in bytes per second, or None when unlimited.
+    pub upload_limit: Option<u32>,
 }
 
 impl TorrentSlot {
@@ -79,6 +104,12 @@ impl TorrentSlot {
 }
 
 impl TorrentSession {
+    /// Read completed handshakes on the active transfer, up to the build's
+    /// connection limit. No observation is retained by the bridge.
+    pub fn connected_peers(&mut self) -> Result<Vec<ConnectedPeer>, NativeError> {
+        self.handle()?.connected_peers()
+    }
+
     /// Read the controlled swarm without authorizing transfer. Non-swarm
     /// sessions return [NativeError::Invalid].
     pub fn swarm(&mut self) -> Result<SwarmStatus, NativeError> {

@@ -69,7 +69,8 @@ impl CommitPlan<NetworkRecord, SessionGuard> {
                         && self.write.published == status.published
                         && self.write.settled == status.settled
                         && match action.stage {
-                            NetworkStage::HistoricalActivation(..) => false,
+                            NetworkStage::HistoricalPreparation(_)
+                            | NetworkStage::HistoricalActivation(..) => false,
                             NetworkStage::Prepare(_) => true,
                             NetworkStage::Activate(_) => {
                                 status.other_bindings == OtherBindings::Confirmed
@@ -113,6 +114,7 @@ impl CommitPlan<NetworkRecord, SessionGuard> {
             sequence: status.next_sequence()?,
             revision: task.revision(),
             control_version: task.control_version(),
+            transfer: facts.transfer.clone(),
             policy: policy.clone(),
             context,
         };

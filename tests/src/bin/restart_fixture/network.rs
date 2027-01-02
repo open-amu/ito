@@ -20,7 +20,7 @@ pub(super) fn run(path: &Path) {
     let initial = worker.policy().expect("load profile");
     let settings = NetworkSettings::new(
         [OutboundTcp].into(),
-        NetworkLimits::new(8, 65536, 8192).expect("limits"),
+        NetworkLimits::new(Some(8), Some(65536), Some(8192)).expect("limits"),
     )
     .expect("settings");
     let restricted = NetworkConditions {
@@ -59,7 +59,9 @@ impl NetworkDriver for HeldSender {
 
     fn apply_network(&self, action: &NetworkAction) {
         match action.stage {
-            NetworkStage::HistoricalActivation(..) => panic!("new historical activation"),
+            NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
+                panic!("new historical send")
+            }
             NetworkStage::Prepare(settings) => {
                 assert_eq!(settings, NetworkSettings::CLOSED);
                 if self.hold != Hold::Preparation {
@@ -87,7 +89,7 @@ impl NetworkDriver for HeldSender {
             action: action.clone(),
             actual: NetworkSettings::CLOSED,
             listening: false,
-            dht_running: false,
+            dht_authorized: false,
             port_mapping: false,
             connections: Default::default(),
         })
@@ -117,7 +119,7 @@ pub(super) fn apply(path: &Path, hold: Hold) {
     let initial = worker.policy().expect("initial");
     let settings = NetworkSettings::new(
         [OutboundTcp, HttpsTracker, Dht].into(),
-        NetworkLimits::new(8, 65536, 8192).expect("limits"),
+        NetworkLimits::new(Some(8), Some(65536), Some(8192)).expect("limits"),
     )
     .expect("policy");
     let policy = if hold == Hold::SharedActivation {

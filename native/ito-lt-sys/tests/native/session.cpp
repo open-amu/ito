@@ -133,9 +133,13 @@ try {
     contract::closed_start_rejects_drift();
     contract::owned_pages();
     contract::lost_alerts();
+    contract::reopening_reserves_every_role();
+    contract::downloads_cannot_use_the_seeding_slot();
     contract::failed_operation();
-    contract::close_during_use();
-    contract::close_during_join();
+    contract::close_during_use<ito::native::SessionKind::stats>();
+    contract::close_during_use<ito::native::SessionKind::seeding>();
+    contract::close_during_join<ito::native::SessionKind::stats>();
+    contract::close_during_join<ito::native::SessionKind::seeding>();
     contract::racing_closers();
     return 0;
 } catch (std::exception const& error) {

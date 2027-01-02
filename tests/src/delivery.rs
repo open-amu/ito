@@ -15,7 +15,7 @@ impl Host {
             execution: ready.execution(),
             number: Attempt::new(number).expect("attempt"),
         };
-        let plan = plan_dispatch(ready, attempt, Claim::held_by(ready)).expect("eligible");
+        let plan = plan_dispatch(ready, attempt, Claim::held_by(ready), None).expect("eligible");
         let expected = plan.next().clone();
         self.store
             .commit_transition(self.history, plan)

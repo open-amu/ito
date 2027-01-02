@@ -18,7 +18,9 @@ pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
         ManagedProfile::create(options(&db, &root).resolver(dns.clone())).expect("create");
     let app = client(&profile);
     let seed = Peer::site();
-    let (info, mut sources) = Metainfo::extract(&peer::private()).expect("private torrent");
+    let metadata = peer::private();
+    let (info, _) = ito_libtorrent::sources::Metainfo::extract(&metadata).expect("private torrent");
+    let mut bytes = b"d13:announce-listl".to_vec();
     assert!(info.is_private());
     for (tier, port, key) in [(0, first, "synthetic%2Fsealed"), (1, second, "secondary")] {
         let name = if filtered && tier == 0 {
@@ -30,19 +32,16 @@ pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
             "https://{name}:{port}/announce?passkey={key}&fixture={}",
             seed.port()
         );
-        sources
-            .push(SourceKind::Tracker, tier, &endpoint)
-            .expect("site");
+        bytes.extend_from_slice(format!("l{}:{endpoint}e", endpoint.len()).as_bytes());
     }
-    let add = app.request().expect("create key");
-    let created = accepted(|| app.create(add, &info, &sources));
-    let choose = app.request().expect("select key");
-    let task = accepted(|| app.select(choose, created.task, created.control_version, &[file()]));
+    bytes.push(b'e');
+    bytes.extend_from_slice(&metadata[1..]);
+    let task = add(&app, &bytes);
     ready(&app, task);
     assert_eq!(dns.0.load(Ordering::Relaxed), 0);
     let policy = NetworkSettings::new(
         [OutboundTcp, HttpsTracker].into(),
-        NetworkLimits::new(16, 2_000_000, 1_000_000).expect("rates"),
+        NetworkLimits::new(Some(16), Some(2_000_000), Some(1_000_000)).expect("rates"),
     )
     .expect("private HTTPS");
     profile
@@ -72,7 +71,7 @@ pub(in crate::wan) fn on_failure(first: u16, filtered: bool) {
         std::thread::yield_now();
     }
     assert_eq!(dns.0.load(Ordering::Relaxed), if filtered { 1 } else { 2 });
-    let reader = app.open_reader(task.task, file()).expect("reader");
+    let reader = app.open_reader(task.task, file(), WAIT).expect("reader");
     let expected = peer::payload();
     let mut buffer = vec![0; expected.len()];
     assert_eq!(reader.read_at(0, &mut buffer, WAIT), Ok(ReadStatus::Ready));

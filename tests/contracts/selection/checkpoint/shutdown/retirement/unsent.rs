@@ -44,17 +44,29 @@ fn retire(t: &Trial, request: Request, selected: Selection) {
     let sends = t.driver.sends.get();
     let receipt = h
         .files(&t.root)
-        .select(request, t.input(selected.clone()))
+        .select(request.clone(), t.input(selected.clone()))
         .expect("requested");
     let task = receipt.task;
     let before = t.snapshot();
     let totals = t.db.totals();
     let counts = t.counts();
+    let turns = std::cell::Cell::new(0);
     let blocked = Interleaved {
         root: &t.root,
         interrupt: &|point| {
-            assert_eq!(point, SyncPoint::BeforePin);
-            Err(StoreFailure::Unavailable)
+            let turn = turns.get();
+            turns.set(turn + 1);
+            match turn {
+                0 | 1 => {
+                    assert_eq!(point, SyncPoint::BeforePin);
+                    Err(StoreFailure::Unavailable)
+                }
+                2 | 3 => {
+                    assert_eq!(point, SyncPoint::BeforeDrain);
+                    Ok(())
+                }
+                _ => panic!("unexpected file access during retirement"),
+            }
         },
     };
     let controls = h.controls(&t.driver);
@@ -67,6 +79,7 @@ fn retire(t: &Trial, request: Request, selected: Selection) {
             })
         );
     }
+    assert_eq!(turns.get(), 2);
     let facts = h
         .store
         .control_snapshot(h.history, t.binding)
@@ -90,6 +103,7 @@ fn retire(t: &Trial, request: Request, selected: Selection) {
     // descriptor open until the failed drain proves that no claim moved.
     sessions.held.set(true);
     assert_eq!(step(), Err(StoreFailure::Busy.into()));
+    assert_eq!(turns.get(), 3);
     let mut calls = vec![(t.binding, "pause")];
     if prior.is_some() {
         calls.push((t.binding, "flush"));
@@ -101,6 +115,7 @@ fn retire(t: &Trial, request: Request, selected: Selection) {
     assert_eq!(t.counts(), counts);
     t.driver.retire();
     let next = step().expect("exclusive custody without pinning the requested files");
+    assert_eq!(turns.get(), 4);
     assert_eq!(*sessions.calls.borrow(), calls);
     check_handoff(t, &before, totals, next);
     let retired = t.snapshot();

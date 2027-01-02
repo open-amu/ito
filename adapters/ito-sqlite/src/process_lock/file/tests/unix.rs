@@ -28,6 +28,51 @@ fn hold(path: &Path) -> Result<()> {
     panic!("the supervisor must kill the original owner")
 }
 
+fn markers(pipe: std::process::ChildStdout) -> (mpsc::Receiver<String>, thread::JoinHandle<()>) {
+    let (send, receive) = mpsc::sync_channel(3);
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(pipe).lines() {
+            let line = line.expect("through EOF");
+            if line == READY || line == RETURNED {
+                send.try_send(line).expect("one barrier of each kind");
+            }
+        }
+        send.try_send("EOF".to_owned()).expect("inheritor exited");
+    });
+    (receive, reader)
+}
+
+// Keep the duplicate in another process, past the normal close-on-exec
+// boundary. The child uses only stdin and stdout as the two barriers.
+pub(super) fn while_inherited(file: File, action: impl FnOnce() -> Result<()>) -> Result<()> {
+    let mut child = child("inheritor")?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(file))
+        .spawn()?;
+    let mut gate = child.stdin.take().expect("hold child");
+    let pipe = child.stdout.take().expect("barrier pipe");
+    let (receive, reader) = markers(pipe);
+    let ready = receive.recv_timeout(LIMIT);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert_eq!(ready.as_deref(), Ok(READY));
+        action()
+    }));
+    let signal = gate.write_all(&[1]);
+    drop(gate);
+    let returned = receive.recv_timeout(LIMIT);
+    if returned.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    reader.join().expect("through EOF");
+    signal?;
+    assert_eq!(returned.as_deref(), Ok(RETURNED));
+    assert_eq!(receive.recv_timeout(LIMIT).as_deref(), Ok("EOF"));
+    assert!(status.success());
+    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 fn inheritor() -> Result<()> {
     println!("\n{READY}");
     io::stdout().flush()?;
@@ -56,16 +101,7 @@ fn an_inherited_descriptor_blocks_handoff_after_the_owner_is_killed() -> Result<
         .spawn()?;
     let mut gate = owner.stdin.take().expect("hold inherited stdin");
     let pipe = owner.stdout.take().expect("barrier pipe");
-    let (send, receive) = mpsc::sync_channel(3);
-    let reader = thread::spawn(move || {
-        for line in BufReader::new(pipe).lines() {
-            let line = line.expect("through EOF");
-            if line == READY || line == RETURNED {
-                send.try_send(line).expect("one barrier of each kind");
-            }
-        }
-        send.try_send("EOF".to_owned()).expect("inheritor exited");
-    });
+    let (receive, reader) = markers(pipe);
     let ready = receive.recv_timeout(LIMIT);
     let killed = owner.kill();
     let status = owner.wait()?;

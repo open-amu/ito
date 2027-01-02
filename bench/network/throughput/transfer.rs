@@ -19,7 +19,10 @@ impl Trial {
     pub(super) fn transfer(&self, task: &Task, count: u32) {
         let status = self.driver.swarm(self.binding).expect("swarm");
         assert_eq!(status.encrypted_peers, 1);
-        assert_eq!((status.download_limit, status.upload_limit), (RATE, RATE));
+        assert_eq!(
+            (status.download_limit, status.upload_limit),
+            (Some(RATE), Some(RATE))
+        );
         assert!(!status.upload_enabled && status.listen_port > 0);
         println!("ready {}", status.listen_port);
 

@@ -1,7 +1,7 @@
 //! Uncommitted successor reservations must not reuse a previous epoch.
 //! A durable Ready execution still owns its exact original registration.
 
-use crate::{ManagedProfile, Metainfo, PrincipalId, ProfileOptions, ShutdownState};
+use crate::{ManagedProfile, PrincipalId, ProfileOptions, ShutdownState};
 use ito_domain::{Attempt, CreateAttempt};
 use ito_fs::create_private_directory;
 use std::time::Duration;
@@ -20,10 +20,7 @@ fn provisional_epochs_advance_independently_of_an_unsent_ready_session() {
         .expect("client");
     let input =
         b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:12345678901234567890ee";
-    let (info, sources) = Metainfo::extract(input).expect("metainfo");
-    let row = client
-        .create(client.request().expect("key"), &info, &sources)
-        .expect("create");
+    let row = crate::fixture::unselected(&client, input);
     let task = client.task(row.task).expect("ready");
     let ready = task.execution().session;
     let shared = &client.shared;

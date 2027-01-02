@@ -12,17 +12,57 @@
 [Route review](../../crates/ito-profile/src/session/network/review.rs) distinguishes open, waiting
 and restricted routes. A selection or control hold waits. For a closed writer use the
 opening permission sampled by `NetworkTarget` and the host policy. Only an open route
-reports active discovery. A quota refusal remains visible but needs another activation.
+can report active discovery. Explicit transport alone supplies no peers. A quota refusal remains visible but needs another activation.
 
 ## Managed confirmation
 
+[Build information](../../crates/ito-profile/src/info.rs) and configuration share
+one capability set. Reject the entire unsupported set before reserving the edit.
+Read saved totals through `Network::policy` even before publication. Only explicit
+confirmation initializes the current cache. [Announcements](../../crates/ito-profile/src/announce/status.rs)
+report authenticated protocols separately from live failures. Re-evaluate with
+that source ceiling only for display. Suppress prior assessments on a change of
+network version or control version and hide unauthenticated source reports. See [host feedback](../decisions/host-feedback.md).
+
 [`ManagedProfile::configure_network`](../../crates/ito-profile/src/profile/network.rs) checks the
-process lock before taking the profile's dedicated `configuration` mutex. Recheck admission
+process lock before taking `Shared.configuration`. Recheck admission
 after waiting. Keep the mutex from the policy read through commit, reconciliation and
 publication. Two simultaneous confirmations could otherwise plan against the same version
 or publish a superseded relaxation after a restriction. Take `Shared.network` only to
 replace the cached snapshot. [Sessions](../../crates/ito-profile/src/session/network.rs)
 can still read the cache during the transaction and must validate the version before use.
+
+Follow [network budgets](network-budgets.md) through membership, policy changes, storage and physical verification.
+
+[Outbound IPv6](../decisions/outbound-ipv6.md) has a separate bit in
+the native roster. The [tracker planner](../../crates/ito-engine/src/network/tracker.rs)
+checks the observed families before disclosure. Inspect and fence old
+listener-only [decisions](../../adapters/ito-sqlite/src/network/session/read.rs)
+under their original limits. See [isolated checks](../evidence/outbound-ipv6.md).
+
+## Local interfaces
+
+[System observation](../decisions/interface-observation.md) reads assignments
+from [Unix](../../adapters/ito-network-sys/src/unix.rs) or [Windows](../../adapters/ito-network-sys/src/windows.rs).
+The latter checks interface identity on default routes as well.
+[Linux](../../adapters/ito-network-sys/src/linux.rs) and
+[Darwin](../../adapters/ito-network-sys/src/darwin.rs) use separate route tables.
+See [limits and platform checks](../evidence/interface-observation.md).
+
+## Changing the listening address
+
+Keep the [registered capabilities](../../drivers/ito-libtorrent/src/backend/transfer/network/ingress.rs)
+stable. Intersect them with the endpoint's route ceiling. Pass a confirmed
+final closure to [replace_listener](../../drivers/ito-libtorrent/src/backend/transfer/network/replacement.rs).
+A new endpoint still requires a fresh grant. See the [decision](../decisions/listener-replacement.md)
+and [old port and retained piece checks](../evidence/listener-replacement.md).
+
+[Managed selection](../../crates/ito-profile/src/session/network/endpoint.rs) consumes
+one survey. [Change](../../crates/ito-profile/src/session/network/listening.rs)
+after closure, [start](../../crates/ito-profile/src/session/network/activation.rs)
+after another verified grant. See [port ownership](../decisions/managed-listening.md)
+and [isolated checks](../evidence/managed-listening.md).
+[Mapping fallback](../evidence/managed-mapping.md) keeps the same writer and local port after verified closure.
 
 ## Windows listeners
 
@@ -47,19 +87,23 @@ preparation with the safe overlap, then an activation after every participant co
 - A stored policy, a sent action and a visible scope are three facts. Only a physical readback confirms one.
 - A send right exists once per sequence. After that, inspect only.
 - Restrictions apply at once. Widening waits for every participating binding.
-- [Budget shares](../decisions/network-budget-shares.md) follow the policy version into both
-  send slots. The [activation transaction](../../adapters/ito-sqlite/src/network/session/budget.rs)
-  still checks aggregate limits before granting a listener or peer discovery.
+- [Task limits](task-management.md) intersect the versioned [share](../decisions/network-budget-shares.md) for both send slots at the action's control version.
+  [Activation](../../adapters/ito-sqlite/src/network/session/budget.rs) still checks aggregate grants.
+  [Route reuse](../../drivers/ito-libtorrent/src/backend/transfer/network/route.rs) requires continuous authority and unchanged effective settings.
 - Switching between direct and proxy routing passes through a fully closed network.
 - Private torrents use one [site tracker](sources-and-trackers.md) at a time. A switch
   fences the previous action and requires a fresh route. No DHT, PEX or local discovery.
 - One address registry classifies destinations for every path, and it is checked again on use. A candidate is never permission to connect.
 - `NetworkHold` is advice for the next sample, never durable authority.
-- Limits live in [`limits/`](../../limits): 16 connections per session and 1,431,655,764 bytes per second, two thirds of what libtorrent can represent. Rust and C++ include the same files.
+- Limits live in [`limits/`](../../limits): 200 connections per session and 1,431,655,764 bytes per second, two thirds of what libtorrent can represent. Rust and C++ include the same files.
+- [Receive pressure](../decisions/session-connections.md) is independent of the connection grant.
+  Projected peers check the managed disk before reading and between messages. Keep the
+  unread bytes on the same peer until its [queue drains](../evidence/receive-pressure.md).
+  [Handle capacity and old grants](network-budgets.md#connections) constrain allocation before dispatch.
 
 ## Not open
 
-Port mapping without an explicit gateway, UPnP, WebSeed payload, public bootstrap from a bare
+Guessing a gateway for port mapping, UPnP, WebSeed payload, public bootstrap from a bare
 magnet, forced peer encryption on the public network, and anonymous mode stay closed. The
 per-platform state is in [platforms](../evidence/platforms.md).
 
@@ -77,6 +121,9 @@ per-platform state is in [platforms](../evidence/platforms.md).
   [Reconnection](../../tests/contracts/libtorrent_peer/wan/managed/reconnect.rs) replaces the
   peer after pause, a network switch and a limit change. At a long station minimum
   reuse a reachable public peer, wait for a lost peer and exclude private peers.
+  The eight public cases run in two groups of four with a profile and a native slot per case.
+  Bind all tracker and peer endpoints in a group before any withdrawal. Keep private cases
+  serial, as they share a TLS fixture. [Timing evidence](../evidence/linux-replays.md#isolated-reconnection).
   Join the [peer](../../tests/contracts/libtorrent_peer/wan/peer.rs) before checking byte totals.
   Never request the verified prefix. Only concurrent playback may repeat a cancelled block.
   [Namespace counters and sockets](../../tests/contracts/libtorrent_peer/wan/managed/tracker.rs)

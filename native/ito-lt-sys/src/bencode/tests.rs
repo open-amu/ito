@@ -33,7 +33,7 @@ fn byte_ranges_and_nested_binary_keys_are_preserved_without_copying() {
 }
 
 #[test]
-fn duplicate_unsorted_or_incomplete_pairs_are_rejected_even_inside_unread_fields() {
+fn duplicate_or_incomplete_pairs_are_rejected_even_inside_unread_fields() {
     for malformed in [
         "",
         "e",
@@ -44,9 +44,11 @@ fn duplicate_unsorted_or_incomplete_pairs_are_rejected_even_inside_unread_fields
         "d0:e",
         "di1e0:e",
         "dle0:e",
-        "d1:b0:1:a0:e",
-        "d2:ab0:1:a0:e",
+        "d1:b0:1:a0:1:b0:e",
+        "d2:ab0:1:a0:2:ab0:e",
         "d1:a0:1:a0:e",
+        "d1:a0:01:a0:e",
+        "d07:privatei1e1:z0:7:privatei0ee",
         "d0:le0:lee",
         "d1:ad1:b0:1:b0:ee",
         "ld1:ale1:ae",
@@ -60,6 +62,8 @@ fn duplicate_unsorted_or_incomplete_pairs_are_rejected_even_inside_unread_fields
     for valid in [
         "le",
         "de",
+        "d1:b0:1:a0:e",
+        "d2:ab0:1:a0:e",
         "d0:le1:adee",
         "d1:a0:2:ab0:e",
         "ld1:ai0e1:b0:ee",
@@ -72,11 +76,8 @@ fn duplicate_unsorted_or_incomplete_pairs_are_rejected_even_inside_unread_fields
 fn invalid_decimal_fields_cannot_become_lengths_or_disable_privacy() {
     for malformed in [
         "i+1e",
-        "i00e",
         "ie",
         "i-e",
-        "i-0e",
-        "i-01e",
         "i 1e",
         "i0",
         "i1.0e",
@@ -84,8 +85,7 @@ fn invalid_decimal_fields_cannot_become_lengths_or_disable_privacy() {
         "i-9223372036854775808e",
         "18446744073709551616:",
         "99999999999999999999999:",
-        "02:ab",
-        "00:",
+        "02:a",
         "-1:a",
         ":foo",
         "0",
@@ -95,6 +95,16 @@ fn invalid_decimal_fields_cannot_become_lengths_or_disable_privacy() {
             Bencode::parse(malformed.as_bytes()).expect_err("invalid decimal"),
             BencodeError::Invalid
         );
+    }
+    for (raw, value) in [("02:ab", "ab"), ("00:", "")] {
+        let parsed = Bencode::parse(raw.as_bytes()).expect("decimal byte count");
+        assert_eq!(parsed.encoded(), raw.as_bytes());
+        assert_eq!(parsed.bytes(), Some(value.as_bytes()));
+    }
+    for (raw, value) in [("i00e", 0), ("i-0e", 0), ("i-01e", -1)] {
+        let parsed = Bencode::parse(raw.as_bytes()).expect("leading zero");
+        assert_eq!(parsed.encoded(), raw.as_bytes());
+        assert_eq!(parsed.integer(), Some(value));
     }
     for number in [0, -1, 1, i64::MAX, -i64::MAX] {
         let text = format!("i{number}e");
@@ -126,7 +136,7 @@ fn the_last_legal_depth_and_token_fit_but_one_more_exceeds_the_budget() {
             assert_eq!(parsed.expect_err("too deep"), BencodeError::Limit);
         }
     }
-    let mut input = "l".to_owned() + &"le".repeat(1_499_999) + "e";
+    let mut input = "l".to_owned() + &"le".repeat(4_999_999) + "e";
     assert!(Bencode::parse(input.as_bytes()).is_ok());
     input.insert_str(input.len() - 1, "0:");
     assert_eq!(
@@ -137,10 +147,10 @@ fn the_last_legal_depth_and_token_fit_but_one_more_exceeds_the_budget() {
 
 #[test]
 fn the_wire_size_limit_counts_the_string_header_too() {
-    let mut bytes = b"4194296:".to_vec();
-    bytes.resize(4 << 20, b'e');
+    let mut bytes = b"104857590:".to_vec();
+    bytes.resize(100 << 20, b'e');
     assert!(Bencode::parse(&bytes).is_ok());
-    bytes[6] = b'7';
+    bytes[8] = b'1';
     bytes.push(b'e');
     assert_eq!(
         Bencode::parse(&bytes).expect_err("bytes"),

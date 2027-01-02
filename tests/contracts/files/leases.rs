@@ -1,33 +1,46 @@
-//! Authorization controls new reads. Only actual reader close frees a
-//! physical lease, even after a stop, grant revocation or expiry.
-
-use std::sync::atomic::{AtomicU64, Ordering};
+//! Physical pins outlive a writer and its authority. The playback contracts
+//! exercise the same transitions with selected, verified readers.
 
 use super::*;
-use ito_ports::clock::Clock;
-use ito_runtime::Files;
+use ito_domain::{FileId, ManifestId, SelectionKey, SelectionVersion};
+use ito_ports::playback::PlaybackStore;
+use ito_runtime::{
+    Files, Service,
+    scheduler::{Capacity, Limits, Scheduler},
+};
+use std::io::Read;
 
 #[test]
 fn reader_close_is_required_after_stop_and_retained_files_cannot_be_overwritten() {
     let (db, host, client, dir, root) = setup();
     let files = host.files(&root);
     let (first, group) = accepted(&host, client, &root);
-    assert!(files.reader(client.scope, first.task, 0).is_err());
+    let key = SelectionKey {
+        manifest_id: ManifestId::new(1).expect("manifest"),
+        selection_version: SelectionVersion::INITIAL,
+    };
+    let file = FileId::new(1).expect("file");
+    let grant = |scope| host.store.playback_grant(scope, first.task, key, file);
+    assert_eq!(grant(client.scope), Err(StoreFailure::StalePlan));
     let driver = Driver::new(&host);
     let attempt = host
         .delivery(&driver)
         .dispatch_files(first.task, &root)
         .expect("writer");
-    assert!(files.reader(host.client(2).scope, first.task, 0).is_err());
-    assert!(files.reader(client.scope, first.task, 1).is_err());
-    let mut a = files.reader(client.scope, first.task, 0).expect("reader A");
-    let b = files.reader(client.scope, first.task, 0).expect("reader B");
+    // A physical payload without a confirmed selection is never playable.
+    assert_eq!(grant(client.scope), Err(StoreFailure::StalePlan));
+    assert_eq!(grant(host.client(2).scope), Err(StoreFailure::Unauthorized));
+    assert_eq!(
+        root.reader(&group, 1).err(),
+        Some(StoreFailure::Unauthorized)
+    );
+    let mut a = root.reader(&group, 0).expect("reader A");
+    let b = root.reader(&group, 0).expect("reader B");
     let mut data = [0; 4];
-    assert_eq!(a.read(&mut data), Ok(4));
+    a.read_exact(&mut data).expect("physical payload");
     assert_eq!(&data, b"kept");
     remove(&host, client, first);
-    assert!(files.reader(client.scope, first.task, 0).is_err());
-    assert!(a.read(&mut data).is_err());
+    assert_eq!(grant(client.scope), Err(StoreFailure::StalePlan));
     driver.stop();
     assert_eq!(files.release(first.task), Ok(false));
     drained(&host, client, attempt);
@@ -49,75 +62,6 @@ fn reader_close_is_required_after_stop_and_retained_files_cannot_be_overwritten(
     );
 }
 
-struct Time(AtomicU64);
-impl Clock for Time {
-    fn now(&self) -> u64 {
-        self.0.load(Ordering::SeqCst)
-    }
-}
-
-#[test]
-fn expiry_or_revocation_blocks_reads_but_cannot_substitute_for_close() {
-    for revoke in [true, false] {
-        let (_db, host, client, _dir, root) = setup();
-        let clock = Time(AtomicU64::new(1));
-        let files = Files::new(
-            host.store.as_ref(),
-            host.history,
-            &root,
-            host.session,
-            &host.scheduler,
-            &clock,
-        );
-        let (first, group) = accepted(&host, client, &root);
-        let driver = Driver::new(&host);
-        host.delivery(&driver)
-            .dispatch_files(first.task, &root)
-            .expect("writer");
-        let mut lease = files.reader(client.scope, first.task, 0).expect("lease");
-        driver.stop();
-        if revoke {
-            host.store.revoke(client.scope.principal).expect("revoke");
-        } else {
-            clock.0.store(31, Ordering::SeqCst);
-        }
-        assert_eq!(
-            lease.read(&mut [0; 4]),
-            Err(ServiceError::Storage(StoreFailure::Unauthorized))
-        );
-        assert!(matches!(root.drain(&group), Err(StoreFailure::Busy)));
-        lease.close().expect("final audit");
-        root.drain(&group).expect("drained").close();
-        assert_eq!(host.scheduler.usage().expect("released").messages, 0);
-    }
-}
-
-#[test]
-fn a_clock_correction_cannot_revive_an_expired_lease() {
-    let (_db, host, client, _dir, root) = setup();
-    let clock = Time(AtomicU64::new(10));
-    let files = Files::new(
-        host.store.as_ref(),
-        host.history,
-        &root,
-        host.session,
-        &host.scheduler,
-        &clock,
-    );
-    let (first, _) = accepted(&host, client, &root);
-    let driver = Driver::new(&host);
-    host.delivery(&driver)
-        .dispatch_files(first.task, &root)
-        .expect("writer");
-    let mut lease = files.reader(client.scope, first.task, 0).expect("lease");
-    clock.0.store(40, Ordering::SeqCst);
-    assert!(lease.read(&mut [0; 4]).is_err());
-    clock.0.store(20, Ordering::SeqCst);
-    assert!(lease.read(&mut [0; 4]).is_err(), "expired lease revived");
-    lease.close().expect("final audit");
-    driver.stop();
-}
-
 struct Stopped;
 impl ito_ports::shutdown::ShutdownParticipant for Stopped {
     fn stop_reads(&self) -> Result<(), StoreFailure> {
@@ -132,7 +76,7 @@ impl ito_ports::shutdown::ShutdownParticipant for Stopped {
 }
 
 #[test]
-fn sealed_admission_blocks_further_reads_but_waits_for_actual_close() {
+fn sealing_requires_both_a_drained_queue_and_a_proof_under_exclusion() {
     use ito_runtime::shutdown::{Shutdown, ShutdownState};
     use std::time::Duration;
     let (db, host, client, _dir, root) = setup();
@@ -142,10 +86,11 @@ fn sealed_admission_blocks_further_reads_but_waits_for_actual_close() {
         .delivery(&driver)
         .dispatch_files(first.task, &root)
         .expect("writer");
-    let mut lease = host
-        .files(&root)
-        .reader(client.scope, first.task, 0)
-        .expect("lease");
+    let lease = root.reader(&group, 0).expect("physical lease");
+    let queued = host
+        .service
+        .enqueue(client.create(2, 4, 5))
+        .expect("admitted");
     driver.stop();
     let snapshot = host.snapshot(client.scope, first.task);
     let binding = Binding {
@@ -154,10 +99,12 @@ fn sealed_admission_blocks_further_reads_but_waits_for_actual_close() {
     };
     let mut shutdown = Shutdown::new(host.store.as_ref(), host.history, &host.scheduler, &Stopped);
     assert_eq!(shutdown.close(Duration::ZERO), Ok(ShutdownState::TimedOut));
+    let reply = queued.run();
     assert_eq!(
-        lease.read(&mut [0; 4]),
+        reply.result(),
         Err(ServiceError::Storage(StoreFailure::Closed))
     );
+    drop(reply);
     assert!(matches!(root.drain(&group), Err(StoreFailure::Busy)));
     lease.close().expect("final audit");
     use ito_ports::{
@@ -230,28 +177,49 @@ fn ordinary_saturation_cannot_starve_an_independent_group_release() {
     host.delivery(&driver)
         .dispatch_files(active.task, &root)
         .expect("writing");
-    let mut readers = Vec::new();
-    loop {
-        match files.reader(client.scope, active.task, 0) {
-            Ok(lease) => readers.push(lease),
-            Err(ServiceError::Storage(StoreFailure::Busy)) => break,
-            Err(error) => panic!("unexpected lease failure {error}"),
-        }
-    }
-    assert!(!readers.is_empty());
-    let mut queued = Vec::new();
-    loop {
-        match host.service.enqueue(client.create(4, 5, 6)) {
-            Ok(slot) => queued.push(slot),
-            Err(ServiceError::Storage(StoreFailure::Busy)) => break,
-            Err(error) => panic!("unexpected admission error {error}"),
-        }
-    }
-    assert!(!queued.is_empty());
-    assert_eq!(host.files(&root).release(first.task), Ok(true));
+    let manifest = host
+        .store
+        .manifest(host.history, active.task)
+        .expect("active");
+    let reader = root.reader(&manifest, 0).expect("independent pin");
+
+    // Size the ordinary lane to fill its byte and message budgets together.
+    let request = client.create(4, 5, 6);
+    let sample = host.service.enqueue(request.clone()).expect("one request");
+    let charge = host.scheduler.usage().expect("charge");
+    assert_eq!(charge.messages, 1);
+    drop(sample);
+    let full = Capacity {
+        messages: 960,
+        bytes: 960 * charge.bytes,
+    };
+    let reserve = Capacity {
+        messages: 64,
+        bytes: 512 * 1024,
+    };
+    let total = Capacity {
+        messages: full.messages + reserve.messages,
+        bytes: full.bytes + reserve.bytes,
+    };
+    let scheduler = Scheduler::new(Limits::new(total, reserve, 32).expect("limits"));
+    let service = Service::new(host.store.clone(), host.session, &scheduler);
+    let files = Files::new(&*host.store, host.history, &root, host.session, &scheduler);
+    let queued: Vec<_> = (0..full.messages)
+        .map(|_| service.enqueue(request.clone()).expect("available"))
+        .collect();
+    assert_eq!(scheduler.usage(), Ok(full));
+    assert_eq!(
+        service.enqueue(request).err(),
+        Some(ServiceError::Storage(StoreFailure::Busy))
+    );
+    assert_eq!(files.release(first.task), Ok(true));
+    assert_eq!(scheduler.usage(), Ok(full));
     assert_eq!(counts(&db), (2, 66, 64));
     drop(queued);
-    drop(readers);
     driver.stop();
-    assert_eq!(host.scheduler.usage().expect("empty").messages, 0);
+    assert!(matches!(root.drain(&manifest), Err(StoreFailure::Busy)));
+    reader.close().expect("independent close");
+    root.drain(&manifest).expect("drained").close();
+    assert_eq!(scheduler.usage(), Ok(Capacity::default()));
+    assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
 }

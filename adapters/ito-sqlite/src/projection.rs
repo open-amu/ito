@@ -6,10 +6,12 @@ mod evidence;
 mod history;
 mod inventory;
 mod pause;
+pub(crate) mod queue;
 mod read;
+pub(crate) mod settings;
 mod update;
 
-use ito_domain::Task;
+use ito_domain::{Desired, Task};
 use ito_ports::store::CommitPlan;
 use rusqlite::{Connection, params};
 
@@ -72,10 +74,15 @@ fn create(db: &Connection, task: &Task, sequence: i64) -> Result<()> {
     let task_id = number(owner.task.get())?;
     let execution = number(owner.id.get())?;
     let output = number(task.download().output.get())?;
+    let desired = match task.desired() {
+        Desired::Run => "run",
+        Desired::Paused => "paused",
+        Desired::Removed => return Err(StoreError::InvalidPlan),
+    };
     required(db.execute(
         "INSERT INTO tasks (task_id, source_id, output_id, desired, control_version, revision, updated_seq)
-         VALUES (?1, ?2, ?3, 'run', 1, 1, ?4)",
-        params![task_id, number(task.download().source.get())?, output, sequence],
+         VALUES (?1, ?2, ?3, ?4, 1, 1, ?5)",
+        params![task_id, number(task.download().source.get())?, output, desired, sequence],
     )?)?;
     required(db.execute(
         "INSERT INTO executions (execution_id, task_id, generation, instance_id, instance_epoch, active)

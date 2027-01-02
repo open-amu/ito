@@ -59,7 +59,12 @@ impl Requests {
             }
         }
         native
-            .request_read(request.read_id.get(), request.index, deadline_ms)
+            .request_read(
+                request.read_id.get(),
+                request.index,
+                request.range.map(|r| r.start() as u32..r.end() as u32),
+                deadline_ms,
+            )
             .map_err(failure)?;
         if first {
             self.latest = Some(request.read_id);

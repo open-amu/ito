@@ -1,6 +1,10 @@
 //! A locked vault blocks discovery for its own tracker only. The cache
 //! never supplies an address, including after the original key is unlocked.
 
+#[path = "keys/add.rs"]
+mod add;
+#[path = "keys/rotation.rs"]
+mod rotation;
 #[cfg(target_os = "linux")]
 #[path = "keys/trust.rs"]
 mod trust;
@@ -10,14 +14,10 @@ use ito_domain::{
     NetworkCapability::{HttpTracker, OutboundTcp},
     NetworkLimits, NetworkSettings, TaskId,
 };
-use ito_ports::{
-    network::TrackerError,
-    sources::{SourceError, SourceKind},
-    store::StoreFailure,
-};
+use ito_ports::{network::TrackerError, sources::SourceError};
 use ito_profile::{
-    Discovery, DiscoveryIssue, KeySlot, KeyStore, KeyVersion, ProfileError, ProfileId, Receipt,
-    Resolver, SecretKey, TaskAction,
+    Discovery, DiscoveryIssue, KeySlot, KeyStore, KeyVersion, ProfileId, Resolver, SecretKey,
+    TaskAction,
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -32,12 +32,14 @@ use std::{
 struct Keys {
     slots: Mutex<HashMap<(ProfileId, KeySlot), SecretKey>>,
     locked: AtomicBool,
+    accesses: AtomicUsize,
     refused: AtomicUsize,
     queried: AtomicBool,
 }
 
 impl KeyStore for Keys {
     fn load(&self, profile: ProfileId, slot: KeySlot) -> Result<SecretKey, SourceError> {
+        self.accesses.fetch_add(1, Ordering::Relaxed);
         if self.locked.load(Ordering::Acquire) {
             self.refused.fetch_add(1, Ordering::Release);
             return Err(SourceError::KeyUnavailable);
@@ -56,6 +58,11 @@ impl KeyStore for Keys {
         slot: KeySlot,
         key: &SecretKey,
     ) -> Result<(), SourceError> {
+        self.accesses.fetch_add(1, Ordering::Relaxed);
+        if self.locked.load(Ordering::Acquire) {
+            self.refused.fetch_add(1, Ordering::Release);
+            return Err(SourceError::KeyUnavailable);
+        }
         let mut keys = self.slots.lock().expect("keys");
         let Entry::Vacant(free) = keys.entry((profile, slot)) else {
             return Err(SourceError::ProtectionFailed);
@@ -77,30 +84,59 @@ impl Resolver for Keys {
     }
 }
 
-fn accept(mut operation: impl FnMut() -> Result<Receipt, ProfileError>) -> Receipt {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        match operation() {
-            Err(ProfileError::Storage(StoreFailure::Busy)) if Instant::now() < deadline => {
-                std::thread::yield_now();
-            }
-            result => return result.expect("admission"),
-        }
-    }
+fn with_tracker(bytes: &[u8], address: &str) -> Torrent {
+    let mut input = format!("d8:announce{}:{address}", address.len()).into_bytes();
+    input.extend_from_slice(&bytes[1..]);
+    Torrent::parse(&input).expect("torrent with tracker")
 }
 
 fn create(app: &ProfileClient, tracker: bool) -> TaskId {
-    let (info, mut sources) = Metainfo::extract(&pieces::metadata()).expect("torrent");
-    if tracker {
-        sources
-            .push(SourceKind::Tracker, 0, "http://tracker.invalid/announce")
-            .expect("tracker");
-    }
-    let add = request(app);
-    let created = accept(|| app.create(add, &info, &sources));
-    let select = request(app);
-    accept(|| app.select(select, created.task, created.control_version, &[file(2)]));
-    created.task
+    let value = if tracker {
+        with_tracker(&pieces::metadata(), "http://tracker.invalid/announce")
+    } else {
+        torrent()
+    };
+    app.add(host_id(), &value, only(2)).expect("create").task
+}
+
+#[test]
+fn installing_a_provider_does_not_touch_keys_before_an_authorized_sourced_write() {
+    let db = ManagedDir::new().expect("database");
+    let root = ManagedDir::new().expect("root");
+    let keys = Arc::new(Keys::default());
+    let options = ProfileOptions::new(db.path().join("profile.db"), root.path()).keys(keys.clone());
+    let profile = ManagedProfile::create(options.clone()).expect("create");
+    assert!(
+        keys.slots.lock().expect("keys").is_empty(),
+        "created slots at startup"
+    );
+    let revoked = client(&profile);
+    let current = client(&profile);
+    let original = with_tracker(&pieces::metadata(), "https://tracker.invalid/announce");
+    assert_eq!(
+        revoked.add(host_id(), &original, only(2).paused()),
+        Err(ito_profile::ProfileError::Storage(
+            ito_profile::StoreFailure::Unauthorized
+        ))
+    );
+    current
+        .add(host_id(), &torrent(), only(2).paused())
+        .expect("no sources");
+    assert_eq!(
+        profile.shutdown(Duration::from_secs(10)),
+        Ok(ShutdownState::Clean)
+    );
+    let reopened = ManagedProfile::open(options).expect("reopen");
+    assert!(keys.slots.lock().expect("keys").is_empty());
+    assert_eq!(keys.accesses.load(Ordering::Acquire), 0);
+    client(&reopened)
+        .add(host_id(), &original, only(2).paused())
+        .expect("first sources");
+    assert_eq!(keys.slots.lock().expect("keys").len(), 2);
+    assert_eq!(
+        reopened.shutdown(Duration::from_secs(10)),
+        Ok(ShutdownState::Clean)
+    );
 }
 
 #[test]
@@ -109,17 +145,14 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
     let root = ManagedDir::new().expect("root");
     let keys = Arc::new(Keys::default());
     let options = ProfileOptions::new(db.path().join("profile.db"), root.path());
-    let configured = options
-        .clone()
-        .keys(keys.clone(), KeyVersion::new(1).expect("key version"))
-        .resolver(keys.clone());
+    let configured = options.clone().keys(keys.clone()).resolver(keys.clone());
     let profile = ManagedProfile::create(configured).expect("create");
     let app = client(&profile);
     let tracked = create(&app, true);
     let plain = create(&app, false);
     let network = NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("rates"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("rates"),
     )
     .expect("tracker only");
     let confirm = |profile: &ManagedProfile, app: &ProfileClient| {
@@ -145,6 +178,9 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
             .discovery,
         Discovery::Failed(DiscoveryIssue::Keys)
     );
+    // No authenticated protocol list yet. This is not evidence that
+    // the torrent has no compatible source.
+    assert_eq!(app.task_view(tracked).expect("locked").status.network, None);
     assert_eq!(DiscoveryIssue::Keys.action(), TaskAction::UnlockKeys);
     assert_eq!(TaskBlocker::Keys.action(), TaskAction::UnlockKeys);
     eventually(|| {
@@ -167,6 +203,14 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
             .discovery
             == Discovery::Failed(DiscoveryIssue::Site)
     });
+    let evaluated = app
+        .task_view(tracked)
+        .expect("visible")
+        .status
+        .network
+        .expect("authenticated");
+    assert_eq!(evaluated.denial(HttpTracker), None);
+    assert_eq!(evaluated.denial(OutboundTcp), None);
     assert_eq!(DiscoveryIssue::Site.action(), TaskAction::Wait);
     assert_eq!(
         app.task_view(plain).expect("plain route").status.activity,
@@ -184,7 +228,10 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
         Ok(ShutdownState::Clean)
     );
 
-    let reopened = ManagedProfile::open(options).expect("no provider");
+    // An unavailable provider must not fall back to a real system store.
+    let missing = Arc::new(Keys::default());
+    missing.locked.store(true, Ordering::Release);
+    let reopened = ManagedProfile::open(options.keys(missing.clone())).expect("missing keys");
     let app = client(&reopened);
     confirm(&reopened, &app);
     eventually(|| {
@@ -197,6 +244,8 @@ fn a_locked_tracker_reports_unlock_until_the_same_keys_are_available_again() {
     eventually(|| {
         app.task_view(plain).expect("plain route").status.activity == Activity::Transferring
     });
+    assert!(missing.refused.load(Ordering::Acquire) > 0);
+    assert!(missing.slots.lock().expect("slots").is_empty());
     assert_eq!(
         reopened.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
@@ -219,7 +268,7 @@ fn changing_conditions_withdraw_and_restore_both_routes_without_editing_either_t
     });
     let settings = NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("budget"),
     )
     .expect("network");
     for switching in [false, true, false] {

@@ -23,9 +23,14 @@ pub use projection::{CreationStage, Projection};
 /// task ID partition. Partitions leave room for new tasks during replay.
 pub const PAGE_ROWS: u16 = 4096;
 
+/// Maximum number of snapshot credits available to one open profile.
+pub const SNAPSHOTS: usize = 4;
+/// Maximum inline public row storage charged to one snapshot credit.
+pub const SNAPSHOT_BYTES: usize = 1024 * 1024;
+
 /// One immutable materialization or client replica. A complete view can
 /// span several pages but never more than 1 MiB of public row data.
-pub const SNAPSHOT_ROWS: u16 = (1024 * 1024 / size_of::<Projection>()) as u16;
+pub const SNAPSHOT_ROWS: u16 = (SNAPSHOT_BYTES / size_of::<Projection>()) as u16;
 const _: () = assert!(SNAPSHOT_ROWS > PAGE_ROWS);
 const _: () = assert!(SNAPSHOT_ROWS as usize * size_of::<Projection>() <= 1024 * 1024);
 
@@ -58,6 +63,16 @@ impl From<&Task> for StatusKey {
             revision: task.revision(),
         }
     }
+}
+
+/// Public facts read together for a visible observation. The row's sequence
+/// identifies its revision and does not advance a subscription cursor.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VisibleStatus {
+    /// Exact observation the caller can match to its sample.
+    pub key: StatusKey,
+    /// The authorized projection of the same revision.
+    pub record: Projection,
 }
 
 /// Fixed retention charge per event, including the task revision index.
@@ -107,6 +122,10 @@ pub trait WatchStore {
     /// The same counters must serve every endpoint on this profile.
     fn watch_capacity(&self) -> &Capacity;
 
+    /// Check a grant before reserving a subscription with no prior cursor.
+    /// Every subsequent read must still check the same grant.
+    fn check_grant(&self, scope: Scope) -> Result<(), StoreFailure>;
+
     /// Read one task and its public projection in the same transaction.
     /// Missing tasks and tasks owned by another principal both return None.
     /// The sequence names this revision even after its event was pruned.
@@ -120,13 +139,13 @@ pub trait WatchStore {
     /// entire snapshot if its size would exceed [`SNAPSHOT_ROWS`].
     fn snapshot(&self, scope: Scope, filter: Filter) -> Result<SnapshotRows, StoreFailure>;
 
-    /// Read at most [`PAGE_ROWS`] visible tasks starting at the inclusive
-    /// lower bound. Return the first excluded visible ID, if any, from
+    /// Read at most [`PAGE_ROWS`] visible tasks in this half-open range.
+    /// Begin at its inclusive lower bound. Return the first excluded visible ID, if any, from
     /// the same transaction. The unbounded tail also covers future IDs.
     fn partition(
         &self,
         scope: Scope,
-        start: Option<TaskId>,
+        range: TaskRange,
     ) -> Result<(SnapshotRows, Option<TaskId>), StoreFailure>;
 
     /// Recheck permission and the retained suffix before returning any
@@ -145,14 +164,15 @@ pub trait WatchStore {
 
     /// Check the grant, retained cursor and up to [`STATUS_ROWS`] keys in
     /// one read. Return only active executions matching their task, current
-    /// intent, revision, principal and filter. Coalesce by last matching position.
+    /// intent, revision, principal and filter. Pair each with its current
+    /// projection and coalesce by last matching position.
     fn visible_statuses(
         &self,
         scope: Scope,
         filter: Filter,
         scanned: u64,
         keys: &[StatusKey],
-    ) -> Result<Vec<StatusKey>, StoreFailure>;
+    ) -> Result<Vec<VisibleStatus>, StoreFailure>;
 
     /// Observe the current generation before reading. No cleanup is needed.
     fn register(&self) -> Result<u64, StoreFailure>;

@@ -2,14 +2,31 @@
 
 The [workflow](../../.github/workflows/ci.yml) was checked locally on 2026-12-25
 through `197830e` and on GitHub Actions on 2026-12-26 at `f2b5f1e`.
+For the separate Release suites and their cache keys, see [parallel CI](parallel-ci.md).
+
+## Windows core allocation
+
+At `3178f845` the [Windows core job](https://github.com/open-amu/ito/actions/runs/53118473472/job/164488083134)
+started the default workspace at 09:21:03 UTC, the contracts at 09:37:19
+and watch at 09:44:20. The snapshot test finished at 09:48:07. The
+partition test was still running at cancellation at 09:49:52. The two
+Cargo workspaces have independent targets and locks. Run them concurrently
+on separate workers, each with the same 30 minute bound and MSVC host
+check. Both must pass, even on a documentation change.
+
+The [dispatcher test](../../tools/test_check.py) first got exit 2 for the
+new arguments. Joining both invocation lists now gives the complete local
+default, with both ignored-test guards. The [workflow test](../../tools/native/test_workflow.py)
+also caught the unsplit job. Ten dispatcher and 35 workflow and gate
+checks passed locally. The whole default stays available without arguments.
 
 ## Hosted results
 
 On 2026-12-26 the [draft PR](https://github.com/open-amu/ito/actions/runs/51883687532)
 passed all 13 planned jobs. It skipped the Apple job and Windows AddressSanitizer
 (ASan). The [manual run](https://github.com/open-amu/ito/actions/runs/51883730307)
-on the same commit passed all 15 jobs including the final gate. Both Windows
-Release jobs produced the [local and administrator receipts](windows-contracts.md#hosted-file-receipts).
+on the same commit passed all 15 jobs including the final gate. Each run had
+one Windows Release job producing the [local and administrator receipts](windows-contracts.md#hosted-file-receipts).
 
 | Manual job | Duration (min:sec) | Coverage |
 |---|---:|---|

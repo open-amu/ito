@@ -51,6 +51,7 @@ impl Scheduler {
             return Err(StoreFailure::Busy.into());
         }
         ledger.sealed = true;
+        self.0.drained.notify_all();
         Ok(())
     }
 }

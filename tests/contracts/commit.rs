@@ -11,7 +11,10 @@ use ito_sqlite::StoreError;
 
 fn plan(host: &Host, client: Client) -> (Request, CommitPlan) {
     let request = client.create(10, 20, 30);
-    let admission = host.store.prepare(request).expect("read preconditions");
+    let admission = host
+        .store
+        .prepare(request.clone())
+        .expect("read preconditions");
     let (
         Command::Create(create),
         Admission::Create {
@@ -19,7 +22,7 @@ fn plan(host: &Host, client: Client) -> (Request, CommitPlan) {
             execution,
             claim,
         },
-    ) = (request.command, admission)
+    ) = (request.command.clone(), admission)
     else {
         unreachable!("fresh fixture must admit a create");
     };
@@ -72,7 +75,10 @@ fn a_plan_cannot_be_substituted_for_another_command_or_bypass_acceptance() {
     ));
     assert_eq!(db.totals(), Totals::default());
 
-    let accepted = host.service.submit(request).expect("another caller wins");
+    let accepted = host
+        .service
+        .submit(request.clone())
+        .expect("another caller wins");
     db.advance(10);
     // Even a delayed writer must resolve the replay before checking time or resources.
     assert_eq!(host.store.commit(request, proposal), Ok(accepted));
@@ -97,7 +103,7 @@ fn removal_planned_before_dispatch_must_reload_the_pending_writer_obligation() {
     let (sent, attempt) = host.dispatch(&ready, 1);
 
     assert_eq!(
-        host.store.commit(remove, stale),
+        host.store.commit(remove.clone(), stale),
         Err(StoreFailure::StalePlan)
     );
     assert_eq!(host.snapshot(client.scope, accepted.task), sent);
@@ -135,20 +141,20 @@ fn a_changed_quota_rejects_a_prepared_creation_but_preserves_replay_and_removal(
         .set_claim_limit(owner, Some(0))
         .expect("freeze new claims");
     assert_eq!(
-        host.store.commit(request, plan),
+        host.store.commit(request.clone(), plan),
         Err(StoreFailure::QuotaExceeded)
     );
     host.store
         .set_claim_limit(owner, Some(1))
         .expect("allow one claim");
-    let receipt = host.service.submit(request).expect("first claim");
+    let receipt = host.service.submit(request.clone()).expect("first claim");
     assert_eq!(host.service.submit(request), Ok(receipt));
     host.service
         .submit(client.remove(11, receipt.task, receipt.control_version))
         .expect("allow removal");
     let another = client.create(12, 20, 31);
     assert_eq!(
-        host.store.prepare(another),
+        host.store.prepare(another.clone()),
         Err(StoreFailure::QuotaExceeded)
     );
     host.store

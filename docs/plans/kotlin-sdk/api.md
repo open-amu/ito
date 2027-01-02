@@ -7,11 +7,13 @@
 ```kotlin
 interface ItoClient {
     suspend fun info(): EngineInfo
-    suspend fun add(id: HostTaskId, torrent: Torrent, files: FileChoice): Receipt
+    suspend fun add(id: HostTaskId, torrent: Torrent, options: AddOptions): Receipt
     suspend fun select(task: TaskId, files: FileChoice, expected: ControlVersion? = null): Receipt
     suspend fun pause(task: TaskId, expected: ControlVersion? = null): Receipt
     suspend fun resume(task: TaskId, expected: ControlVersion? = null): Receipt
     suspend fun remove(task: TaskId, expected: ControlVersion? = null): Receipt
+    suspend fun configureTask(task: TaskId, edit: TaskEdit, expected: ControlVersion? = null): Receipt
+    suspend fun recheck(task: TaskId): Receipt
     suspend fun files(task: TaskId): List<FileEntry>
     fun watch(): Flow<ListUpdate>
     suspend fun openReader(task: TaskId, file: FileId, timeout: Duration): PlaybackReader
@@ -28,6 +30,9 @@ interface PlaybackReader {
 | `info` | 版本、包含的后端、当前能用的能力 | 按结果决定显示哪些功能 |
 | `add` | 返回时已经存盘 | 先把自己起的编号存好，不确定时用同一编号再调一次 |
 | `select`、`pause`、`resume`、`remove` | 返回时意图已经存盘，不代表已经做完 | 从 `watch` 看实际状态 |
+| `configureTask` | 一次提交一项[任务设置](../task-management.md)，包括[上传目标](../sessions-and-seeding/seeding.md#应用怎样使用) | 替换或删除跟踪器要核对版本 |
+| `recheck` | 重新核对已下载的内容，见[受阻之后](../host-interface/unblocking.md#主动重新核对) | 从 `watch` 看进度 |
+| `files` | 每个文件的名字、大小、进度和完整路径，见[保存的文件](../host-interface/saved-files.md#应用能拿到什么) | 只把下完的文件交给其他程序打开 |
 | `watch` | 先给完整列表，再给变化的行 | 按任务编号覆盖 |
 | `openReader` | 等到可以播放时返回 | 离开页面时取消并释放 |
 
@@ -36,11 +41,14 @@ interface PlaybackReader {
 ```kotlin
 val torrent = Torrent.parse(bytes)
 val film = torrent.files.first { it.path.last().endsWith(".mkv") }
-val task = client.add(HostTaskId(row.uuid), torrent, FileChoice.Only(listOf(film.id))).task
+val options = AddOptions(files = FileChoice.Only(listOf(film.id)))
+val task = client.add(HostTaskId(row.uuid), torrent, options).task
 client.watch().collect { update -> show(update) }
 ```
 
 停止收集只结束这一次订阅，不影响下载。
+
+备份、还原和整份配置的清点放在持有配置的对象上。[确认旧程序已退出](../host-interface/unblocking.md)和主动复检都按任务和当前授权办理，放在 `ItoClient` 上。
 
 ## Kotlin 这一层做什么
 
@@ -56,7 +64,7 @@ client.watch().collect { update -> show(update) }
 - 要主动释放，重复释放没有副作用，不依赖垃圾回收。
 - 释放顺序：不接受新会话 → 取消等待 → 等正在返回的调用和读取结束 → 释放订阅、会话和原生对象。
 - 位置和长度用非负的 64 位整数，检查溢出、越界和空范围。
-- 播放数据写进应用提供的缓冲区，最多复制一次。UniFFI 0.33.0 为这种参数生成的 Swift 代码不能编译，iOS 的播放要等修复后的版本，或另选做法。
+- 播放数据写进应用提供的缓冲区，最多复制一次。UniFFI 0.33.0 为这种参数生成的 Swift 代码不能编译，动手时先试最新版本。仍不能编译时，iOS 改为由 Rust 返回一段自有数据，同样只复制一次。
 
 ## 兼容
 

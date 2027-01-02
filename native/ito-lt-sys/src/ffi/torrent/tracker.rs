@@ -12,7 +12,7 @@ use crate::{TransferCounts, ffi::endpoint::Endpoint};
 use core::net::SocketAddr;
 use listener::Listener;
 
-const MAX: usize = 128;
+const MAX_BATCH: usize = 128;
 const ROSTER_FULL: u32 = 6;
 
 #[derive(Default)]
@@ -71,6 +71,7 @@ unsafe extern "C" {
         peers: *const Endpoint,
         count: u32,
     ) -> u32;
+    fn ito_lt_torrent_discard_candidates(session: u64, origin: u32) -> u32;
     fn ito_lt_tracker_peer_allowed(peer: Endpoint) -> u32;
 }
 
@@ -91,15 +92,16 @@ impl Torrent {
         transport: Transport,
         policy: TrackerPolicy,
     ) -> Result<(), NativeError> {
-        let (count, download, upload) = transport.limits().unwrap_or_default();
+        let (count, download, upload) = super::transport::encode(transport);
         let bits = u32::from(policy.http)
             | (u32::from(policy.udp) << 1)
             | (u32::from(policy.https) << 2)
             | (u32::from(policy.dht) << 3)
             | (u32::from(policy.pex) << 4)
-            | (u32::from(policy.multicast) << 5);
+            | (u32::from(policy.multicast) << 5)
+            | (u32::from(policy.outbound_ipv6) << 7);
         if let Some(listener) = policy.listener {
-            if policy.proxy_port.is_some() {
+            if policy.proxy_port.is_some() || policy.outbound_ipv6 {
                 return Err(NativeError::Invalid);
             }
             let grant = Listener::encode(listener)?;
@@ -160,19 +162,12 @@ impl Torrent {
         origin: PeerOrigin,
         peers: &[SocketAddr],
     ) -> Result<PeerAdmission, NativeError> {
-        let count = limit(peers.len(), MAX)?;
-        let mut raw = [Endpoint::default(); MAX];
+        let count = limit(peers.len(), MAX_BATCH)?;
+        let mut raw = [Endpoint::default(); MAX_BATCH];
         for (slot, peer) in raw.iter_mut().zip(peers) {
             *slot = Endpoint::new(*peer)?;
         }
-        let source = match origin {
-            PeerOrigin::Http => 1,
-            PeerOrigin::Udp => 2,
-            PeerOrigin::Https => 4,
-            PeerOrigin::Dht => 8,
-            PeerOrigin::Pex => 16,
-            PeerOrigin::Multicast => 32,
-        };
+        let source = source_bit(origin);
         // SAFETY: Count is in bounds. The initialized slice remains live and
         // immutable until the native owner has copied every endpoint.
         let code =
@@ -182,6 +177,22 @@ impl Torrent {
         }
         status(code)?;
         Ok(PeerAdmission::Accepted)
+    }
+
+    pub(crate) fn discard_candidates(&mut self, origin: PeerOrigin) -> Result<(), NativeError> {
+        // SAFETY: The owned handle and a single protocol bit cross by value.
+        status(unsafe { ito_lt_torrent_discard_candidates(self.0.get(), source_bit(origin)) })
+    }
+}
+
+fn source_bit(origin: PeerOrigin) -> u32 {
+    match origin {
+        PeerOrigin::Http => 1,
+        PeerOrigin::Udp => 2,
+        PeerOrigin::Https => 4,
+        PeerOrigin::Dht => 8,
+        PeerOrigin::Pex => 16,
+        PeerOrigin::Multicast => 32,
     }
 }
 

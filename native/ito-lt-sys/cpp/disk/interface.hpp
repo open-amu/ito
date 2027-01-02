@@ -9,7 +9,7 @@
 namespace ito::native::disk {
 using Priorities = lt::aux::vector<lt::download_priority_t, lt::file_index_t>;
 
-class Interface final : public lt::disk_interface {
+class Interface final : public lt::disk_interface, public Receive {
     using Read = std::function<void(lt::disk_buffer_holder, lt::storage_error const&)>;
     using Hash = std::function<void(lt::piece_index_t, lt::sha1_hash const&, lt::storage_error const&)>;
     using Hash2 = std::function<void(lt::piece_index_t, lt::sha256_hash const&, lt::storage_error const&)>;
@@ -23,6 +23,17 @@ class Interface final : public lt::disk_interface {
     std::shared_ptr<State> state_;
     HashBuffers hashes_;
     Jobs jobs_;
+
+    bool blocked() const override
+    {
+        return state_->cancelled() || state_->failed() || jobs_.pressure().blocked();
+    }
+
+    bool ito_pause(std::weak_ptr<lt::disk_observer> peer, int bytes, bool choked, Resume resume) override
+    {
+        return !state_->cancelled() && !state_->failed()
+            && jobs_.pressure().subscribe(peer, JobBudget::writes, bytes, choked, resume, &state_->statistics());
+    }
 
     lt::storage_holder new_torrent(lt::storage_params const&, std::shared_ptr<void> const&) override;
     void remove_torrent(lt::storage_index_t) override;
@@ -50,6 +61,15 @@ class Interface final : public lt::disk_interface {
     void settings_updated() override {}
 
 public:
+    // Network-thread admission only. Keep no interface pointer in the job.
+    template <class Verify>
+    void playback(lt::storage_index_t storage, Verify verify, Complete done)
+    {
+        jobs_.submit(storage, {Work::read,
+            [state = state_, verify](Exchange& host, Layout const& layout) {
+                return verify(host, layout, state->proof());
+            }, std::move(done), {}});
+    }
     std::weak_ptr<Upload::Preview const> preload(lt::storage_index_t storage,
         Upload::Permission const& held, std::vector<lt::peer_request> const& requests)
     {

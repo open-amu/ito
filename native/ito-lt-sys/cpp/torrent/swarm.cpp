@@ -1,11 +1,72 @@
 // Only a confirmed selection on an approved peer transport can
 // authorize sharing. No grant survives a pause, loss or failed read.
 #include "owner.hpp"
+#include "connected_peers.hpp"
 #include <libtorrent/peer_info.hpp>
 #include <libtorrent/torrent.hpp>
 #include <future>
 
 namespace ito::native::torrent {
+namespace {
+struct Connections {
+    uint32_t encrypted = 0;
+    uint32_t plaintext = 0;
+    uint32_t incoming = 0;
+    uint32_t pex = 0;
+
+    void record(lt::peer_connection& peer, lt::peer_info const& info)
+    {
+        using flags = lt::peer_info;
+        if (info.flags & (flags::rc4_encrypted | flags::plaintext_encrypted)) ++encrypted;
+        else ++plaintext;
+        if (!(info.flags & flags::local_connection)) ++incoming;
+        else if (tracker::Handshake::supplies_pex(peer)) ++pex;
+    }
+};
+
+// Sample the handshake and its grant in the same session turn. Matching
+// an endpoint after get_peer_info returns could pair two different peers.
+template<class Sample>
+Sample connections(lt::session& backend, lt::torrent_handle const& handle)
+{
+    std::packaged_task<Sample()> sample([handle] {
+        auto const torrent = handle.native_handle();
+        if (!torrent) throw lt::system_error(lt::errors::invalid_torrent_handle);
+        Sample result;
+        for (auto* peer : *torrent) {
+            if (peer->associated_torrent().expired()) continue;
+            lt::peer_info info;
+            peer->get_peer_info(info);
+            using flags = lt::peer_info;
+            if (info.flags & (flags::connecting | flags::handshake)) continue;
+            result.record(*peer, info);
+        }
+        return result;
+    });
+    auto result = sample.get_future();
+    lt::post(backend.get_context(), [task = std::move(sample)]() mutable { task(); });
+    return result.get();
+}
+}
+
+uint32_t Owner::connected_peers(ito_lt_connected_peers& page)
+{
+    if (!source_.loaded() || !(network_.loopback() || network_.tracked_transfer()))
+        return ITO_LT_INVALID;
+    if (!ready() || !network_.open() || !motion_.running() || !selection_.confirmed()
+        || observations_.health().needs_recheck() || disk_.upload().status().suspect >= 0
+        || (network_.tracked_transfer() && !transport_.protocols())) return ITO_LT_BUSY;
+    auto const current = connections<ConnectedPeers>(*backend_, source_.handle());
+    if (network_.tracked_transfer()) {
+        // A stale roster or a changed native budget makes this sample
+        // unusable. Leave reconciliation to the ordinary network review.
+        ito_lt_route actual{};
+        if (inspect_route(actual) != ITO_LT_OK) return ITO_LT_BUSY;
+        return current.publish(page, actual.transport.connections);
+    }
+    return current.publish(page, ITO_LT_MAX_CONNECTED_PEERS);
+}
+
 void Owner::revoke()
 {
     if (!disk_.upload().revoke() || !source_.loaded()) return;
@@ -53,25 +114,19 @@ uint32_t Owner::swarm(ito_lt_swarm& observation)
     auto const& handle = source_.handle();
     auto status = handle.status(lt::torrent_handle::query_pieces);
     if (!network_.observe(status)) return ITO_LT_FAILED;
-    std::vector<lt::peer_info> peers;
-    handle.get_peer_info(peers);
-    uint32_t encrypted = 0;
-    uint32_t incoming = 0;
-    uint32_t plaintext = 0;
-    for (auto const& peer : peers) {
-        using info = lt::peer_info;
-        if (peer.flags & (info::connecting | info::handshake)) continue;
-        if (peer.flags & (info::rc4_encrypted | info::plaintext_encrypted)) ++encrypted;
-        else ++plaintext;
-        if (!(peer.flags & lt::peer_info::local_connection)) ++incoming;
-    }
+    auto const [encrypted, plaintext, incoming, pex] = connections<Connections>(*backend_, handle);
     // Count only completed handshakes. A plain transport has neither RC4
     // payloads nor the obfuscated handshake of plaintext_encrypted.
     if (network_.swarm() && (network_.plaintext() ? encrypted : plaintext)) return ITO_LT_FAILED;
-    auto const limits = backend_->get_peer_class(lt::session::global_peer_class_id);
-    int const down = network_.tracked_transfer() ? limits.download_limit : handle.download_limit();
-    int const up = network_.tracked_transfer() ? limits.upload_limit : handle.upload_limit();
-    if (down <= 0 || up <= 0) return ITO_LT_FAILED;
+    ito_lt_transport limits{};
+    if (network_.tracked_transfer()) {
+        limits = transport_.physical(*backend_);
+    } else {
+        limits.download = static_cast<uint32_t>(handle.download_limit());
+        limits.upload = static_cast<uint32_t>(handle.upload_limit());
+        if (!Transport::valid_rate(limits.download) || !Transport::valid_rate(limits.upload))
+            return ITO_LT_FAILED;
+    }
     auto const grant = disk_.upload().status();
     bool eligible = false;
     if (grant.permission) {
@@ -92,7 +147,7 @@ uint32_t Owner::swarm(ito_lt_swarm& observation)
     }
     observation = {network_.uploaded(), grant.rejected, backend_->listen_port(), encrypted,
                    incoming, grant.enabled, eligible, grant.pending, grant.suspect >= 0,
-                   static_cast<uint32_t>(down), static_cast<uint32_t>(up), plaintext, accepted};
+                   limits.download, limits.upload, plaintext, accepted, pex};
     return ITO_LT_OK;
 }
 }

@@ -60,7 +60,7 @@ fn four_tracker_sessions_share_one_budget_and_a_fifth_cannot_overdraw_it() {
     driver::prepare_closed(&worker, &policy, last, source);
     let share = NetworkSettings::new(
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(2, 4096, 1024).expect("one quarter"),
+        NetworkLimits::new(Some(2), Some(4096), Some(1024)).expect("one quarter"),
     )
     .expect("valid allocation");
     for binding in bindings {
@@ -251,8 +251,11 @@ fn a_larger_grant_replaces_its_intersection_and_a_smaller_policy_can_reopen_befo
     let worker = host.network().with_drivers(&driver);
     let public = context(SourcePrivacy::Public);
     let both = routes().capabilities();
-    let small = NetworkSettings::new(both, NetworkLimits::new(1, 1024, 256).expect("low ceiling"))
-        .expect("valid limits");
+    let small = NetworkSettings::new(
+        both,
+        NetworkLimits::new(Some(1), Some(1024), Some(256)).expect("low ceiling"),
+    )
+    .expect("valid limits");
     let before = configure(&host, small);
     driver::prepare_closed(&worker, &before, binding, public);
     assert_eq!(sample(&worker, &before, binding, public), Ok(Ready(small)));

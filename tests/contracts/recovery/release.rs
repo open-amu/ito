@@ -11,7 +11,7 @@ fn a_failed_release_preserves_the_claim_and_success_allows_a_different_owner() {
     let client = host.client(1);
     let first = host.service.submit(client.create(1, 2, 3)).expect("create");
     let remove = client.remove(2, first.task, first.control_version);
-    let receipt = host.service.submit(remove).expect("remove");
+    let receipt = host.service.submit(remove.clone()).expect("remove");
     let before = host.snapshot(client.scope, first.task);
     let proposed = CommitPlan::release(&before).expect("no dispatch");
     assert!(matches!(

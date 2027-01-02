@@ -114,13 +114,15 @@ fn a_queued_selection_survives_reopen_and_replays_after_dispatch_with_the_origin
     let select = request(client, created);
     let before = host.snapshot(client.scope, created.task);
     assert_eq!(
-        files.select(select, Extraction(2).select(1)),
+        files.select(select.clone(), Extraction(2).select(1)),
         Err(ServiceError::Storage(StoreFailure::Unauthorized))
     );
     assert_eq!(db.totals(), Totals::created(1));
     assert_eq!(host.snapshot(client.scope, created.task), before);
     let choice = input.select(1);
-    let accepted = files.select(select, choice.clone()).expect("queued");
+    let accepted = files
+        .select(select.clone(), choice.clone())
+        .expect("queued");
     let queued = host.snapshot(client.scope, created.task);
     assert_eq!(queued.revision().get(), 2);
     assert_eq!(queued.control_version().get(), 2);
@@ -159,14 +161,14 @@ fn a_queued_selection_survives_reopen_and_replays_after_dispatch_with_the_origin
     assert_eq!(task.confirmed_selection(), None);
     let files = host.files(&root);
     let totals = db.totals();
-    assert_eq!(files.select(select, choice.clone()), Ok(accepted));
+    assert_eq!(files.select(select.clone(), choice.clone()), Ok(accepted));
     for conflict in [
         input.select(2),
         Extraction(2).select(1),
         SelectionInput::new(binding, choice.choice().clone()).expect("writer"),
     ] {
         assert_eq!(
-            files.select(select, conflict),
+            files.select(select.clone(), conflict),
             Err(ServiceError::Storage(StoreFailure::RequestConflict))
         );
     }
@@ -185,7 +187,9 @@ fn a_queued_removal_drains_the_files_without_ever_dispatching_a_writer() {
         .create_with_metainfo(client.create(1, 2, 3), &targets(), &input.bytes())
         .expect("create");
     let select = request(client, created);
-    let selected = files.select(select, input.select(2)).expect("queued");
+    let selected = files
+        .select(select.clone(), input.select(2))
+        .expect("queued");
     host.service
         .submit(client.remove(3, created.task, selected.control_version))
         .expect("remove");

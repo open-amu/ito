@@ -84,8 +84,17 @@ class Measurements(unittest.TestCase):
         self.assertEqual(report(segments=valid, first_piece_ms=1)["valid_bytes"], len(valid))
         with self.assertRaises(ValueError):
             report(segments=valid + [[1, 1]], first_piece_ms=1)
-        self.assertEqual(report(peak_connections=16)["peak_connections"], 16)
         self.assertEqual(report(segments=[[1800000, 1]], traffic_bytes=8589934592)["valid_bytes"], 1)
+
+    def test_peak_and_remaining_connections_obey_the_native_session_ceiling(self):
+        cap = int((smoke.PROJECT / "limits/bt_session_connections.inc").read_text(encoding="ascii"))
+        self.assertEqual(report(peak_connections=cap)["peak_connections"], cap)
+        with self.assertRaises(ValueError):
+            report(peak_connections=cap + 1)
+        closing = dict(peak_connections=cap, exit_reason="shutdown_failed", failure_stage="shutdown")
+        self.assertEqual(report(**closing, remaining_connections=cap)["remaining_connections"], cap)
+        with self.assertRaises(ValueError):
+            report(**closing, remaining_connections=cap + 1)
 
     def test_missing_fields_unknown_keys_duplicates_or_raw_text_never_form_a_report(self):
         for key in SUCCESS:
@@ -105,7 +114,7 @@ class Measurements(unittest.TestCase):
     def test_inconsistent_budgets_digests_counts_or_shutdown_never_qualify_as_success(self):
         for item in (
             dict(traffic_bytes=6143), dict(traffic_bytes=8589934593), dict(traffic_bytes=-1),
-            dict(peak_connections=17), dict(peak_connections=0), dict(discovery="none"),
+            dict(peak_connections=0), dict(discovery="none"),
             dict(remaining_handles=1), dict(remaining_connections=2), dict(sharing_stopped=False),
             dict(remaining_connections=True), dict(segments=[[1, 1, 1]]), dict(segments=[[0, 1]]),
             dict(segments=[[1800000, 25], [1, 0]]), dict(segments=[[10, -1]]), dict(segments=[]),

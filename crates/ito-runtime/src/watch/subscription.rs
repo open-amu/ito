@@ -1,13 +1,16 @@
 //! Register before reading, then rescan after every wakeup or timeout.
 //! Only ordered acknowledgments release outstanding batches.
 
+mod handle;
 mod polling;
+mod reservation;
 mod status;
+pub(super) use handle::Handle;
+pub use reservation::{ListRows, Reservation};
 
 use std::{
     collections::VecDeque,
     num::NonZeroU16,
-    ops::Deref,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -29,37 +32,12 @@ const _: () = assert!(
     (MAX_BATCHES + 1) * SCAN_ROWS as usize * size_of::<Projection>() + 65536 <= 1024 * 1024
 );
 
-// A host can borrow both inputs for a scoped stream or share ownership
-// of them. Both paths register, poll and acknowledge on the same store.
-pub(super) enum Handle<'a, T> {
-    Borrowed(&'a T),
-    Shared(Arc<T>),
-}
-
-impl<T> Clone for Handle<'_, T> {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Borrowed(value) => Self::Borrowed(value),
-            Self::Shared(value) => Self::Shared(Arc::clone(value)),
-        }
-    }
-}
-
-impl<T> Deref for Handle<'_, T> {
-    type Target = T;
-
-    fn deref(&self) -> &T {
-        match self {
-            Self::Borrowed(value) => value,
-            Self::Shared(value) => value,
-        }
-    }
-}
-
 /// One caller owns this stream. It can hold four unacknowledged batches
-/// within its 1 MiB reservation. On overload, cancellation, revocation or
-/// expiration it disconnects. Resume with
-/// [`Self::last_applied`] if the original grant and cursor are still valid.
+/// within its 1 MiB reservation. Overload, cancellation or revocation
+/// disconnects it. A borrowed stream disconnects on all read errors.
+/// Resume with [Self::last_applied] while the grant and position are valid.
+/// On a shared stream, retry busy reads in place. On expiration use
+/// [Self::rebuild] to keep the existing slot, or close to release it.
 /// Explicitly close the handle or drop it to return all resources.
 pub struct Subscription<'a, S> {
     store: Handle<'a, S>,
@@ -106,18 +84,36 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
         cursor.authorize(scope)?;
         let slot = store.watch_capacity().subscription()?;
         store.validate_cursor(scope, cursor.scanned())?;
-        Ok(Self {
+        Ok(Self::start(
+            store,
+            closing,
+            cursor,
+            limit,
+            Arc::default(),
+            slot,
+        ))
+    }
+
+    fn start(
+        store: Handle<'a, S>,
+        closing: Option<Handle<'a, AtomicBool>>,
+        cursor: Cursor,
+        limit: NonZeroU16,
+        cancelled: Arc<AtomicBool>,
+        slot: Slot,
+    ) -> Self {
+        Self {
             store,
             applied: cursor,
             limit,
-            cancelled: Arc::default(),
+            cancelled,
             closing,
             open: Some(Pending {
                 _slot: slot,
                 batches: VecDeque::with_capacity(MAX_BATCHES),
                 delivered: false,
             }),
-        })
+        }
     }
 
     /// Tie the stream to the profile lifetime as well as its own cancellation.
@@ -157,18 +153,28 @@ impl<'a, S: WatchStore> Subscription<'a, S> {
         Ok(self.applied.authorize(scope)?)
     }
 
-    fn authorize(&self, scope: Scope) -> Result<(), ServiceError> {
+    fn authorize(&self, scope: Scope) -> Result<u64, ServiceError> {
         self.check_scope(scope)?;
-        self.store.validate_cursor(scope, self.applied.scanned())?;
-        Ok(())
+        Ok(self.store.validate_cursor(scope, self.applied.scanned())?)
     }
 
-    fn validate(&mut self, scope: Scope) -> Result<(), ServiceError> {
-        if let Err(error) = self.authorize(scope) {
+    // Managed callers can repeat a refused read before its deadline.
+    // Borrowed subscribers disconnect on any read error as before.
+    fn read_failure(&mut self, error: ServiceError) -> ServiceError {
+        if !matches!(self.store, Handle::Shared(_))
+            || !matches!(
+                error,
+                ServiceError::Storage(StoreFailure::Busy | StoreFailure::CursorExpired)
+            )
+        {
             self.close();
-            return Err(error);
         }
-        Ok(())
+        error
+    }
+
+    fn validate(&mut self, scope: Scope) -> Result<u64, ServiceError> {
+        self.authorize(scope)
+            .map_err(|error| self.read_failure(error))
     }
 
     /// Acknowledge exactly the oldest pending batch after saving its view.

@@ -30,47 +30,39 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
     let options = ProfileOptions::new(&path, root.path());
     let profile = ManagedProfile::create(options.clone()).expect("create");
     let app = client(&profile);
-    let (info, sources) = Metainfo::extract(&independent_files()).expect("torrent");
-    let first = app.create(request(&app), &info, &sources).expect("task");
-    let task = first.task;
+    let torrent = Torrent::parse(&independent_files()).expect("torrent");
     let choice = app
-        .select(
-            request(&app),
-            task,
-            first.control_version,
-            &[file(1), file(2), file(3)],
-        )
+        .add(host_id(), &torrent, AddOptions::default())
         .expect("all files");
+    let task = choice.task;
     eventually(|| running(&app.task_view(task).expect("snapshot")));
+    let files = app.files(task).expect("saved files");
+    assert_eq!(files.len(), 3);
+    let directory = root.path().join("test");
+    for (entry, name) in files.iter().zip(["a", "b", "c"]) {
+        assert!(entry.selected && !entry.missing);
+        assert_eq!(entry.saved_path.as_ref(), Some(&directory.join(name)));
+    }
     let timeout = Duration::from_secs(10);
     assert_eq!(profile.shutdown(timeout), Ok(ShutdownState::Clean));
 
-    let dir = fs::read_dir(root.path())
-        .expect("groups")
-        .map(|entry| entry.expect("group").path())
-        .find(|path| path.is_dir())
-        .expect("one task");
-    let token: [u8; 16] = rusqlite::Connection::open(&path)
+    let last: String = rusqlite::Connection::open(&path)
         .expect("fixture")
         .query_row(
-            "SELECT file_token FROM payloads WHERE file_id=?1 LIMIT 1",
-            [file(3).get().to_be_bytes()],
+            "SELECT s.path FROM saved_files s JOIN payloads p USING(file_token)
+             WHERE s.task_id=?1 AND s.file_id=3 AND p.file_id=?2 LIMIT 1",
+            rusqlite::params![task.get(), file(3).get().to_be_bytes()],
             |row| row.get(0),
         )
         .expect("last file");
-    for entry in fs::read_dir(&dir).expect("files") {
-        let path = entry.expect("member").path();
-        if path
-            .file_name()
-            .expect("name")
-            .to_string_lossy()
-            .starts_with("payload-")
-        {
-            fs::write(path, [b'a'; 16384]).expect("complete file");
-        }
+    assert_eq!(last, "test/c");
+    assert_eq!(fs::read_dir(&directory).expect("files").count(), 3);
+    for entry in files {
+        let member = entry.saved_path.expect("selected file");
+        assert!(member.is_file());
+        fs::write(member, [b'a'; 16384]).expect("complete file");
     }
-    fs::remove_file(dir.join(format!("payload-{:032x}", u128::from_be_bytes(token))))
-        .expect("delete third");
+    fs::remove_file(root.path().join(last)).expect("delete third");
     let profile = ManagedProfile::open(options).expect("reopen");
     let app = client(&profile);
     eventually(|| {
@@ -82,12 +74,7 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
     assert_eq!(refused.completion(), None);
     let execution = active_execution(&path, task);
     let next = app
-        .select(
-            request(&app),
-            task,
-            choice.control_version,
-            &[file(1), file(2)],
-        )
+        .select(task, Some(choice.control_version), &[file(1), file(2)])
         .expect("survivors");
     eventually(|| {
         let view = app.task_view(task).expect("snapshot");
@@ -95,7 +82,7 @@ fn a_live_choice_after_a_missing_file_rechecks_the_remaining_pieces_before_seali
     });
     let sealed = app.task_view(task).expect("sealed").record;
     assert_eq!(active_execution(&path, task), execution);
-    assert_eq!(sealed.control_version, next.control_version);
+    assert_eq!(sealed.control_version, next);
     assert!(
         matches!(sealed.selection, Some(SelectionStatus::Confirmed(key)) if key.selection_version.get() == 2)
     );

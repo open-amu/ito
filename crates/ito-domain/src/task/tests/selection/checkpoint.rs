@@ -241,7 +241,7 @@ fn rebuilding_an_ordinary_choice_cannot_overwrite_an_existing_pending_head() {
     let history =
         SelectionHistory::rebuild(key, None, Some(key.selection_version), 1, 0).expect("history");
     assert_eq!(
-        pending.rebuild_selection(history, 0),
+        pending.rebuild_selection(history, 0, None),
         Err(DomainError::InvalidSelection)
     );
 }
@@ -355,4 +355,63 @@ fn an_unsent_successor_can_replace_its_default_and_a_paused_choice_without_losin
         .0;
     assert!(!removed.can_select_before_dispatch());
     assert_eq!(choose(&removed), Err(DomainError::AlreadyRemoved));
+}
+
+#[test]
+fn returning_files_can_only_supply_the_first_dispatch_of_an_empty_retirement() {
+    let original = bound();
+    let id = original.execution().task;
+    let old = original
+        .select(id, original.control_version(), &choice())
+        .expect("selected");
+    let refused = old
+        .reject_selection(binding(&original), choice().key())
+        .expect("correlated")
+        .expect("refused");
+    let next = replacement(&refused);
+    let ready = refused
+        .retire(next.execution, RetirementCompletion::Discard)
+        .expect("retire");
+    let manifest = choice().manifest_id();
+    let sent = ready.dispatch_returned(next, manifest).expect("returned");
+    assert_eq!(sent.control_version(), refused.control_version());
+    assert_eq!(sent.revision().get(), ready.revision().get() + 1);
+    assert_eq!(
+        sent.selection(),
+        Some(crate::SelectionStatus::Pending(choice().key()))
+    );
+    assert!(sent.needs_full_recheck() && sent.rechecking());
+    assert_eq!(sent.progress(), None);
+    assert_eq!(sent.confirmed_selection(), None);
+    let edit = ready
+        .select(id, ready.control_version(), &choice())
+        .expect("superseding choice");
+    let paused = ready.pause(id, ready.control_version()).expect("pause");
+    let removed = ready.remove(id, ready.control_version()).expect("remove").0;
+    let held = ready.freeze_after_restore().expect("freeze");
+    let inherited = old
+        .retire(next.execution, RetirementCompletion::Discard)
+        .expect("ordinary default");
+    let lost = sent.mark_uncertain(next).expect("uncertain");
+    let live = sent.bind(binding(&sent)).expect("writer").0;
+    for task in [
+        &original, &old, &refused, &edit, &paused, &removed, &held, &inherited, &sent, &lost, &live,
+    ] {
+        assert_eq!(
+            task.dispatch_returned(
+                CreateAttempt {
+                    execution: task.execution(),
+                    ..next
+                },
+                manifest
+            ),
+            Err(DomainError::NotReady)
+        );
+    }
+    assert_eq!(
+        ready.dispatch_returned(binding(&original).attempt, manifest),
+        Err(DomainError::StaleExecution)
+    );
+    assert_eq!(ready.selection(), None);
+    assert_eq!(ready.last_attempt(), None);
 }

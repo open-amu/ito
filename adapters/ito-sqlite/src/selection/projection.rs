@@ -4,7 +4,7 @@
 use crate::{Result, StoreError};
 use ito_domain::{
     BindingId, ControlVersion, Desired, ManifestId, SelectionHistory, SelectionKey,
-    SelectionStatus, SelectionVersion, Task,
+    SelectionStatus, SelectionVersion, Start, Task,
 };
 use ito_ports::store::SelectionRejection;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -21,10 +21,11 @@ pub(crate) fn rebuild(
     verified_cycles: u64,
     pauses: u64,
     resumes: u64,
+    start: Option<Start>,
 ) -> Result<Task> {
     let owner = task.execution();
-    // Only a restart or a retirement with an effective source supplies
-    // an initial head without advancing the user's control version.
+    // A grant already includes all queued commands. Before dispatch,
+    // an add also supplied one choice at the initial control version.
     let inherited = task.latest_selection();
     let retired_sent = task.needs_full_recheck() && task.last_attempt().is_some();
     let bound = matches!(
@@ -42,6 +43,7 @@ pub(crate) fn rebuild(
         .and_then(|n| n.checked_sub(pauses))
         .and_then(|n| n.checked_sub(resumes))
         .and_then(|n| n.checked_sub(u64::from(task.desired() == Desired::Removed)))
+        .and_then(|n| n.checked_add(u64::from(start.is_some() && task.last_attempt().is_none())))
         .ok_or(StoreError::Corrupt)?;
     let row = db
         .prepare_cached(
@@ -64,7 +66,7 @@ pub(crate) fn rebuild(
         .optional()?;
     let Some((manifest, writer, latest, pending, confirmed, confirmations, rejections)) = row
     else {
-        let missing = inherited.is_some() && (bound || retired_sent);
+        let missing = start.is_some() || (inherited.is_some() && (bound || retired_sent));
         return if choices == 0 && !missing {
             Ok(task)
         } else {
@@ -92,7 +94,7 @@ pub(crate) fn rebuild(
             return Err(StoreError::Corrupt);
         }
         return task
-            .rebuild_preselection(key)
+            .rebuild_preselection(key, start)
             .map_err(|_| StoreError::Corrupt);
     };
     let binding_id = BindingId::new(writer).ok_or(StoreError::Corrupt)?;
@@ -112,7 +114,7 @@ pub(crate) fn rebuild(
         SelectionVersion::new(queued).unwrap_or(SelectionVersion::INITIAL),
     )
     .map_err(|_| StoreError::Corrupt)?;
-    task.rebuild_selection(history, verified_cycles)
+    task.rebuild_selection(history, verified_cycles, start)
         .map_err(|_| StoreError::Corrupt)
 }
 

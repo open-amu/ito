@@ -15,8 +15,55 @@ from sources import BRIDGE, ROOT
 
 
 class NetworkTests(unittest.TestCase):
+    def test_seed_session_rejects_external_hosts_and_requires_a_release_probe(self):
+        for mode in ("isolation", "paired"):
+            with (patch.object(sys, "platform", "linux"),
+                  patch.object(sys, "argv", ["network", "seed-session", mode]),
+                  patch.object(network, "seed_session", create=True) as run):
+                network.check()
+                run.assert_called_once_with(mode)
+        for platform, options in (("linux", []), ("linux", ["isolation", "host"]),
+                                  ("win32", ["paired"])):
+            with (patch.object(sys, "platform", platform),
+                  patch.object(sys, "argv", ["network", "seed-session", *options]),
+                  patch.object(network, "seed_session", create=True) as run,
+                  patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit)):
+                network.check()
+            run.assert_not_called()
+
+    def test_seed_measurement_uses_only_the_audited_native_probe(self):
+        with (tempfile.TemporaryDirectory() as folder, patch.object(network, "ROOT", Path(folder)),
+              patch("contention.build_probe", return_value=Path("experiment")) as build,
+              patch.object(network, "run") as run):
+            (network.ROOT / "limits").mkdir()
+            (network.ROOT / "limits/bt_session_slots.inc").write_text("8\n", encoding="ascii")
+            network.seed_session("paired")
+        build.assert_called_once_with(Path("seeding/probe_seed_session"))
+        self.assertEqual(run.call_args_list, [
+            call(sys.executable, "-B", "-m", "unittest", "discover", "-s", "bench/network/seed_session"),
+            call(sys.executable, "-B", "-m", "bench.network.seed_session.trial", "experiment", "paired"),
+        ])
+
+    def test_a_different_download_capacity_refuses_only_paired_trials_before_the_build(self):
+        with (tempfile.TemporaryDirectory() as folder, patch.object(network, "ROOT", Path(folder)),
+              patch("contention.build_probe", return_value=Path("experiment")) as build,
+              patch.object(network, "run") as run):
+            (network.ROOT / "limits").mkdir()
+            for slots in ("7", "9"):
+                (network.ROOT / "limits/bt_session_slots.inc").write_text(slots, encoding="ascii")
+                with self.subTest(slots=slots), self.assertRaisesRegex(ValueError, "eight download slots"):
+                    network.seed_session("paired")
+            run.assert_not_called()
+            build.assert_not_called()
+            network.seed_session("isolation")
+            build.assert_called_once_with(Path("seeding/probe_seed_session"))
+            run.assert_called_with(sys.executable, "-B", "-m", "bench.network.seed_session.trial",
+                                   "experiment", "isolation")
+
     def test_profile_capacity_uses_the_audited_candidate_and_an_isolated_download(self):
-        for mode, platform in (("idle", "darwin"), ("download", "linux")):
+        for mode, platform in (("idle", "darwin"), ("download", "linux"), ("playback", "linux"),
+                               ("shares", "linux"), ("connections", "linux"),
+                               ("pieces", "linux"), ("pieces-control", "linux")):
             with (patch.object(sys, "platform", platform), patch.object(sys, "argv", [
                     "network", "capacity", "--profile", mode]),
                   patch.object(network, "build_benchmark", return_value=Path("capacity")) as build,
@@ -24,7 +71,9 @@ class NetworkTests(unittest.TestCase):
                 network.check()
                 build.assert_called_once_with("capacity", network.PEERS["capacity"])
                 run.assert_called_once_with(sys.executable, "-B", str(Path("capacity/lifecycle.py")), mode)
-        for mode, platform in (("download", "darwin"), ("idle", "linux")):
+        for mode, platform in (("download", "darwin"), ("playback", "darwin"), ("idle", "linux"),
+                               ("shares", "darwin"), ("connections", "darwin"),
+                               ("pieces", "darwin"), ("pieces-control", "darwin")):
             with (patch.object(sys, "platform", platform), patch.object(sys, "argv", [
                     "network", "capacity", "--profile", mode]),
                   patch.object(network, "build_benchmark") as build, patch.object(sys, "stderr", io.StringIO()),
@@ -39,6 +88,11 @@ class NetworkTests(unittest.TestCase):
             for args in ([], ["public"], ["discovery", "extra"], ["../capacity"],
                          ["discovery", "--sanitizer", "other"], ["throughput", "host"],
                          ["capacity", "--source-quota", "uncapped"],
+                         ["capacity", "--profile", "playback", "host"],
+                         ["capacity", "--profile", "shares", "host"],
+                         ["capacity", "--profile", "connections", "host"],
+                         ["capacity", "--profile", "pieces", "host"],
+                         ["capacity", "--profile", "pieces-control", "host"],
                          ["playback", "--source-quota", "uncapped"],
                          ["playback", "--hot-v1", "run", "--rounds", "1"],
                          ["playback", "--cancels", "--rounds", "1"],

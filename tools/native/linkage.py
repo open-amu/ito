@@ -178,7 +178,7 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         raise ValueError("expected one DHT sender in the shared libtorrent implementation")
     if discovery:
         api = {prefix + "ito_lt_dht_" + method for method in
-               ("open", "close", "inspect", "query", "poll")}
+               ("open", "close", "inspect", "query", "poll", "release")}
     if disk:
         for method in ("Jobs::submit", "Interface::upload"):
             if not any(name.startswith(f"ito::native::disk::{method}(") for name in functions):
@@ -187,12 +187,13 @@ def check_linkage(platform: str, libraries: str, symbols: str,
     if managed or managed_peer:
         methods = {"close", "inspect", "select", "pause", "paused", "have", "poll",
                    "complete", "reset", "recheck", "request_read", "poll_read", "cancel_read", "collect"}
-        methods.update({"open_loopback", "open_swarm", "swarm", "set_upload",
+        methods.update({"open_loopback", "open_swarm", "swarm", "connected_peers", "set_upload",
                         "load_magnet", "start",
                         "capture", "restart_piece", "restart_ready"} if managed_peer
-                       else {"open", "load", "inspect_metainfo", "piece", "post_stats",
+                       else {"open", "load", "inspect_metainfo", "verify_piece", "scan_piece", "copy_piece", "piece", "post_stats",
                              "configure_transport", "inspect_transport", "open_trackers",
-                             "tracker_route", "inspect_route", "tracker_identity", "connect_peers"})
+                             "tracker_route", "inspect_route", "tracker_identity", "connect_peers",
+                             "discard_candidates"})
         api = {prefix + "ito_lt_torrent_" + method for method in methods}
     if offline_benchmark:
         # Control and reselection supply their own metainfo and payload.
@@ -205,7 +206,7 @@ def check_linkage(platform: str, libraries: str, symbols: str,
         methods = ("open_swarm", "load_magnet", "start", "inspect", "poll", "complete", "close")
         if profile_benchmark:
             methods += ("open_trackers", "inspect_metainfo", "load", "capture", "restart_piece",
-                        "recheck", "tracker_route", "tracker_identity", "connect_peers")
+                        "recheck", "tracker_route", "tracker_identity", "connect_peers", "discard_candidates")
         api = {prefix + "ito_lt_torrent_" + method for method in methods}
     if not session or not api.issubset(functions):
         raise ValueError("missing static session bridge")

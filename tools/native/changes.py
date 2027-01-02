@@ -20,13 +20,17 @@ def affects_native(path: str) -> bool:
                         "tests/faults/restart/peer.rs", "tests/faults/keychain.rs", "tests/faults/wan.rs"}
             or source.name in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
                                ".gitmodules", ".gitattributes"}
-            or path.startswith("tools/native/") or path in CHECK_ENTRIES or path == "tools/ci/remount.sh")
+            or path.startswith("tools/native/") or path in CHECK_ENTRIES
+            # The mobile engine reuses the NDK selection and disposable simulator.
+            or path in {"tools/network/platforms.py", "tools/network/store_ios.py"}
+            or path in {"tools/ci/remount.sh", "tools/ci/loop_detach.py"})
 
 
 def affects_platform(path: str) -> bool:
-    """Inputs of the per-target TLS and system store archives and their fixtures."""
+    """Inputs of the per-target network, TLS and system store archives and their fixtures."""
     # The adapters depend only on these workspace crates and the shared limits.
     return (path.startswith(("adapters/ito-tracker/", "adapters/ito-credentials/", "adapters/ito-wintrust-sys/",
+                             "adapters/ito-network-sys/",
                              "crates/ito-domain/", "crates/ito-ports/", "limits/",
                              "tools/network/platforms.py", "tools/network/store_",
                              ".cargo/", ".github/"))

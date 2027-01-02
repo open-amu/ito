@@ -92,6 +92,8 @@ pub trait SharingDriver: CheckpointDriver {
     fn inspect_sharing(&self, action: SharingAction) -> Result<SharingReply, StoreFailure>;
 }
 
+mod intent;
 mod store;
 
+pub use intent::SharingIntent;
 pub use store::{SharingDirective, SharingStatus, SharingStore};

@@ -15,8 +15,8 @@ fn rejected(writer: Writer, manifest: &FileManifest, boundary: usize, error: Sto
 }
 
 #[test]
-fn only_whole_block_piece_lengths_and_bounded_piece_counts_admit_a_writer() {
-    for length in [BLOCK, 3 * BLOCK, MAX_PIECE_LENGTH] {
+fn every_v1_piece_width_admits_a_writer_up_to_the_exact_count_and_byte_limits() {
+    for length in [1, BLOCK - 1, BLOCK, BLOCK + 1, 3 * BLOCK, MAX_PIECE_LENGTH] {
         let maximum = length.checked_mul(MAX_PIECES).expect("maximum");
         let valid = layout(length, &[payload(1, maximum)]);
         let mut disk = ManagedDisk::new(Writer::new(), &valid, EDGE).expect("exact limit");
@@ -34,13 +34,7 @@ fn only_whole_block_piece_lengths_and_bounded_piece_counts_admit_a_writer() {
             );
         }
     }
-    for length in [
-        1,
-        BLOCK - 1,
-        BLOCK + 1,
-        MAX_PIECE_LENGTH + 1,
-        MAX_PIECE_LENGTH + BLOCK,
-    ] {
+    for length in [MAX_PIECE_LENGTH + 1, MAX_PIECE_LENGTH + BLOCK] {
         rejected(
             Writer::new(),
             &layout(length, &[payload(1, 1)]),
@@ -51,58 +45,29 @@ fn only_whole_block_piece_lengths_and_bounded_piece_counts_admit_a_writer() {
 }
 
 #[test]
-fn slot_and_group_limits_apply_independently_including_padding_and_empty_files() {
-    let mut entries: Vec<_> = (1..=MAX_TARGETS + 1)
-        .map(|index| payload(index as u64, 1))
-        .collect();
+fn slot_count_is_independent_of_payload_count_and_both_can_span_pages() {
+    const COUNT: usize = 257;
+    let mut entries: Vec<_> = (1..=COUNT).map(|index| payload(index as u64, 1)).collect();
     entries.push(payload(u64::MAX, 0));
-    entries.resize(MAX_SLOTS, padding(1));
+    entries.resize(8193, padding(1));
     let manifest = layout(BLOCK, &entries);
     let mut writer = Writer::new();
-    writer.base_count = MAX_TARGETS;
-    let mut disk = ManagedDisk::new(writer, &manifest, EDGE).expect("exact slot and base limits");
-    let mut selected: Vec<_> = (1..=MAX_TARGETS as u64).collect();
-    let exact = choice(&manifest, &selected);
-    disk.install(&exact, Pins::for_selection(&exact))
-        .expect("exact selection limit");
-    selected.push((MAX_TARGETS + 1) as u64);
-    let excessive = choice(&manifest, &selected);
-    let pins = Pins::for_selection(&excessive);
-    let closed = pins.closed.clone();
-    assert_eq!(
-        disk.install(&excessive, pins),
-        Err(StoreFailure::OutOfRange)
-    );
-    assert!(closed.load(Ordering::SeqCst));
-    assert!(disk.has_payloads());
-    assert!(!disk.has_data());
-    assert_eq!(
-        disk.begin_reselection(&excessive),
-        Err(StoreFailure::OutOfRange)
-    );
-    disk.write(0, &[4; MAX_TARGETS + 1])
-        .expect("original group");
+    writer.base_count = COUNT;
+    let mut disk = ManagedDisk::new(writer, &manifest, EDGE).expect("large group");
+    let selected: Vec<_> = (1..=COUNT as u64).collect();
+    let all = choice(&manifest, &selected);
+    disk.install(&all, Pins::for_selection(&all))
+        .expect("all files");
+    disk.write(0, &[4; COUNT]).expect("original group");
     let next = choice(&manifest, &selected[1..]);
-    disk.begin_reselection(&next)
-        .expect("exact reselection limit");
+    disk.begin_reselection(&next).expect("reselect");
     assert!(disk.stage_verified(0, &next).expect("have"));
     disk.reinstall(&next, Pins::for_selection(&next))
-        .expect("exact replacement limit");
+        .expect("replacement");
     let bytes = disk.read_staged(0).expect("candidate");
-    assert_eq!(&bytes[..MAX_TARGETS + 1], &[4; MAX_TARGETS + 1]);
-    assert!(bytes[MAX_TARGETS + 1..].iter().all(|&byte| byte == 0));
+    assert_eq!(&bytes[..COUNT], &[4; COUNT]);
+    assert!(bytes[COUNT..].iter().all(|&byte| byte == 0));
     disk.close().expect("release");
-
-    let mut oversized = Writer::new();
-    oversized.base_count = MAX_TARGETS + 1;
-    rejected(oversized, &manifest, EDGE, StoreFailure::OutOfRange);
-    entries.push(padding(1));
-    rejected(
-        Writer::new(),
-        &layout(BLOCK, &entries),
-        EDGE,
-        StoreFailure::OutOfRange,
-    );
 }
 
 #[test]
@@ -176,11 +141,20 @@ fn malformed_or_cross_piece_requests_leave_prior_coverage_and_bytes_intact() {
 }
 
 #[test]
-fn coverage_keeps_word_page_and_four_tebibyte_boundaries_distinct() {
+fn coverage_keeps_word_page_four_tebibyte_and_maximum_boundaries_distinct() {
     let total = MAX_PIECES * MAX_PIECE_LENGTH;
     let mut disk = installed(MAX_PIECE_LENGTH, &[payload(1, total)], &[1]);
     let page = 512 * 64 * BLOCK;
-    let offsets = [total - BLOCK, 0, page, page - BLOCK, 64 * BLOCK, 63 * BLOCK];
+    let offsets = [
+        total - BLOCK,
+        0,
+        page,
+        page - BLOCK,
+        64 * BLOCK,
+        63 * BLOCK,
+        (4 << 40) - BLOCK,
+        4 << 40,
+    ];
     let mut bytes = vec![0; SIZE];
     for (number, offset) in offsets.into_iter().enumerate() {
         denied(&mut disk, offset, 1, StoreFailure::Unavailable);

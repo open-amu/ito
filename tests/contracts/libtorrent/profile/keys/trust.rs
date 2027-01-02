@@ -40,7 +40,7 @@ fn missing_system_roots_block_only_the_task_that_needs_https() {
     let backup = db.path().join("backup.db");
     let keys = Arc::new(Keys::default());
     let opts = ProfileOptions::new(db.path().join("tasks.db"), root.path())
-        .keys(keys.clone(), KeyVersion::new(1).expect("key version"))
+        .keys(keys.clone())
         .resolver(keys.clone());
     let profile = ManagedProfile::create(opts.clone()).expect("create without trust");
     profile.backup(&backup).expect("backup");
@@ -51,21 +51,20 @@ fn missing_system_roots_block_only_the_task_that_needs_https() {
     let mut bytes = pieces::metadata();
     bytes.truncate(bytes.len() - 2);
     bytes.extend_from_slice(b"7:privatei1eee");
-    let (info, mut sources) = Metainfo::extract(&bytes).expect("torrent");
-    assert!(info.is_private());
-    sources
-        .push(SourceKind::Tracker, 0, "https://tracker.invalid/announce")
-        .expect("site");
-    let add = request(&app);
-    let row = accept(|| app.create(add, &info, &sources));
-    let select = request(&app);
-    let picked = accept(|| app.select(select, row.task, row.control_version, &[file(2)]));
+    let torrent = with_tracker(&bytes, "https://tracker.invalid/announce");
+    assert!(
+        ito_libtorrent::sources::Metainfo::extract(&bytes)
+            .expect("torrent")
+            .0
+            .is_private()
+    );
+    let row = app.add(host_id(), &torrent, only(2)).expect("create");
     for task in [plain, row.task] {
         eventually(|| running(&app.task_view(task).expect("task")));
     }
     let policy = NetworkSettings::new(
         [OutboundTcp, HttpsTracker].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("rates"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("rates"),
     )
     .expect("HTTPS");
     profile
@@ -81,8 +80,8 @@ fn missing_system_roots_block_only_the_task_that_needs_https() {
     });
     assert_eq!(DiscoveryIssue::Trust.action(), TaskAction::CheckTrust);
     assert!(!keys.queried.load(Ordering::Acquire));
-    let remove = request(&app);
-    accept(|| app.remove(remove, row.task, picked.control_version));
+    app.remove(row.task, Some(row.control_version))
+        .expect("remove");
     eventually(|| app.task_view(row.task).expect("task").record.released);
     assert_eq!(
         profile.shutdown(Duration::from_secs(20)),

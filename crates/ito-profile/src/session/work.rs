@@ -14,7 +14,9 @@ impl SessionWorker<'_> {
         use DriveAction::*;
         let Some(binding) = binding else {
             return Ok(match task.creation() {
-                Creation::Ready if task.desired() == Desired::Run => vec![Dispatch],
+                Creation::Ready if task.desired() == Desired::Run || task.recheck_requested() => {
+                    vec![Dispatch]
+                }
                 Creation::Rejected(..) => return Err(DriverError::Invalid.into()),
                 Creation::Quarantined { .. } => return Err(StoreFailure::UnmatchedBinding.into()),
                 Creation::Ready
@@ -78,7 +80,9 @@ impl SessionWorker<'_> {
             && self.inspection.is_none()
         {
             if task.rechecking() {
-                if task.desired() == Desired::Run && self.hold.local() != Local::Metainfo {
+                if (task.desired() == Desired::Run || task.recheck_requested())
+                    && self.hold.local() != Local::Metainfo
+                {
                     ready.push(Recheck);
                 }
             } else {
@@ -91,8 +95,12 @@ impl SessionWorker<'_> {
                 }
             }
         }
-        if self.network.confirmed(self.shared)? && !ready.contains(&Restrict) {
-            ready.push(Network);
+        if self.network.confirmed(self.shared)? {
+            if !ready.contains(&Restrict) {
+                ready.push(Network);
+            }
+        } else {
+            self.before_confirmation(task, binding)?;
         }
         Ok(ready)
     }

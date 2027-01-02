@@ -1,91 +1,135 @@
-//! Sparse files can return zeros from holes. Rehashing may touch only blocks
-//! fully written or submitted from the pins by this writer. Coverage permits
-//! a hash read and says nothing about the verdict.
+//! Only complete transfers authorize rehashing. A flat bitmap over all
+//! possible blocks would charge every complete piece for all its blocks.
 
+mod partial;
+#[cfg(test)]
+mod tests;
+
+use super::{BLOCK, FileManifest, MAX_PIECE_LENGTH, MAX_PIECES};
+use partial::Partial;
 use std::{collections::BTreeMap, ops::Range};
 
-use super::BLOCK;
+const BITS: u32 = u64::BITS;
+const _: () = assert!(MAX_PIECES <= u32::MAX as u64);
+const _: () = assert!(MAX_PIECE_LENGTH.div_ceil(BLOCK) <= u16::MAX as u64);
 
-// One 4 KiB page covers 512 MiB. The layout limit bounds the map to 8192
-// entries even for writes scattered throughout the entire address space.
-const WORDS: usize = 512;
-const BITS: u64 = u64::BITS as u64;
-
-#[derive(Default)]
+/// The piece bitmap costs at most 256 KiB. Keep block detail only for
+/// pieces with holes. A failed write counts as activity even with no bits.
 pub(super) struct Coverage {
-    pages: BTreeMap<u64, Box<[u64; WORDS]>>,
-}
-
-fn position(block: u64) -> (u64, usize, u64) {
-    let word = block / BITS;
-    (
-        word / WORDS as u64,
-        (word % WORDS as u64) as usize,
-        1 << (block % BITS),
-    )
+    width: u64,
+    total: u64,
+    touched: bool,
+    complete: Box<[u64]>,
+    partial: BTreeMap<u32, Partial>,
 }
 
 impl Coverage {
-    pub(super) fn has_data(&self) -> bool {
-        // Even a page with no live bits records a possible partial write.
-        !self.pages.is_empty()
+    pub(super) fn new(manifest: &FileManifest) -> Self {
+        let words = manifest.piece_count().div_ceil(u64::from(BITS));
+        Self {
+            width: manifest.piece_length(),
+            total: manifest.total_bytes(),
+            touched: false,
+            complete: vec![0; words as usize].into_boxed_slice(),
+            partial: BTreeMap::new(),
+        }
     }
 
-    /// Seek directly to a covered block. Failed writes can leave allocated
-    /// pages empty, and a sparse torrent can skip entire pages.
-    pub(super) fn next_block(&self, from: u64) -> Option<u64> {
-        let (first, index, bit) = position(from);
-        for (&page, words) in self.pages.range(first..) {
-            let start = if page == first { index } else { 0 };
-            for (slot, &word) in words.iter().enumerate().skip(start) {
-                let eligible = if (page, slot) == (first, index) {
-                    word & !(bit - 1)
-                } else {
-                    word
-                };
-                if eligible != 0 {
-                    let word = page.checked_mul(WORDS as u64)?.checked_add(slot as u64)?;
-                    return word
-                        .checked_mul(BITS)?
-                        .checked_add(eligible.trailing_zeros().into());
-                }
+    pub(super) fn reset(&mut self) {
+        self.touched = false;
+        self.complete.fill(0);
+        self.partial.clear();
+    }
+
+    pub(super) fn has_data(&self) -> bool {
+        self.touched
+    }
+
+    /// Search no farther than the first partial piece. The picker must
+    /// still confirm possession before any candidate can be staged.
+    pub(super) fn next_piece(&self, from: u32) -> Option<u32> {
+        let partial = self.partial.range(from..).next().map(|(&piece, _)| piece);
+        let first = (from / BITS) as usize;
+        let stop = partial.map_or(self.complete.len(), |index| (index / BITS) as usize + 1);
+        for slot in first..stop {
+            let mut word = self.complete[slot];
+            if slot == first {
+                word &= u64::MAX << (from % BITS);
+            }
+            if word != 0 {
+                let found = slot as u32 * BITS + word.trailing_zeros();
+                return Some(partial.map_or(found, |index| index.min(found)));
             }
         }
-        None
+        partial
     }
 
-    /// Revoke these blocks before the first byte of them changes. Even a
-    /// failed write leaves their page allocated as evidence.
-    pub(super) fn revoke(&mut self, blocks: Range<u64>) {
-        for block in blocks {
-            let (word, bit) = self.word(block);
-            *word &= !bit;
-        }
-    }
-
-    /// Only call once every byte of these blocks has been transferred.
-    pub(super) fn grant(&mut self, blocks: Range<u64>) {
-        for block in blocks {
-            let (word, bit) = self.word(block);
-            *word |= bit;
-        }
-    }
-
-    fn word(&mut self, block: u64) -> (&mut u64, u64) {
-        let (page, index, bit) = position(block);
-        let words = self
-            .pages
-            .entry(page)
-            .or_insert_with(|| Box::new([0; WORDS]));
-        (&mut words[index], bit)
+    /// Routes has already checked this nonempty, single-piece span.
+    /// Every piece owns a new block grid, including sub-block pieces.
+    fn blocks(&self, bytes: Range<u64>, include_tail: bool) -> (u32, Range<u16>) {
+        debug_assert!(bytes.start < bytes.end && bytes.end <= self.total);
+        let piece = bytes.start / self.width;
+        let origin = piece * self.width;
+        let end = bytes.end - origin;
+        debug_assert!(end <= self.width);
+        let first = (bytes.start - origin) / BLOCK;
+        let last = if include_tail {
+            end.div_ceil(BLOCK)
+        } else {
+            end / BLOCK
+        };
+        (piece as u32, first as u16..last as u16)
     }
 
     pub(super) fn includes(&self, bytes: Range<u64>) -> bool {
-        (bytes.start / BLOCK..bytes.end.div_ceil(BLOCK)).all(|block| {
-            let (page, index, bit) = position(block);
-            self.pages
-                .get(&page)
-                .is_some_and(|words| words[index] & bit != 0)
-        })
+        let (piece, blocks) = self.blocks(bytes, true);
+        self.complete[(piece / BITS) as usize] & (1 << (piece % BITS)) != 0
+            || self.partial.get(&piece).is_some_and(|p| p.includes(blocks))
+    }
+
+    /// Revoke all touched blocks before attempting the first physical byte.
+    pub(super) fn revoke(&mut self, bytes: Range<u64>) {
+        self.touched = true;
+        let (piece, blocks) = self.blocks(bytes, true);
+        self.update(piece, blocks, false);
+    }
+
+    /// At a file boundary, the last shared block still needs the next
+    /// slice. Only the final validated slice may finish a short block.
+    pub(super) fn grant(&mut self, bytes: Range<u64>, last: bool) {
+        self.touched = true;
+        let (piece, blocks) = self.blocks(bytes, last);
+        if !blocks.is_empty() {
+            self.update(piece, blocks, true);
+        }
+    }
+
+    fn update(&mut self, piece: u32, blocks: Range<u16>, grant: bool) {
+        let length = self.width.min(self.total - self.width * u64::from(piece));
+        let limit = length.div_ceil(BLOCK) as u16;
+        let word = &mut self.complete[(piece / BITS) as usize];
+        let bit = 1 << (piece % BITS);
+        let was_full = *word & bit != 0;
+        if was_full && grant {
+            return;
+        }
+        if !grant && !was_full && !self.partial.contains_key(&piece) {
+            return;
+        }
+        *word &= !bit;
+        let covered = if blocks == (0..limit) {
+            if grant { limit } else { 0 }
+        } else {
+            self.partial
+                .entry(piece)
+                .or_insert_with(|| Partial::new(was_full, limit))
+                .update(blocks, grant, limit)
+        };
+        if covered == 0 || covered == limit {
+            self.partial.remove(&piece);
+            if covered == limit {
+                *word |= bit;
+            }
+        }
     }
 }

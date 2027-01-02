@@ -25,18 +25,20 @@ pub use admission::{
 pub use alert::{AlertPage, NativeAlert};
 pub use bencode::{Bencode, BencodeError};
 pub use discovery::{
-    DiscoveryReply, DiscoverySession, DiscoveryStatus, MAX_DHT_BOOTSTRAP, MAX_DHT_PEERS,
-    MAX_DHT_TOPICS,
+    DiscoveryGrant, DiscoveryMode, DiscoveryReply, DiscoverySession, DiscoveryStatus,
+    MAX_DHT_BOOTSTRAP, MAX_DHT_PEERS, MAX_DHT_TOPICS,
 };
 pub use error::NativeError;
+pub use ffi::torrent::BlockProof;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use multicast::{restrict_multicast_v4, verify_multicast_v4};
 #[cfg(windows)]
 pub use multicast_windows::MulticastV4;
 pub use session::NativeSession;
 pub use torrent::{
-    DiskRequest, DiskStats, DiskWaiter, Ingest, ListenerPolicy, MAX_READ_BYTES, MAX_READ_REQUESTS,
-    PeerAdmission, PeerOrigin, Priorities, SwarmStatus, TorrentFile, TorrentHashes, TorrentLayout,
-    TorrentMetainfo, TorrentSession, TorrentSlot, TrackerIdentity, TrackerPolicy, TrackerRoute,
-    TransferCounts, Transport, inspect_metainfo, tracker_peer_allowed,
+    ConnectedPeer, DiskRequest, DiskStats, DiskWaiter, Ingest, ListenerPolicy, MAX_READ_BYTES,
+    MAX_READ_REQUESTS, PeerAdmission, PeerOrigin, Priorities, SwarmStatus, TorrentFile,
+    TorrentHashes, TorrentLayout, TorrentMetainfo, TorrentSession, TorrentSlot, TrackerIdentity,
+    TrackerPolicy, TrackerRoute, TransferCounts, Transport, V2Piece, inspect_metainfo,
+    tracker_peer_allowed, verify_piece,
 };

@@ -67,6 +67,10 @@ fn policy_separates_partial_uploads_complete_seeds_and_unproven_ratios() {
             (Always(SharingGoal::MANUAL_STOP), false),
         ] {
             assert_eq!(policy.permits(&initial(), completion), permitted);
+            assert_eq!(
+                policy.permits_totals(initial().totals(), completion),
+                permitted
+            );
         }
     }
     let lower = initial().restart_with_gap(sample(2, 0, 0, 0)).expect("gap");
@@ -77,10 +81,12 @@ fn policy_separates_partial_uploads_complete_seeds_and_unproven_ratios() {
     let hours = SharingCondition::ActiveMillis(10);
     let blocked = Always(SharingGoal::all(&[hours, ratio]).expect("both"));
     assert!(!blocked.permits(&lower, Incomplete));
+    assert!(!blocked.permits_totals(lower.totals(), Incomplete));
     let goal = Always(SharingGoal::any(&[hours]).expect("time"));
     assert!(goal.permits(&lower, AllVerified));
     let later = lower.observe_meter(sample(2, 30, 0, 0), 10).expect("time");
     assert!(!goal.permits(&later, AllVerified));
+    assert!(!goal.permits_totals(later.totals(), AllVerified));
 }
 
 #[test]

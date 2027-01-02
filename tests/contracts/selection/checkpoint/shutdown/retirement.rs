@@ -1,6 +1,8 @@
 //! A successful handoff changes only the execution. A missing statement,
 //! a stale session or a live file handle must leave its claim intact.
 
+#[path = "retirement/contention.rs"]
+mod contention;
 #[path = "retirement/exit.rs"]
 mod exit;
 #[path = "retirement/released.rs"]

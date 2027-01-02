@@ -34,9 +34,10 @@ pub enum GroupClosure<W> {
     Closed(ClosedGroup),
 }
 
-/// A single writer owns up to [super::MAX_TARGETS] base descriptors and one
-/// selected group until explicit close. Drop abandons both without reporting
-/// flush errors. Only the original pins transfer bytes, synchronously.
+/// A writer holds the directory guard through close. Base and selected files
+/// share a window of at most [super::OPEN_FILES] hot descriptors. Reopen only
+/// after checking identity, ownership and link count. Sync before eviction.
+/// A failed sync keeps the handle. Drop abandons unreported flush errors.
 /// Early writeback may flush one independently verified handle at a time.
 /// Drain it before a full flush, switching groups or retiring the writer.
 /// A failed early flush requires inspection before reusing the files.
@@ -49,14 +50,15 @@ pub trait ManagedWrite: Send + 'static {
     /// The only group transferable to this kind of writer.
     type Payload: ManagedPayload;
 
-    /// Number of actual base pins, excluding the separate payload group.
+    /// Number of base members, including closed ones, excluding the payload group.
     fn base_count(&self) -> usize;
 
     /// Whether this zero-based base ordinal is pinned for boundary bytes.
     fn has_boundary(&self, index: usize) -> bool;
 
-    /// Local descriptor custody only. Also fence pending transfers and
-    /// outstanding jobs before reporting a restored writer clean.
+    /// Whether a payload selection is installed. A failed detach or sync may
+    /// retain handles until retirement without granting transfer authority.
+    /// Also fence pending transfers and jobs before reporting a clean writer.
     fn has_payloads(&self) -> bool;
 
     /// Audit the original base and installed group without I/O on their
@@ -119,9 +121,9 @@ pub trait ManagedWrite: Send + 'static {
     /// as [Self::invalidate_payload_audit]. No ownership changes.
     fn invalidate_boundary_audit(&mut self, _index: usize) {}
 
-    /// Read EOF on the installed payload descriptor without resolving its
-    /// name. Audit the pins after collecting lengths and before declaring
-    /// any piece missing. None requires a read. On error keep the cursor.
+    /// Read EOF, checking identity at the original name if reopening. A
+    /// reservation without a created file has length zero. Audit the group
+    /// before declaring a missing piece. None requires a read. On error keep the cursor.
     fn payload_length(&self, _file_id: FileId) -> Result<Option<u64>, StoreFailure> {
         Ok(None)
     }
@@ -175,8 +177,11 @@ pub trait ManagedWrite: Send + 'static {
         self.flush()
     }
 
-    /// Flush and audit all pins without releasing them. A failed flush
-    /// cannot establish durable coverage for a checkpoint. An unavailable
+    /// Audit the directory and every member written since the last seal,
+    /// including evicted and early-synced members. Sync outstanding writes.
+    /// Keep the single-link guard on all held descriptors. Full membership
+    /// audits remain mandatory on pause, check_pins and retirement.
+    /// A failed flush cannot establish durable coverage for a checkpoint. An unavailable
     /// audit may be retried on the same paused writer. Report uncertain
     /// syncs as for [Self::sync_pins], never as an unavailable path.
     fn flush(&mut self) -> Result<(), StoreFailure>;

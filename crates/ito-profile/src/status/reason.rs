@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::{
+    CreationStage, Projection,
     announce::AnnounceResult,
     coordinator::{Parked, Report},
     session::{Hold, Local, Observation, RouteFact},
@@ -10,51 +11,93 @@ use crate::{
 use ito_domain::{Creation, SelectionStatus, Task};
 use std::time::Instant;
 
+mod recorded;
 #[cfg(test)]
 mod tests;
+use recorded::{resting, waiting};
 
 pub(super) fn status(task: &Task, report: Report, now: Instant) -> TaskStatus {
-    let (status, sampled) = project(task, report, now);
-    recent::with_current_traffic(status, sampled, now)
-}
-
-pub(super) fn project(task: &Task, report: Report, now: Instant) -> (TaskStatus, Option<Instant>) {
     let mut status = TaskStatus {
         activity: Activity::Starting,
+        network: None,
+        listening: Listening::Off,
         discovery: Discovery::Off,
-        verified: task.progress().map(Into::into),
+        authenticating: false,
+        sampled: None,
+        pex: false,
+        families: None,
+        verified: report
+            .sample(task)
+            .map(|sample| sample.progress)
+            .or_else(|| task.progress())
+            .map(Into::into),
         traffic: None,
+        sharing: SharingView {
+            totals: report.sample(task).map(|sample| sample.totals),
+            ..SharingView::default()
+        },
     };
     status.activity = match report {
-        Report::Idle => inactive(task),
-        Report::Retained(verified) => {
-            status.verified = Some(verified);
-            inactive(task)
+        Report::Idle | Report::Retained(_) => inactive(task),
+        Report::Checking(checked) => {
+            if task.recheck_requested() && task.direct_playback().is_some() {
+                Activity::Checking(checked)
+            } else {
+                inactive(task)
+            }
         }
         Report::LostWorker => Activity::Blocked(TaskBlocker::Worker),
-        Report::Waiting(cause) => waiting(task, cause),
+        Report::Waiting(cause) => waiting(task.desired(), cause),
         Report::Live(hold, route, observation) => {
             if observation.execution != task.execution().id {
                 status.activity =
                     local_reason(task, hold).map_or_else(|| inactive(task), Activity::Blocked);
-                return (status, None);
+                return status;
             }
-            if task.desired() == Desired::Run {
-                status.discovery = discovery(route, now);
+            if task.desired() == Desired::Run
+                && task.confirmed_selection().is_some()
+                && !task.rechecking()
+            {
+                status.network = observation.network;
+                if status.network.is_some() {
+                    status.listening = observation.listening;
+                    status.families = observation.families;
+                }
+                if status
+                    .network
+                    .is_some_and(|review| review.settings().capabilities().uses_peer_budget())
+                    || matches!(route, RouteFact::Active(Some(_)))
+                {
+                    status.authenticating = matches!(
+                        route,
+                        RouteFact::Active(Some(AnnounceResult::Authenticating))
+                    );
+                    status.discovery = if let Some(review) = status.network
+                        && (status.authenticating
+                            || (route == RouteFact::Active(None)
+                                && !crate::session::trackers(review.settings().capabilities())))
+                    {
+                        discovery::waiting(review)
+                    } else {
+                        discovery(route, now)
+                    };
+                }
             }
-            status.verified = observation
-                .flow
-                .as_ref()
-                .and_then(|flow| flow.verified(task))
-                .or(status.verified);
             let current = observation.flow.as_ref().filter(|flow| flow.current(task));
             status.traffic = current.map(|flow| flow.traffic());
-            let sampled = current.map(|flow| flow.at);
+            if observation.sharing && current.is_some() && status.sharing.totals.is_some() {
+                status.sharing.state = UploadState::Active;
+            }
+            status.sampled = current.map(|flow| flow.at);
+            status.pex = current
+                .zip(status.network)
+                .is_some_and(|(flow, review)| flow.negotiated(review));
             status.activity = live(task, hold, route, observation);
-            return (status, sampled);
+            recent::expire(&mut status, now);
+            return status;
         }
     };
-    (status, None)
+    status
 }
 
 fn inactive(task: &Task) -> Activity {
@@ -68,53 +111,25 @@ fn inactive(task: &Task) -> Activity {
             TaskBlocker::Frozen
         });
     }
-    match task.desired() {
-        Desired::Removed => Activity::Stopping,
-        Desired::Paused => match task.creation() {
-            Creation::Ready | Creation::Rejected(..) => Activity::Idle,
-            Creation::Dispatching(_)
-            | Creation::Uncertain(_)
-            | Creation::Bound(..)
-            | Creation::Superseded
-            | Creation::Quarantined { .. } => Activity::Stopping,
-        },
-        Desired::Run if task.selection().is_none() => Activity::Blocked(TaskBlocker::Selection),
-        Desired::Run
-            if task.creation() == Creation::Ready
-                && task.completion().is_some_and(Completion::wanted_complete) =>
-        {
-            Activity::Idle
-        }
-        Desired::Run => Activity::Starting,
+    if task.recheck_requested() {
+        return Activity::Starting;
     }
-}
-
-fn waiting(task: &Task, cause: Parked) -> Activity {
-    Activity::Blocked(match cause {
-        Parked::Capacity => return Activity::Waiting(WaitReason::Capacity),
-        Parked::Retry | Parked::Recheck { .. } => return Activity::Waiting(WaitReason::Retry),
-        Parked::Files => TaskBlocker::Files,
-        Parked::Damaged => TaskBlocker::Damaged,
-        Parked::Space => TaskBlocker::DiskFull,
-        Parked::Survey => TaskBlocker::Restore,
-        Parked::Frozen => TaskBlocker::Frozen,
-        Parked::NoMetainfo => TaskBlocker::MissingMetainfo,
-        Parked::NoSelection => TaskBlocker::Selection,
-        Parked::ExitRequired => TaskBlocker::ExitProof,
-        Parked::Unavailable => TaskBlocker::Backend,
-        Parked::Failed(
-            ProfileError::Storage(StoreFailure::Busy | StoreFailure::StalePlan)
-            | ProfileError::Driver(ito_libtorrent::DriverError::Pending),
-        ) => {
-            return Activity::Waiting(WaitReason::Retry);
-        }
-        Parked::Failed(error) => TaskBlocker::after_failure(task.desired(), error),
-    })
+    resting(
+        task.desired(),
+        task.creation().into(),
+        task.selection(),
+        task.completion(),
+    )
 }
 
 fn live(task: &Task, hold: Hold, route: RouteFact, observation: Observation) -> Activity {
     if let Some(blocker) = local_reason(task, hold) {
         return Activity::Blocked(blocker);
+    }
+    if task.recheck_requested()
+        && let Some(checked) = observation.checking
+    {
+        return Activity::Checking(checked);
     }
     match task.desired() {
         Desired::Removed => return Activity::Stopping,
@@ -164,6 +179,7 @@ fn discovery(route: RouteFact, now: Instant) -> Discovery {
         RouteFact::Unconfirmed | RouteFact::Restricted | RouteFact::Pending => Discovery::Off,
         RouteFact::Active(None) => Discovery::Active,
         RouteFact::Active(Some(result)) => match result {
+            AnnounceResult::Authenticating => Discovery::Waiting(std::time::Duration::ZERO),
             AnnounceResult::Keys => Discovery::Failed(DiscoveryIssue::Keys),
             AnnounceResult::Trust => Discovery::Failed(DiscoveryIssue::Trust),
             AnnounceResult::Failed => Discovery::Failed(DiscoveryIssue::Site),

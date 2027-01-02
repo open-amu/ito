@@ -2,8 +2,8 @@
 //! replaced it. A snapshot must retain the answer after replay expires.
 
 use super::*;
-use ito_domain::{Completion, SelectionProgress};
-use ito_ports::watch::{Filter, Retention, StatusKey};
+use ito_domain::{Completion, FileProgress, SelectionProgress};
+use ito_ports::watch::{Filter, Retention, StatusKey, VisibleStatus};
 use ito_runtime::{PickerSample, ServiceError, VerifiedBytes, Watch};
 use std::num::NonZeroU16;
 
@@ -23,12 +23,12 @@ fn a_new_seal_excludes_a_buffered_status_even_without_an_intent_or_writer_change
     let buffered = StatusKey::from(&before);
     let scope = trial.client.scope;
     let watch = Watch::new(host.store.as_ref());
-    let cursor = watch
+    let initial = watch
         .snapshot(scope, Filter::Task(buffered.task))
         .expect("snapshot")
         .into_view(scope)
-        .expect("one task")
-        .cursor();
+        .expect("one task");
+    let cursor = initial.cursor();
     let mut stream = watch
         .subscribe(scope, cursor, NonZeroU16::MIN)
         .expect("subscribe");
@@ -36,7 +36,10 @@ fn a_new_seal_excludes_a_buffered_status_even_without_an_intent_or_writer_change
     assert_eq!(sample.progress.verified_bytes(), 4);
     assert_eq!(
         stream.visible_statuses(scope, &[buffered]),
-        Ok(vec![buffered])
+        Ok(vec![VisibleStatus {
+            key: buffered,
+            record: initial.rows()[0].clone(),
+        }])
     );
 
     // The checkpoint committed before the worker published a replacement
@@ -51,16 +54,22 @@ fn a_new_seal_excludes_a_buffered_status_even_without_an_intent_or_writer_change
     assert_eq!(stream.poll_batch(scope, Duration::ZERO), Ok(true));
     assert_eq!(stream.visible_statuses(scope, &[buffered]), Ok(Vec::new()));
     let fresh = StatusKey::from(&after);
-    assert_eq!(
-        stream.visible_statuses(scope, &[fresh, buffered]),
-        Ok(vec![fresh])
-    );
+    let statuses = stream
+        .visible_statuses(scope, &[fresh, buffered])
+        .expect("visible seal");
     let batch = stream
         .latest_batch(scope)
         .expect("authorized")
         .expect("seal");
     assert_eq!(batch.changes()[0].revision, after.revision());
     assert_eq!(batch.changes()[0].progress, Some(sealed.progress));
+    assert_eq!(
+        statuses,
+        [VisibleStatus {
+            key: fresh,
+            record: batch.changes()[0].clone(),
+        }]
+    );
     assert_eq!(stream.last_applied(), cursor);
 }
 
@@ -202,8 +211,25 @@ fn only_a_new_complete_observation_forces_a_running_seal_inside_the_periodic_int
     let sample = |completion, bytes| PickerSample {
         serial: trial.snapshot().checkpoint_serial(),
         progress: SelectionProgress::new(completion, bytes, 5).expect("coverage"),
-        downloaded_bytes: 5,
-        uploaded_bytes: 0,
+        files: [FileProgress {
+            file_id: file(7),
+            verified_bytes: Some(bytes),
+        }]
+        .into(),
+        totals: ito_domain::SharingStats::rebuild(
+            ito_domain::SharingSample {
+                binding,
+                monotonic_ms: 1,
+                downloaded_bytes: 5,
+                uploaded_bytes: 0,
+            },
+            5,
+            0,
+            0,
+            Default::default(),
+        )
+        .expect("first sample")
+        .totals(),
         needs_recheck: false,
     };
     assert_eq!(
@@ -249,13 +275,26 @@ fn a_newly_complete_observation_reports_only_the_fenced_picker_and_its_counters(
     let sample = worker.record_completion(trial.binding).expect("seal");
     assert_eq!(sample.progress.completion(), Completion::Incomplete);
     assert_eq!(
+        &*sample.files,
+        &[FileProgress {
+            file_id: file(7),
+            verified_bytes: Some(1)
+        }]
+    );
+    assert_eq!(
         VerifiedBytes::from(sample.progress),
         VerifiedBytes {
             bytes: 1,
             wanted: 5
         }
     );
-    assert_eq!((sample.downloaded_bytes, sample.uploaded_bytes), (19, 7));
+    assert_eq!(
+        (
+            sample.totals.downloaded_bytes(),
+            sample.totals.uploaded_bytes()
+        ),
+        (19, 7)
+    );
     assert!(sample.needs_recheck);
     assert_eq!(driver.calls(), 2);
     assert_eq!(trial.snapshot().completion(), Some(Completion::Incomplete));
@@ -280,9 +319,9 @@ fn inherited_traffic_and_shared_pieces_are_counted_once_across_a_handoff() {
         &clock,
     );
     for _ in 0..6 {
-        assert_eq!(worker.recheck(binding), Ok(false));
+        assert_eq!(worker.recheck(binding, None), Ok(false));
     }
-    assert_eq!(worker.recheck(binding), Ok(true));
+    assert_eq!(worker.recheck(binding, None), Ok(true));
     let task = trial.snapshot();
     clock.set(100);
     picker.observation.set(Some((7, 3)));
@@ -298,10 +337,10 @@ fn inherited_traffic_and_shared_pieces_are_counted_once_across_a_handoff() {
         }
     );
     assert_eq!(
-        sample.downloaded_bytes,
+        sample.totals.downloaded_bytes(),
         saved.stats().downloaded_bytes() + 7
     );
-    assert_eq!(sample.uploaded_bytes, 3);
+    assert_eq!(sample.totals.uploaded_bytes(), 3);
     assert!(!sample.needs_recheck);
     assert_eq!(trial.snapshot(), task);
 }
@@ -328,7 +367,7 @@ fn an_empty_choice_counts_nothing_and_boundary_padding_counts_only_once() {
         ],
     )
     .expect("seven pieces");
-    for (files, expected, completion) in [
+    for (files, expected, completion, counts) in [
         (
             vec![file(9)],
             VerifiedBytes {
@@ -336,6 +375,7 @@ fn an_empty_choice_counts_nothing_and_boundary_padding_counts_only_once() {
                 wanted: 0,
             },
             Completion::WantedOnly,
+            vec![(file(9), Some(0))],
         ),
         (
             vec![file(5), file(6), file(7), file(2)],
@@ -344,6 +384,12 @@ fn an_empty_choice_counts_nothing_and_boundary_padding_counts_only_once() {
                 wanted: 9,
             },
             Completion::Incomplete,
+            vec![
+                (file(2), Some(1)),
+                (file(5), Some(1)),
+                (file(6), Some(1)),
+                (file(7), Some(0)),
+            ],
         ),
     ] {
         let trial = Trial::new();
@@ -372,6 +418,13 @@ fn an_empty_choice_counts_nothing_and_boundary_padding_counts_only_once() {
             .expect("observation");
         assert_eq!(VerifiedBytes::from(sample.progress), expected);
         assert_eq!(sample.progress.completion(), completion);
+        assert!(
+            sample
+                .files
+                .iter()
+                .map(|row| (row.file_id, row.verified_bytes))
+                .eq(counts)
+        );
     }
 }
 

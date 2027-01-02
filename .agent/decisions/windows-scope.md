@@ -83,11 +83,13 @@ diagnostics with fresh files, identical block contents and alternating order.
 The [Windows process counters](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters)
 include non-file transfers. They cannot establish physical write amplification.
 
-**Native CI** (2026-12-25). Use separate release and address jobs. A single
+**Native CI** (revised 2027-01-02). Split Release by [measured time](../evidence/parallel-ci.md).
+Keep the file checks with workspace tests and run contracts on a separate machine.
+Each job builds and audits its own binaries with a separate object cache. A single
 [matrix result](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#needs-context)
-cannot tell the gate which mode ran. Require each file step separately on release.
-The [gate](../../tools/native/gate.py) derives the address requirement from the event
-and ref, independently of the job guard. The two jobs share no compiler cache key.
+cannot identify a missing suite. The [gate](../../tools/native/gate.py) requires both
+results and each file step. On manual runs and pushes to main it requires two independent ASan results
+for the same Windows scope. A single instrumented run exhausted 90 minutes before the peer contracts.
 
 Keep LF from checkout through submodule verification. Pinned changes match bytes.
 [CMake](https://cmake.org/cmake/help/latest/envvar/CMAKE_LANG_COMPILER_LAUNCHER.html)

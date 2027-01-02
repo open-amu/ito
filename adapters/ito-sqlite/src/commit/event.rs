@@ -24,7 +24,14 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
     let sequence = NonZeroU64::new(u64::try_from(seq)?).ok_or(StoreError::Corrupt)?;
     let projection = Projection::from_task(plan.next(), sequence);
     let kind = match plan.write() {
-        Write::Create(_) => "create",
+        Write::Create(..) => "create",
+        Write::ConfigureTask(_, ito_ports::acceptance::TaskSetting::Sharing(_)) => {
+            "configure_sharing"
+        }
+        Write::ConfigureTask(..) => "configure_task",
+        Write::Recheck(_) => "recheck",
+        Write::FinishRecheck => "rechecked",
+        Write::ReplaceMissing => "replace_missing",
         Write::Pause(_) => "pause",
         Write::Resume(_) => "resume",
         Write::Select(..) => "select",
@@ -38,7 +45,7 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         Write::NotApplied(_) => "not_applied",
         Write::Quarantine { .. } => "quarantine",
         Write::HistoricalWriter(..) => "historical_writer",
-        Write::Checkpoint(_) => "checkpoint",
+        Write::Checkpoint(_) | Write::InvalidateCompletion(_) => "checkpoint",
         Write::Sharing(_, directive) => match directive {
             ito_ports::sharing::SharingDirective::Configure(_) => "sharing_configured",
             ito_ports::sharing::SharingDirective::Authorize(_, action) => {
@@ -77,11 +84,14 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
         .progress
         .map(crate::projection::completion::encode)
         .transpose()?;
+    let setting_digest = matches!(plan.write(), Write::ConfigureTask(..))
+        .then(|| crate::watch::setting_digest(&projection))
+        .transpose()?;
     let inserted = db.execute(
         "INSERT INTO events(seq,task_id,revision,control_version,kind,desired,creation,frozen,
                             paused,released,manifest_id,selection_version,selection_status,
-                            latest_selection_version,rejected_version,completion,verified_bytes,wanted_bytes)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+                            latest_selection_version,rejected_version,completion,verified_bytes,wanted_bytes,recheck_requested,setting_digest)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
         params![
             seq,
             projection.task.get(),
@@ -103,6 +113,8 @@ pub(super) fn append(db: &Connection, plan: &CommitPlan, seq: i64) -> Result<()>
             progress.map(|(label, ..)| label),
             progress.map(|(_, verified, _)| verified),
             progress.map(|(_, _, wanted)| wanted),
+            projection.recheck_requested,
+            setting_digest,
         ],
     )?;
     if inserted != 1 {

@@ -54,8 +54,10 @@ fn a_killed_selection_issuer_leaves_one_inspectable_change_and_no_old_read() {
         .expect("retained");
     assert_eq!(t.settle().piece, PieceState::Idle);
     let old = PieceRequest {
+        file: initial.files()[0],
         binding,
         selection: initial.key(),
+        range: None,
         read_id: ReadId::new(1).expect("waiting"),
         index: 1,
     };
@@ -74,7 +76,7 @@ fn a_killed_selection_issuer_leaves_one_inspectable_change_and_no_old_read() {
     let receipt = t
         .host
         .files(&t.root)
-        .select(request, input.clone())
+        .select(request.clone(), input.clone())
         .expect("reserve");
     t.host
         .service

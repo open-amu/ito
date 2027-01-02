@@ -5,6 +5,7 @@ use super::{
     NetworkCapabilities, NetworkCapability, Registration, Session, Source, SourcePrivacy,
     TorrentSlot,
 };
+use crate::backend::admission_metadata;
 
 impl Mode {
     pub(in crate::backend) fn tracked(self) -> bool {
@@ -21,7 +22,11 @@ impl Mode {
 }
 
 impl<W: ManagedWrite> Libtorrent<W> {
-    /// Reserve a closed worker for authenticated public v1 or hybrid metainfo.
+    pub(in crate::backend) fn registering(&self) -> Result<bool, DriverError> {
+        self.call(|owner| !owner.shutdown.fenced() && owner.lifetime.registering())
+    }
+
+    /// Reserve a closed worker for authenticated public v1, v2 or hybrid metainfo.
     /// No peer is admitted until selection and route are independently observed.
     pub fn with_trackers(
         session: Session,
@@ -31,9 +36,8 @@ impl<W: ManagedWrite> Libtorrent<W> {
         metadata: Vec<u8>,
         queue_limit: usize,
     ) -> Result<Self, DriverError> {
-        if !(1..=1024).contains(&queue_limit) || !ito_lt_sys::validate_tracker_metainfo(&metadata) {
-            return Err(DriverError::Invalid);
-        }
+        let metadata =
+            admission_metadata(metadata, queue_limit, ito_lt_sys::validate_tracker_metainfo)?;
         let slot = TorrentSlot::reserve_trackers(queue_limit)?;
         Self::spawn(
             session,
@@ -57,9 +61,8 @@ impl<W: ManagedWrite> Libtorrent<W> {
         metadata: Vec<u8>,
         queue_limit: usize,
     ) -> Result<Self, DriverError> {
-        if !(1..=1024).contains(&queue_limit) || !ito_lt_sys::validate_private_metainfo(&metadata) {
-            return Err(DriverError::Invalid);
-        }
+        let metadata =
+            admission_metadata(metadata, queue_limit, ito_lt_sys::validate_private_metainfo)?;
         let slot = TorrentSlot::reserve_trackers(queue_limit)?;
         Self::spawn(
             session,
@@ -80,7 +83,8 @@ impl<W: ManagedWrite> Libtorrent<W> {
         proxy: ito_ports::network::ProxyEndpoint,
     ) -> Result<Self, DriverError> {
         if !self.mode.tracked()
-            || self.listener.is_some()
+            || self.listener.current().is_some()
+            || !self.registering()?
             || self.discovery.is_some()
             || self.proxy.is_some()
         {
@@ -102,6 +106,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
     pub fn site_capabilities() -> NetworkCapabilities {
         [
             NetworkCapability::OutboundTcp,
+            NetworkCapability::Ipv6,
             NetworkCapability::HttpsTracker,
         ]
         .into()
@@ -109,7 +114,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
 
     /// The host contacts each approved tracker outside the native owner.
     pub fn tracker_capabilities() -> NetworkCapabilities {
-        use NetworkCapability::{HttpTracker, HttpsTracker, OutboundTcp, UdpTracker};
-        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker].into()
+        use NetworkCapability::{HttpTracker, HttpsTracker, Ipv6, OutboundTcp, UdpTracker};
+        [OutboundTcp, Ipv6, HttpTracker, HttpsTracker, UdpTracker].into()
     }
 }

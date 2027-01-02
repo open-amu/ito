@@ -50,41 +50,56 @@ def endpoint(address):
     return listener
 
 
-def trial(bench, address, mode):
+def trial(bench, address, mode, count=workload.COUNT):
     with tempfile.TemporaryDirectory(prefix="ito-profile-") as directory, \
             measured(bench, Path(directory) / "client") as child, \
             endpoint(address) as tracker, endpoint(address) as seed:
         work = Path(directory) / "client"
-        topic = workload.torrent(work / "sample.torrent")
+        topic = workload.torrent(work / "sample.torrent", count)
         send(child, f"{mode}\n{tracker.getsockname()[1]}\n".encode())
         peer = workload.announce(tracker, seed.getsockname()[1], topic)
         client, _ = seed.accept()
         with client:
-            start = workload.supply(client, topic, peer, lambda: counters(child.pid))
+            start = workload.supply(client, topic, peer, lambda: counters(child.pid), count)
             require(message(child, time.monotonic() + 30) == b"verified 0", "missing completion")
             end = counters(child.pid)
             send(child, b"next\n")
             finish(child, time.monotonic() + 45)
-        workload.verify(work)
+        workload.verify(work, count, managed=mode != "manual")
         values = {key: end[key] - start[key] for key in start}
         require(min(values.values()) >= 0, "backwards counters")
-        return dict(mode=mode, valid=True, bytes=workload.LENGTH, elapsed_ns=values.pop("timestamp_ns"), **values)
+        return dict(mode=mode, valid=True, bytes=count * workload.PIECE, elapsed_ns=values.pop("timestamp_ns"), **values)
 
 
-def compare(bench):
+SHARES = ("limited", "managed", "managed", "limited") * 2
+PIECES = 32
+
+
+def rates(samples):
+    require(tuple(row["mode"] for row in samples) == SHARES, "unbalanced budget comparison")
+    require(all(row["valid"] and row["bytes"] == PIECES * workload.PIECE
+                and row["elapsed_ns"] * workload.RATE >= row["bytes"] * 10**9 for row in samples),
+            "invalid budget sample")
+    return {mode: statistics.median(row["bytes"] * 1e9 / row["elapsed_ns"] for row in samples
+                                    if row["mode"] == mode) for mode in ("managed", "limited")}
+
+
+def compare(bench, *, shares=False):
     sys.path.append(str(ROOT / "tools/native"))
     from wan_isolation import ADDRESS, verify_target
     verify_target()
     os.environ["ITO_ISOLATED_WAN"] = "1"
     samples = []
-    for mode in ORDER:
+    order = SHARES if shares else ORDER
+    for mode in order:
         try:
-            row = trial(bench, ADDRESS, mode)
+            row = trial(bench, ADDRESS, mode, PIECES if shares else workload.COUNT)
             verify_target()
         except Exception:
             print(json.dumps(dict(mode=mode, valid=False, diagnostic_only=True)), flush=True)
             raise
         samples.append(row)
         print(json.dumps(dict(row, diagnostic_only=True)), flush=True)
+    result = dict(bytes_per_second=rates(samples), limit_bytes_per_second=8 << 20) if shares else summary(samples)
     print(json.dumps(dict(diagnostic_only=True, platform=sys.platform, arch=platform.machine(),
-                          pairs=len(ORDER) // 2, paced_bytes_s=workload.RATE, **summary(samples))), flush=True)
+                          pairs=len(order) // 2, paced_bytes_s=workload.RATE, **result)), flush=True)

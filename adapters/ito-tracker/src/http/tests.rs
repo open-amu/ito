@@ -57,6 +57,19 @@ fn accepting_ipv6_candidates_does_not_publish_a_local_address_to_the_tracker() {
 }
 
 #[test]
+fn equivalent_request_targets_produce_the_same_bytes_but_personal_queries_stay_distinct() {
+    let bytes = |url| {
+        let origin = Endpoint::parse(url, Http).expect("origin");
+        request::encode(&origin, &sample(Http)).expect("request")
+    };
+    let first = bytes("http://host.invalid/?opaque=One");
+    assert!(first == bytes("HTTP://host.invalid?opaque=One"));
+    assert!(first == bytes("http://host.invalid/?opaque=One&"));
+    assert!(first != bytes("http://host.invalid/?opaque=one"));
+    assert!(bytes("http://host.invalid") == bytes("http://host.invalid/?"));
+}
+
+#[test]
 fn byte_exact_requests_keep_the_original_query_and_default_to_port_zero() {
     for (url, path) in [
         ("http://host.invalid", "/?"),

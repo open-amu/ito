@@ -15,20 +15,20 @@ use crate::Result;
 #[cfg(test)]
 mod tests;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const ABSENT: Errno = Errno::NODATA;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const ABSENT: Errno = Errno::NOATTR;
 
-fn attribute(kind: StampKind) -> &'static str {
+pub(super) fn attribute(kind: StampKind) -> &'static str {
     match kind {
         StampKind::Root => "user.ito.root.v1",
         StampKind::Artifact => "user.ito.artifact.v1",
     }
 }
 
-pub(crate) fn check_stamp_support(root: &File) -> Result<()> {
-    check_probe(fgetxattr_query(root, attribute(StampKind::Artifact)))
+pub(crate) fn check_stamp_absent(file: &File, kind: StampKind) -> Result<()> {
+    check_probe(fgetxattr_query(file, attribute(kind)))
 }
 
 fn check_probe(result: rustix::io::Result<usize>) -> Result<()> {
@@ -44,10 +44,21 @@ pub(crate) fn create_stamp(file: &File, kind: StampKind, bytes: &[u8]) -> Result
 }
 
 pub(crate) fn read_stamp(file: &File, kind: StampKind, bytes: &mut [u8]) -> Result<()> {
-    let length =
-        fgetxattr(file, attribute(kind), &mut *bytes).map_err(|_| StoreFailure::Unauthorized)?;
+    let length = fgetxattr(file, attribute(kind), &mut *bytes).map_err(stamp_error)?;
     if length != bytes.len() {
         return Err(StoreFailure::Unauthorized);
     }
     Ok(())
+}
+
+// A missing or oversized attribute cannot match the expected stamp.
+// An unreadable attribute proves neither mismatch nor absence.
+fn stamp_error(error: Errno) -> StoreFailure {
+    match error {
+        ABSENT | Errno::RANGE => StoreFailure::Unauthorized,
+        _ => match failure(error) {
+            StoreFailure::Unauthorized => StoreFailure::Unavailable,
+            failure => failure,
+        },
+    }
 }

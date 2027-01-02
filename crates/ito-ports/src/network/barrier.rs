@@ -74,6 +74,11 @@ impl NetworkStatus {
         let Some(record) = &self.latest else {
             return NetworkSettings::CLOSED;
         };
+        // Historical values survive only as physical evidence for withdrawal.
+        // An old publication watermark cannot make their overlap eligible.
+        if !record.action.within_session_budget() {
+            return NetworkSettings::CLOSED;
+        }
         if record.phase == NetworkPhase::Confirmed && self.published >= Some(record.action.sequence)
         {
             record.action.settings()
@@ -89,11 +94,22 @@ impl NetworkStatus {
             return NetworkSettings::CLOSED;
         };
         let old = &previous.action;
+        // An edit never confirms a pending send. Reuse only a range
+        // already published at the same limits, with unchanged authority.
+        if old.control_version != action.control_version {
+            return if previous.phase == NetworkPhase::Confirmed
+                && self.published >= Some(old.sequence)
+                && action.continuous_with(old)
+            {
+                old.settings()
+            } else {
+                NetworkSettings::CLOSED
+            };
+        }
         // Direct candidates are derived from source evidence, not a bit
         // in the settings. A newly eligible source needs its own barrier.
         if (old.effective().explicit_peer_denial().is_some()
             && action.effective().explicit_peer_denial().is_none())
-            || old.control_version != action.control_version
             || action
                 .policy
                 .network_version()
@@ -103,8 +119,15 @@ impl NetworkStatus {
         {
             return NetworkSettings::CLOSED;
         }
-        self.published_settings()
-            .intersect(action.effective().settings())
+        let previous = self.published_settings();
+        let next = action.effective().settings();
+        let overlap = previous.intersect(next);
+        // A bare transport before a peer route could retain installed
+        // limits outside the aggregate reservation during activation.
+        if next.capabilities().uses_peer_budget() && !overlap.capabilities().uses_peer_budget() {
+            return NetworkSettings::CLOSED;
+        }
+        overlap
     }
 }
 

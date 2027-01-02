@@ -24,6 +24,10 @@ class Owner {
     Source source_;
     Observations observations_;
     Selection selection_;
+    // Store exact file flags even for empty and overlapping files. Only
+    // the session owner may replace them after a complete picker check.
+    std::vector<uint8_t> preferred_;
+    std::optional<lt::settings_pack> ordinary_;
     Recheck recheck_;
     Restart restart_;
     Ingest ingest_;
@@ -42,6 +46,22 @@ class Owner {
     bool readback(Priorities& actual);
     void revoke();
     void fail();
+
+    void clear_preferences()
+    {
+        if (!ordinary_) return;
+        // force_recheck retains piece ranks. libtorrent skips rebuilding
+        // them for an unchanged file mask. Restore only promoted ranks
+        // before submitting the next mask, with no file update in flight.
+        auto const& handle = source_.handle();
+        lt::aux::vector<lt::download_priority_t, lt::piece_index_t> ranks(handle.get_piece_priorities());
+        std::replace(ranks.begin(), ranks.end(), Reads::first, lt::default_priority);
+        handle.prioritize_pieces(ranks);
+        backend_->apply_settings(*ordinary_);
+        ordinary_.reset();
+        preferred_.clear();
+        observations_.reads().prefer({});
+    }
 
 public:
     explicit Owner(uint32_t limit, uint16_t port = 0)
@@ -91,14 +111,23 @@ public:
         Priorities actual;
         if (!readback(actual)) return ITO_LT_FAILED;
         if (!source_.known()) return ITO_LT_BUSY;
+        if (!capacity && !files) {
+            // A caller that only learned the length has no authority
+            // to collect against a previously cached snapshot.
+            current_ = false;
+            snapshot = {};
+            snapshot.file_count = static_cast<uint32_t>(actual.size());
+            return ITO_LT_OK;
+        }
         if (actual.size() > capacity) {
             // The readback succeeded but its layout never reached the caller.
             current_ = false;
             return ITO_LT_INVALID;
         }
         auto const& layout = source_.metadata().files();
-        if (ready() && motion_.running() && selection_.confirmed())
-            observations_.reads().advance(source_.handle());
+        if (ready() && selection_.confirmed()
+            && (motion_.running() || (motion_.paused() && restart_.scanning())))
+            observations_.reads().advance(source_.handle(), *backend_, source_.share_metadata(), disk_);
         snapshot = {observations_.loss_epoch(), network_.payload(),
                     static_cast<uint32_t>(layout.piece_length()),
                     static_cast<uint32_t>(layout.num_files()), ready(), motion_.paused(),
@@ -113,11 +142,16 @@ public:
         if (!source_.known()) return ITO_LT_INVALID;
         if (!ready() || !motion_.stable() || selection_.pending() || ingest_.pending()
             || network_.granted()) return ITO_LT_BUSY;
-        auto const result = selection_.submit(source_.handle(), source_.metadata().files(), enabled, count,
-            [&] { observations_.reads().cancel(source_.handle()); });
-        if (result == ITO_LT_OK) restart_.select();
+        auto const result = selection_.submit(source_.handle(), source_.members(), enabled, count,
+            [&] {
+                observations_.reads().cancel(source_.handle());
+                clear_preferences();
+            });
+        if (result == ITO_LT_OK) restart_.select(source_.metadata().num_pieces());
         return result;
     }
+
+    uint32_t preferences(uint8_t const* flags, uint32_t count, uint32_t* matches);
 
     uint32_t start();
     uint32_t pause(bool paused);
@@ -137,9 +171,11 @@ public:
     uint32_t tracker_identity(ito_lt_identity& actual);
     uint32_t poll_pex(ito_pex_page& output);
     uint32_t connect_peers(uint32_t origin, ito_lt_endpoint const* peers, uint32_t count);
+    uint32_t discard_candidates(uint32_t origin);
     uint32_t inspect_transport(ito_lt_transport& actual);
     uint32_t reset();
     uint32_t swarm(ito_lt_swarm& observation);
+    uint32_t connected_peers(ito_lt_connected_peers& page);
     uint32_t set_upload(bool enabled);
 
     enum class Ingress { offline, retained, restart };
@@ -157,15 +193,22 @@ public:
         return ITO_LT_OK;
     }
 
-    uint32_t request_read(uint64_t request, uint32_t index, int deadline)
+    uint32_t request_read(uint64_t request, uint32_t index, uint32_t start, uint32_t length, int deadline)
     {
         if (!source_.contains(index)) return ITO_LT_INVALID;
-        if (!ready() || !motion_.running() || !selection_.confirmed()) return ITO_LT_BUSY;
+        if (!ready() || !selection_.confirmed()) return ITO_LT_BUSY;
+        if (!motion_.running()) {
+            // Never create a deadline for a missing piece while paused.
+            // Only this scan's consumed and verified pieces may be read.
+            uint32_t present = 0;
+            if (!motion_.paused() || !restart_.scanning() || restart_.accepts(index)
+                || have(index, present) != ITO_LT_OK || !present) return ITO_LT_BUSY;
+        }
         auto const piece = lt::piece_index_t{static_cast<int>(index)};
         auto const& files = source_.metadata().files();
         if (!selection_.covers(files, piece)) return ITO_LT_INVALID;
         return observations_.reads().request(source_.handle(), request, piece,
-                                              files.piece_size(piece), deadline);
+                                              files.piece_size(piece), deadline, start, length);
     }
 
     uint32_t cancel_read(uint64_t request)
@@ -176,7 +219,7 @@ public:
 
     uint32_t poll_read(uint64_t request, uint8_t* bytes, uint32_t capacity, uint32_t& length)
     {
-        return observations_.reads().poll(request, bytes, capacity, length, disk_.upload());
+        return observations_.reads().poll(request, bytes, capacity, length, disk_, source_.handle());
     }
 
     uint32_t post()

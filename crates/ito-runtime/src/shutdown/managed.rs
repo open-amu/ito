@@ -147,10 +147,10 @@ impl<
             .checked_mul(size_of::<Writer<'_, F>>())
             .ok_or(StoreFailure::OutOfRange)?;
         for writer in &self.writers {
-            let count = self
+            let header = self
                 .store
-                .target_count(self.history, writer.binding().attempt.execution.task)?;
-            let group = group_bytes(count)?;
+                .manifest_header(self.history, writer.binding().attempt.execution.task)?;
+            let group = group_bytes(header.target_count)?;
             bytes = bytes
                 .checked_add(group)
                 .and_then(|n| n.checked_add(3 * size_of::<ShutdownProof<'_>>()))

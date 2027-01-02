@@ -9,12 +9,14 @@ from changes import affects_native, affects_platform, affects_windows, changed
 
 class SelectionTests(unittest.TestCase):
     def test_every_native_build_input_triggers_the_matrix(self):
-        for path in ("native/ito-lt-sys/vendor/libtorrent", "tools/native/check.py", "tools/ci/remount.sh",
+        for path in ("tools/network/platforms.py", "tools/network/store_ios.py",
+                     "native/ito-lt-sys/vendor/libtorrent", "tools/native/check.py", "tools/ci/remount.sh",
+                     "tools/ci/loop_detach.py",
                      "drivers/ito-libtorrent/src/lib.rs", "tools/check.sh", "tools/check.py",
                      "crates/ito-domain/src/task.rs", "adapters/ito-fs/src/lib.rs",
                      "crates/ito-profile/src/lib.rs", "crates/ito-profile/examples/managed_profile.rs",
                      "tests/contracts/libtorrent/profile.rs",
-                     "limits/bt_session_connections.inc",
+                     "limits/bt_session_slots.inc", "limits/bt_session_connections.inc",
                      "tests/contracts/libtorrent.rs", "tests/contracts/libtorrent/formats.rs",
                      "tests/contracts/libtorrent_peer.rs", "tests/contracts/libtorrent_peer/seed.rs",
                      "tests/faults/checkpoint.rs", "tests/faults/checkpoint/process.rs",
@@ -39,11 +41,12 @@ class SelectionTests(unittest.TestCase):
     def test_every_platform_archive_input_triggers_the_target_checks(self):
         for path in ("adapters/ito-tracker/src/tls.rs", "adapters/ito-credentials/src/windows.rs",
                      "adapters/ito-credentials/examples/system_store/probe.rs",
+                     "adapters/ito-network-sys/src/unix.rs", "adapters/ito-network-sys/src/windows.rs",
                      "adapters/ito-wintrust-sys/Cargo.toml", "adapters/ito-wintrust-sys/src/lib.rs",
                      "adapters/ito-wintrust-sys/build.rs",
                      "adapters/ito-wintrust-sys/third_party/rustls-platform-verifier/windows.rs",
                      "crates/ito-ports/src/sources.rs", "crates/ito-domain/src/network/settings.rs",
-                     "limits/bt_session_connections.inc", "tools/network/platforms.py",
+                     "limits/bt_session_slots.inc", "limits/bt_session_connections.inc", "tools/network/platforms.py",
                      "tools/network/store_android.py", "tools/check.sh", "tools/check.py",
                      ".github/workflows/ci.yml", ".cargo/config.toml",
                      "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
@@ -55,7 +58,7 @@ class SelectionTests(unittest.TestCase):
         for path in ("native/ito-lt-sys/cpp/abi.cpp", "drivers/ito-libtorrent/src/lib.rs",
                      "crates/ito-engine/src/network/tracker.rs", "adapters/ito-fs/src/lib.rs",
                      "adapters/ito-tracker-old/src/lib.rs", "drivers/ito-libtorrent/Cargo.toml",
-                     "adapters/ito-wintrust-sys-old/src/lib.rs",
+                     "adapters/ito-wintrust-sys-old/src/lib.rs", "adapters/ito-network-sys-old/src/lib.rs",
                      "tools/network/smoke.py", "tools/native/check.py"):
             with self.subTest(path=path):
                 self.assertFalse(affects_platform(path))

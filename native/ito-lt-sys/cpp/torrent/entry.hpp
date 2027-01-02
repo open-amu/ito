@@ -6,10 +6,10 @@
 
 namespace ito::native::torrent {
 enum class Entry {
-    load, magnet, inspect, paused, capture, select, pause, start, reset, piece,
-    restart_ready, set_upload, configure_transport, connect_peers, poll_pex,
+    load, magnet, inspect, paused, capture, select, prefer, inspect_preferences, pause, start, reset, piece,
+    restart_ready, set_upload, configure_transport, connect_peers, discard_candidates, poll_pex,
     collect, request_read, cancel_read, poll_read, have, disk_stats, post_stats,
-    poll, complete, inspect_route, inspect_transport, tracker_identity, swarm
+    poll, complete, inspect_route, inspect_transport, tracker_identity, swarm, connected_peers
 };
 
 // Only these operations leave the last playback decision intact. Piece
@@ -21,14 +21,16 @@ inline bool preserves_readback(Entry entry)
     case Entry::collect: case Entry::request_read: case Entry::cancel_read:
     case Entry::poll_read: case Entry::have: case Entry::disk_stats: case Entry::post_stats:
     case Entry::poll: case Entry::complete:
+    case Entry::inspect_preferences:
     case Entry::inspect_route: case Entry::inspect_transport:
-    case Entry::tracker_identity: case Entry::swarm:
+    case Entry::tracker_identity: case Entry::swarm: case Entry::connected_peers:
         return true;
     case Entry::load: case Entry::magnet: case Entry::inspect:
-    case Entry::paused: case Entry::capture: case Entry::select:
+    case Entry::paused: case Entry::capture: case Entry::select: case Entry::prefer:
     case Entry::pause: case Entry::start: case Entry::reset: case Entry::piece:
     case Entry::restart_ready: case Entry::set_upload:
-    case Entry::configure_transport: case Entry::connect_peers: case Entry::poll_pex:
+    case Entry::configure_transport: case Entry::connect_peers: case Entry::discard_candidates:
+    case Entry::poll_pex:
         return false;
     }
     return false;

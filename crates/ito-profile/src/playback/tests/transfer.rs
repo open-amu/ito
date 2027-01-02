@@ -1,16 +1,18 @@
 //! A missing output root during a native payload write must keep the old
 //! registration until it can release its pins and hand the claim over.
 
-use super::*;
-use crate::{
-    Filter, ManagedProfile, Metainfo, PrincipalId, ProfileOptions, ShutdownState,
-    fixture::{eventually, profile},
-};
+use super::{offline_profile as profile, *};
+#[cfg(unix)]
+use crate::{Filter, ListUpdate, Projection, Subscription};
+use crate::{ManagedProfile, PrincipalId, ProfileOptions, ShutdownState, fixture::eventually};
 use ito_ports::files::FileStore;
-use std::{fs, num::NonZeroU16, time::Instant};
+#[cfg(unix)]
+use std::{fs, time::Instant};
 
+#[cfg(unix)]
 mod interruption;
 mod recheck;
+#[cfg(unix)]
 mod selection;
 
 // Two v2 payloads, one leaf each. The second has no cached audit from
@@ -24,19 +26,49 @@ const METAINFO: &[u8] = b"d4:infod9:file treed1:ad0:d6:lengthi16384e11:pieces ro
     \xb9\x00\x01\x96\xbf\x26\x2d\x1b\xd8\x52\x1f\x8f\x7f\x3e\xdd\x3f\
     eee12:meta versioni2e4:name1:x12:piece lengthi16384ee12:piece layersdee";
 
+#[cfg(unix)]
+fn watch(app: &ProfileClient, held: &ito_domain::Task) -> (Subscription, Projection) {
+    let task = held.execution().task;
+    let stream = app.subscribe(Filter::Task(task)).expect("watch");
+    let Some(ListUpdate::Full(rows)) = stream.next(Duration::ZERO).expect("baseline") else {
+        panic!("missing writer");
+    };
+    let [view] = rows.as_slice() else {
+        panic!("one watched writer");
+    };
+    assert_eq!(
+        view.record,
+        Projection::from_task(held, view.record.sequence)
+    );
+    (stream, view.record.clone())
+}
+
 // Status updates can arrive throughout an outage. Only a durable
 // change can witness a handoff, and each poll may wait less than requested.
-fn durable_change(changes: &crate::Subscription, timeout: Duration) -> bool {
+#[cfg(unix)]
+fn durable_change(stream: &Subscription, latest: &mut Projection, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         let wait = deadline.saturating_duration_since(Instant::now());
-        if changes
-            .next_batch(wait)
-            .expect("watch handoff")
-            .and_then(|batch| batch.durable)
-            .is_some()
-        {
-            return true;
+        if let Some(update) = stream.next(wait).expect("watch handoff") {
+            let ListUpdate::Changed(rows) = update else {
+                panic!("no loss of history during the outage");
+            };
+            assert!(!rows.is_empty());
+            let previous = latest.sequence;
+            for row in rows {
+                assert_eq!(row.record.task, latest.task);
+                if row.record.sequence == latest.sequence {
+                    assert_eq!(&row.record, latest);
+                } else {
+                    assert!(row.record.sequence > latest.sequence);
+                    assert_eq!(row.record.revision.get(), latest.revision.get() + 1);
+                    *latest = row.record;
+                }
+            }
+            if latest.sequence > previous {
+                return true;
+            }
         }
         if wait.is_zero() {
             return false;
@@ -44,28 +76,29 @@ fn durable_change(changes: &crate::Subscription, timeout: Duration) -> bool {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_failed_payload_write_allows_recheck_and_clean_close_after_the_root_returns() {
     write_during_outage(false);
 }
 
+#[cfg(unix)]
 #[test]
 fn close_during_a_failed_payload_write_waits_for_the_root_and_releases_the_registration() {
     write_during_outage(true);
 }
 
+#[cfg(unix)]
 fn write_during_outage(close_early: bool) {
     let (_sessions, temp, host, app) = profile();
-    let (input, sources) = Metainfo::extract(METAINFO).expect("two pieces");
-    let request = || app.request().expect("key");
-    let row = app.create(request(), &input, &sources).expect("create");
-    let task = row.task;
+    let torrent = crate::Torrent::parse(METAINFO).expect("two pieces");
+    let host_id = crate::fixture::host_id();
+    let selected = app
+        .add(host_id, &torrent, crate::AddOptions::default())
+        .expect("add both");
+    let task = selected.task;
     let first = FileId::new(1).expect("first");
     let second = FileId::new(2).expect("second");
-    let key = request();
-    let selected = app
-        .select(key, task, row.control_version, &[first, second])
-        .expect("both");
     eventually(|| {
         app.task_view(task)
             .map(|view| view.record.completion())
@@ -84,8 +117,7 @@ fn write_during_outage(close_early: bool) {
         owner.have(binding, 0) == Ok(true) && owner.pump(binding).expect("settled").idle
     });
 
-    let cursor = app.snapshot(Filter::Task(task)).expect("view").cursor();
-    let changes = app.subscribe(cursor, NonZeroU16::MIN).expect("watch");
+    let (changes, mut latest) = watch(&app, &original);
     let root = temp.path().join("output");
     let away = temp.path().join("away");
     fs::rename(&root, &away).expect("move root");
@@ -110,7 +142,11 @@ fn write_during_outage(close_early: bool) {
             Ok(ShutdownState::TimedOut)
         );
     } else {
-        assert!(!durable_change(&changes, Duration::from_secs(1)));
+        assert!(!durable_change(
+            &changes,
+            &mut latest,
+            Duration::from_secs(1)
+        ));
         changes.cancel();
         assert_eq!(app.task(task).expect("held"), original);
     }
@@ -139,8 +175,11 @@ fn write_during_outage(close_early: bool) {
     }
     let timeout = Duration::from_secs(10);
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
-    let host = ManagedProfile::open(ProfileOptions::new(temp.path().join("db/tasks.db"), root))
-        .expect("reopen in the same process");
+    let host = ManagedProfile::open(offline_v2(ProfileOptions::new(
+        temp.path().join("db/tasks.db"),
+        root,
+    )))
+    .expect("reopen in the same process");
     let app = host
         .client(PrincipalId::new(1).expect("principal"))
         .expect("client");
@@ -156,11 +195,13 @@ fn write_during_outage(close_early: bool) {
     );
     assert_eq!(reopened.control_version(), selected.control_version);
     assert_eq!(
-        app.select(key, task, row.control_version, &[first, second]),
+        app.add(host_id, &torrent, crate::AddOptions::default()),
         Ok(selected)
     );
     let mut bytes = vec![0; PIECE];
-    let reader = app.open_reader(task, first).expect("first");
+    let reader = app
+        .open_reader(task, first, Duration::from_secs(10))
+        .expect("first");
     assert_eq!(
         reader.read_at(0, &mut bytes, timeout),
         Ok(ReadStatus::Ready)
@@ -168,7 +209,9 @@ fn write_during_outage(close_early: bool) {
     assert_eq!(bytes, vec![b'A'; PIECE]);
     reader.cancel();
     eventually(|| app.shared.playback.idle(task));
-    let missing = app.open_reader(task, second).expect("second");
+    let missing = app
+        .open_reader(task, second, Duration::from_secs(10))
+        .expect("second");
     assert_eq!(
         missing.read_at(0, &mut bytes, Duration::from_millis(100)),
         Ok(ReadStatus::TimedOut)

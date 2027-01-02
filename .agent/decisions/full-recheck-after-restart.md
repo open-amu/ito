@@ -21,12 +21,15 @@ could miss the sole match. If every selected piece fails after metainfo supply,
   replacement reserves its files and preserves earlier claims. The writer needs to confirm
   priorities and hash the final choice only once.
 - Trusting the saved bitmap, or libtorrent's `seed_mode`, which counts unverified pieces as present.
-- Rechecking in segments while the rest is already usable. It exists only as an experiment under
-  [probe/](../../native/ito-lt-sys/probe), because trusting results
-  across processes would first need a change of [behaviour](../rules/behaviour.md#restart) and proof that
-  the content did not change.
+- Serving any unverified remainder or trusting an earlier process's verification.
 
-**Cost.** Playback and uploads wait until the new seal. [Batching](../evidence/engine-recheck.md)
+**File playback.** Prioritize the requested file during a restart without
+discarding outstanding work. Verify every piece intersecting it before
+serving it from the new writer, including both shared ends. Continue
+the full scan. Only a completed scan may replace the checkpoint and
+restore transfer or uploads. See [playback](../rules/behaviour.md#playback).
+
+**Cost.** Uploads wait until the new seal. [Batching](../evidence/engine-recheck.md)
 cuts the cost of missing runs and avoids rewriting existing data. Every readable candidate
 still requires a fresh hash.
 

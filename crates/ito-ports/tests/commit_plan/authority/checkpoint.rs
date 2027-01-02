@@ -414,3 +414,84 @@ fn retirement_moves_the_claim_without_granting_a_delivery_or_a_release() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn only_direct_playback_can_retract_one_completed_default_without_new_intent()
+-> Result<(), DomainError> {
+    let (task, binding) = selected()?;
+    let mut owner = task.execution();
+    owner.id = ExecutionId::new(12).expect("next");
+    owner.generation = Generation::new(2).expect("next");
+    owner.session.epoch = InstanceEpoch::new(6).expect("next");
+    let complete = CommitPlan::checkpoint(&task, sealed(binding, 1))?;
+    let partial = CommitPlan::checkpoint(&task, seal_choice(binding, 1, choice(1), &[false]))?;
+    let parked = complete
+        .next()
+        .retire(owner, RetirementCompletion::Preserve)?;
+    let paused = parked.pause(owner.task, parked.control_version())?;
+    let limit = u32::try_from(ito_ports::checkpoint::MAX_PIECES).expect("bounded");
+    assert_eq!(
+        CommitPlan::invalidate_completion(&parked, limit),
+        Err(DomainError::InvalidRange)
+    );
+    for task in [&parked, &paused] {
+        let request = CommitPlan::recheck(
+            task,
+            ito_ports::acceptance::Recheck {
+                task: owner.task,
+                request: ito_domain::RequestId::new(10).expect("request"),
+                expected: task.control_version(),
+            },
+        )?;
+        check(&request, &[WriteAuthority::Acceptance], None);
+        let verified = CommitPlan::finish_recheck(request.next())?;
+        check(&verified, &[WriteAuthority::DirectRecheck], None);
+        let replaced = CommitPlan::replace_missing(request.next())?;
+        check(&replaced, &[WriteAuthority::Replacement], None);
+        assert_eq!(replaced.next().completion(), None);
+        assert!(replaced.next().recheck_requested());
+        assert!(!verified.next().recheck_requested());
+        assert_eq!(verified.next().completion(), task.completion());
+        assert!(!verified.matches(Some(replaced.next()), Claim::held_by(task)));
+        let plan = CommitPlan::invalidate_completion(task, 0)?;
+        check(&plan, &[WriteAuthority::Playback], None);
+        let next = plan.next();
+        assert_eq!(next.revision().get(), task.revision().get() + 1);
+        assert_eq!(next.control_version(), task.control_version());
+        assert_eq!(next.desired(), task.desired());
+        assert_eq!(next.execution(), task.execution());
+        assert_eq!(next.recorded_progress(), None);
+        assert!(next.inherited_selection() && next.needs_full_recheck());
+        assert!(plan.matches(Some(task), Claim::held_by(task)));
+        assert!(!plan.matches(Some(next), Claim::held_by(next)));
+        assert_eq!(plan.stop_targets().count(), 0);
+        assert_eq!(plan.reconciliation_keys().count(), 0);
+        assert_eq!(
+            CommitPlan::invalidate_completion(next, 0),
+            Err(DomainError::NotReady)
+        );
+    }
+    let replacement = paused.select(owner.task, paused.control_version(), &choice(1))?;
+    let mut attempt = binding.attempt;
+    attempt.execution = owner;
+    for stale in [
+        task.clone(),
+        complete.next().clone(),
+        parked.dispatch(attempt)?,
+        partial
+            .next()
+            .retire(owner, RetirementCompletion::Preserve)?,
+        complete
+            .next()
+            .retire(owner, RetirementCompletion::Discard)?,
+        parked.freeze_after_restore()?,
+        replacement,
+        paused.remove(owner.task, paused.control_version())?.0,
+    ] {
+        assert_eq!(
+            CommitPlan::invalidate_completion(&stale, 0),
+            Err(DomainError::NotReady)
+        );
+    }
+    Ok(())
+}

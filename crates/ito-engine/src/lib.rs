@@ -23,16 +23,21 @@
 pub mod checkpoint;
 mod commands;
 pub mod control;
+pub mod deletion;
 mod dispatch;
 pub mod drive;
 mod error;
+pub mod export;
 pub mod network;
 pub mod playback;
 mod reconcile;
 pub mod recovery;
 pub mod sharing;
 
-pub use commands::{plan_create, plan_pause, plan_remove, plan_resume, plan_select};
+pub use commands::{
+    plan_configure_task, plan_create, plan_pause, plan_remove, plan_request_recheck, plan_resume,
+    plan_select,
+};
 pub use dispatch::plan_dispatch;
 pub use error::PlanError;
 pub use reconcile::reconcile_create;

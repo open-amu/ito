@@ -1,5 +1,8 @@
 //! A selected entry must not leave the vault before all slots authenticate.
 
+mod edit;
+mod sites;
+
 use super::*;
 use ito_ports::network::{
     Announce, TrackerClient, TrackerError, TrackerEvent, TrackerProtocol, TrackerSources,
@@ -7,7 +10,7 @@ use ito_ports::network::{
 use std::time::Duration;
 
 #[test]
-fn tracker_protocols_require_the_whole_batch_in_its_own_namespace() {
+fn site_protocols_require_the_whole_batch_in_its_own_namespace() {
     use ito_domain::ManifestId;
     use ito_ports::sources::SealedMetadata;
     use std::num::NonZeroU16;
@@ -26,33 +29,32 @@ fn tracker_protocols_require_the_whole_batch_in_its_own_namespace() {
         (NonZeroU16::new(3).expect("third"), TrackerProtocol::Http),
         (NonZeroU16::new(4).expect("fourth"), TrackerProtocol::Udp),
     ];
+    let observed = |sources: TrackerSources<'_>| {
+        vault.tracker_sites(sources).map(|sites| {
+            sites
+                .into_iter()
+                .map(|site| (site.ordinal, site.protocol))
+                .collect::<Vec<_>>()
+        })
+    };
     let batch = attach(&vault, &list);
     assert_eq!(
-        vault.tracker_protocols(TrackerSources::Initial(&batch)),
+        observed(TrackerSources::Initial(&batch)),
         Ok(protocols.clone())
     );
     let manifest = ManifestId::new(5).expect("manifest");
     let wrong = SealedMetadata::new(manifest, batch).expect("metadata");
-    assert_eq!(
-        vault.tracker_protocols(TrackerSources::Metadata(&wrong)),
-        Err(REJECT)
-    );
+    assert_eq!(observed(TrackerSources::Metadata(&wrong)), Err(REJECT));
     let tag = vault.metadata_tag(OWNER, manifest, &list).expect("tag");
     let sealed = vault.seal_sources(OWNER, &list, tag).expect("seal");
     let metadata = SealedMetadata::new(manifest, sealed).expect("metadata");
-    assert_eq!(
-        vault.tracker_protocols(TrackerSources::Metadata(&metadata)),
-        Ok(protocols)
-    );
+    assert_eq!(observed(TrackerSources::Metadata(&metadata)), Ok(protocols));
 
     let stale = vault.tag(OWNER, &input()).expect("different tag");
     let mixed = vault
         .seal_sources(OWNER, &list, stale)
         .expect("valid slots");
-    assert_eq!(
-        vault.tracker_protocols(TrackerSources::Initial(&mixed)),
-        Err(REJECT)
-    );
+    assert_eq!(observed(TrackerSources::Initial(&mixed)), Err(REJECT));
 }
 
 fn request() -> Announce {
@@ -71,6 +73,37 @@ fn request() -> Announce {
         event: TrackerEvent::Started,
         num_want: 1,
     }
+}
+
+#[test]
+fn withdrawal_during_a_failed_key_lookup_discards_the_failure() {
+    struct Locked(Cell<bool>);
+    impl KeyStore for Locked {
+        fn load(&self, _: ProfileId, _: KeySlot) -> Result<SecretKey, SourceError> {
+            self.0.set(false);
+            Err(SourceError::KeyUnavailable)
+        }
+
+        fn insert(&self, _: ProfileId, _: KeySlot, _: &SecretKey) -> Result<(), SourceError> {
+            panic!("a reader cannot insert keys")
+        }
+    }
+    let batch = attach(
+        &Vault::new(&Keys::default(), OWNER.profile, VERSION),
+        &input(),
+    );
+    let keys = Locked(Cell::new(true));
+    let vault = Vault::reader(&keys, OWNER.profile);
+    let client = ito_tracker::Client::new(Duration::from_secs(1)).expect("client");
+    let route = vault.trackers(&client);
+    let send = |current: &dyn Fn() -> bool| {
+        route
+            .announce(TrackerSources::Initial(&batch), 1, &request(), current)
+            .err()
+    };
+    assert_eq!(send(&|| keys.0.get()), Some(TrackerError::Cancelled));
+    assert!(!keys.0.get());
+    assert_eq!(send(&|| true), Some(TrackerError::KeyUnavailable));
 }
 
 #[test]

@@ -16,7 +16,7 @@ pub struct Capacity {
 impl Default for Capacity {
     fn default() -> Self {
         Self {
-            snapshots: Arc::new(AtomicUsize::new(4)),
+            snapshots: Arc::new(AtomicUsize::new(super::SNAPSHOTS)),
             subscriptions: Arc::new(AtomicUsize::new(16)),
         }
     }

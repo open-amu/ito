@@ -8,12 +8,21 @@ pub(crate) use windows::local_path;
 pub(super) use windows::{check_file, check_vacant, reserve};
 
 use std::path::Path;
+#[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
+use std::path::PathBuf;
 #[cfg(not(windows))]
-use std::{fs::OpenOptions, io::ErrorKind, path::PathBuf};
+use std::{fs::OpenOptions, io::ErrorKind};
 
 use rusqlite::{Connection, OpenFlags, config::DbConfig};
 
 use crate::{Result, StoreError};
+
+#[cfg(any(target_os = "android", target_os = "ios", all(test, unix)))]
+mod mobile;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) use mobile::local_path;
+#[cfg(all(test, unix))]
+mod tests;
 
 pub(super) fn check_build() -> Result<()> {
     // Releases before 3.51.3 have a defect when the WAL is reset. Check the
@@ -24,12 +33,36 @@ pub(super) fn check_build() -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
 pub(crate) fn local_path(path: &Path) -> Result<PathBuf> {
+    #[cfg(all(test, unix))]
+    if mobile::is_active() {
+        return mobile::local_path(path);
+    }
     let name = path.file_name().ok_or(StoreError::Configuration)?;
     let absolute = std::path::absolute(path)?;
     let parent = absolute.parent().ok_or(StoreError::Configuration)?;
     Ok(parent.canonicalize()?.join(name))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn lock_options(_path: &Path) -> Result<OpenOptions> {
+    #[cfg(any(target_os = "android", target_os = "ios", all(test, unix)))]
+    if mobile::is_active() {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+        // Restore also locks the displaced name. Audit that family of
+        // files before acquiring its lock, even when the main file is absent.
+        if mobile::local_path(_path)? != _path {
+            return Err(StoreError::Unauthorized);
+        }
+        let mut options = OpenOptions::new();
+        options
+            .mode(0o600)
+            .custom_flags((OFlags::NOFOLLOW | OFlags::NOCTTY | OFlags::NONBLOCK).bits() as i32);
+        return Ok(options);
+    }
+    Ok(OpenOptions::new())
 }
 
 #[cfg(not(windows))]

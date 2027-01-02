@@ -17,7 +17,8 @@
   returns `Busy` and never blocks the caller. [test]
 - **E7 must** Drain and shut down explicitly through `ManagedProfile::shutdown` on the
   managed host or `close` on lower-level owners. `Drop` is only a synchronous fallback.
-  Abandonment cannot certify a clean shutdown. [review]
+  A retiring writer may wait for the file workspace only after returning its runtime permits.
+  Neither a wake nor abandonment can certify a clean shutdown. [review]
 - **E8 must** Core crates forbid `unsafe`. Native code lives in `*-sys` crates. Every
   `unsafe` has a `// SAFETY:` comment naming the precondition and who guarantees it,
   with tests for wrong lengths, double release and dead callbacks. [tool, test]

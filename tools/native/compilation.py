@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+import asio_build
 import dht_source
 import handshake_source
 import msvc
@@ -74,16 +75,16 @@ def public_abi(command: str, headers: Path, overlay: Optional[Path] = None, *,
     return tuple(sorted(definitions))
 
 
-def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
-                owned: bool = False, windows_dir: Optional[Path] = None) -> None:
-    if windows_dir is not None:
+def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool, build: Path,
+                owned: bool = False, windows: bool = False) -> None:
+    if windows:
         flags = msvc.flags(command)
         msvc.check_options(flags, sanitizer, cpp=cpp, owned=owned)
         if owned:
             require(not UPSTREAM_PRIVATE.intersection(arg.split("=", 1)[0] for arg in flags),
                     "upstream private definition on an Ito target")
         required = REQUIRED - {"-fexceptions"}
-        includes = msvc.includes(flags, windows_dir)
+        includes = msvc.includes(flags, build)
     else:
         flags = shlex.split(command)
         require(("-Werror" in flags) == owned, "warnings-as-errors must be scoped to Ito targets")
@@ -97,7 +98,7 @@ def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
         if sanitizer:
             require("-fno-sanitize-recover=all" in flags, "sanitizer failures must be fatal")
         required = REQUIRED
-        includes = [Path(arg).resolve() for key, arg in zip(flags, flags[1:]) if key == "-isystem"]
+        includes = asio_build.unix_includes(flags)
     if cpp:
         configured = [flag for flag in flags if flag.startswith(("-D", "-U"))
                       and flag[2:].split("=", 1)[0] in CHECKS]
@@ -112,8 +113,7 @@ def check_flags(command: str, boost: Path, sanitizer: str, *, cpp: bool,
         require(required.issubset(flags) and not FORBIDDEN.intersection(
             flag.split("=", 1)[0] for flag in flags), "unexpected libtorrent features")
         require(boost in includes, "missing pinned Boost include directory")
-    if windows_dir is not None:
-        msvc.check_asio(flags, includes, windows_dir, boost, cpp=cpp)
+    asio_build.check_search(flags, includes, build, boost, cpp=cpp)
 
 
 def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
@@ -123,7 +123,7 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
         *dht_source.ORIGINALS,
         handshake_source.GENERATED, handshake_source.PEER_LIST,
         "cpp/abi.cpp", "cpp/session.cpp", "cpp/session/network.cpp",
-        "cpp/torrent/api.cpp", "cpp/torrent/io_api.cpp", "cpp/torrent/readback.cpp",
+        "cpp/torrent/api.cpp", "cpp/torrent/io_api.cpp", "cpp/torrent/readback.cpp", "cpp/torrent/metainfo.cpp",
         "cpp/torrent/tracker.cpp", "cpp/torrent/tracker/api.cpp", "cpp/torrent/tracker/roster.cpp",
         "cpp/torrent/tracker/rotation.cpp", "cpp/torrent/tracker/pex.cpp", "cpp/torrent/tracker/pex_api.cpp",
         "cpp/torrent/swarm.cpp", "cpp/torrent/transport.cpp", "cpp/torrent/withdrawal.cpp",
@@ -143,6 +143,12 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
     if windows:
         require(not any(os.getenv(name) for name in ("CL", "_CL_")), "unexpected MSVC environment flags")
         expected.update(("tests/native/ipv6_protection.cpp", "probe/disk/windows.cpp"))
+    elif sys.platform in ("linux", "darwin"):
+        expected.update({
+            "probe/seeding/disk.cpp", "probe/seeding/disk/interface.cpp", "probe/seeding/disk/worker.cpp",
+            "probe/seeding/disk/test.cpp", "probe/seeding/download.cpp", "probe/seeding/main.cpp",
+            "probe/seeding/observe.cpp", "probe/seeding/session.cpp",
+        })
     boost = (CACHE / load()["boost"]["directory"]).resolve()
     headers = (ROOT / BRIDGE / "vendor/libtorrent/include").resolve(strict=True)
     overlay = handshake_source.verify_overlay(build)
@@ -170,16 +176,16 @@ def audit(build: Path, sanitizer: str, messages: list[dict]) -> None:
         cpp = source.suffix.lower() in msvc.CPP_SUFFIXES if windows else source.suffix == ".cpp"
         if cpp:
             interfaces.add(public_abi(entry["command"], headers, overlay, windows_dir=windows_dir))
-        check_flags(entry["command"], boost, sanitizer, cpp=cpp,
-                    owned=source.parts[0] in {"cpp", "probe", "tests"}, windows_dir=windows_dir)
-    require(not expected, "missing native compilation units")
+        check_flags(entry["command"], boost, sanitizer, cpp=cpp, build=build, windows=windows,
+                    owned=source.parts[0] in {"cpp", "probe", "tests"})
+    require(not expected, "missing native compilation units: " + ", ".join(sorted(expected)))
     require(len(interfaces) == 1, "inconsistent public libtorrent ABI")
     provenance.audit(build, commands, messages, windows=windows)
+    asio_build.check_dependencies(build)
     if windows:
         import coff
         import windows_build
         windows_build.check_includes(build)
-        windows_build.check_asio(build)
         imports = coff.bridge_imports(build / "lib/ito_lt.lib")
     else:
         imports = inspect("nm", "-u", "-C", str(build / "lib/libito_lt.a"))

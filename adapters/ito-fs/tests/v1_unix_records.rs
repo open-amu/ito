@@ -93,7 +93,7 @@ fn registering_a_root_and_extending_a_group_preserve_the_unix_v1_records() {
 
     let guard = root.guard_payloads(&base).expect("guard");
     let files = root
-        .prepare_payloads(&base, &[FileId::new(17).expect("file ID")])
+        .prepare_payloads(&base, &[FileId::new(17).expect("file ID")], None)
         .expect("selection");
     let token = files[0].artifact.identity.get();
     let payload = format!("payload-{token:032x}");

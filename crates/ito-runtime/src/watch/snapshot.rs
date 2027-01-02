@@ -13,6 +13,16 @@ use crate::ServiceError;
 
 const LIFETIME_SECONDS: u64 = 30;
 
+pub(super) fn check_age(issued_at: u64, now: u64) -> Result<(), ServiceError> {
+    let age = now
+        .checked_sub(issued_at)
+        .ok_or(StoreFailure::ClockRegression)?;
+    if age >= LIFETIME_SECONDS {
+        return Err(StoreFailure::CursorExpired.into());
+    }
+    Ok(())
+}
+
 /// A caller-owned immutable snapshot valid for thirty seconds. At most four
 /// snapshots of [`SNAPSHOT_ROWS`] rows coexist per profile. Finish, close or
 /// drop the handle to release its slot. An invalid page request closes it.
@@ -57,13 +67,7 @@ impl<'a, S: WatchStore> Snapshot<'a, S> {
         let open = self.open.as_ref().ok_or_else(closed)?;
         self.cursor.authorize(scope)?;
         let now = self.store.validate_cursor(scope, self.cursor.scanned())?;
-        let age = now
-            .checked_sub(open.issued_at)
-            .ok_or(StoreFailure::ClockRegression)?;
-        if age >= LIFETIME_SECONDS {
-            return Err(StoreFailure::CursorExpired.into());
-        }
-        Ok(())
+        check_age(open.issued_at, now)
     }
 
     /// Return up to [`PAGE_ROWS`] immutable rows, or an empty slice when complete.

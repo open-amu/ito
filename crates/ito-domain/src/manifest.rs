@@ -51,8 +51,9 @@ pub struct FileManifest {
 
 impl FileManifest {
     /// Validate the complete layout after the caller applies its metadata
-    /// budget. At least one payload must contain bytes. Reject duplicate
-    /// identities, empty padding and offset overflow.
+    /// budget. Padding can fill a nonempty stream but cannot be selected.
+    /// Reject duplicate
+    /// identities and offset overflow. Empty padding preserves slot numbers.
     pub fn new(
         manifest_id: ManifestId,
         piece_length: u64,
@@ -64,17 +65,14 @@ impl FileManifest {
         let mut indices = BTreeMap::new();
         let mut ends = Vec::with_capacity(entries.len());
         let mut offset = 0_u64;
-        let mut has_payload = false;
         for (index, entry) in entries.iter().enumerate() {
             let bytes = match *entry {
                 LayoutEntry::Payload { file_id, bytes } => {
                     if indices.insert(file_id.get(), index).is_some() {
                         return Err(DomainError::InvalidManifest);
                     }
-                    has_payload |= bytes != 0;
                     bytes
                 }
-                LayoutEntry::Padding { bytes: 0 } => return Err(DomainError::InvalidManifest),
                 LayoutEntry::Padding { bytes } => bytes,
             };
             offset = offset
@@ -82,7 +80,7 @@ impl FileManifest {
                 .ok_or(DomainError::RangeOverflow)?;
             ends.push(offset);
         }
-        if !has_payload {
+        if offset == 0 {
             return Err(DomainError::InvalidManifest);
         }
         Ok(Self {

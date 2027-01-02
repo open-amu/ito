@@ -28,7 +28,7 @@ fn ordinary_delivery_and_foreign_leases_cannot_authorize_a_managed_dispatch() {
         execution: ready.execution(),
         number: Attempt::new(1).expect("first"),
     };
-    let plan = plan_dispatch(&ready, attempt, Claim::held_by(&ready)).expect("eligible");
+    let plan = plan_dispatch(&ready, attempt, Claim::held_by(&ready), None).expect("eligible");
     let lease = WriteLease::acquire(&root, group).expect("different group");
     assert_eq!(
         host.store.dispatch_files(host.history, plan, &lease, None),
@@ -46,7 +46,7 @@ fn removal_during_pinning_supersedes_the_uncommitted_plan() {
         execution: ready.execution(),
         number: Attempt::new(1).expect("first"),
     };
-    let plan = plan_dispatch(&ready, attempt, Claim::held_by(&ready)).expect("eligible");
+    let plan = plan_dispatch(&ready, attempt, Claim::held_by(&ready), None).expect("eligible");
     let lease = WriteLease::acquire(&root, group).expect("pinned");
     remove(&host, client, first);
     assert_eq!(
@@ -128,7 +128,7 @@ fn a_dispatch_pinned_after_release_is_stale_even_when_original_files_remain() {
         execution: ready.execution(),
         number: Attempt::new(1).expect("first"),
     };
-    let plan = plan_dispatch(&ready, attempt, Claim::held_by(&ready)).expect("eligible");
+    let plan = plan_dispatch(&ready, attempt, Claim::held_by(&ready), None).expect("eligible");
     // Another worker removed and drained the group between manifest read
     // and native pin. The original files still exist under the old token.
     remove(&host, client, first);

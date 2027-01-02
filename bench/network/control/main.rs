@@ -16,7 +16,7 @@ use std::{
 
 const RATE: usize = 100;
 const TASKS: usize = 100;
-const SLOTS: usize = 8;
+const SLOTS: usize = ito_domain::Session::MAX_DOWNLOADS.get() as usize;
 const RECORDS: usize = 10_000;
 const TICK: Duration = Duration::from_millis(10);
 

@@ -2,8 +2,52 @@
 //! must never erase a settled prefix or advance over an undecided piece.
 
 use crate::store::StoreFailure;
-use alloc::sync::Arc;
+use alloc::{sync::Arc, vec::Vec};
 use core::time::Duration;
+
+/// A priority page cannot advance the ordinary scan over unexamined
+/// pieces. Remember its settled candidates at one bit per piece.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RecheckCursor {
+    /// First ordinary candidate not settled, including a pending one.
+    pub start: u32,
+    /// A pending submission must settle before changing the page order.
+    pub pending: Option<u32>,
+    priority: Vec<u64>,
+}
+
+impl From<u32> for RecheckCursor {
+    fn from(start: u32) -> Self {
+        Self {
+            start,
+            ..Self::default()
+        }
+    }
+}
+
+impl RecheckCursor {
+    /// True only for settled priority submissions, including rejected ones.
+    pub fn prioritized(&self, index: u32) -> bool {
+        self.priority
+            .get(index as usize / 64)
+            .is_some_and(|word| word & (1 << (index % 64)) != 0)
+    }
+
+    /// Record an audited run outside the ordinary prefix. The caller checks
+    /// membership against the installed layout before submitting the run.
+    pub fn settle_priority(&mut self, run: core::ops::Range<u32>) -> Result<(), StoreFailure> {
+        let end = usize::try_from(run.end).map_err(|_| StoreFailure::OutOfRange)?;
+        if run.is_empty() || end > super::MAX_PIECES {
+            return Err(StoreFailure::OutOfRange);
+        }
+        self.priority
+            .resize(self.priority.len().max(end.div_ceil(64)), 0);
+        for index in run {
+            self.priority[index as usize / 64] |= 1 << (index % 64);
+        }
+        Ok(())
+    }
+}
 
 /// The worker owns the bitmap for this binding until sealing or cancellation.
 /// A driver can share it for one call without copying it for every page.
@@ -13,6 +57,9 @@ pub struct RecheckScan {
     pub candidates: Arc<[bool]>,
     /// Resume at or after this index. A pending piece retains its index.
     pub start: u32,
+    /// Exclusive end of a priority page. Never include a later file's
+    /// candidate in the same page. None continues the ordinary scan.
+    pub priority: Option<u32>,
     /// Yield after this much work, allowing one step even at zero.
     pub budget: Duration,
 }
@@ -20,7 +67,10 @@ pub struct RecheckScan {
 impl RecheckScan {
     /// Find the first candidate at or after `from`, or None at exhaustion.
     pub fn candidate(&self, from: u32) -> Option<u32> {
-        let rest = self.candidates.get(usize::try_from(from).ok()?..)?;
+        let end = self
+            .priority
+            .map_or(self.candidates.len(), |end| end as usize);
+        let rest = self.candidates.get(usize::try_from(from).ok()?..end)?;
         let distance = rest.iter().position(|&selected| selected)?;
         from.checked_add(u32::try_from(distance).ok()?)
     }

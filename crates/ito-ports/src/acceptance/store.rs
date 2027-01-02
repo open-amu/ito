@@ -21,7 +21,7 @@ pub enum Admission {
         /// Output ownership observed alongside the reserved identities.
         claim: Claim,
     },
-    /// Current visible target for pause, resume or an attached selection.
+    /// Current visible target for pause, resume, recheck, settings or an attached selection.
     Intent(Option<Task>),
     /// Current visible removal target, if any.
     Remove(Option<Task>),
@@ -31,11 +31,11 @@ pub enum Admission {
 /// only committed facts and do not hold a transaction across planning.
 pub trait AcceptanceStore {
     /// Resolve a replay before checking a new request's preconditions.
-    /// Selections require a separate port with the original file input.
+    /// Selections and tracker changes require their attached inputs.
     fn prepare(&self, request: Request) -> Result<Admission, StoreFailure>;
 
     /// Recheck scope, replay, window, snapshot and claim in the write transaction.
-    /// The supplied plan must describe exactly this request. A selection
+    /// The plan must describe exactly this request. A selection or tracker
     /// header alone cannot authorize a commit or a replay.
     fn commit(&self, request: Request, plan: CommitPlan) -> Result<Receipt, StoreFailure>;
 

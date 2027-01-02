@@ -7,7 +7,9 @@ fn interrupt(app: &ProfileClient, task: &Task, path: &std::path::Path) -> Playba
     let id = task.execution().task;
     let writer = task.writers().bindings().next().expect("binding");
     let file = FileId::new(1).expect("file");
-    let reader = app.open_reader(id, file).expect("reader");
+    let reader = app
+        .open_reader(id, file, Duration::from_secs(10))
+        .expect("reader");
     let edit = app.shared.exclusive(id).expect("hold retirement");
     fs::write(path, [b'A'; PIECE - 1]).expect("shorten in place");
     let mut byte = [0x55];
@@ -61,12 +63,12 @@ fn three_unreadable_pieces_on_the_original_file_stop_automatic_handoffs() {
     assert!(parked.writers().is_empty() && parked.inherited_selection());
     assert!(group == store.manifest(store.history(), id).expect("same claim"));
     assert!(parked.revision().get() > current.revision().get());
-    let request = || app.request().expect("request");
-    let pause = app
-        .pause(request(), id, parked.control_version())
-        .expect("pause");
-    app.resume(request(), id, pause.control_version)
-        .expect("retry");
+
+    assert_eq!(
+        app.resume(id, Some(parked.control_version())),
+        Ok(parked.control_version())
+    );
+    assert_eq!(app.resume(id, None), Ok(parked.control_version()));
     eventually(|| running(&app, id));
     let fresh = app.task(id).expect("new intent");
     assert_eq!(fresh.execution(), parked.execution());

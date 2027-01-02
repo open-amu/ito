@@ -46,7 +46,10 @@ bool Jobs::submit(lt::storage_index_t storage, Job job)
         if (aborting_ || state_->cancelled()) reason = ECANCELED;
         else if (state_->failed()) reason = EIO;
         else if (!state_->attached(storage) || (data && !state_->checked())) reason = EACCES;
-        else if (!state_->begin(kind)) {
+        else if (!state_->begin(kind, !observer && kind == Work::write && job.span
+            && state_->layout().contains(job.span->request.piece)
+            ? (state_->layout().piece_size(job.span->request.piece) + ITO_LT_BLOCK - 1)
+                / ITO_LT_BLOCK : 0)) {
             // ReceiveGate intercepts full peer queues before the picker.
             // A direct excess write still owes its caller a cancellation.
             reason = kind == Work::write ? ECANCELED : ENOBUFS;
@@ -186,10 +189,8 @@ void Jobs::perform(std::vector<Job> batch)
             // the worker job before a rejection can report an idle disk.
             if (kind == Work::upload) state->finish(kind, false);
             done(error);
-            if (download(kind)) {
-                pressure->completed(state->cancelled() || state->failed());
-                if (!pressure->blocked()) state->statistics().drained();
-            }
+            if (download(kind))
+                pressure->completed(state->cancelled() || state->failed(), &state->statistics());
             if (kind != Work::upload) state->finish(kind, !error && kind == Work::clear);
         });
     }

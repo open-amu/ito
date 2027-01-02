@@ -33,7 +33,7 @@ fn crossing_a_batch_keeps_each_file_intact_and_releases_it_on_reselection_detach
     let first = FileId::new(1).expect("first");
     let next = FileId::new(2).expect("next");
     let files = root
-        .prepare_payloads(&group, &[first, next])
+        .prepare_payloads(&group, &[first, next], None)
         .expect("members");
     let mut writer = root.write_handle(&group).expect("owner");
     let pins = root.pin_payloads(&group, &files[..1]).expect("first pin");

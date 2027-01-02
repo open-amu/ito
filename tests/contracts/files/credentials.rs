@@ -99,7 +99,7 @@ fn the_live_journal_and_cold_database_keep_only_sealed_sources() {
     let receipt = host
         .files(&root)
         .sources(&vault)
-        .create(request, &targets(), &list)
+        .create(request.clone(), &targets(), &list)
         .expect("create");
     let stored = load(&host, client, receipt);
     vault.verify(&stored).expect("live verification");
@@ -154,7 +154,7 @@ fn rotation_preserves_active_reads_and_only_the_replay_key_is_required_after_rel
     let first = host
         .files(&root)
         .sources(&vault)
-        .create(request, &targets(), &input)
+        .create(request.clone(), &targets(), &input)
         .expect("first");
     let original = load(&host, client, first);
     host.close();
@@ -163,7 +163,11 @@ fn rotation_preserves_active_reads_and_only_the_replay_key_is_required_after_rel
     let current = Vault::new(&keys, profile, key_version(2));
     current.rotate().expect("new encryption key");
     let files = host.files(&root);
-    let submit = |list: &SourceList| files.sources(&current).create(request, &targets(), list);
+    let submit = |list: &SourceList| {
+        files
+            .sources(&current)
+            .create(request.clone(), &targets(), list)
+    };
     current
         .verify(&load(&host, client, first))
         .expect("historical key");
@@ -274,7 +278,7 @@ fn a_missing_key_blocks_create_before_directory_allocation_or_receipt_publicatio
     let submit = || {
         host.files(&root)
             .sources(&vault)
-            .create(request, &targets(), &trackers(SECRET))
+            .create(request.clone(), &targets(), &trackers(SECRET))
     };
     let directories = || fs::read_dir(dir.path()).expect("registered root").count();
     let before = directories();

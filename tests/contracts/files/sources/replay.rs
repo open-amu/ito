@@ -6,7 +6,7 @@ use ito_ports::{
     files::{FileIdentity, Target},
     store::ProfileId,
 };
-use ito_runtime::{Files, SystemClock};
+use ito_runtime::Files;
 use std::{
     sync::{
         Arc,
@@ -24,7 +24,11 @@ fn replay_matches_original_values_tiers_order_and_attachment_mode_without_reseal
     let original = trackers(PRIMARY, FALLBACK, 1);
     let files = host.files(&root);
     let request = client.create(1, 2, 3);
-    let submit = |list: &SourceList| files.sources(&vault).create(request, &targets(), list);
+    let submit = |list: &SourceList| {
+        files
+            .sources(&vault)
+            .create(request.clone(), &targets(), list)
+    };
     let receipt = submit(&original).expect("accept");
     assert_eq!(vault.issued(), 2);
     assert_eq!(submit(&original), Ok(receipt));
@@ -35,7 +39,7 @@ fn replay_matches_original_values_tiers_order_and_attachment_mode_without_reseal
     assert_eq!(
         files
             .sources(&locked)
-            .create(request, &targets(), &original),
+            .create(request.clone(), &targets(), &original),
         Err(SourceAdmissionError::Sources(SourceError::KeyUnavailable))
     );
     assert_eq!(
@@ -54,12 +58,14 @@ fn replay_matches_original_values_tiers_order_and_attachment_mode_without_reseal
         );
     }
     let bare = Err(ServiceError::Storage(StoreFailure::RequestConflict));
-    assert_eq!(files.create(request, &targets()), bare);
-    assert_eq!(host.service.submit(request), bare);
+    assert_eq!(files.create(request.clone(), &targets()), bare);
+    assert_eq!(host.service.submit(request.clone()), bare);
     let mut reversed = targets();
     reversed.reverse();
     assert_eq!(
-        files.sources(&vault).create(request, &reversed, &original),
+        files
+            .sources(&vault)
+            .create(request.clone(), &reversed, &original),
         Err(storage(StoreFailure::RequestConflict))
     );
     assert_eq!(vault.issued(), 2);
@@ -70,7 +76,9 @@ fn replay_matches_original_values_tiers_order_and_attachment_mode_without_reseal
     assert_eq!(vault.issued(), 2);
 
     let plain = client.create(3, 2, 3);
-    let next = files.create(plain, &targets()).expect("plain managed file");
+    let next = files
+        .create(plain.clone(), &targets())
+        .expect("plain managed file");
     assert!(
         host.store
             .load_sources(client.scope, next.task)
@@ -145,14 +153,16 @@ fn race(timing: Race) {
             &interrupted,
             host.session,
             &host.scheduler,
-            &SystemClock,
         );
         let accepted = trackers(PRIMARY, FALLBACK, 1);
         let delayed = trackers(PRIMARY, FALLBACK, u16::from(same));
         let request = client.create(1, 2, 3);
         let (early, late) = thread::scope(|scope| {
-            let pending =
-                scope.spawn(|| files.sources(&vault).create(request, &targets(), &delayed));
+            let pending = scope.spawn(|| {
+                files
+                    .sources(&vault)
+                    .create(request.clone(), &targets(), &delayed)
+            });
             paused.recv_timeout(timeout).expect("delayed admission");
             let winner = host.files(&root);
             if !matches!(timing, Race::SharedReservation) {
@@ -166,7 +176,7 @@ fn race(timing: Race) {
             }
             let result = winner
                 .sources(&vault)
-                .create(request, &targets(), &accepted);
+                .create(request.clone(), &targets(), &accepted);
             let groups = fs::read_dir(dir.path()).expect("winning group").count();
             let durable = (db.totals(), counts(&db));
             resume.send(()).expect("resume");

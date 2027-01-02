@@ -2,13 +2,18 @@
 //! The observer supplies every byte from a separate process on loopback.
 
 mod manual;
+mod pieces;
+mod playback;
+mod reopen;
 
 use super::*;
+use ito_domain::FileId;
 use ito_domain::{
     NetworkCapability::{HttpTracker, OutboundTcp},
     NetworkLimits, NetworkSettings,
 };
-use ito_ports::sources::{SourceError, SourceKind};
+use ito_libtorrent::sources::Metainfo;
+use ito_ports::sources::{SourceError, SourceList};
 use ito_profile::{KeySlot, KeyStore, KeyVersion, ProfileId, SecretKey};
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -46,6 +51,7 @@ impl KeyStore for Keys {
 
 struct Workload {
     root: PathBuf,
+    torrent: Torrent,
     info: Metainfo,
     sources: SourceList,
     keys: Arc<Keys>,
@@ -76,46 +82,87 @@ pub(crate) fn run(mode: &str) {
     isolated();
     let port: u16 = input().parse().expect("tracker port");
     assert!(port >= 1024);
+    let grant = if mode == "connections" {
+        let peers: u32 = input().parse().expect("peer count");
+        assert!(matches!(peers, 16 | 100));
+        assert_eq!(NetworkLimits::MAX_SESSION_CONNECTIONS, 200);
+        let playback = match input().as_str() {
+            "download" => false,
+            "playback" => true,
+            _ => panic!("unknown connection workload"),
+        };
+        Some((peers, playback))
+    } else {
+        None
+    };
     let bytes = std::fs::read("sample.torrent").expect("controlled input");
-    let (info, mut sources) = Metainfo::extract(&bytes).expect("fixture");
-    assert!(sources.entries().is_empty() && !info.is_private());
-    sources
-        .push(
-            SourceKind::Tracker,
-            0,
-            &format!("http://11.0.0.1:{port}/announce"),
-        )
-        .expect("one tracker");
+    let (plain, original) = Metainfo::extract(&bytes).expect("fixture");
+    assert!(original.entries().is_empty() && !plain.is_private());
+    let tracker = format!("http://11.0.0.1:{port}/announce");
+    let mut input = format!("d8:announce{}:{tracker}", tracker.len()).into_bytes();
+    input.extend_from_slice(bytes.strip_prefix(b"d").expect("dictionary"));
+    let (info, sources) = Metainfo::extract(&input).expect("isolated fixture");
+    assert_eq!(info.metainfo_bytes(), plain.metainfo_bytes());
+    assert_eq!(sources.entries().len(), 1);
+    let torrent = Torrent::parse(&input).expect("managed input");
+    let limits = match grant {
+        Some((limit, _)) => NetworkLimits::new(Some(limit), None, None),
+        None => {
+            let download_mib = if mode == "limited" { 8 } else { 512 };
+            NetworkLimits::new(Some(16), Some(download_mib << 20), Some(8 << 20))
+        }
+    }
+    .expect("profile ceiling");
     let workload = Workload {
         root: tempfile::tempdir().expect("managed root").keep(),
+        torrent,
         info,
         sources,
         keys: Arc::new(Keys::default()),
         key_version: KeyVersion::new(1).expect("key"),
-        settings: NetworkSettings::new(
-            [HttpTracker, OutboundTcp].into(),
-            NetworkLimits::new(16, 512 << 20, 8 << 20).expect("profile ceiling"),
-        )
-        .expect("policy"),
+        settings: NetworkSettings::new([HttpTracker, OutboundTcp].into(), limits).expect("policy"),
     };
     match mode {
-        "manual" => manual::run(workload),
-        "managed" => managed(workload),
+        "manual" | "connections" => manual::run(workload, grant),
+        "limited" => managed(workload, "managed"),
+        "pieces" => pieces::run(workload),
+        "managed" | "files" | "control" | "linear" | "seek" => managed(workload, mode),
         _ => panic!("unknown candidate"),
     }
 }
 
-fn managed(work: Workload) {
+fn managed(work: Workload, mode: &str) {
     let db = tempfile::tempdir().expect("database");
-    let options = ProfileOptions::new(db.path().join("state.db"), work.root)
-        .keys(work.keys, work.key_version);
+    let options = ProfileOptions::new(db.path().join("state.db"), work.root).keys(work.keys);
+    let reopen = (mode == "files").then(|| options.clone());
     let profile = ManagedProfile::create(options).expect("create");
     let owner = client(&profile);
-    let task_id = select(&owner, &work.info, &work.sources);
+    let task_id = add(&owner, &work.torrent, 1);
     ready(&owner, &[task_id]);
     profile
         .configure_network(work.settings, Default::default())
         .expect("grant");
+    if matches!(mode, "managed" | "files") {
+        download(&owner, task_id);
+    } else {
+        playback::measure(&owner, task_id, mode);
+    }
+    assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
+    if let Some(options) = reopen {
+        let options = options.expected(profile.profile_id());
+        drop(owner);
+        drop(profile);
+        let (profile, owner, opened, elapsed) = reopen::checked(options, task_id);
+        let files = owner.files(task_id).expect("original members");
+        assert_eq!(files.len(), 2000);
+        assert!(files.iter().all(|file| file.selected && !file.missing));
+        assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
+        sample("opened", opened);
+        sample("rechecked", elapsed);
+    }
+}
+
+fn download(owner: &ProfileClient, task_id: TaskId) {
     let deadline = Instant::now() + WAIT;
     while !owner
         .task_view(task_id)
@@ -128,5 +175,4 @@ fn managed(work: Workload) {
         std::thread::park_timeout(Duration::from_millis(100));
     }
     sample("verified", Duration::ZERO);
-    assert_eq!(profile.shutdown(WAIT), Ok(ShutdownState::Clean));
 }

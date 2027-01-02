@@ -10,7 +10,9 @@ fn damage(app: &ProfileClient, original: &Task, path: &std::path::Path) -> Playb
     let id = original.execution().task;
     let writer = original.writers().bindings().next().expect("binding");
     let file = FileId::new(1).expect("single file");
-    let reader = app.open_reader(id, file).expect("reader");
+    let reader = app
+        .open_reader(id, file, Duration::from_secs(10))
+        .expect("reader");
     // Opening needs the edit reservation. Reading uses the independent
     // playback worker. Hold only the final retirement comparison here.
     let edit = app.shared.exclusive(id).expect("hold retirement");
@@ -126,7 +128,9 @@ fn a_failed_read_rechecks_without_a_user_command_and_can_finish_again() {
     );
     repair(&app, &replacement);
     let file = FileId::new(1).expect("one file");
-    let reader = app.open_reader(id, file).expect("new reader");
+    let reader = app
+        .open_reader(id, file, Duration::from_secs(10))
+        .expect("new reader");
     let mut bytes = vec![0; PIECE];
     assert_eq!(
         reader.read_at(0, &mut bytes, TIMEOUT),
@@ -174,12 +178,11 @@ fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
             .expect("registrations")
             .contains_key(&id.get())
     );
-    let request = || app.request().expect("request");
+
     // A later release proves that the next scan did not give this task
     // another registration. No timer or reader should be needed to stop.
-    let (info, sources) = crate::Metainfo::extract(TORRENT).expect("metainfo");
-    let other = app.create(request(), &info, &sources).expect("later task");
-    app.remove(request(), other.task, other.control_version)
+    let other = crate::fixture::unselected(&app, TORRENT);
+    app.remove(other.task, Some(other.control_version))
         .expect("remove");
     eventually(|| {
         app.shared
@@ -191,7 +194,7 @@ fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
     assert!(blocked());
     let file = FileId::new(1).expect("single file");
     assert_eq!(
-        app.open_reader(id, file).err(),
+        app.open_reader(id, file, Duration::from_secs(10)).err(),
         Some(ProfileError::Storage(StoreFailure::StalePlan))
     );
     assert!(
@@ -201,14 +204,47 @@ fn a_third_failed_read_pauses_automatic_retries_until_a_new_intent() {
     );
     assert_eq!(app.shared.task(id), Ok(parked.clone()));
     assert!(blocked());
-    let pause = app
-        .pause(request(), id, parked.control_version())
-        .expect("pause");
-    app.resume(request(), id, pause.control_version)
-        .expect("retry");
+    assert_eq!(
+        app.resume(id, Some(parked.control_version())),
+        Ok(parked.control_version())
+    );
+    assert_eq!(app.resume(id, None), Ok(parked.control_version()));
     eventually(|| running(&app, id));
     let fresh = app.shared.task(id).expect("new intent");
     assert_eq!(fresh.execution(), parked.execution());
     repair(&app, &fresh);
+    assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
+}
+
+#[test]
+fn an_expired_export_does_not_follow_a_repaired_writer_under_the_same_intent() {
+    let (_sessions, temp, host, app) = profile();
+    let id = complete(&app);
+    let original = app.task(id).expect("sealed");
+    let file = FileId::new(1).expect("selected");
+    let (reader, grant) = app.export_reader(id, file).expect("export");
+    let mut bytes = [9];
+    assert_eq!(reader.read_export(grant, 0, &mut bytes), Ok(1));
+    assert_eq!(bytes, [b'A']);
+    super::export::expire(&app, id);
+    let old = damage(&app, &original, &payload(&app, id, &temp));
+    let replacement = rechecked(&app, &original);
+    repair(&app, &replacement);
+    let (fresh, current) = app.export_reader(id, file).expect("repaired");
+    assert_ne!(grant.source, current.source);
+    assert_eq!(grant.control_version, current.control_version);
+    bytes.fill(9);
+    for foreign in [grant, current] {
+        assert_eq!(
+            reader.read_export(foreign, 1, &mut bytes),
+            Err(ProfileError::ReaderClosed)
+        );
+        assert_eq!(bytes, [9]);
+    }
+    assert_eq!(fresh.read_export(current, 1, &mut bytes), Ok(1));
+    assert_eq!(bytes, [b'A']);
+    let demand = &app.shared.demand;
+    assert!(!demand.reader_pending(&replacement, demand.now()));
+    old.cancel();
     assert_eq!(host.shutdown(TIMEOUT), Ok(ShutdownState::Clean));
 }

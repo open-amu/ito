@@ -57,10 +57,15 @@ fn a_short_alias_blocks_exclusive_creation_without_replacing_the_file() -> io::R
     for name in [long, alias] {
         let mut file = child(&parent, name, Kind::Read)?;
         assert_eq!(handles::identity(&file)?, identity);
+        assert_eq!(handles::normalized_name(&file)?, long);
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         assert_eq!(bytes, b"original");
     }
+    assert_eq!(
+        entries(&parent)?.collect::<io::Result<Vec<_>>>()?,
+        [(long.to_owned(), identity.1)]
+    );
     let mut entries = fs::read_dir(scratch.path())?;
     assert_eq!(entries.next().expect("original entry")?.file_name(), long);
     assert!(entries.next().is_none());

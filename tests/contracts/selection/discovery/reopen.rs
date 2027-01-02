@@ -9,7 +9,7 @@ fn replace(t: &Trial, connections: u32) -> NetworkSnapshot {
         t,
         SourcePrivacy::Public,
         [OutboundTcp, HttpTracker].into(),
-        NetworkLimits::new(connections, 65536, 8192).expect("updated limit"),
+        NetworkLimits::new(Some(connections), Some(65536), Some(8192)).expect("updated limit"),
     )
 }
 

@@ -1,7 +1,8 @@
 name: CI
 
 # One workflow and one required check, `CI result`. Linux runs the full
-# native matrix, and a single macOS allocation covers every Apple target.
+# native matrix. Apple core, native Debug and platform checks run independently.
+# Full runs verify the Release build independently of Debug and the simulator.
 on:
   push:
     branches: [main]
@@ -13,7 +14,7 @@ permissions:
   contents: read
 
 # A newer push to the same pull request cancels its older run, including
-# the macOS allocation. A shared group would also drop pending runs, so
+# Apple builds. A shared group would also drop pending runs, so
 # each push to main and each manual run gets its own group.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
@@ -75,30 +76,52 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/check-core
+
+  core_replay:
+    name: Core replay (Linux, ${{ matrix.filesystem }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        filesystem: [xfs, ext4, btrfs]
+    steps:
+      - uses: actions/checkout@v4
       - name: Verify file ownership after Linux loop device changes
+        env:
+          FILESYSTEM: ${{ matrix.filesystem }}
         run: |
+          rustup toolchain install
+          # Build outside the noexec volume, including the offline lifetime-lock probe.
+          cargo fetch --locked
+          cargo test --locked --workspace --lib --tests --no-run
+          cargo test --locked --workspace --manifest-path tests/Cargo.toml --lib --tests --no-run
           docker pull ubuntu:26.04
           sudo -n apt-get update -qq
           sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
           cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
-          ./tools/ci/remount.sh tests/target/debug/remount_probe core
+          ./tools/ci/remount.sh tests/target/debug/remount_probe core "$FILESYSTEM"
 
   windows_core:
-    name: Core (Windows)
+    name: Core (Windows, ${{ matrix.suite }})
     runs-on: windows-2025
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [workspace, contracts]
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
-      - name: Check default Rust packages and non-native contracts with x64 MSVC
+      - name: Check ${{ matrix.suite }} with x64 MSVC
         shell: pwsh
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $vs) { throw 'MSVC x64 tools not found' }
           $env:VSDEVCMD = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py'
+          cmd /d /c 'call "%VSDEVCMD%" -arch=x64 -host_arch=x64 && python -X utf8 -B tools/check.py windows-core ${{ matrix.suite }}'
           exit $LASTEXITCODE
 
   native:
@@ -129,13 +152,6 @@ jobs:
             address|undefined) ./tools/check.sh native --sanitizer "$MODE" ;;
             *) exit 2 ;;
           esac
-      - name: Replay native contracts on XFS, ext4 and Btrfs
-        if: matrix.mode == 'debug'
-        run: |
-          sudo -n apt-get update -qq
-          sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
-          cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
-          ./tools/ci/remount.sh tests/target/debug/remount_probe native
       - name: Verify tracker contracts with no external route and calibrated netem
         if: matrix.mode == 'debug' || matrix.mode == 'release'
         id: wan
@@ -153,6 +169,32 @@ jobs:
           path: target/ci/wan/${{ matrix.mode }}/run-*/*.json
           if-no-files-found: error
           retention-days: 14
+      - name: Report native object reuse
+        if: always()
+        run: ccache --show-stats
+
+  # Retain one audited debug build for all three mounted passes. WAN
+  # shares the ordinary debug build and no longer waits for the mounts.
+  native_replay:
+    name: Native replay (Linux, XFS, ext4 and Btrfs)
+    needs: plan
+    if: needs.plan.outputs.native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-native
+      - uses: ./.github/actions/native-cache
+        with:
+          family: plain
+          lane: replay
+      - name: Replay native contracts on XFS, ext4 and Btrfs
+        run: |
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends xfsprogs e2fsprogs btrfs-progs util-linux
+          cargo build --locked --manifest-path tests/Cargo.toml --bin remount_probe
+          ./tools/check.sh native --prepare-replay
+          ./tools/ci/remount.sh tests/target/debug/remount_probe native
       - name: Report native object reuse
         if: always()
         run: ccache --show-stats
@@ -192,6 +234,23 @@ jobs:
       - name: Report native object reuse
         if: always()
         run: ccache --show-stats
+
+  android:
+    name: Mobile engine (Android arm64)
+    needs: plan
+    if: needs.plan.outputs.native == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-native
+      - name: Prepare the arm64 toolchain
+        run: |
+          rustup target add aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;27.2.12479018'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Link and inspect the Android engine
+        run: ./tools/check.sh mobile aarch64-linux-android
 
   platforms:
     name: Platform ${{ matrix.target }} (release)
@@ -238,8 +297,8 @@ jobs:
         if: runner.os == 'Windows'
         run: python -X utf8 -B tools/check.py platform "${{ matrix.target }}" --exercise
 
-  windows_release:
-    name: Native (Windows, release)
+  windows_workspace:
+    name: Native (Windows, release, workspace)
     needs: plan
     if: needs.plan.outputs.windows == 'true'
     runs-on: windows-2025
@@ -259,12 +318,12 @@ jobs:
       - uses: ./.github/actions/prepare-windows-native
         with:
           mode: release
-      - name: Verify the MSVC release build, contracts and PE imports
+      - name: Verify the MSVC workspace, CTest and examples
         id: native
         shell: pwsh
         run: |
           . ./tools/windows/msvc.ps1
-          python -X utf8 -B tools/check.py native --release
+          python -X utf8 -B tools/check.py native --release --windows-suite workspace
       - name: Check managed files on the local volume
         id: local
         shell: pwsh
@@ -281,8 +340,37 @@ jobs:
         shell: pwsh
         run: python -X utf8 -B tools/windows/native_cache.py report
 
-  windows_address:
-    name: Native (Windows, address)
+  windows_contracts:
+    name: Native (Windows, release, contracts)
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      # Pinned patches match exact LF bytes, including in submodule checkouts.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      RUST_TEST_THREADS: '1'
+    outputs:
+      native: ${{ steps.native.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-windows-native
+        with:
+          mode: release
+      - name: Verify both MSVC contract binaries and their PE imports
+        id: native
+        shell: pwsh
+        run: |
+          . ./tools/windows/msvc.ps1
+          python -X utf8 -B tools/check.py native --release --windows-suite contracts
+      - name: Report MSVC object reuse
+        shell: pwsh
+        run: python -X utf8 -B tools/windows/native_cache.py report
+
+  windows_address_workspace:
+    name: Native (Windows, address, workspace)
     needs: plan
     if: needs.plan.outputs.windows == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: windows-2025
@@ -300,32 +388,97 @@ jobs:
       - uses: ./.github/actions/prepare-windows-native
         with:
           mode: address
-      - name: Verify the MSVC AddressSanitizer build, contracts and PE imports
+      - name: Verify the MSVC AddressSanitizer workspace and examples
         id: native
         shell: pwsh
         run: |
           . ./tools/windows/msvc.ps1
-          python -X utf8 -B tools/check.py native --release --sanitizer address
+          python -X utf8 -B tools/check.py native --release --sanitizer address --windows-suite workspace
       - name: Report MSVC object reuse
         shell: pwsh
         run: python -X utf8 -B tools/windows/native_cache.py report
 
-  # Hosted macOS capacity is scarce, so this is the only Apple allocation.
-  # Every section runs even after an earlier failure, and each outcome is
-  # exported so the gate can tell a skipped section from a passing one.
-  macos:
-    name: macOS and iOS
+  windows_address_contracts:
+    name: Native (Windows, address, contracts)
+    needs: plan
+    if: needs.plan.outputs.windows == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      # Pinned patches match exact LF bytes, including in submodule checkouts.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      RUST_TEST_THREADS: '1'
+    outputs:
+      native: ${{ steps.native.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-windows-native
+        with:
+          mode: address
+      - name: Verify the MSVC AddressSanitizer contracts and managed PE imports
+        id: native
+        shell: pwsh
+        run: |
+          . ./tools/windows/msvc.ps1
+          python -X utf8 -B tools/check.py native --release --sanitizer address --windows-suite contracts
+      - name: Report MSVC object reuse
+        shell: pwsh
+        run: python -X utf8 -B tools/windows/native_cache.py report
+
+  macos_core:
+    name: Core (macOS)
     needs: plan
     if: needs.plan.outputs.macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    outputs:
+      core: ${{ steps.core.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core checks
+        id: core
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/check-core
+
+  macos_debug:
+    name: Native (macOS, debug)
+    needs: plan
+    if: needs.plan.outputs.macos == 'true' && needs.plan.outputs.native == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    outputs:
+      debug: ${{ steps.debug.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-native
+        if: ${{ !cancelled() }}
+      - uses: ./.github/actions/native-cache
+        if: ${{ !cancelled() }}
+        with:
+          family: plain
+          lane: debug
+      - name: Verify native Debug
+        id: debug
+        if: ${{ !cancelled() }}
+        run: ./tools/check.sh native
+      - name: Report native object reuse
+        if: ${{ !cancelled() }}
+        run: ccache --show-stats
+
+  macos_ios:
+    name: iOS and Apple platforms
+    needs: plan
+    if: needs.plan.outputs.macos == 'true' && (needs.plan.outputs.platform == 'true' || needs.plan.outputs.native == 'true')
     runs-on: macos-latest
     timeout-minutes: 90
     outputs:
       darwin: ${{ steps.darwin.outcome }}
       ios: ${{ steps.ios.outcome }}
       simulator: ${{ steps.simulator.outcome }}
-      core: ${{ steps.core.outcome }}
-      debug: ${{ steps.debug.outcome }}
-      release: ${{ steps.release.outcome }}
+      device_engine: ${{ steps.device_engine.outcome }}
+      sim_engine: ${{ steps.sim_engine.outcome }}
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned Rust tools and Apple standard libraries
@@ -344,32 +497,50 @@ jobs:
         id: simulator
         if: ${{ !cancelled() && needs.plan.outputs.platform == 'true' }}
         run: ./tools/check.sh platform aarch64-apple-ios-sim --exercise
-      - name: Core checks
-        id: core
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/check-core
       - uses: ./.github/actions/prepare-native
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
       - uses: ./.github/actions/native-cache
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
         with:
           family: plain
-          lane: ${{ needs.plan.outputs.macos_release == 'true' && 'full' || 'debug' }}
-      - name: Verify native Debug
-        id: debug
+          lane: ios
+      - name: Link and inspect the iOS engine
+        id: device_engine
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
-        run: ./tools/check.sh native
-      - name: Verify native Release
-        id: release
-        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' && needs.plan.outputs.macos_release == 'true' }}
-        run: ./tools/check.sh native --release
+        run: ./tools/check.sh mobile aarch64-apple-ios
+      - name: Load and reopen the engine in a disposable simulator
+        id: sim_engine
+        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
+        run: ./tools/check.sh mobile aarch64-apple-ios-sim --exercise
       - name: Report native object reuse
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
         run: ccache --show-stats
 
+  macos_release:
+    name: Native (macOS, release)
+    needs: plan
+    if: needs.plan.outputs.native == 'true' && needs.plan.outputs.macos_release == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    outputs:
+      release: ${{ steps.release.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-native
+      - uses: ./.github/actions/native-cache
+        with:
+          family: plain
+          lane: release
+      - name: Verify native Release
+        id: release
+        run: ./tools/check.sh native --release
+      - name: Report native object reuse
+        if: ${{ !cancelled() }}
+        run: ccache --show-stats
+
   result:
     name: CI result
-    needs: [plan, core, windows_core, native, network, platforms, windows_release, windows_address, macos]
+    needs: [plan, core, core_replay, windows_core, native, native_replay, network, platforms, android, windows_workspace, windows_contracts, windows_address_workspace, windows_address_contracts, macos_core, macos_debug, macos_ios, macos_release]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -379,5 +550,6 @@ jobs:
           sparse-checkout: tools/native
       - name: Require every planned job and section
         env:
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -B tools/native/gate.py

@@ -35,15 +35,15 @@ Keep the local and elevated CI groups separate. Run each external check only aga
 dedicated fixture of the requested kind. Require one named receipt per test.
 Compilation and an empty filtered run cannot establish coverage.
 
-For Windows native CI changes, run `python3 -B tools/windows/test_native_cache.py`
-and the full native tooling suite on Unix. Check the [two Windows jobs](../../.github/workflows/ci.yml)
-and the [gate](../../tools/native/gate.py) together. The Bash planner fixture needs
-its temporary Git first on PATH. Record [hosted results](../evidence/windows-ci.md)
-separately from local checks.
+For [CI changes](../../.github/workflows/ci.yml), run `python3 -B -m unittest discover -s tools/native`
+on Unix. The Bash planner fixture needs its temporary Git first on PATH.
+Check each job and step against the [gate](../../tools/native/gate.py), including drafts,
+manual runs and pushes to main. For MSVC also run `python3 -B tools/windows/test_native_cache.py`.
+Record [hosted results](../evidence/parallel-ci.md) separately from local checks.
 
 ## Native prerequisites
 
-CMake 3.20 or newer, Python 3.9 or newer, a C++17 compiler, and the Rust toolchain from
+CMake 3.20 or newer, Python 3.11, a C++17 compiler, and the Rust toolchain from
 [rust-toolchain.toml](../../rust-toolchain.toml). Fetch everything once while online:
 
 ```sh
@@ -71,6 +71,12 @@ repeat with `--sanitizer address`. Keep loopback tests serial on Windows because
 the peers need matching TCP and UDP ports. Keep the map beside each executable.
 If a seed reports 10013, compare both protocols' excluded ranges with its
 reported port. Leave system reservations intact.
+
+To reproduce one Windows job, append `--windows-suite workspace` or
+`--windows-suite contracts` to `native --release` or `native --release --sanitizer address`.
+Each builds and audits its own inputs. Only the plain Release workspace job also invokes
+[both file groups](../../docs/platforms/windows.md#文件测试) separately. Omit the selector
+to check [both suites](../evidence/parallel-ci.md#windows-workloads) locally in either mode.
 
 ## Common traps
 

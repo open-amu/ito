@@ -2,12 +2,25 @@
 
 ## Entry
 
-- [backend.rs](../../drivers/ito-libtorrent/src/backend.rs) (`Libtorrent::new`, `close`), other registrations: `from_magnet` in [backend/peer.rs](../../drivers/ito-libtorrent/src/backend/peer.rs), `with_trackers`, `with_private_trackers`, `with_proxy` in [registration.rs](../../drivers/ito-libtorrent/src/backend/transfer/network/tracker/registration.rs), `with_discovery`, `with_listener`
+- [backend.rs](../../drivers/ito-libtorrent/src/backend.rs) (`Libtorrent::new`, `close`), other registrations: `from_magnet` in [backend/peer.rs](../../drivers/ito-libtorrent/src/backend/peer.rs), `with_trackers`, `with_private_trackers`, `with_proxy` in [registration.rs](../../drivers/ito-libtorrent/src/backend/transfer/network/tracker/registration.rs), `with_discovery`, `with_listener`. After dispatch see [listener replacement](network.md#changing-the-listening-address)
 - Host loop: `pump` in [backend/transfer/observation.rs](../../drivers/ito-libtorrent/src/backend/transfer/observation.rs), `transfer_waiter` in [backend/transfer/waiter.rs](../../drivers/ito-libtorrent/src/backend/transfer/waiter.rs)
 - Port implementations: `backend/delivery.rs`, `backend/control.rs`, `backend/transfer/*.rs`
 - [Registration](../../drivers/ito-libtorrent/src/backend/delivery.rs) inspects the actual envelope independently of
   [host extraction](../../drivers/ito-libtorrent/src/sources/metainfo.rs). Both use the [same file mapping](../../drivers/ito-libtorrent/src/sources/layout.rs).
+- [Native order](../../drivers/ito-libtorrent/src/sources/metainfo/paths.rs) binds each
+  non-padding name to its slot. [Decode and number](../../drivers/ito-libtorrent/src/sources/names.rs)
+  by component. [Strip](../../drivers/ito-libtorrent/src/sources.rs) only a canonical
+  encoding label before registration and piece verification.
 - Disk: [disk.rs](../../drivers/ito-libtorrent/src/disk.rs), requests served in [backend/transfer/tickets.rs](../../drivers/ito-libtorrent/src/backend/transfer/tickets.rs)
+- [Transfer settings](task-management.md) travel with the network action.
+  [Installation](../../drivers/ito-libtorrent/src/backend/transfer/network/install.rs)
+  checks the previous [route](../../drivers/ito-libtorrent/src/backend/transfer/network/route.rs).
+  Compare [preferences](../../drivers/ito-libtorrent/src/backend/transfer/network/preference.rs)
+  against the installed selection on first readback. A lost reply permits inspection only.
+- The [transfer gate](../../drivers/ito-libtorrent/src/backend/transfer/gate.rs)
+  admits a peer sample only for a bound transfer. A tracked sample needs the exact
+  verified route. [Delivery](../../crates/ito-profile/src/status/peers.rs)
+  rechecks publication, caller and task after the owner call.
 
 ## Threads of one registration
 
@@ -74,7 +87,7 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
 - [Coverage](../../drivers/ito-libtorrent/src/disk/write.rs) permits hash reads for blocks this writer
   wrote or submitted from the original pins. For the one paused `Restart::Hashing` piece,
   validate native writes and grant coverage without writing. Hash reads still fetch the pins again.
-  Even zeros from a sparse hole have to pass the hash. A seal still flushes every pin.
+  Even zeros from a sparse hole have to pass the hash. Seal dirty files and audit all members written since the previous seal.
 - [Revoke that exception](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/restart/exits.rs)
   on Clear even before a poll, on a verdict, either transfer start, resume, direct reselection,
   layout exchange and retirement. A later download of the same piece must reach its destination.
@@ -83,7 +96,7 @@ calls `pump`. The host still pumps to observe progress, discovery and pending ac
   for the last hash result too, since completion need not deliver another ticket.
 - The driver sees file identities and offsets, never paths.
 - A waiter hint grants nothing. Always observe again after it.
-- 8 sessions per process, metadata up to 4 MiB, alert threshold 1 to 1,024.
+- 8 download sessions per process, separate discovery slots and one reserved seeding slot, metadata up to 100 MiB, alert threshold 1 to 1,024.
 
 ## Tests
 

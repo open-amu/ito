@@ -124,11 +124,9 @@ impl<P: ManagedPayload> Change<P> {
 
 impl<W: ManagedWrite> Live<W> {
     pub(super) fn accepts(&self, selection: &Selection, pins: &W::Payload) -> bool {
-        selection.files().len() <= MAX_TARGETS
-            && self
-                .lifetimes
-                .checked_add(selection.files().len())
-                .is_some()
+        self.lifetimes
+            .checked_add(selection.files().len())
+            .is_some()
             && selection.priorities(&self.layout).is_ok()
             && pins.matches(selection.files())
             && self.installed.as_ref().is_none_or(|prior| {

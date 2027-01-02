@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import dht_transactions
 import handshake_source
 from compilation import public_abi
 from dht_check import check_pex
@@ -35,14 +36,59 @@ torrent_state get_peer_list_state();
 void peers_erased(std::vector<torrent_peer*> const& peers);
 void update_want_peers();
 """
+PEER = b"""
+private:
+        void account_received_bytes(int bytes_transferred);
+"""
+RPC = b"""
+bool invoke(entry& e, udp::endpoint const& target
+\t\t, observer_ptr o);
+private:
+    std::unordered_multimap<std::uint16_t, observer_ptr> m_transactions;
+"""
 
 
 class HandshakeSourceTests(unittest.TestCase):
-    def test_pex_fixture_requires_both_poll_and_explicit_admission(self):
+    def test_rpc_manager_has_one_layout_for_all_consumers_and_a_checked_header(self):
+        with tempfile.TemporaryDirectory() as root:
+            build = Path(root).resolve()
+            files = {"ORIGINAL": PINNED, "PEERS": FILTER, "SESSION": HEADER,
+                     "TORRENT": TORRENT, "PEER": PEER, "RPC": RPC}
+            inputs = {name: build / name for name in files}
+            for name, path in inputs.items():
+                path.write_bytes(files[name])
+            with patch.multiple(handshake_source, **inputs):
+                handshake_source.generate(build)
+                output = build / handshake_source.OVERLAY / "libtorrent/kademlia/rpc_manager.hpp"
+                self.assertTrue(output.is_file(), "missing shared RPC manager header")
+                projected = output.read_bytes()
+                self.assertIn(b"std::unordered_multimap<std::uint64_t, ito_request>", projected)
+                self.assertIn(b"observer_ptr reply;", projected)
+                self.assertIn(b"std::weak_ptr<void> permission;", projected)
+                self.assertEqual(inputs["RPC"].read_bytes(), RPC)
+                output.write_bytes(RPC)
+                with self.assertRaisesRegex(ValueError, "RPC"):
+                    handshake_source.verify_overlay(build)
+                output.unlink()
+                copy = build / "copy"
+                copy.write_bytes(projected)
+                with linked_copy(output, copy), self.assertRaisesRegex(ValueError, "RPC"):
+                    handshake_source.verify_overlay(build)
+                output.unlink()
+                with self.assertRaisesRegex(ValueError, "contents"):
+                    handshake_source.verify_overlay(build)
+                output.write_bytes(projected)
+                (output.parent / "node.hpp").touch()
+                with self.assertRaisesRegex(ValueError, "contents"):
+                    handshake_source.verify_overlay(build)
+
+    def test_pex_fixture_requires_poll_explicit_admission_and_withdrawal(self):
         poll = "1234 T ito_lt_torrent_poll_pex\n"
         approve = "4321 T ito_lt_torrent_connect_peers\n"
-        check_pex(poll + approve)
-        for image in (poll, approve, poll * 2 + approve):
+        withdraw = "8765 T ito_lt_torrent_discard_candidates\n"
+        check_pex(poll + approve + withdraw)
+        for image in (poll + approve, poll + withdraw, approve + withdraw,
+                      poll * 2 + approve + withdraw, poll + approve + withdraw * 2):
             with self.assertRaisesRegex(ValueError, "admission"):
                 check_pex(image)
 
@@ -106,7 +152,14 @@ class HandshakeSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "retry interface"):
                 handshake_source.torrent_header(source)
 
-    def test_only_the_pinned_session_view_and_retry_interface_are_overlaid(self):
+    def test_only_the_private_receive_continuation_may_extend_the_peer(self):
+        header = handshake_source.peer_header(PEER)
+        self.assertEqual(header.replace(b"void ito_receive(int bytes, bool prev_choked);\n\t\t", b""), PEER)
+        for drift in (header, PEER * 2, PEER.replace(b"account_received_bytes", b"other")):
+            with self.assertRaisesRegex(ValueError, "peer receive"):
+                handshake_source.peer_header(drift)
+
+    def test_only_the_pinned_session_torrent_peer_and_rpc_headers_are_overlaid(self):
         header = handshake_source.session_header(HEADER)
         self.assertIn(b"connection_map const& ito_connections() const", header)
         self.assertIn(b"TORRENT_ASSERT(is_single_thread())", header)
@@ -123,13 +176,27 @@ class HandshakeSourceTests(unittest.TestCase):
             torrent = build / "torrent"
             torrent.write_bytes(TORRENT)
             retry = overlay / handshake_source.TORRENT_HEADER
+            peer = build / "peer"
+            peer.write_bytes(PEER)
+            resume = overlay / handshake_source.PEER_HEADER
+            rpc = build / "rpc"
+            rpc.write_bytes(RPC)
+            transactions = overlay / handshake_source.RPC_HEADER
+            transactions.parent.mkdir()
+            transactions.write_bytes(dht_transactions.header(RPC))
             with (patch.object(handshake_source, "SESSION", original),
-                  patch.object(handshake_source, "TORRENT", torrent)):
+                  patch.object(handshake_source, "TORRENT", torrent),
+                  patch.object(handshake_source, "RPC", rpc),
+                  patch.object(handshake_source, "PEER", peer)):
                 output.write_bytes(header)
                 retry.write_bytes(TORRENT)
+                resume.write_bytes(PEER)
                 with self.assertRaisesRegex(ValueError, "retry interface"):
                     handshake_source.verify_overlay(build)
                 retry.write_bytes(handshake_source.torrent_header(TORRENT))
+                with self.assertRaisesRegex(ValueError, "peer receive"):
+                    handshake_source.verify_overlay(build)
+                resume.write_bytes(handshake_source.peer_header(PEER))
                 self.assertEqual(handshake_source.verify_overlay(build), overlay)
                 output.write_bytes(HEADER)
                 with self.assertRaisesRegex(ValueError, "connection view"):

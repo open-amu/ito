@@ -84,26 +84,29 @@ fn lowering_the_limit_preserves_retry_commit_replay_and_removal() {
     let principal = client.scope.principal;
     let first = client.create(1, 11, 21);
     let later = client.create(2, 12, 22);
-    let assignment = reserve(&host, first);
+    let assignment = reserve(&host, first.clone());
     host.store
         .set_reservation_limit(principal, Some(0))
         .expect("pause new reservations");
     host.close();
 
     let host = db.reopen();
-    assert_eq!(host.service.submit(later), Err(Storage(QuotaExceeded)));
-    assert_eq!(reserve(&host, first), assignment);
+    assert_eq!(
+        host.service.submit(later.clone()),
+        Err(Storage(QuotaExceeded))
+    );
+    assert_eq!(reserve(&host, first.clone()), assignment);
     assert_eq!(allocation_state(&db), (1, 1));
     let accepted = host
         .store
-        .commit(first, proposal(first, assignment))
+        .commit(first.clone(), proposal(first.clone(), assignment))
         .expect("consume existing slot");
     assert_eq!(allocation_state(&db), (1, 0));
     assert_eq!(host.service.submit(first), Ok(accepted));
     host.service
         .submit(client.remove(3, accepted.task, accepted.control_version))
         .expect("remove at zero limit");
-    assert_eq!(host.store.prepare(later), Err(QuotaExceeded));
+    assert_eq!(host.store.prepare(later.clone()), Err(QuotaExceeded));
     host.store
         .set_reservation_limit(principal, None)
         .expect("restore default");
@@ -128,7 +131,7 @@ fn concurrent_preparations_cannot_overdraw_one_principal_or_charge_another() {
                 let request = owner.create(id, id, id);
                 scope.spawn(move || {
                     barrier.wait();
-                    (request, store.prepare(request))
+                    (request.clone(), store.prepare(request))
                 })
             })
             .collect();
@@ -148,10 +151,10 @@ fn concurrent_preparations_cannot_overdraw_one_principal_or_charge_another() {
     assert_eq!(allocation_state(&db), (3, 3));
     assert_eq!(db.totals(), Totals::default());
     let fresh = owner.create(25, 25, 25);
-    assert_eq!(store.prepare(fresh), Err(QuotaExceeded));
+    assert_eq!(store.prepare(fresh.clone()), Err(QuotaExceeded));
     let other_request = other.create(1, 40, 40);
     reserve(&host, other_request);
-    let (chosen, task) = winners[0];
+    let (chosen, task) = winners[0].clone();
     assert_eq!(
         host.service.submit(chosen).expect("accept at limit").task,
         task
@@ -170,7 +173,7 @@ fn rolled_back_acceptance_keeps_its_slot_and_identity() {
         .expect("single slot");
     let request = owner.create(1, 11, 21);
     let next = owner.create(2, 12, 22);
-    let original = reserve(&host, request);
+    let original = reserve(&host, request.clone());
     let fixture = rusqlite::Connection::open(db.path()).expect("fault injection");
     fixture
         .execute_batch(
@@ -178,9 +181,12 @@ fn rolled_back_acceptance_keeps_its_slot_and_identity() {
              BEGIN SELECT RAISE(ABORT,'event fault'); END;",
         )
         .expect("inject");
-    assert_eq!(host.service.submit(request), Err(Storage(Unavailable)));
+    assert_eq!(
+        host.service.submit(request.clone()),
+        Err(Storage(Unavailable))
+    );
     assert_eq!(db.totals(), Totals::default());
-    assert_eq!(host.store.prepare(next), Err(QuotaExceeded));
+    assert_eq!(host.store.prepare(next.clone()), Err(QuotaExceeded));
     assert_eq!(allocation_state(&db), (1, 1));
     fixture
         .execute_batch("DROP TRIGGER abort_event")
@@ -203,9 +209,9 @@ fn claiming_an_output_retires_only_losing_reservations_in_the_same_commit() {
     let first = owner.create(1, 11, 21);
     let second = contender.create(1, 12, 21);
     let unrelated = contender.create(2, 13, 22);
-    let winner = reserve(&host, first);
-    let loser = reserve(&host, second);
-    let other = reserve(&host, unrelated);
+    let winner = reserve(&host, first.clone());
+    let loser = reserve(&host, second.clone());
+    let other = reserve(&host, unrelated.clone());
     assert_eq!(allocation_state(&db), (3, 3));
     let fixture = rusqlite::Connection::open(db.path()).expect("fault injection");
     fixture
@@ -215,21 +221,23 @@ fn claiming_an_output_retires_only_losing_reservations_in_the_same_commit() {
         )
         .expect("inject");
     assert_eq!(
-        host.store.commit(first, proposal(first, winner)),
+        host.store
+            .commit(first.clone(), proposal(first.clone(), winner)),
         Err(Unavailable)
     );
     assert_eq!(allocation_state(&db), (3, 3));
-    assert_eq!(reserve(&host, second), loser);
+    assert_eq!(reserve(&host, second.clone()), loser);
     fixture
         .execute_batch("DROP TRIGGER abort_claim")
         .expect("clear fault");
 
     host.store
-        .commit(first, proposal(first, winner))
+        .commit(first.clone(), proposal(first, winner))
         .expect("winner");
     assert_eq!(allocation_state(&db), (3, 1));
     assert_eq!(
-        host.store.commit(second, proposal(second, loser)),
+        host.store
+            .commit(second.clone(), proposal(second.clone(), loser)),
         Err(StalePlan)
     );
     assert_eq!(

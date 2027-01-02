@@ -1,13 +1,13 @@
 //! The client names only file IDs. Derive layout and provenance from the
 //! authenticated task. Replays keep their original selection across handoff.
 
-use super::{ProfileClient, ProfileRequest};
-use crate::{ControlVersion, FileId, FileManifest, Metainfo, ProfileError, Receipt, Task, TaskId};
+use super::{ProfileClient, intent::check_version, request::Submission};
+use crate::{ControlVersion, FileId, Metainfo, ProfileError, Task, TaskId};
 use ito_domain::{ManifestId, Selection};
 use ito_ports::{
     acceptance::{Command, Select},
-    files::{MAX_TARGETS, SelectionInput},
-    sources::SourceError,
+    files::SelectionInput,
+    sources::{MetainfoBytes, SourceError},
     store::StoreFailure,
 };
 
@@ -25,67 +25,162 @@ pub(crate) fn manifest(shared: &crate::Shared, task: &Task) -> Result<ManifestId
     }
 }
 
+pub(super) fn parse_metainfo(bytes: MetainfoBytes) -> Result<Metainfo, ProfileError> {
+    let (info, _) = Metainfo::extract(bytes.bytes())?;
+    if info.metainfo_bytes().content_id() != bytes.content_id() {
+        return Err(StoreFailure::Corrupt.into());
+    }
+    Ok(info)
+}
+
 impl ProfileClient {
     fn metainfo(&self, task_id: TaskId) -> Result<Metainfo, ProfileError> {
-        let root = self.shared.root()?;
+        let root = self.shared.output(task_id)?.root;
         let bytes = self
             .shared
             .files(&root)
             .load_metainfo(self.scope, task_id)?
             .ok_or(ProfileError::Missing)?;
-        let (info, _) = Metainfo::extract(bytes.bytes())?;
-        if info.metainfo_bytes().content_id() != bytes.content_id() {
-            return Err(StoreFailure::Corrupt.into());
-        }
-        Ok(info)
+        parse_metainfo(bytes)
     }
+}
 
-    /// Read the verified layout before opening a writer. The returned
-    /// file IDs are manifest-local. No name from the torrent becomes a path.
-    pub fn layout(&self, task_id: TaskId) -> Result<FileManifest, ProfileError> {
-        let task = self.task(task_id)?;
-        Ok(self
-            .metainfo(task_id)?
-            .layout(manifest(&self.shared, &task)?)?)
-    }
-
-    /// Commit the complete set under the observed control version.
-    /// Replay the same IDs and version after a timeout. Pause a working
-    /// writer before a change. If a denied write stopped its disk worker,
-    /// a choice of surviving files can pass to the next writer without
-    /// waiting for pause confirmation. A requested pause still holds.
-    /// After retirement the first choice before dispatch can replace
-    /// the inherited files without a writer.
-    /// While paused, an unsent choice may be replaced up to the first dispatch.
+#[cfg_attr(feature = "bindings", uniffi::export)]
+impl ProfileClient {
+    /// Request this complete set of files. A duplicate choice, including
+    /// one still waiting for readback, leaves the control version unchanged.
     pub fn select(
         &self,
-        key: ProfileRequest,
         task: TaskId,
-        expected: ControlVersion,
+        expected: Option<ControlVersion>,
         files: &[FileId],
-    ) -> Result<Receipt, ProfileError> {
-        let _edit = self.shared.exclusive(task)?;
-        let request = self.header(
-            key,
-            Command::Select(Select {
-                request: key.request_id(),
-                task,
-                expected,
-            }),
-        )?;
-        if files.is_empty() || files.len() > MAX_TARGETS {
+    ) -> Result<ControlVersion, ProfileError> {
+        self.shared.ensure_open()?;
+        if files.is_empty() {
             return Err(StoreFailure::OutOfRange.into());
         }
         let mut members = files.to_vec();
         members.sort_unstable_by_key(|file_id| file_id.get());
-        if let Some(receipt) = self.shared.store.selection_receipt(request, &members)? {
-            return Ok(receipt);
+        if members.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(StoreFailure::InvalidPlan.into());
         }
-        let current = self.task(task)?;
-        let info = self.metainfo(task)?;
-        let manifest = manifest(&self.shared, &current)?;
+        self.selection(task, expected, Some(&members))
+    }
+
+    /// Request fresh verification of every selected piece. After exclusive
+    /// handoff this may create new files for missing selected members.
+    /// A paused task stays paused. Repeat while pending to get its version.
+    pub fn recheck(&self, task: TaskId) -> Result<ControlVersion, ProfileError> {
+        self.selection(task, None, None)
+    }
+}
+
+impl ProfileClient {
+    fn request_recheck(
+        &self,
+        submission: &mut Submission,
+        task: TaskId,
+        expected: ControlVersion,
+    ) -> Result<ControlVersion, ProfileError> {
+        use ito_ports::{
+            acceptance::{EngineService, Recheck},
+            sources::{MetainfoStatus, MetainfoStore},
+        };
+        let store = &self.shared.store;
+        if matches!(
+            store.metainfo_status(store.history(), task)?,
+            MetainfoStatus::Absent | MetainfoStatus::Legacy
+        ) {
+            return Err(ProfileError::Missing);
+        }
+        let request = submission.request(self, |request| {
+            Command::Recheck(Recheck {
+                request,
+                task,
+                expected,
+            })
+        })?;
+        match self.shared.service.submit(request.clone()) {
+            Err(ito_runtime::ServiceError::Planning(ito_engine::PlanError::Domain(
+                ito_domain::DomainError::NotReady | ito_domain::DomainError::UnchangedIntent,
+            )))
+            | Err(ito_runtime::ServiceError::Storage(StoreFailure::StalePlan)) => {
+                Err(StoreFailure::Busy.into())
+            }
+            result => self.accepted(request, None, result),
+        }
+    }
+
+    fn selection(
+        &self,
+        task: TaskId,
+        expected: Option<ControlVersion>,
+        members: Option<&[FileId]>,
+    ) -> Result<ControlVersion, ProfileError> {
+        let mut submission = Submission::default();
+        self.shared.call(|| {
+            let _edit = self.shared.exclusive(task)?;
+            let (current, requested) = self
+                .shared
+                .store
+                .requested_files(self.scope, task)?
+                .ok_or(ProfileError::Missing)?;
+            let expected = check_version(&current, expected)?;
+            if current.desired() == ito_domain::Desired::Removed
+                || matches!(current.creation(), ito_domain::Creation::Rejected(..))
+            {
+                return Err(StoreFailure::StalePlan.into());
+            }
+            if members == Some(requested.as_slice()) {
+                return Ok(expected);
+            }
+            if current.is_frozen() {
+                return Err(StoreFailure::RecoveryRequired.into());
+            }
+            let Some(members) = members else {
+                if requested.is_empty() {
+                    return Err(StoreFailure::InvalidPlan.into());
+                }
+                if current.recheck_requested() {
+                    return Ok(expected);
+                }
+                return self.request_recheck(&mut submission, task, expected);
+            };
+            let input = self.selection_input(&current, members)?;
+            let request = submission.request(self, |request| {
+                Command::Select(Select {
+                    request,
+                    task,
+                    expected,
+                })
+            })?;
+            let root = self.shared.output(task)?.root;
+            let files = self.shared.files(&root);
+            match files.select(request.clone(), input) {
+                // A flush or first dispatch changed the facts. Rebuild both
+                // layout and binding instead of resending the previous plan.
+                Err(ito_runtime::ServiceError::Storage(
+                    StoreFailure::StalePlan | StoreFailure::UnmatchedBinding,
+                )) if self.task(task)?.revision() != current.revision() => {
+                    Err(StoreFailure::Busy.into())
+                }
+                Err(ito_runtime::ServiceError::Planning(ito_engine::PlanError::Domain(
+                    ito_domain::DomainError::NotReady,
+                ))) => Err(StoreFailure::Busy.into()),
+                result => self.accepted(request, Some(members), result),
+            }
+        })
+    }
+
+    pub(crate) fn selection_input(
+        &self,
+        current: &Task,
+        members: &[FileId],
+    ) -> Result<SelectionInput, ProfileError> {
+        let info = self.metainfo(current.execution().task)?;
+        let manifest = manifest(&self.shared, current)?;
         let input = if current.can_select_before_dispatch() {
-            let queued = SelectionInput::before_dispatch(&info, manifest, &members)?;
+            let queued = SelectionInput::before_dispatch(&info, manifest, members)?;
             match current.latest_selection() {
                 Some(latest) if !current.inherited_selection() => {
                     queued.replace_before_dispatch(latest)?
@@ -100,7 +195,7 @@ impl ProfileClient {
                 .ok_or(StoreFailure::Busy)?;
             let layout = info.layout(manifest)?;
             let mut choice =
-                Selection::new(&layout, manifest, &members).map_err(|_| SourceError::Invalid)?;
+                Selection::new(&layout, manifest, members).map_err(|_| SourceError::Invalid)?;
             if let Some(latest) = current.latest_selection() {
                 choice = choice
                     .for_recheck(latest)
@@ -108,32 +203,6 @@ impl ProfileClient {
             }
             SelectionInput::new(binding, choice)?
         };
-        let root = self.shared.root()?;
-        let files = self.shared.files(&root);
-        // A post-pause flush can change the revision without changing the
-        // caller's version. Retry a proven conflict once under the original
-        // request. Unknown outcomes still go back to the caller.
-        match files.select(request, input.clone()) {
-            Err(ito_runtime::ServiceError::Storage(StoreFailure::StalePlan)) => {
-                Ok(files.select(request, input)?)
-            }
-            result => Ok(result?),
-        }
-    }
-
-    /// Supply verified metainfo once for a legacy task. The first scan
-    /// must verify a selected piece before resuming an existing download.
-    /// Repeating the identical input resolves an uncertain result.
-    pub fn supply_metainfo(&self, task_id: TaskId, info: &Metainfo) -> Result<(), ProfileError> {
-        let _edit = self.shared.exclusive(task_id)?;
-        let task = self.task(task_id)?;
-        let root = self.shared.root()?;
-        self.shared.files(&root).supply_metainfo(
-            self.scope,
-            task_id,
-            manifest(&self.shared, &task)?,
-            info,
-        )?;
-        Ok(())
+        Ok(input)
     }
 }

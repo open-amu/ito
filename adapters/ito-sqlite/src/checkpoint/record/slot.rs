@@ -2,7 +2,7 @@
 //! both the execution context and the driver's checkpoint dialect.
 
 use super::{bitmap, counters, fence};
-use crate::{Result, StoreError, checkpoint::columns};
+use crate::{Result, StoreError, columns};
 use ito_domain::{Binding, CheckpointSerial, Selection};
 use ito_ports::checkpoint::{Capture, Checkpoint, DriverFormat, MAX_PIECES};
 use ito_ports::store::History;

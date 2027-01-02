@@ -90,23 +90,59 @@ pub(super) fn load(
     Ok(read::group(db, execution, key, layout, count, released, operation)?.choice)
 }
 
+// A restart grant has no local rows until binding. An unsent retirement
+// has none until dispatch or the first explicit choice. A local choice
+// always takes precedence, including a replacement at version one.
+pub(crate) fn effective(db: &Connection, task: &Task, key: SelectionKey) -> Result<Selection> {
+    let owner = task.execution();
+    let inherited = db
+        .prepare_cached(
+            "SELECT h.selection_execution,h.selection_version FROM execution_handoffs h
+         JOIN executions x ON x.execution_id=h.selection_execution
+         WHERE h.execution_id=?1 AND x.task_id=?2 AND x.active=0
+           AND NOT EXISTS (SELECT 1 FROM selection_heads WHERE execution_id=?1)",
+        )?
+        .query_row([owner.id.get(), owner.task.get()], |row| {
+            Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?))
+        })
+        .optional()?;
+    let choice = if let Some((source, selected)) = inherited {
+        let choice = load(
+            db,
+            ExecutionId::new(source).ok_or(StoreError::Corrupt)?,
+            SelectionVersion::new(selected).ok_or(StoreError::Corrupt)?,
+        )?;
+        Selection::new(choice.manifest(), key.manifest_id, choice.files())
+            .map_err(|_| StoreError::Corrupt)?
+    } else {
+        load(db, owner.id, key.selection_version)?
+    };
+    if choice.key() != key {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(choice)
+}
+
 // Until dispatch the only copy of this default is on the previous
 // execution. Decode its exact membership even if the event was pruned.
 pub(crate) fn validate_default(db: &Connection, owner: ExecutionId) -> Result<()> {
-    load_default(db, owner).map(drop)
+    let (source, selected) = default_source(db, owner)?;
+    load(db, source, selected).map(drop)
 }
 
-pub(super) fn load_default(db: &Connection, owner: ExecutionId) -> Result<Selection> {
+pub(crate) fn default_source(
+    db: &Connection,
+    owner: ExecutionId,
+) -> Result<(ExecutionId, SelectionVersion)> {
     let (source, selected) = db
         .prepare_cached(
             "SELECT selection_execution,selection_version FROM retirements WHERE execution_id=?1",
         )?
         .query_row([owner.get()], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    load(
-        db,
+    Ok((
         ExecutionId::new(source).ok_or(StoreError::Corrupt)?,
         SelectionVersion::new(selected).ok_or(StoreError::Corrupt)?,
-    )
+    ))
 }
 
 pub(super) fn validate(db: &Connection, task: &Task) -> Result<()> {
@@ -122,7 +158,7 @@ pub(super) fn validate(db: &Connection, task: &Task) -> Result<()> {
         // A transferred choice has no operation or new metainfo requirement.
         // Other retained payloads still belong to the predecessor's mapping.
         if db.prepare_cached(
-            "SELECT 1 FROM retirements WHERE execution_id=?1 AND selection_execution IS NOT NULL",
+            "SELECT 1 FROM execution_handoffs WHERE execution_id=?1 AND selection_execution IS NOT NULL",
         )?.exists([owner.id.get()])? {
             // load checked claims for a live group. Release keeps only the mapping.
             return crate::checkpoint::check_payload_mapping(db, owner.id);

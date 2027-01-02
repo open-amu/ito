@@ -3,6 +3,9 @@
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+#[path = "../src/guard/children.rs"]
+mod children;
+
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -12,8 +15,8 @@ use std::{
 use ito_fs::{Root, create_private_directory};
 use ito_ports::{
     files::{
-        ClosedGroup, FileId, FileKind, FileRoot, GroupClosure, ManagedPayload, ManagedWrite,
-        PayloadExchange, PayloadInstallation, PayloadRoot, Target,
+        ClosedGroup, FileId, FileKind, FileRoot, GroupClosure, ManagedPayload, ManagedRead,
+        ManagedWrite, PayloadExchange, PayloadInstallation, PayloadRoot, ReadHandle, Target,
     },
     store::{ProfileId, StoreFailure},
 };
@@ -75,6 +78,7 @@ impl Outage {
 }
 
 fn audit(outage: Outage) {
+    let _pins = children::Pins::enter();
     let nonce = getrandom::u64().expect("temporary name");
     let parent = env::temp_dir().join(format!("ito-audit-{nonce:016x}"));
     create_private_directory(&parent).expect("parent");
@@ -95,7 +99,9 @@ fn audit(outage: Outage) {
         ])
         .expect("base");
     let file_id = FileId::new(1).expect("file");
-    let files = root.prepare_payloads(&group, &[file_id]).expect("payloads");
+    let files = root
+        .prepare_payloads(&group, &[file_id], None)
+        .expect("payloads");
     let pins = || root.pin_payloads(&group, &files).expect("candidate");
     let writer = root.write_handle(&group).expect("writer");
     let lease = path.join(format!(".ito-lease-{}", group.name()));
@@ -182,6 +188,42 @@ fn audit(outage: Outage) {
     assert!(unused.try_close_uninstalled().expect("cancel").is_none());
     root.drain(&group).expect("release").close();
 
+    let mut reader = root.read_group(&group, &files).expect("reader");
+    reader
+        .read_payload_at(file_id, 0, &mut data)
+        .expect("warm pin");
+    outage.during(&path, &lease, || {
+        assert!(reader.is_lease_pending());
+        assert_eq!(reader.check_pins(), Err(sync_error));
+        assert_eq!(reader.payload_length(file_id), Err(sync_error));
+        assert_eq!(reader.boundary_length(0), Err(sync_error));
+        assert_eq!(
+            reader.read_payload_at(file_id, 0, &mut data),
+            Err(sync_error)
+        );
+        assert_eq!(data, [0; 4]);
+        let mut edge = [0xff];
+        assert_eq!(
+            reader.read_boundary_at(0, 1 << 20, &mut edge),
+            Err(sync_error)
+        );
+        assert_eq!(edge, [0]);
+        assert!(root.read_group(&group, &files).is_err());
+    });
+    assert!(!reader.is_lease_pending());
+    reader
+        .read_payload_at(file_id, 0, &mut data)
+        .expect("original");
+    assert_eq!(&data, b"held");
+    assert_eq!(root.write_handle(&group).err(), Some(StoreFailure::Busy));
+    assert_eq!(
+        outage.during(&path, &lease, || reader.close()),
+        Err(sync_error)
+    );
+    root.drain(&group)
+        .expect("failed audit released all pins")
+        .close();
+
     // A consuming close has no owner that could finish another audit.
     let writer = root.write_handle(&group).expect("writer");
     let closed = outage.during(&path, &lease, || writer.close_for_retirement());
@@ -208,15 +250,15 @@ fn a_busy_lease_open_keeps_the_original_pins_through_retirement() {
         println!("verified busy lease");
         return;
     }
-    let child = Command::new(env::current_exe().expect("test binary"))
-        .args([
-            "--exact",
-            "a_busy_lease_open_keeps_the_original_pins_through_retirement",
-            "--nocapture",
-        ])
-        .env(CHILD, "1")
-        .output()
-        .expect("child");
+    let child = children::output(
+        Command::new(env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "a_busy_lease_open_keeps_the_original_pins_through_retirement",
+                "--nocapture",
+            ])
+            .env(CHILD, "1"),
+    );
     assert!(child.status.success(), "{child:?}");
     assert!(String::from_utf8_lossy(&child.stdout).contains("verified busy lease"));
 }

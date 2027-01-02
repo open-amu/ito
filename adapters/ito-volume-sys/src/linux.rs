@@ -1,6 +1,7 @@
 //! Select one stable UUID source per filesystem across kernel upgrades.
 //! In particular XFS statfs returns the encoded block device in f_fsid.
 
+#[cfg(target_os = "linux")]
 pub(super) mod disk;
 #[cfg(test)]
 mod tests;

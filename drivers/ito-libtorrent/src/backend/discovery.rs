@@ -1,9 +1,14 @@
-//! An immutable registration opts in to receiving suggestions. Only DHT
-//! requires a bound socket and explicit bootstrap nodes.
+//! One registration can be cloned for all public writers in a profile.
+//! Only a live DHT permit may start a socket or use a routing table.
+
+mod routes;
+mod service;
+pub use service::DhtStatus;
+pub(crate) use service::{Permit, Service};
 
 use super::{DriverError, Libtorrent, ListenerConfig, ManagedWrite, Result, delivery::Mode};
 use ito_domain::{AddressScope, NetworkCapabilities, NetworkCapability, SourcePrivacy};
-use ito_lt_sys::{DiscoverySession, MAX_DHT_BOOTSTRAP};
+use ito_lt_sys::MAX_DHT_BOOTSTRAP;
 use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
@@ -11,7 +16,9 @@ use std::{
 
 /// A public transfer may receive PEX alone, or also query one or both DHTs.
 /// The registration owns at most 16 bootstrap nodes across both families.
-/// Nothing is contacted until a separate grant authorizes that source.
+/// Clones share a service per family. Nothing is contacted until a
+/// separate grant authorizes that source. The final withdrawal joins
+/// the UDP worker, even if another clone of this configuration exists.
 ///
 /// ```
 /// use ito_libtorrent::DiscoveryConfig;
@@ -22,13 +29,18 @@ use std::{
 /// assert!(DiscoveryConfig::new("127.0.0.1".parse().unwrap(), &[]).is_err());
 /// let _ = DiscoveryConfig { families: vec![] };
 /// ```
+#[derive(Clone)]
 pub struct DiscoveryConfig {
-    families: Vec<Bootstrap>,
+    families: Vec<Table>,
+    allocation: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
-struct Bootstrap {
-    local: IpAddr,
-    nodes: Vec<SocketAddr>,
+#[derive(Clone)]
+struct Table {
+    ipv6: bool,
+    local: Option<IpAddr>,
+    nodes: usize,
+    service: Service,
 }
 
 impl DiscoveryConfig {
@@ -37,12 +49,13 @@ impl DiscoveryConfig {
     pub fn peer_exchange() -> Self {
         Self {
             families: Vec::new(),
+            allocation: None,
         }
     }
 
     /// Register one assigned address and same-family public bootstrap nodes.
-    /// A local RFC 1918 address may bind a read-only IPv4 lookup behind NAT.
-    /// It cannot authorize any private destination.
+    /// Local RFC 1918 and RFC 6598 addresses may bind read-only IPv4 lookups
+    /// behind NAT. All destinations must still be public.
     pub fn new(local: IpAddr, nodes: &[SocketAddr]) -> Result<Self> {
         Self::peer_exchange().with_family(local, nodes)
     }
@@ -50,11 +63,29 @@ impl DiscoveryConfig {
     /// Add a distinct routing table. Never substitute another local address
     /// or silently ignore duplicate or out-of-budget bootstrap entries.
     pub fn with_family(mut self, local: IpAddr, nodes: &[SocketAddr]) -> Result<Self> {
-        let used: usize = self.families.iter().map(|family| family.nodes.len()).sum();
+        let used: usize = self.families.iter().map(|family| family.nodes).sum();
+        if nodes.len() > MAX_DHT_BOOTSTRAP - used
+            || self.families.iter().any(|f| f.ipv6 == local.is_ipv6())
+        {
+            return Err(DriverError::Invalid);
+        }
+        Self::validate(local, nodes)?;
+        let service = Service::default();
+        service.replace(Some((local, nodes.to_vec())))?;
+        self.families.push(Table {
+            ipv6: local.is_ipv6(),
+            local: Some(local),
+            nodes: nodes.len(),
+            service,
+        });
+        Ok(self)
+    }
+
+    fn validate(local: IpAddr, nodes: &[SocketAddr]) -> Result<()> {
         let local_allowed = match local {
             IpAddr::V4(_) => matches!(
                 AddressScope::classify(local),
-                AddressScope::Global | AddressScope::Private
+                AddressScope::Global | AddressScope::Private | AddressScope::Shared
             ),
             IpAddr::V6(ip) => {
                 ip.to_ipv4_mapped().is_none()
@@ -62,12 +93,8 @@ impl DiscoveryConfig {
             }
         };
         if nodes.is_empty()
-            || nodes.len() > MAX_DHT_BOOTSTRAP - used
+            || nodes.len() > MAX_DHT_BOOTSTRAP
             || !local_allowed
-            || self
-                .families
-                .iter()
-                .any(|f| f.local.is_ipv6() == local.is_ipv6())
             || nodes.iter().enumerate().any(|(i, peer)| {
                 peer.is_ipv6() != local.is_ipv6()
                     || !AddressScope::public_peer(*peer)
@@ -76,35 +103,40 @@ impl DiscoveryConfig {
         {
             return Err(DriverError::Invalid);
         }
-        self.families.push(Bootstrap {
-            local,
-            nodes: nodes.to_vec(),
-        });
-        Ok(self)
+        Ok(())
     }
 
     pub(super) fn capabilities(&self) -> NetworkCapabilities {
         use NetworkCapability::*;
-        let base = [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Pex];
+        let base = [
+            OutboundTcp,
+            Ipv6,
+            HttpTracker,
+            HttpsTracker,
+            UdpTracker,
+            Pex,
+        ];
         base.into_iter()
             .chain((!self.families.is_empty()).then_some(Dht))
             .collect()
     }
 
-    // An IPv6 grant includes the exact listener. Its withdrawal must also
-    // retire that DHT, even if IPv4 discovery remains authorized.
+    // Static v6 registrations retain their pinned-listener contract.
+    // Managed lookups may use the outbound grant. Advertising a port
+    // additionally requires a matching physical bind on that address.
     fn enabled(
         &self,
         listener: Option<&ListenerConfig>,
         ipv6: bool,
-    ) -> impl Iterator<Item = &Bootstrap> {
+    ) -> impl Iterator<Item = &Table> {
         let single_v6 = listener.is_some_and(|l| l.endpoint().is_ipv6());
         let address = listener.and_then(ListenerConfig::ipv6);
         self.families
             .iter()
             .filter(move |family| match family.local {
-                IpAddr::V4(_) => !single_v6,
-                IpAddr::V6(local) => ipv6 && Some(local) == address,
+                None if family.ipv6 => ipv6,
+                None | Some(IpAddr::V4(_)) => !single_v6,
+                Some(IpAddr::V6(local)) => ipv6 && Some(local) == address,
             })
     }
 
@@ -116,11 +148,19 @@ impl DiscoveryConfig {
         &self,
         listener: Option<&ListenerConfig>,
         ipv6: bool,
-    ) -> Result<Vec<DiscoverySession>> {
+        topic: [u8; 20],
+    ) -> Result<Vec<Permit>> {
         let mut workers = Vec::new();
         for family in self.enabled(listener, ipv6) {
-            // Partial acquisition drops the first owner synchronously.
-            workers.push(DiscoverySession::new(family.local, &family.nodes, true)?);
+            match family.service.acquire(topic) {
+                Ok(permit) => workers.push(permit),
+                Err(error) => {
+                    for permit in workers {
+                        permit.close()?;
+                    }
+                    return Err(error);
+                }
+            }
         }
         if workers.is_empty() {
             return Err(DriverError::Unauthorized);
@@ -136,6 +176,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         if !matches!(self.mode, Mode::Trackers(SourcePrivacy::Public))
             || self.discovery.is_some()
             || self.proxy.is_some()
+            || !self.registering()?
         {
             return Err(DriverError::Unauthorized);
         }
@@ -147,7 +188,16 @@ impl<W: ManagedWrite> Libtorrent<W> {
     /// checks independently narrow this ceiling before activation.
     pub fn discovery_capabilities() -> NetworkCapabilities {
         use NetworkCapability::*;
-        [OutboundTcp, HttpTracker, HttpsTracker, UdpTracker, Dht, Pex].into()
+        [
+            OutboundTcp,
+            Ipv6,
+            HttpTracker,
+            HttpsTracker,
+            UdpTracker,
+            Dht,
+            Pex,
+        ]
+        .into()
     }
 }
 

@@ -1,5 +1,7 @@
 //! Decode historical facts directly. The current task may already be many revisions ahead.
 
+pub(super) mod setting;
+
 use std::num::NonZeroU64;
 
 use ito_domain::{
@@ -110,7 +112,7 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
     if selection_rejection.map(|(version, _)| version.get()) != row.get("rejected_version")? {
         return Err(StoreError::Corrupt);
     }
-    Ok(Projection {
+    let projection = Projection {
         selection_rejection,
         progress: crate::projection::completion::decode(row)?,
         sequence: NonZeroU64::new(row.get("seq")?).ok_or(StoreError::Corrupt)?,
@@ -123,9 +125,26 @@ pub(super) fn decode(row: &Row<'_>) -> Result<Projection> {
         latest_selection,
         desired,
         frozen: row.get("frozen")?,
+        recheck_requested: row.get("recheck_requested")?,
         paused: row.get("paused")?,
         released: row.get("released")?,
-    })
+    };
+    let kind = row
+        .get_ref("kind")?
+        .as_str()
+        .map_err(|_| StoreError::Corrupt)?;
+    let setting = matches!(kind, "configure_task" | "configure_sharing").then_some(kind);
+    if setting != row.get::<_, Option<String>>("setting_command")?.as_deref() {
+        return Err(StoreError::Corrupt);
+    }
+    if setting.is_some() {
+        if setting::setting_digest(&projection)? != crate::columns::fixed(row, "setting_digest")? {
+            return Err(StoreError::Corrupt);
+        }
+    } else if row.get_ref("setting_digest")? != rusqlite::types::ValueRef::Null {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(projection)
 }
 
 #[cfg(test)]

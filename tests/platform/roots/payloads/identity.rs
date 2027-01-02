@@ -11,16 +11,16 @@ fn a_legacy_payload_group_cannot_be_extended_or_reinterpreted_as_an_auxiliary_ba
     let (_temp, root) = registered();
     let legacy = root.prepare(&[payload("existing")]).expect("legacy");
     let files = root
-        .prepare_payloads(&base(&root), &[file_id(9)])
+        .prepare_payloads(&base(&root), &[file_id(9)], None)
         .expect("new");
     assert_eq!(
-        root.prepare_payloads(&legacy, &[file_id(9)]).err(),
+        root.prepare_payloads(&legacy, &[file_id(9)], None).err(),
         Some(InvalidPlan)
     );
     assert_eq!(root.pin_payloads(&legacy, &files).err(), Some(InvalidPlan));
     let mut forged = legacy.clone();
     forged.artifacts[0].target.kind = FileKind::Hidden;
-    assert!(root.prepare_payloads(&forged, &[file_id(9)]).is_err());
+    assert!(root.prepare_payloads(&forged, &[file_id(9)], None).is_err());
     root.drain(&legacy).expect("no locks retained").close();
 }
 
@@ -54,7 +54,7 @@ fn the_object_stamp_rejects_relabeling_even_when_the_selection_is_in_canonical_o
     let (_temp, root) = registered();
     let group = base(&root);
     let files = root
-        .prepare_payloads(&group, &[file_id(3), file_id(9)])
+        .prepare_payloads(&group, &[file_id(3), file_id(9)], None)
         .expect("new");
     for mutate in 0..8 {
         let mut forged = files.clone();
@@ -82,7 +82,7 @@ fn a_writer_rejects_valid_pins_from_another_container() {
     let original = base(&root);
     let other = base(&root);
     let files = root
-        .prepare_payloads(&original, &[file_id(1)])
+        .prepare_payloads(&original, &[file_id(1)], None)
         .expect("original");
     let pins = root.pin_payloads(&original, &files).expect("valid");
     let mut writer = root.write_handle(&other).expect("different lock");
@@ -99,7 +99,9 @@ fn a_writer_rejects_valid_pins_from_another_container() {
 fn an_installed_payload_keeps_its_descriptor_and_a_failed_final_audit_releases_all_pins() {
     let (temp, root) = registered();
     let group = base(&root);
-    let files = root.prepare_payloads(&group, &[file_id(2)]).expect("new");
+    let files = root
+        .prepare_payloads(&group, &[file_id(2)], None)
+        .expect("new");
     let mut writer = root.write_handle(&group).expect("owner");
     writer
         .install_payloads(root.pin_payloads(&group, &files).expect("pin"))
@@ -127,7 +129,7 @@ fn replacement_between_pinning_and_installation_closes_both_selections() {
     let group = base(&root);
     let mut writer = root.write_handle(&group).expect("main writer");
     let files = root
-        .prepare_payloads(&group, &[file_id(2), file_id(7)])
+        .prepare_payloads(&group, &[file_id(2), file_id(7)], None)
         .expect("new");
     writer
         .install_payloads(root.pin_payloads(&group, &files[..1]).expect("first"))
@@ -173,7 +175,7 @@ fn a_changed_auxiliary_or_lost_guard_blocks_all_extensions() {
     let group = base(&root);
     let mut writer = root.write_handle(&group).expect("owner");
     let files = root
-        .prepare_payloads(&group, &[file_id(2)])
+        .prepare_payloads(&group, &[file_id(2)], None)
         .expect("one file");
     for target in [
         temp.path().join(group.name()).join("boundary"),
@@ -191,7 +193,7 @@ fn a_changed_auxiliary_or_lost_guard_blocks_all_extensions() {
         }
         assert!(writer.install_payloads(pending).is_err());
         assert_eq!(writer.write_payload(file_id(2), b"bad"), Err(Unauthorized));
-        assert!(root.prepare_payloads(&group, &[file_id(3)]).is_err());
+        assert!(root.prepare_payloads(&group, &[file_id(3)], None).is_err());
         assert!(root.pin_payloads(&group, &files).is_err());
         #[cfg(unix)]
         {

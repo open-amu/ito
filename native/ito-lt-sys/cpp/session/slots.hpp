@@ -12,39 +12,55 @@
 
 namespace ito::native {
 
-constexpr unsigned slot_bits = 3;
-static_assert(ITO_LT_MAX_SESSIONS == 1u << slot_bits);
+// Every role reserves the same low bits, including the one-place table.
+static_assert(ITO_LT_MAX_SESSIONS > 0);
+constexpr unsigned slot_bits = [] {
+    unsigned bits = 0;
+    for (unsigned index = ITO_LT_MAX_SESSIONS - 1; index; index >>= 1) ++bits;
+    return bits;
+}();
 
-constexpr uint64_t next_generation(uint64_t previous) noexcept
+// Each table draws from a disjoint residue class. Exhausted slots stay
+// unavailable rather than issuing a previously valid token.
+enum class SessionKind : uint64_t { stats, torrent, discovery, seeding, count };
+
+constexpr uint64_t next_generation(SessionKind kind, uint64_t previous) noexcept
 {
-    return previous == (UINT64_MAX >> slot_bits) ? 0 : previous + 1;
+    constexpr auto stride = static_cast<uint64_t>(SessionKind::count);
+    if (!previous) return static_cast<uint64_t>(kind) + 1;
+    if (previous > (UINT64_MAX >> slot_bits) - stride) return 0;
+    return previous + stride;
 }
-
-// Each table draws from a disjoint residue class so even a currently
-// live token cannot be replayed across session roles.
-enum class SessionKind : uint64_t { stats = 1, torrent = 2, discovery = 0 };
 
 // The bridge owns one table per kind. No queue of competing users accumulates:
 // callers retry BUSY, while one closer can wait for one admitted operation.
 template <class Session, SessionKind Kind = SessionKind::stats>
 class Slots {
+    static_assert(Kind < SessionKind::count);
+    static constexpr std::size_t capacity = Kind == SessionKind::seeding ? 1 : ITO_LT_MAX_SESSIONS;
     enum class Phase { free, opening, ready, working, revoked, closing };
 
     struct Slot {
         uint64_t generation = 0;
         Phase phase = Phase::free;
         std::unique_ptr<Session> owner;
-
-        bool live(uint64_t handle) const noexcept
-        {
-            return (handle >> slot_bits) == generation
-                && (phase == Phase::ready || phase == Phase::working);
-        }
     };
 
     std::mutex mutex_;
     std::condition_variable released_;
-    std::array<Slot, ITO_LT_MAX_SESSIONS> slots_{};
+    std::array<Slot, capacity> slots_{};
+
+    // The caller holds mutex_. Reducing the handle modulo capacity would
+    // silently map every invalid low-bit pattern onto the only seed.
+    Slot* live(uint64_t handle) noexcept
+    {
+        auto const index = handle & ((uint64_t{1} << slot_bits) - 1);
+        if (index >= slots_.size()) return nullptr;
+        auto& slot = slots_[index];
+        if ((handle >> slot_bits) != slot.generation) return nullptr;
+        if (slot.phase != Phase::ready && slot.phase != Phase::working) return nullptr;
+        return &slot;
+    }
 
 public:
     template <class... Args>
@@ -53,10 +69,9 @@ public:
         std::unique_lock lock(mutex_);
         for (std::size_t index = 0; index < slots_.size(); ++index) {
             auto& slot = slots_[index];
-            auto generation = next_generation(slot.generation);
-            while (generation && generation % 3 != static_cast<uint64_t>(Kind))
-                generation = next_generation(generation);
-            if (slot.phase != Phase::free || generation == 0) continue;
+            if (slot.phase != Phase::free) continue;
+            auto const generation = next_generation(Kind, slot.generation);
+            if (!generation) continue;
 
             slot.phase = Phase::opening;
             lock.unlock();
@@ -82,11 +97,11 @@ public:
     uint32_t call(uint64_t handle, Operation operation)
     {
         std::unique_lock lock(mutex_);
-        auto& slot = slots_[handle % slots_.size()];
-        if (!slot.live(handle)) return ITO_LT_STALE;
-        if (slot.phase == Phase::working) return ITO_LT_BUSY;
-        slot.phase = Phase::working;
-        auto& session = *slot.owner;
+        auto* slot = live(handle);
+        if (!slot) return ITO_LT_STALE;
+        if (slot->phase == Phase::working) return ITO_LT_BUSY;
+        slot->phase = Phase::working;
+        auto& session = *slot->owner;
         lock.unlock();
 
         uint32_t result;
@@ -96,11 +111,11 @@ public:
             result = ITO_LT_FAILED;
         }
         lock.lock();
-        if (slot.phase == Phase::revoked) {
-            slot.phase = Phase::closing;
+        if (slot->phase == Phase::revoked) {
+            slot->phase = Phase::closing;
             released_.notify_all();
         } else {
-            slot.phase = Phase::ready;
+            slot->phase = Phase::ready;
         }
         return result;
     }
@@ -113,28 +128,28 @@ public:
     uint32_t share(uint64_t handle, Copy copy)
     {
         std::lock_guard lock(mutex_);
-        auto const& slot = slots_[handle % slots_.size()];
-        if (!slot.live(handle)) return ITO_LT_STALE;
-        copy(std::as_const(*slot.owner));
+        auto const* slot = live(handle);
+        if (!slot) return ITO_LT_STALE;
+        copy(std::as_const(*slot->owner));
         return ITO_LT_OK;
     }
 
     uint32_t close(uint64_t handle)
     {
         std::unique_lock lock(mutex_);
-        auto& slot = slots_[handle % slots_.size()];
-        if (!slot.live(handle)) return ITO_LT_STALE;
-        if (slot.phase == Phase::working) {
+        auto* slot = live(handle);
+        if (!slot) return ITO_LT_STALE;
+        if (slot->phase == Phase::working) {
             // Revoke before waiting so no new owner can overtake close.
-            slot.phase = Phase::revoked;
-            released_.wait(lock, [&slot] { return slot.phase == Phase::closing; });
+            slot->phase = Phase::revoked;
+            released_.wait(lock, [slot] { return slot->phase == Phase::closing; });
         }
-        slot.phase = Phase::closing;
-        auto retiring = std::move(slot.owner);
+        slot->phase = Phase::closing;
+        auto retiring = std::move(slot->owner);
         lock.unlock();
         retiring.reset();
         lock.lock();
-        slot.phase = Phase::free;
+        slot->phase = Phase::free;
         return ITO_LT_OK;
     }
 };

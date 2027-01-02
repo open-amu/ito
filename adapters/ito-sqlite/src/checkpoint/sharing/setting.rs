@@ -1,9 +1,9 @@
 //! Authenticate the policy and its issuing coordinates even when the
 //! corresponding bitmap has already rotated out of checkpoint retention.
 
-use super::policy::{self, Encoded};
-use crate::{Result, StoreError, checkpoint::columns};
+use crate::{Result, StoreError, columns};
 use ito_domain::{Binding, CheckpointSerial, SharingPolicy, Task};
+use ito_ports::sharing::SharingIntent;
 use ito_ports::{checkpoint::Checkpoint, sharing::SharingStatus, store::History};
 use rusqlite::{Connection, Row, params};
 use sha2::{Digest, Sha256};
@@ -17,7 +17,7 @@ pub(super) struct Setting {
     selection_version: u64,
     control_version: u64,
     serial: u64,
-    policy: Encoded,
+    policy: [u8; 35],
     enabled: Option<bool>,
     needs_recheck: bool,
 }
@@ -39,7 +39,7 @@ impl Setting {
             selection_version: snapshot.selection().selection_version().get(),
             control_version: task.control_version().get(),
             serial: snapshot.serial().get(),
-            policy: policy::encode(policy),
+            policy: SharingIntent::new(policy).bytes(),
             enabled,
             needs_recheck: snapshot.needs_recheck(),
         }
@@ -113,7 +113,9 @@ impl Setting {
         if setting.digest() != digest {
             return Err(StoreError::Corrupt);
         }
-        let decoded = policy::decode(&setting.policy)?;
+        let decoded = SharingIntent::from_bytes(setting.policy)
+            .map_err(|_| StoreError::Corrupt)?
+            .policy();
         Ok((setting, decoded))
     }
 
@@ -150,6 +152,7 @@ impl Setting {
         Ok(SharingStatus {
             policy,
             latest: None,
+            reached: None,
         })
     }
 }

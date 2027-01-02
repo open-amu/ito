@@ -29,7 +29,7 @@ impl CheckpointDriver for Step<'_> {
         history: History,
         binding: Binding,
         selection: &Selection,
-    ) -> Result<u32, StoreFailure> {
+    ) -> Result<ito_ports::checkpoint::RecheckCursor, StoreFailure> {
         self.0.restart_cursor(history, binding, selection)
     }
 

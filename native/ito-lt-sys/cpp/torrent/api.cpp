@@ -1,5 +1,6 @@
 // Session control accepts borrowed inputs only for the duration of a call.
 #include "entry.hpp"
+#include "preferences.hpp"
 #include "policy.hpp"
 #include "../session/outputs.hpp"
 #include <algorithm>
@@ -22,38 +23,6 @@ uint32_t submit(Owner::Ingress ingress, uint64_t session, uint32_t piece,
         return current.piece(ingress, piece, data, length);
     }, data && length && length <= ITO_LT_MAX_PIECE);
 }
-}
-
-extern "C" uint32_t ito_lt_torrent_inspect_metainfo(uint8_t const* meta, uint32_t length,
-    ito_lt_metainfo* result, ito_lt_file* files, uint32_t capacity) noexcept
-try {
-    if (!length || length > ITO_LT_MAX_META || !capacity || capacity > ITO_LT_MAX_FILES
-        || !disjoint(result, files, capacity) || !disjoint(result, meta, length)
-        || !disjoint(files, capacity, meta, length)) return ITO_LT_INVALID;
-    if (!ito_lt_library_version()) return ITO_LT_FAILED;
-    auto const parsed = ito::native::torrent::parse_metainfo(meta, length);
-    if (!parsed || static_cast<uint32_t>(parsed->num_files()) > capacity) return ITO_LT_INVALID;
-
-    auto const& hashes = parsed->info_hashes();
-    if (!hashes.has_v1() && !hashes.has_v2()) return ITO_LT_INVALID;
-    ito_lt_metainfo output{};
-    output.piece_length = static_cast<uint32_t>(parsed->piece_length());
-    output.file_count = static_cast<uint32_t>(parsed->num_files());
-    output.has_required_piece_layers = ito::native::torrent::has_required_piece_layers(*parsed);
-    std::copy(hashes.v1.begin(), hashes.v1.end(), output.v1);
-    std::copy(hashes.v2.begin(), hashes.v2.end(), output.v2);
-
-    // Finish every fallible operation before publishing either output.
-    auto const& layout = parsed->files();
-    std::vector<ito_lt_file> slots;
-    slots.reserve(output.file_count);
-    for (auto slot : layout.file_range())
-        slots.push_back({static_cast<uint64_t>(layout.file_size(slot)), layout.pad_file_at(slot), 0});
-    std::copy(slots.begin(), slots.end(), files);
-    *result = output;
-    return ITO_LT_OK;
-} catch (...) {
-    return ITO_LT_FAILED;
 }
 
 extern "C" uint32_t ito_lt_torrent_open(uint32_t queue_limit, uint64_t* session) noexcept
@@ -148,7 +117,8 @@ extern "C" uint32_t ito_lt_torrent_inspect(uint64_t session, ito_lt_snapshot* sn
 {
     return call(session, Entry::inspect, [&](Owner& current) {
         return current.inspect(*snapshot, files, capacity);
-    }, capacity && capacity <= ITO_LT_MAX_FILES && disjoint(snapshot, files, capacity));
+    }, capacity ? capacity <= ITO_LT_MAX_TOKENS && disjoint(snapshot, files, capacity)
+                : !files && aligned(snapshot));
 }
 
 extern "C" uint32_t ito_lt_torrent_select(uint64_t session, uint8_t const* enabled,
@@ -156,7 +126,23 @@ extern "C" uint32_t ito_lt_torrent_select(uint64_t session, uint8_t const* enabl
 {
     return call(session, Entry::select, [&](Owner& current) {
         return current.select(enabled, count);
-    }, enabled && count && count <= ITO_LT_MAX_FILES);
+    }, enabled && count && count <= ITO_LT_MAX_TOKENS);
+}
+
+extern "C" uint32_t ito_lt_torrent_prefer_files(uint64_t session, uint8_t const* flags,
+                                                uint32_t count) noexcept
+{
+    return call(session, Entry::prefer, [&](Owner& current) {
+        return current.preferences(flags, count, nullptr);
+    }, flags && count && count <= ITO_LT_MAX_TOKENS);
+}
+
+extern "C" uint32_t ito_lt_torrent_inspect_preferences(uint64_t session, uint8_t const* flags,
+                                                       uint32_t count, uint32_t* matches) noexcept
+{
+    return call(session, Entry::inspect_preferences, [&](Owner& current) {
+        return current.preferences(flags, count, matches);
+    }, count && count <= ITO_LT_MAX_TOKENS && disjoint(matches, flags, count));
 }
 
 extern "C" uint32_t ito_lt_torrent_pause(uint64_t session, uint32_t paused) noexcept
@@ -190,6 +176,12 @@ try {
                   : ito::native::torrent::loopback::Mode::encrypted));
 } catch (...) {
     return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_torrent_connected_peers(uint64_t session, ito_lt_connected_peers* page) noexcept
+{
+    if (!aligned(page)) return ITO_LT_INVALID;
+    return call(session, Entry::connected_peers, [&](Owner& current) { return current.connected_peers(*page); });
 }
 
 extern "C" uint32_t ito_lt_torrent_swarm(uint64_t session, ito_lt_swarm* observation) noexcept

@@ -85,6 +85,23 @@ class NativeCacheTests(unittest.TestCase):
 
 
 class PreparationTests(unittest.TestCase):
+    @patch.dict(os.environ, VCToolsVersion="14.44.35207", WindowsSDKVersion="10.0.26100.0")
+    def test_jobs_with_the_same_toolset_and_sdk_restore_only_their_own_objects(self):
+        action = (ROOT / ".github/actions/prepare-windows-native/action.yml").read_text(encoding="utf-8")
+        restore = action.split("path: ${{ runner.temp }}/ccache\n", 1)[1].split("\n    - ", 1)[0]
+        key, prefix = (line.strip().split(": ", 1)[1] for line in restore.splitlines())
+        jobs = [("windows_workspace", "release"), ("windows_contracts", "release"),
+                ("windows_address_workspace", "address"), ("windows_address_contracts", "address")]
+
+        def expand(value, job, mode):
+            return value.replace("${{ github.job }}", job).replace(
+                "${{ steps.scope.outputs.prefix }}", cache.prefix(mode))
+
+        for job, mode in jobs:
+            archive = expand(key, job, mode)
+            matches = [name for name, kind in jobs if archive.startswith(expand(prefix, name, kind))]
+            self.assertEqual(matches, [job])
+
     def test_each_check_uses_visual_studio_x64_and_its_own_ninja(self):
         shell = (ROOT / "tools/windows/msvc.ps1").read_text(encoding="utf-8")
         for part in ("vswhere.exe", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
@@ -101,14 +118,19 @@ class PreparationTests(unittest.TestCase):
         self.assertIn("cargo fetch --locked\n", action)
         self.assertIn("cargo fetch --locked --manifest-path tests/Cargo.toml\n", action)
         self.assertIn("path: target/native-src/*.tar.bz2\n", action)
+        self.assertIn("key: ${{ github.job }}-boost-source-${{ runner.os }}-"
+                      "${{ hashFiles('native/ito-lt-sys/sources.lock') }}\n", action)
+        self.assertEqual(action.count("restore-keys:"), 1)
         self.assertIn("python -X utf8 -B tools/native/fetch.py\n", action)
         self.assertIn("MODE: ${{ inputs.mode }}\n", action)
         self.assertIn("CARGO_NET_OFFLINE=true", action)
         self.assertIn(". ./tools/windows/msvc.ps1\n        python -X utf8 -B tools/windows/native_cache.py $env:MODE\n",
                       action)
         restore = action.split("path: ${{ runner.temp }}/ccache\n", 1)[1].split("\n    - ", 1)[0]
-        self.assertIn("key: ${{ steps.scope.outputs.prefix }}${{ hashFiles(", restore)
-        self.assertTrue(restore.endswith("restore-keys: ${{ steps.scope.outputs.prefix }}"))
+        # Both Release jobs use the same MSVC mode, SDK and toolset.
+        prefix = "${{ github.job }}-${{ steps.scope.outputs.prefix }}"
+        self.assertIn("key: " + prefix + "${{ hashFiles(", restore)
+        self.assertTrue(restore.endswith("restore-keys: " + prefix))
 
 
 if __name__ == "__main__":

@@ -27,25 +27,25 @@ const LEGACY: &str =
 fn old_host(database: &Path, path: &Path, reject: bool) -> ! {
     let (store, lock) = ProcessLock::create(database, SystemClock).expect("create");
     let host = Host::from_store(store);
-    let root = Root::register(path, host.history.profile).expect("root");
+    let root = Root::register_downloads(path, host.history.profile).expect("root");
     let files = host.files(&root);
     let creator = host.client(1);
-    let key = ProfileRequest::from_window(creator.window).expect("request");
+
     let created = files
         .create(
-            creator.create(key.request_id().get(), 2, 3),
+            creator.create(creator.window.request_id().expect("request").get(), 2, 3),
             &managed::boundary_targets(),
         )
         .expect("old admission");
     lock.register(host.session).expect("writer registration");
     let (_writer, binding) = managed::bind(&host, creator, &root, created);
     let client = host.client(1);
-    let key = ProfileRequest::from_window(client.window).expect("request");
+
     let request = Request {
         scope: client.scope,
         window: client.window,
         command: Command::Select(Select {
-            request: key.request_id(),
+            request: client.window.request_id().expect("request"),
             task: created.task,
             expected: created.control_version,
         }),
@@ -124,7 +124,7 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     let (db, root, first) = kill_legacy(LEGACY, false);
     let profile = reopen(&db.path(), root.path());
     let client = client(&profile);
-    let old = verify_receipt(&client, &first);
+    let old = verify_receipt(&db, &client, &first);
     if !crash::temp_exit_proof() {
         eventually(|| {
             client.task_view(old.task).expect("status").status.activity
@@ -138,12 +138,14 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
         client.task_view(old.task).expect("status").status.activity
             == Activity::Blocked(TaskBlocker::MissingMetainfo)
     });
-    assert_eq!(
-        TaskBlocker::MissingMetainfo.action(),
-        TaskAction::SupplyMetainfo
-    );
+    assert_eq!(TaskBlocker::MissingMetainfo.action(), TaskAction::AddAgain);
     let blocked = client.task_view(old.task).expect("old").record;
     assert_eq!(blocked.creation, CreationStage::Ready);
+    assert_eq!(client.recheck(old.task), Err(ProfileError::Missing));
+    assert_eq!(
+        client.task_view(old.task).expect("unchanged").record,
+        blocked
+    );
     assert_ne!(active_execution(&db.path(), old.task), first.writer);
     assert!(blocked.latest_selection.is_some());
     assert!(!matches!(
@@ -152,23 +154,15 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     ));
     let (info, sources) = Metainfo::extract(&pieces::metadata()).expect("other torrent");
     let second = client
-        .create(request(&client), &info, &sources)
-        .expect("other");
-    client
-        .select(
-            request(&client),
-            second.task,
-            second.control_version,
-            &[file(1)],
-        )
-        .expect("choose");
+        .add(host_id(), &torrent(), only(1))
+        .expect("independent torrent");
     eventually(|| running(&client.task_view(second.task).expect("independent writer")));
     // Permit only outbound TCP. This torrent has no endpoint, tracker or
     // discovery mechanism. Require a real confirmed activation on the sibling.
     assert!(sources.entries().is_empty());
     let policy = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(8, 65_536, 8_192).expect("bounded TCP"),
+        NetworkLimits::new(Some(8), Some(65_536), Some(8_192)).expect("bounded TCP"),
     )
     .expect("outbound");
     profile
@@ -199,22 +193,58 @@ fn a_missing_torrent_does_not_block_another_writer_or_clean_shutdown() {
     supply(&db, root.path(), blocked, &info);
 }
 
+// Only an independently assembled host can attach metainfo to old layouts.
+// No managed client can supply bytes or alter its grant during the exchange.
+fn attach(db: &Database, root: &Path, task: TaskId, info: &Metainfo) -> Result<(), ProfileError> {
+    let output = Root::open_downloads(root)
+        .expect("root")
+        .expect("registered");
+    let (store, lock) = ProcessLock::open(&db.path(), None, SystemClock).expect("legacy host");
+    let host = Host::from_store(store);
+    let scope = host
+        .store
+        .authorize(PrincipalId::new(1).expect("principal"))
+        .expect("grant");
+    let task = host.snapshot(scope, task);
+    let manifest = host
+        .store
+        .registration_manifest(host.history, task.execution())
+        .expect("manifest")
+        .expect("original selection");
+    let result = host
+        .files(&output)
+        .supply_metainfo(scope, task.execution().task, manifest, info);
+    host.close();
+    lock.cancel_startup().expect("no writer");
+    output.close();
+    result.map_err(ProfileError::from)
+}
+
 fn supply(db: &Database, root: &Path, blocked: Projection, info: &Metainfo) {
-    let profile = reopen(&db.path(), root);
-    let client = client(&profile);
     let task = blocked.task;
     let (wrong, _) = Metainfo::extract(&crate::admission::metadata(1)).expect("other layout");
+    let before = db.totals();
     assert_eq!(
-        client.supply_metainfo(task, &wrong),
+        attach(db, root, task, &wrong),
         Err(ProfileError::Storage(StoreFailure::StalePlan))
     );
-    assert_eq!(client.task_view(task).expect("unchanged").record, blocked);
-    assert_eq!(client.supply_metainfo(task, info), Ok(()));
+    assert_eq!(db.totals(), before);
+    let profile = reopen(&db.path(), root);
+    assert_eq!(
+        client(&profile).task_view(task).expect("unchanged").record,
+        blocked
+    );
+    assert_eq!(
+        profile.shutdown(Duration::from_secs(20)),
+        Ok(ShutdownState::Clean)
+    );
+    assert_eq!(attach(db, root, task, info), Ok(()));
+    let profile = reopen(&db.path(), root);
+    let client = client(&profile);
     eventually(|| {
         client.task_view(task).expect("status").status.activity
             == Activity::Blocked(TaskBlocker::MetainfoUnconfirmed)
     });
-    assert_eq!(client.supply_metainfo(task, info), Ok(()));
     let scanned = client.task_view(task).expect("empty payload").record;
     assert_eq!(scanned.control_version, blocked.control_version);
     let original = unsealed(db, task);
@@ -229,6 +259,7 @@ fn supply(db: &Database, root: &Path, blocked: Projection, info: &Metainfo) {
         profile.shutdown(Duration::from_secs(20)),
         Ok(ShutdownState::Clean)
     );
+    assert_eq!(attach(db, root, task, info), Ok(()));
     let profile = reopen(&db.path(), root);
     let client = super::client(&profile);
     eventually(|| {
@@ -244,7 +275,7 @@ fn supply(db: &Database, root: &Path, blocked: Projection, info: &Metainfo) {
     assert_eq!(again.selection, scanned.selection);
     assert!(again.paused);
     client
-        .remove(request(&client), task, scanned.control_version)
+        .remove(task, Some(scanned.control_version))
         .expect("remove without trusting the pieces");
     eventually(|| client.task_view(task).expect("tombstone").record.released);
     assert_eq!(db.totals().claims, 1);

@@ -43,9 +43,24 @@ pub use transfer::{Observation, OwnerTurns, PieceState, TransferSnapshot, Transf
 type Job<W> = Box<dyn FnOnce(&mut Owner<W>) + Send>;
 type Result<T> = std::result::Result<T, DriverError>;
 
-pub use discovery::DiscoveryConfig;
+pub use discovery::{DhtStatus, DiscoveryConfig};
 pub use error::DriverError;
 use error::failure;
+
+fn admission_metadata(
+    metadata: Vec<u8>,
+    queue_limit: usize,
+    validate: fn(&[u8]) -> bool,
+) -> Result<Vec<u8>> {
+    if !(1..=1024).contains(&queue_limit) {
+        return Err(DriverError::Invalid);
+    }
+    let native = crate::sources::native_metadata(metadata.into()).ok_or(DriverError::Invalid)?;
+    if !validate(&native) {
+        return Err(DriverError::Invalid);
+    }
+    Ok(native.into_owned())
+}
 
 /// A single authenticated instance epoch serves one managed execution.
 /// Calls rendezvous with a private worker without queueing other jobs or
@@ -73,7 +88,7 @@ pub struct Libtorrent<W: ManagedWrite> {
     mode: delivery::Mode,
     content_id: Option<ContentId>,
     discovery: Option<Arc<DiscoveryConfig>>,
-    listener: Option<ListenerConfig>,
+    listener: listener::ListenerSlot,
     proxy: Option<ito_ports::network::ProxyEndpoint>,
     shutdown: Arc<shutdown::Fence>,
     sender: Option<Arc<SyncSender<Job<W>>>>,
@@ -84,7 +99,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
     /// Bind host-authenticated, routing-free metainfo to immutable source and layout IDs.
     /// Use [crate::sources::Metainfo::extract] before registering an external file.
     /// Supply all required v2 piece layers before registration.
-    /// Use a fresh epoch per registration. Limit metadata to 4 MiB and the
+    /// Use a fresh epoch per registration. Limit metadata to [ito_ports::sources::MAX_METAINFO_BYTES] and the
     /// alert threshold to 1..=1024. No torrent is added until managed dispatch.
     pub fn new(
         session: Session,
@@ -94,9 +109,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
         metadata: Vec<u8>,
         queue_limit: usize,
     ) -> Result<Self> {
-        if !(1..=1024).contains(&queue_limit) || !ito_lt_sys::validate_metainfo(&metadata) {
-            return Err(DriverError::Invalid);
-        }
+        let metadata = admission_metadata(metadata, queue_limit, ito_lt_sys::validate_metainfo)?;
         let slot = TorrentSlot::reserve(queue_limit)?;
         Self::spawn(
             session,
@@ -145,7 +158,7 @@ impl<W: ManagedWrite> Libtorrent<W> {
             mode,
             content_id,
             discovery: None,
-            listener: None,
+            listener: listener::ListenerSlot::default(),
             proxy: None,
             shutdown,
             sender: Some(sender),

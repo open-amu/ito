@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::{ShutdownState, create_private_directory};
+use ito_fs::Root;
 use std::sync::Mutex;
 
 struct Clock(Mutex<Duration>);
@@ -142,7 +143,9 @@ fn a_busy_open_stops_at_the_deadline_even_if_the_root_returns_during_the_last_wa
     let mut root =
         Some(Root::register(&options.root, options.expected.expect("profile")).expect("hold root"));
     let clock = Clock(Mutex::new(Duration::ZERO));
+    assert_eq!(options.wait_budget, Duration::from_secs(10));
     let budget = Duration::from_millis(250);
+    let options = options.wait_budget(budget);
     let result = open(options.clone(), &clock, |delay| {
         assert!(delay <= Duration::from_millis(50));
         assert!(delay <= budget - clock.elapsed());
@@ -172,7 +175,11 @@ fn a_slow_open_can_exhaust_the_budget_before_the_first_wait() {
     let db = SqliteStore::open(&options.database, options.expected, SystemClock)
         .expect("competing owner");
     let clock = Slow(Clock(Mutex::new(Duration::ZERO)));
-    let result = open(options, &clock, |_| panic!("deadline passed"));
+    let result = open(
+        options.wait_budget(Duration::from_millis(250)),
+        &clock,
+        |_| panic!("deadline passed"),
+    );
     assert_eq!(
         result.err(),
         Some(ProfileError::Storage(StoreFailure::Busy))

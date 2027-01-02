@@ -66,14 +66,15 @@ try {
     if (proxy && (proxy < 1024 || !request.connections || !network_.tracked_transfer()
                   || (protocols & ~5u))) return ITO_LT_INVALID;
     if (network_.loopback() || !Transport::valid(request)
-        || protocols > 127 || (protocols && (!network_.tracked_transfer() || !request.connections)))
+        || (protocols && (!network_.tracked_transfer() || !request.connections)))
         return ITO_LT_INVALID;
     // A retired worker cannot accept another grant. Its empty slot is
     // still usable for idempotent closure until the host releases it.
     if (!backend_) return request.connections ? ITO_LT_FAILED : ITO_LT_OK;
     if (!source_.loaded()) return ITO_LT_INVALID;
     // Private swarms admit only site peers from authenticated announces.
-    if (protocols && (!source_.known() || (source_.metadata().priv() && (protocols & ~68u) != 0)))
+    if (protocols && (!source_.known()
+        || (source_.members().site() && (protocols & ~(68u | ITO_LT_OUTBOUND_IPV6)) != 0)))
         return ITO_LT_INVALID;
     if (request.connections && (failed_ || disk_.failed())) {
         fail();
@@ -92,9 +93,30 @@ try {
             return ITO_LT_FAILED;
         }
     }
-    auto const result = transport_.configure(*backend_, handle, request, proxy, listener);
+    if (listener.port) {
+        // Bind and listen run synchronously on the network thread. Fence
+        // all earlier posts and process their alerts without an exemption,
+        // even when this attempt repeats the exact same endpoint.
+        auto const current = backend_->get_torrents();
+        if (current.size() != 1 || current.front() != handle
+            || observations_.collect(*backend_, source_, disk_) == Observations::Batch::failed) {
+            fail();
+            return ITO_LT_FAILED;
+        }
+    }
+    bool submitted = false;
+    auto const result = transport_.configure(*backend_, handle, request, proxy, listener, &submitted);
     if (result == ITO_LT_OK) transport_.protocols(protocols);
-    else transport_.withdraw_or_retire(backend_, disk_, network_, handle);
+    else {
+        transport_.withdraw_or_retire(backend_, disk_, network_, handle);
+        // A surviving session has proved full physical withdrawal. Account
+        // its rejected binding now, preserving all pending disk and control
+        // replies for normal readback. A failed batch still kills the owner.
+        if (backend_ && listener.port
+            && observations_.collect(*backend_, source_, disk_, submitted ? &listener : nullptr)
+                == Observations::Batch::failed)
+            fail();
+    }
     return result;
 } catch (...) {
     fail();

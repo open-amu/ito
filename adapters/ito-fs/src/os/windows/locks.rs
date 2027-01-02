@@ -14,16 +14,20 @@ use crate::{Result, object::Object};
 
 const LEASE: u64 = 1 << 62;
 
-pub(crate) fn lock_lease(file: &File, mode: LeaseMode) -> Result<()> {
+fn lock(file: &File, offset: u64, mode: LeaseMode) -> Result<()> {
     let exclusive = match mode {
         LeaseMode::Shared => false,
         LeaseMode::Exclusive => true,
     };
-    handles::lock(file, LEASE, exclusive).map_err(failure)
+    handles::lock(file, offset, exclusive).map_err(failure)
 }
 
-pub(crate) fn lock_writer(_directory: &File, lease: &File) -> Result<()> {
-    handles::lock(lease, LEASE + 1, true).map_err(failure)
+pub(crate) fn lock_lease(file: &File, mode: LeaseMode) -> Result<()> {
+    lock(file, LEASE, mode)
+}
+
+pub(crate) fn lock_writer(_directory: &File, lease: &File, mode: LeaseMode) -> Result<()> {
+    lock(lease, LEASE + 1, mode)
 }
 
 pub(crate) fn lock_member(file: &File) -> Result<()> {
@@ -82,7 +86,7 @@ impl LockDirectory {
 
 fn private_child(parent: &File, name: &str) -> Result<File> {
     if !open::entry_exists(parent, name.as_ref()).map_err(failure)? {
-        match create_child(parent, name.as_ref()) {
+        match create_child(parent, name.as_ref(), open::Kind::CreateDirectory) {
             Ok(child) => return Ok(child),
             Err(StoreFailure::Unauthorized) => {}
             Err(error) => return Err(error),

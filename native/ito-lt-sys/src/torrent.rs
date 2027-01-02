@@ -6,6 +6,7 @@ mod layout;
 mod metainfo;
 mod pex;
 mod playback;
+mod preferences;
 mod statistics;
 mod swarm;
 mod tracker;
@@ -13,14 +14,14 @@ mod transport;
 mod waiter;
 use crate::{
     NativeError,
-    ffi::torrent::{File, MAX_FILES, MAX_TRANSFER, Torrent},
+    ffi::torrent::{File, MAX_TRANSFER, Torrent},
 };
 pub use disk::DiskRequest;
 pub use layout::{Ingest, Priorities, TorrentFile, TorrentLayout};
-pub use metainfo::{TorrentHashes, TorrentMetainfo, inspect_metainfo};
+pub use metainfo::{TorrentHashes, TorrentMetainfo, V2Piece, inspect_metainfo, verify_piece};
 pub use playback::{MAX_READ_BYTES, MAX_READ_REQUESTS};
 pub use statistics::DiskStats;
-pub use swarm::SwarmStatus;
+pub use swarm::{ConnectedPeer, SwarmStatus};
 pub use tracker::{
     ListenerPolicy, PeerAdmission, PeerOrigin, TrackerIdentity, TrackerPolicy, TrackerRoute,
     TransferCounts, tracker_peer_allowed,
@@ -86,7 +87,7 @@ impl TorrentSlot {
         }
         Ok(TorrentSession {
             live: Some(handle),
-            files: vec![File::default(); MAX_FILES],
+            files: Vec::new(),
             block: vec![0; MAX_TRANSFER],
             pending_ticket: None,
         })
@@ -106,7 +107,7 @@ impl Drop for TorrentSlot {
 }
 
 impl TorrentSession {
-    /// Check the ABI and parse up to 4 MiB of metainfo. Choose a queue
+    /// Check the ABI and parse up to 100 MiB of metainfo. Choose a queue
     /// threshold in 1..=1024. On failure no usable session remains.
     pub fn open(queue_limit: usize, metadata: &[u8]) -> Result<Self, NativeError> {
         TorrentSlot::reserve(queue_limit)?.load(metadata)
@@ -116,7 +117,14 @@ impl TorrentSession {
     /// payload blocked until a separate survey establishes the priorities.
     pub fn inspect(&mut self) -> Result<TorrentLayout, NativeError> {
         let live = self.live.as_mut().ok_or(NativeError::Stale)?;
+        if self.files.is_empty() {
+            let count = live.inspect(&mut [])?.file_count;
+            self.files.resize(file_count(count)?, File::default());
+        }
         let raw = live.inspect(&mut self.files)?;
+        if raw.file_count as usize != self.files.len() {
+            return Err(NativeError::Protocol);
+        }
         TorrentLayout::decode(raw, &self.files)
     }
 
@@ -187,3 +195,12 @@ impl Drop for TorrentSession {
 
 #[cfg(test)]
 mod tests;
+
+// The token budget bounds a native count even for a broken bridge.
+// A count query has no priority evidence and never leaves this module.
+fn file_count(count: u32) -> Result<usize, NativeError> {
+    if count == 0 || count as usize > crate::bencode::TOKENS {
+        return Err(NativeError::Protocol);
+    }
+    Ok(count as usize)
+}

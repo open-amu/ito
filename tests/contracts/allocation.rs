@@ -46,7 +46,9 @@ fn concurrent_creates_with_distinct_outputs_all_succeed() {
                 let request = client.create(id, 100 + id, 200 + id);
                 threads.spawn(move || {
                     gate.wait();
-                    let accepted = service.submit(request).expect("independent creation");
+                    let accepted = service
+                        .submit(request.clone())
+                        .expect("independent creation");
                     assert_eq!(accepted.request, request.command.id());
                     accepted.task
                 })
@@ -70,7 +72,7 @@ fn independent_plans_have_distinct_identities_before_any_commit() {
     let mut prepared = Vec::new();
     for id in 1..=8 {
         let request = client.create(id, 100 + id, 200 + id);
-        let assignment = reserve(&host, request);
+        let assignment = reserve(&host, request.clone());
         assert!(tasks.insert(assignment.task));
         assert!(executions.insert(assignment.execution));
         prepared.push((request, assignment));
@@ -79,7 +81,7 @@ fn independent_plans_have_distinct_identities_before_any_commit() {
     for (request, assignment) in prepared.into_iter().rev() {
         let receipt = host
             .store
-            .commit(request, proposal(request, assignment))
+            .commit(request.clone(), proposal(request, assignment))
             .expect("accept in reverse order without replanning");
         assert_eq!(receipt.task, assignment.task);
         let task = host.snapshot(client.scope, receipt.task);
@@ -93,13 +95,16 @@ fn an_uncommitted_request_retains_its_reservation_across_restart() {
     let db = Database::temporary();
     let host = db.create();
     let request = host.client(1).create(10, 20, 30);
-    let original = reserve(&host, request);
-    assert_eq!(reserve(&host, request), original);
+    let original = reserve(&host, request.clone());
+    assert_eq!(reserve(&host, request.clone()), original);
     host.close();
 
     let host = db.reopen();
-    assert_eq!(reserve(&host, request), original);
-    let receipt = host.service.submit(request).expect("accept after restart");
+    assert_eq!(reserve(&host, request.clone()), original);
+    let receipt = host
+        .service
+        .submit(request.clone())
+        .expect("accept after restart");
     assert_eq!(receipt.task, original.task);
     assert_eq!(host.store.prepare(request), Ok(Admission::Replay(receipt)));
     let remaining: u64 = db
@@ -117,14 +122,15 @@ fn principals_sharing_a_request_number_cannot_consume_each_others_identities() {
     let host = db.create();
     let first = host.client(1).create(10, 20, 30);
     let second = host.client(2).create(10, 21, 31);
-    let a = reserve(&host, first);
-    let b = reserve(&host, second);
+    let a = reserve(&host, first.clone());
+    let b = reserve(&host, second.clone());
     assert_ne!(a.task, b.task);
     assert_ne!(a.execution, b.execution);
     // Every command field matches the second principal's request. Only the
     // assignment belongs to someone else.
     assert_eq!(
-        host.store.commit(second, proposal(second, a)),
+        host.store
+            .commit(second.clone(), proposal(second.clone(), a)),
         Err(StoreFailure::InvalidPlan)
     );
     for (request, assignment) in [(second, b), (first, a)] {
@@ -146,13 +152,19 @@ fn an_exhausted_epoch_preserves_its_last_reservation_without_wrapping() {
     assert_eq!(changed, 1);
     let last = client.create(10, 20, 30);
     let overflow = client.create(11, 21, 31);
-    let assignment = reserve(&host, last);
+    let assignment = reserve(&host, last.clone());
     let final_id = (host.history.epoch.get() << 32) | u64::from(u32::MAX);
     assert_eq!(assignment.task.get(), final_id);
     assert_eq!(assignment.execution.get(), final_id);
-    assert_eq!(host.store.prepare(overflow), Err(StoreFailure::OutOfRange));
+    assert_eq!(
+        host.store.prepare(overflow.clone()),
+        Err(StoreFailure::OutOfRange)
+    );
     assert_eq!(db.totals(), Totals::default());
-    let accepted = host.service.submit(last).expect("use last reservation");
+    let accepted = host
+        .service
+        .submit(last.clone())
+        .expect("use last reservation");
     assert_eq!(accepted.task, assignment.task);
     host.close();
 
@@ -167,7 +179,7 @@ fn abandoned_reservations_expire_without_recycling_serials() {
     let db = Database::temporary();
     let host = db.create();
     let original = host.client(1).create(10, 20, 30);
-    let abandoned = reserve(&host, original);
+    let abandoned = reserve(&host, original.clone());
     db.advance(10);
     assert_eq!(
         host.store.prepare(original),
@@ -191,14 +203,18 @@ fn a_different_window_cannot_consume_an_existing_reservation() {
     let host = db.create();
     let owner = host.client(1);
     let first = owner.create(10, 20, 30);
-    let assignment = reserve(&host, first);
+    let assignment = reserve(&host, first.clone());
     let window = host
         .store
         .issue_window(owner.scope, std::num::NonZeroU32::MIN)
         .expect("second window");
-    let second = Request { window, ..first };
+    let second = Request {
+        window,
+        ..first.clone()
+    };
     assert_eq!(
-        host.store.commit(second, proposal(second, assignment)),
+        host.store
+            .commit(second.clone(), proposal(second, assignment)),
         Err(StoreFailure::InvalidPlan)
     );
     assert_eq!(

@@ -1,30 +1,48 @@
 //! A closed network has no transferable budget. A change between direct
 //! and proxy routing must pass through a fully closed network.
 
-use super::{NetworkCapabilities, NetworkCapability};
+mod task;
+pub use task::TaskLimits;
 
-/// Positive connection count and payload rates representable by the driver.
-/// Zero can mean unlimited in native settings and is never a valid limit.
+use super::{NetworkCapabilities, NetworkCapability};
+use core::num::NonZeroU32;
+
+/// A finite connection budget with independent optional payload rates.
+/// Absence leaves the direction unlimited. An explicit zero is invalid.
 ///
 /// ```
 /// use ito_domain::NetworkLimits;
-/// assert!(NetworkLimits::new(1, 1, 0).is_none());
+/// assert!(NetworkLimits::new(Some(1), None, Some(0)).is_none());
 /// ```
 /// ```compile_fail
 /// use ito_domain::NetworkLimits;
-/// assert!(NetworkLimits::new(1, 1, 0).is_none());
-/// let _ = NetworkLimits { connections: 1, download: 1, upload: 0 };
+/// let _ = NetworkLimits { connections: 0, handle_limit: None, download: None, upload: None };
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NetworkLimits {
     connections: u32,
-    download: u32,
-    upload: u32,
+    handle_limit: Option<u32>,
+    download: Option<NonZeroU32>,
+    upload: Option<NonZeroU32>,
+}
+
+impl Default for NetworkLimits {
+    fn default() -> Self {
+        Self {
+            connections: Self::DEFAULT_CONNECTIONS,
+            handle_limit: None,
+            download: None,
+            upload: None,
+        }
+    }
 }
 
 impl NetworkLimits {
-    /// Single BT session ceiling. The native receiver checks this same
-    /// constant against its maximum simultaneous write and hash bursts.
+    /// Connection total when the host supplies only the optional rates.
+    pub const DEFAULT_CONNECTIONS: u32 = 500;
+
+    /// Single BT session ceiling shared with the native transport. The disk
+    /// applies its own backpressure before each incoming message.
     pub const MAX_SESSION_CONNECTIONS: u32 =
         include!("../../../../limits/bt_session_connections.inc");
 
@@ -34,66 +52,109 @@ impl NetworkLimits {
     pub const MAX_SESSION_RATE: u32 = include!("../../../../limits/bt_session_rate.inc");
 
     pub(super) fn for_session(self, budget_shares: core::num::NonZeroU8) -> Self {
-        // Zero means unlimited in some drivers. A tiny budget admits fewer
-        // grants once the aggregate is exhausted.
+        // A tiny budget admits fewer grants once the aggregate is exhausted.
         let share = |limit: u32| (limit / u32::from(budget_shares.get())).max(1);
+        let rate = |value: NonZeroU32| {
+            NonZeroU32::new(share(value.get()).min(Self::MAX_SESSION_RATE))
+                .unwrap_or(NonZeroU32::MIN)
+        };
         Self {
-            connections: share(self.connections).min(Self::MAX_SESSION_CONNECTIONS),
-            download: share(self.download).min(Self::MAX_SESSION_RATE),
-            upload: share(self.upload).min(Self::MAX_SESSION_RATE),
+            connections: share(self.connections()).min(Self::MAX_SESSION_CONNECTIONS),
+            handle_limit: None,
+            download: self.download.map(rate),
+            upload: self.upload.map(rate),
         }
     }
 
-    /// Bound both transfer directions in bytes per second.
-    pub fn new(connections: u32, download: u32, upload: u32) -> Option<Self> {
-        if [connections, download, upload]
-            .into_iter()
-            .any(|value| value == 0 || value > i32::MAX as u32)
-        {
-            return None;
-        }
+    /// Omit a connection count to use the profile default. Omit either
+    /// rate for unlimited payload in that direction. Reject explicit zero.
+    pub fn new(
+        connections: Option<u32>,
+        download: Option<u32>,
+        upload: Option<u32>,
+    ) -> Option<Self> {
         Some(Self {
-            connections,
-            download,
-            upload,
+            connections: valid(connections)?.map_or(Self::DEFAULT_CONNECTIONS, NonZeroU32::get),
+            handle_limit: None,
+            download: valid(download)?,
+            upload: valid(upload)?,
         })
     }
 
-    /// Maximum simultaneous connections.
-    pub const fn connections(self) -> u32 {
+    /// Maximum usable connections. A handle budget of zero blocks all routes.
+    pub fn connections(self) -> u32 {
+        self.handle_limit.unwrap_or(self.connections)
+    }
+
+    /// Requested total before reserving descriptors for files and the host.
+    pub const fn requested_connections(self) -> u32 {
         self.connections
     }
 
-    /// Maximum aggregate download bytes per second.
-    pub const fn download(self) -> u32 {
-        self.download
+    /// A reduced total means that the process handle budget is binding.
+    /// This is profile information. Physical grants have no second ceiling.
+    pub const fn handle_limit(self) -> Option<u32> {
+        self.handle_limit
     }
 
-    /// Maximum aggregate upload bytes per second.
-    pub const fn upload(self) -> u32 {
-        self.upload
+    /// Recompute from the original request after a fresh handle survey.
+    /// A replacement still requires policy publication and physical readback.
+    #[must_use]
+    pub fn with_handle_limit(self, available: u32) -> Self {
+        Self {
+            handle_limit: (available < self.connections).then_some(available),
+            ..self
+        }
+    }
+
+    /// Maximum aggregate download bytes per second, if limited.
+    pub fn download(self) -> Option<u32> {
+        self.download.map(NonZeroU32::get)
+    }
+
+    /// Maximum aggregate upload bytes per second, if limited.
+    pub fn upload(self) -> Option<u32> {
+        self.upload.map(NonZeroU32::get)
     }
 
     fn intersect(self, other: Self) -> Self {
+        fn smaller(a: Option<NonZeroU32>, b: Option<NonZeroU32>) -> Option<NonZeroU32> {
+            match (a, b) {
+                (Some(x), Some(y)) => Some(x.min(y)),
+                _ => a.or(b),
+            }
+        }
+        let connections = self.connections.min(other.connections);
+        let usable = self.connections().min(other.connections());
         Self {
-            connections: self.connections.min(other.connections),
-            download: self.download.min(other.download),
-            upload: self.upload.min(other.upload),
+            connections,
+            handle_limit: (usable < connections).then_some(usable),
+            download: smaller(self.download, other.download),
+            upload: smaller(self.upload, other.upload),
         }
     }
 }
 
-/// Absolute network settings. Every nonempty request carries finite budgets.
+fn valid(value: Option<u32>) -> Option<Option<NonZeroU32>> {
+    match value {
+        None => Some(None),
+        Some(n) => Some(Some(
+            NonZeroU32::new(n).filter(|v| v.get() <= i32::MAX as u32)?,
+        )),
+    }
+}
+
+/// Absolute network settings. Every nonempty request has a finite connection budget.
 /// Requested capabilities still need an independent eligibility decision.
 ///
 /// ```
 /// use ito_domain::{NetworkCapabilities, NetworkLimits, NetworkSettings};
-/// let limits = NetworkLimits::new(1, 1, 1).expect("positive");
+/// let limits = NetworkLimits::new(Some(1), Some(1), Some(1)).expect("positive");
 /// assert!(NetworkSettings::new(NetworkCapabilities::NONE, limits).is_none());
 /// ```
 /// ```compile_fail
 /// use ito_domain::{NetworkCapabilities, NetworkLimits, NetworkSettings};
-/// let limits = NetworkLimits::new(1, 1, 1).expect("positive");
+/// let limits = NetworkLimits::new(Some(1), Some(1), Some(1)).expect("positive");
 /// assert!(NetworkSettings::new(NetworkCapabilities::NONE, limits).is_none());
 /// let _ = NetworkSettings(Some((NetworkCapabilities::NONE, limits)));
 /// ```

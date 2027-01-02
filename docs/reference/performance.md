@@ -1,6 +1,6 @@
 # 性能数据
 
-本页列出目前测过的性能结果和适用范围。测量方法见[性能测试](../guides/performance-testing.md)。
+测量方法见[性能测试](../guides/performance-testing.md)。另有 Linux 隔离环境的[多文件下载和重开](../plans/sessions-and-seeding/many-files.md#测量结果)与[大分片首读](../../.agent/evidence/import-limits.md#linux-arm64-release-measurement)数据。
 
 除非另外说明，数据来自一台 M5 Pro（24 GiB 内存，macOS 27.3.1，内置固态硬盘），在 2026-12-24 和 25 日测得。换一台机器数字会不同。
 

@@ -1,16 +1,24 @@
 //! An obstacle describes the current execution only. It is neither stored
 //! as user intent nor permission to operate on a writer.
 
+mod discovery;
 mod model;
+mod peers;
 mod reason;
 mod recent;
+mod sharing;
+mod trackers;
 #[cfg(test)]
 pub(crate) use TaskBlocker::*;
-pub use model::{Activity, Discovery, DiscoveryIssue, TaskStatus, TaskView, Traffic, WaitReason};
+pub use model::{
+    Activity, Discovery, DiscoveryIssue, Listening, Mapping, TaskStatus, TaskView, Traffic,
+    WaitReason,
+};
 #[cfg(test)]
 pub(crate) use reason::network;
-pub use recent::StatusUpdate;
 pub(crate) use recent::{Latest, Recent};
+pub use sharing::{SharingView, UploadState};
+pub use trackers::TrackerStatus;
 #[cfg(test)]
 pub(crate) fn reported(shared: &crate::Shared, task: &crate::Task) -> Activity {
     reason::status(task, shared.parking.get(task), std::time::Instant::now()).activity
@@ -29,8 +37,8 @@ pub enum TaskAction {
     Select,
     /// Confirm settings and current connectivity.
     ConfigureNetwork,
-    /// Supply the matching original torrent.
-    SupplyMetainfo,
+    /// Remove this legacy task and add its original torrent with a new application key.
+    AddAgain,
     /// Check the existing data and the supplied identity.
     VerifyFiles,
     /// Unlock the original credential provider.
@@ -87,6 +95,8 @@ impl TaskBlocker {
     fn after_failure(desired: Desired, error: ProfileError) -> Self {
         match error {
             ProfileError::Missing => Self::MissingMetainfo,
+            ProfileError::UnsupportedNetwork(_) => Self::NetworkConditions,
+            ProfileError::UnsupportedLayout => Self::Files,
             ProfileError::Storage(StoreFailure::Full | StoreFailure::OutputFull) => Self::DiskFull,
             ProfileError::Storage(StoreFailure::Unauthorized | StoreFailure::Unavailable)
                 if desired == Desired::Removed =>
@@ -98,7 +108,8 @@ impl TaskBlocker {
             }
             ProfileError::Thread => Self::Worker,
             ProfileError::Source(ito_ports::sources::SourceError::KeyUnavailable) => Self::Keys,
-            ProfileError::Storage(_)
+            ProfileError::UnsupportedSharing
+            | ProfileError::Storage(_)
             | ProfileError::Service(_)
             | ProfileError::Worker(_)
             | ProfileError::Source(_)
@@ -115,7 +126,7 @@ impl TaskBlocker {
         match self {
             Self::Selection => TaskAction::Select,
             Self::NetworkConfirmation | Self::NetworkConditions => TaskAction::ConfigureNetwork,
-            Self::MissingMetainfo => TaskAction::SupplyMetainfo,
+            Self::MissingMetainfo => TaskAction::AddAgain,
             Self::MetainfoUnconfirmed | Self::Damaged => TaskAction::VerifyFiles,
             Self::Keys => TaskAction::UnlockKeys,
             Self::Restore => TaskAction::VerifyRestore,
@@ -132,14 +143,65 @@ impl ProfileClient {
     /// Missing and invisible IDs are indistinguishable. Refresh after a
     /// concurrent change. A status never grants file or network access.
     pub fn task_view(&self, task_id: TaskId) -> Result<TaskView, ProfileError> {
-        self.shared.ensure_open()?;
-        let view = read_view(&self.shared.parking, task_id, || {
-            ito_runtime::Watch::new(&*self.shared.store)
-                .current(self.scope, task_id)?
-                .ok_or(ProfileError::Missing)
-        })?;
-        self.shared.ensure_open()?;
-        Ok(view)
+        self.shared.call(|| {
+            let mut view = read_view(&self.shared.parking, task_id, || {
+                ito_runtime::Watch::new(&*self.shared.store)
+                    .current(self.scope, task_id)?
+                    .ok_or(ProfileError::Missing)
+            })?;
+            details(
+                &self.shared,
+                self.scope,
+                std::slice::from_mut(&mut view),
+                || Ok(()),
+            )?;
+            current_network(&self.shared, std::slice::from_mut(&mut view));
+            self.shared.ensure_open()?;
+            Ok(view)
+        })
+    }
+}
+
+// A new policy need not change a task revision or wake its worker yet.
+// Check the publication again after the last read on both delivery paths.
+pub(crate) fn current_network(shared: &crate::Shared, rows: &mut [TaskView]) {
+    let current = shared.network.lock().ok().and_then(|policy| {
+        policy
+            .as_ref()
+            .filter(|_| !shared.closing.load(std::sync::atomic::Ordering::Acquire))
+            .map(|snapshot| snapshot.policy().network_version())
+    });
+    let dht = shared.discovery.status();
+    let now = std::time::Instant::now();
+    for row in rows {
+        let status = &mut row.status;
+        recent::expire(status, now);
+        if status
+            .network
+            .is_some_and(|review| Some(review.network_version()) != current)
+        {
+            status.network = None;
+            status.discovery = Discovery::Off;
+            status.listening = Listening::Off;
+            if matches!(
+                status.activity,
+                Activity::Transferring
+                    | Activity::Sharing
+                    | Activity::Blocked(TaskBlocker::NetworkConditions)
+            ) {
+                status.activity = Activity::Starting;
+            }
+        } else {
+            let permitted = status
+                .families
+                .and_then(|families| discovery::health(families, dht));
+            discovery::current(status, permitted);
+        }
+        status.authenticating = false;
+        status.sampled = None;
+        status.pex = false;
+        status.families = None;
+        row.status.sharing.state = row.upload_state();
     }
 }
 
@@ -161,5 +223,56 @@ fn read_view(
     let report = parking.observe(task_id);
     let (task, record) = current()?;
     let status = reason::status(&task, report(&task), std::time::Instant::now());
-    Ok(TaskView { record, status })
+    Ok(TaskView {
+        title: None,
+        record,
+        status,
+    })
+}
+
+// Titles are immutable across edits and release. Bound the lookup scratch
+// space independently of the full list, and recheck the grant on every page.
+pub(crate) fn details(
+    shared: &crate::Shared,
+    scope: crate::Scope,
+    rows: &mut [TaskView],
+    check: impl Fn() -> Result<(), ProfileError>,
+) -> Result<(), ProfileError> {
+    for page in rows.chunks_mut(ito_ports::watch::STATUS_ROWS) {
+        check()?;
+        let ids: Vec<_> = page
+            .iter()
+            .map(|row| {
+                (
+                    row.record.task,
+                    row.record.control_version,
+                    row.record.revision,
+                )
+            })
+            .collect();
+        let details = shared.store.task_details(scope, &ids)?;
+        if details.len() != page.len() {
+            return Err(StoreFailure::Corrupt.into());
+        }
+        for (row, detail) in page.iter_mut().zip(details) {
+            row.title = detail.title;
+            let Some(intent) = detail.intent else {
+                continue;
+            };
+            let sharing = &mut row.status.sharing;
+            sharing.intent = intent;
+            if let Some(reason) = detail.reached {
+                sharing.state = reason.into();
+            }
+            if detail.has_meter && !row.record.released && sharing.totals.is_none() {
+                check()?;
+                let _workspace = shared.scheduler.admit_metainfo()?;
+                sharing.totals =
+                    shared
+                        .store
+                        .sharing_totals(scope, row.record.task, row.record.revision)?;
+            }
+        }
+    }
+    Ok(())
 }

@@ -23,7 +23,7 @@ fn a_full_readback_cannot_confirm_the_first_assignment_while_a_peer_is_unprepare
     let observed = NetworkReadback {
         action: action.clone(),
         actual: action.effective().settings(),
-        dht_running: true,
+        dht_authorized: true,
         listening: false,
         port_mapping: false,
         connections: NetworkConnections::default(),
@@ -152,7 +152,7 @@ fn sql_uses_the_current_frontier_and_the_exact_preparation_for_activation() -> R
     network::validate(&db)?;
     inject(
         &db,
-        "advance_network_session",
+        "advance_session_grant",
         "UPDATE network_sessions SET prepared_sequence=2 WHERE stage='activate'",
     )?;
     assert!(matches!(network::validate(&db), Err(StoreError::Corrupt)));

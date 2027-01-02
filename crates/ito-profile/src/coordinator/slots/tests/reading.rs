@@ -19,12 +19,11 @@ fn a_busy_task_read_does_not_block_a_sibling_release_and_is_revisited() {
     for failure in [StoreFailure::Busy, StoreFailure::StalePlan] {
         let (_temp, client, first) = unscheduled();
         let shared = &client.shared;
-        let key = || client.request().expect("request");
-        let (info, sources) = crate::Metainfo::extract(TORRENT).expect("torrent");
-        let second = client.create(key(), &info, &sources).expect("sibling");
+
+        let second = crate::fixture::unselected(&client, TORRENT);
         for row in [&first, &second] {
             client
-                .remove(key(), row.task, row.control_version)
+                .remove(row.task, Some(row.control_version))
                 .expect("remove");
         }
         let mut owner = Coordinator::default();
@@ -56,12 +55,11 @@ fn removal_before_the_session_first_reads_its_task_returns_the_slot_for_release(
     let (_temp, client, row) = unscheduled();
     let shared = &client.shared;
     let task = row.task;
-    let key = || client.request().expect("request");
+
     let chosen = client
         .select(
-            key(),
             task,
-            row.control_version,
+            Some(row.control_version),
             &[FileId::new(1).expect("payload")],
         )
         .expect("queued");
@@ -69,10 +67,10 @@ fn removal_before_the_session_first_reads_its_task_returns_the_slot_for_release(
     assert_eq!(ready.task.creation(), Creation::Ready);
     let store = &*shared.store;
     let claim = store.manifest(store.history(), task).expect("claim");
-    let request = key();
-    let receipt = client
-        .remove(request, task, chosen.control_version)
-        .expect("remove");
+    let request = crate::fixture::next_window(&client);
+    let control_version = client.remove(task, Some(chosen)).expect("remove");
+    let receipt = crate::fixture::receipt(&client, request).expect("removal");
+    assert_eq!(receipt.control_version, control_version);
     let removed = client.task(task).expect("removed");
     assert_eq!(removed.creation(), Creation::Superseded);
     assert_eq!(removed.execution(), ready.task.execution());
@@ -108,10 +106,7 @@ fn removal_before_the_session_first_reads_its_task_returns_the_slot_for_release(
         store.manifest(store.history(), task),
         Err(StoreFailure::StalePlan)
     ));
-    assert_eq!(
-        client.remove(request, task, chosen.control_version),
-        Ok(receipt)
-    );
+    assert_eq!(client.remove(task, None), Ok(control_version));
     assert_eq!(
         SessionWorker::run(shared, task, &Signal::new()),
         Ok(SessionExit::Finished)
@@ -210,7 +205,7 @@ fn a_stale_result_cannot_excuse_an_unanswered_create() {
     let shared = &client.shared;
     let store = &*shared.store;
     let history = store.history();
-    let root = shared.root().expect("root");
+    let root = shared.output(row.task).expect("root").root;
     let current = shared.delivery_snapshot(row.task).expect("ready");
     shared
         .lock
@@ -220,7 +215,8 @@ fn a_stale_result_cannot_excuse_an_unanswered_create() {
         execution: current.task.execution(),
         number: current.next.expect("attempt"),
     };
-    let plan = ito_engine::plan_dispatch(&current.task, attempt, current.claim).expect("dispatch");
+    let plan = ito_engine::plan_dispatch(&current.task, attempt, current.claim, current.displaced)
+        .expect("dispatch");
     let group = store.manifest(history, row.task).expect("manifest");
     let lease = WriteLease::acquire(&*root, group).expect("pin");
     let content = store
@@ -277,9 +273,8 @@ fn a_missing_root_before_the_grant_leaves_the_attempt_unused_and_allows_close() 
     let (temp, app, row) = fixture::unscheduled();
     let task = row.task;
     app.select(
-        app.request().expect("key"),
         task,
-        row.control_version,
+        Some(row.control_version),
         &[FileId::new(1).expect("payload")],
     )
     .expect("queued");

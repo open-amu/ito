@@ -79,8 +79,10 @@ pub(super) fn save(host: Host, path: &Path, id: TaskId, case: &str) -> ! {
         assert_eq!(driver.have(binding, 1), Ok(true));
     };
     let pending = PieceRequest {
+        file: choice.files()[0],
         binding,
         selection: choice.key(),
+        range: None,
         read_id: ReadId::new(1).expect("first read"),
         index: 0,
     };

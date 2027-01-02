@@ -19,8 +19,8 @@ fn a_busy_edit_keeps_the_successor_registered_until_the_changed_intent_is_visibl
         epoch: InstanceEpoch::new(old.epoch.get() + 1).expect("successor"),
         ..old
     };
-    let key = client.request().expect("pause");
-    let root = shared.root().expect("root");
+    let key = crate::fixture::window(&client);
+    let root = shared.output(row.task).expect("root").root;
     let edit = shared.exclusive(row.task).expect("editing");
     let (retained, outcome) = thread::scope(|scope| {
         let worker = scope.spawn(|| settle(shared, &task, session, &root));
@@ -41,15 +41,15 @@ fn a_busy_edit_keeps_the_successor_registered_until_the_changed_intent_is_visibl
             .service
             .submit(Request {
                 scope: client.scope(),
-                window: key.window(),
+                window: key,
                 command: Command::Pause(Pause {
-                    request: key.request_id(),
+                    request: key.request_id().expect("id"),
                     task: row.task,
                     expected: row.control_version,
                 }),
             })
             .expect("pause");
-        assert_eq!(client.receipt(key), Ok(Some(paused)));
+        assert_eq!(crate::fixture::receipt(&client, key), Some(paused));
         drop(edit);
         (retained, worker.join().expect("settlement"))
     });

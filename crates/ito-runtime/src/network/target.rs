@@ -28,6 +28,7 @@ pub struct NetworkTarget {
     control_version: ControlVersion,
     previous: Option<NetworkSequence>,
     can_open: bool,
+    transfer: ito_ports::network::TransferSettings,
 }
 
 impl NetworkTarget {
@@ -42,6 +43,26 @@ impl NetworkTarget {
         self.can_open
     }
 
+    /// Bind the limits for a route report to the same control version
+    /// as the transfer. A later command needs a fresh observation.
+    pub fn limits_for(
+        &self,
+        version: ControlVersion,
+    ) -> Result<ito_domain::TaskLimits, StoreFailure> {
+        if version != self.control_version {
+            return Err(StoreFailure::StalePlan);
+        }
+        Ok(self.transfer.limits)
+    }
+
+    /// Apply the task's ceilings to this target's profile share.
+    pub fn effective(&self, context: NetworkContext) -> ito_domain::EffectiveNetwork {
+        self.expected
+            .policy
+            .evaluate(context)
+            .limited_by(self.transfer.limits)
+    }
+
     // A paused or frozen participant can still confirm a full withdrawal.
     // Never grant its requested transport while waiting for a physical resume.
     pub(super) fn constrain(&self, mut context: NetworkContext) -> NetworkContext {
@@ -53,6 +74,7 @@ impl NetworkTarget {
 
     pub(super) fn matches(&self, current: &NetworkSessionSnapshot) -> bool {
         self.control_version == current.facts.task.control_version()
+            && self.transfer == current.facts.transfer
             && self.previous
                 == current
                     .status
@@ -79,6 +101,7 @@ impl<S: NetworkSessionStore, R: ?Sized> Network<'_, S, R> {
             expected: expected.clone(),
             binding,
             control_version: current.facts.task.control_version(),
+            transfer: current.facts.transfer.clone(),
             previous: current
                 .status
                 .latest

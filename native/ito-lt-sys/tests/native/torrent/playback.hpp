@@ -61,7 +61,7 @@ inline void cancelled_disk_work_cannot_complete_a_replacement_read()
     Paused test(true);
     auto const current = test.session;
     auto request = [current](uint64_t token, uint32_t deadline) {
-        return ito_lt_torrent_request_read(current, token, 0, deadline);
+        return ito_lt_torrent_request_read(current, token, 0, 0, 0, deadline);
     };
     uint32_t length = 71;
     auto poll = [&](uint64_t token, uint8_t* bytes = nullptr, uint32_t capacity = 0) {
@@ -71,7 +71,7 @@ inline void cancelled_disk_work_cannot_complete_a_replacement_read()
     verify(ito_lt_torrent_pause(current, 0) == ITO_LT_OK && !test.wait().paused,
            "resume for playback failed");
     verify(request(0, 0) == ITO_LT_INVALID && request(1, UINT32_MAX) == ITO_LT_INVALID
-           && ito_lt_torrent_request_read(current, 1, 1, 0) == ITO_LT_INVALID
+           && ito_lt_torrent_request_read(current, 1, 1, 0, 0, 0) == ITO_LT_INVALID
            && ito_lt_torrent_cancel_read(current, 0) == ITO_LT_INVALID
            && poll(0) == ITO_LT_INVALID && poll(1) == ITO_LT_STALE && length == 71,
            "invalid read consumed a request or wrote output");

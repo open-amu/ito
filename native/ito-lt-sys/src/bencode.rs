@@ -2,6 +2,7 @@
 //! Retain byte ranges, since decoding and re-encoding info can change its identity.
 
 mod scan;
+pub(crate) use scan::TOKENS;
 #[cfg(test)]
 mod tests;
 mod token;
@@ -12,7 +13,7 @@ use token::Token;
 /// A structural failure never contains source bytes or an endpoint.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BencodeError {
-    /// Truncated, ambiguous, noncanonical or outside the native integer range.
+    /// Truncated, ambiguous or outside the native integer range.
     Invalid,
     /// Exceeded the byte, nesting or token budget. Retrying unchanged cannot help.
     Limit,
@@ -50,8 +51,8 @@ impl fmt::Debug for Bencode<'_> {
 }
 
 impl<'a> Bencode<'a> {
-    /// Check one complete value in at most 4 MiB, 99 nested containers
-    /// and 3 million tokens. Require strictly increasing binary keys.
+    /// Check one complete value in at most 100 MiB, 99 nested containers
+    /// and 10 million tokens. Binary keys must be unique within each dictionary.
     pub fn parse(input: &'a [u8]) -> Result<Self, BencodeError> {
         scan::validate(input)?;
         Ok(Self(input))

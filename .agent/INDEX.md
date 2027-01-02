@@ -12,7 +12,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Know the rules and what "must" means | [rules](rules/README.md) |
 | Know what a host may rely on, and what `T06` or `B04` mean | [behaviour](rules/behaviour.md) |
 | Name something | [naming](rules/naming.md) and the glossary: [core](rules/terms/core.md), [data](rules/terms/data.md), [network](rules/terms/network.md), [runtime](rules/terms/runtime.md) |
-| Understand the layers and one path end to end | [overview](map/overview.md), [managed profile](map/profile.md) |
+| Understand the layers and one path end to end | [overview](map/overview.md), [managed profile](map/profile.md), [managed call checks](evidence/managed-waits.md) |
 
 ## Change or understand code
 
@@ -27,11 +27,11 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Playback while downloading | [playback](map/playback.md) |
 | Checkpoints, restart, recheck, dead processes | [checkpoint-and-restart](map/checkpoint-and-restart.md) |
 | Uploading and sharing goals | [sharing](map/sharing.md) |
-| Network policy, listening, proxy | [network](map/network.md) |
+| Network policy, listening, proxy | [network](map/network.md), [managed shares](evidence/network-shares.md), [listener replacement](evidence/listener-replacement.md), [managed listeners](evidence/managed-listening.md), [gateway fallback](evidence/managed-mapping.md) |
 | Trackers, magnets, credentials, DHT, PEX | [sources-and-trackers](map/sources-and-trackers.md) |
-| Snapshots and subscriptions | [watch](map/watch.md) |
-| Budgets, `Busy` and `OutOfRange` | [scheduler](map/scheduler.md) |
-| Clean shutdown | [shutdown](map/shutdown.md) |
+| Snapshots and subscriptions | [watch](map/watch.md), [list checks](evidence/list-updates.md) |
+| Session queue, budgets, `Busy` and `OutOfRange` | [scheduler](map/scheduler.md), [queue tests](evidence/session-queue.md) |
+| Clean shutdown | [shutdown](map/shutdown.md), [drain checks](evidence/drain-wakeups.md) |
 | SQLite, threads, schema | [store](map/store.md) |
 | libtorrent driver and its threads | [driver](map/driver.md) |
 | C++ bridge, disk interface, native build | [native-bridge](map/native-bridge.md) |
@@ -72,7 +72,7 @@ steps and evidence in English. `docs/` explains Ito to people in Chinese, starti
 | Windows crash recovery and managed file contracts | [windows-contracts](evidence/windows-contracts.md) |
 | Windows adapter, multicast, port and child-process checks | [windows-network](evidence/windows-network.md) |
 | Windows proxy certificate checks and their limits | [windows-proxy-tls](evidence/windows-proxy-tls.md) |
-| Playback speed and duplicate downloads | [playback-latency](evidence/playback-latency.md), [playback-cancels](evidence/playback-cancels.md) |
+| Playback speed and duplicate downloads | [playback-latency](evidence/playback-latency.md), [playback-cancels](evidence/playback-cancels.md), [managed playback](evidence/managed-playback.md) |
 | Download speed, disk writeback | [download-and-writeback](evidence/download-and-writeback.md) |
 | Upload speed | [seeding](evidence/seeding.md) |
 | Reopen, CPU cost, hashing cost | [engine-recheck](evidence/engine-recheck.md), [host-cpu](evidence/host-cpu.md), [hashing](evidence/hashing.md) |

@@ -9,12 +9,14 @@
 | `ito-engine` | Planning and reconciliation: facts in, plan or verdict out | Store connections, threads, driver calls, `std` |
 | `ito-runtime` | Use case entries: read, plan, commit, call the driver | SQL, native types, concrete adapters |
 | `ito-profile` | Assemble runtime entries, adapters and driver sessions for one managed profile | SQL, native bridge calls, independent planning policy |
+| Language adapters | Link the managed profile and convert values | A second facade, retries, task policy or access to the store |
 | Storage adapters | Transactions, migrations, durable mapping, authority checks per entry | Planning functions, driver calls |
 | Drivers and native bridge | Driver calls, evidence normalization, FFI and memory ownership | Writes to task tables, decisions about intent |
 
 - **A1 must** Internal dependencies stay within
   [architecture.json](../../tools/architecture/architecture.json). A policy change
   explains itself in the same PR and adds a negative test. [tool]
+  Only `ito-profile` may read the [local network survey](../decisions/interface-observation.md).
   `ito-credentials` may depend on `ito-tracker` so that a decrypted endpoint goes
   straight to the restricted client. Never hand plaintext to the runtime, the
   store or a driver through a generic callback.

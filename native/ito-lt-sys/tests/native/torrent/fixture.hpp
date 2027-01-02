@@ -75,7 +75,8 @@ struct Host {
     }
 };
 
-inline ito_lt_snapshot inspect(uint64_t current, ito_lt_file& slot, Host* host = nullptr)
+inline ito_lt_snapshot inspect(uint64_t current, ito_lt_file& slot, Host* host = nullptr,
+                               uint64_t payload = 3)
 {
     auto scratch = transfer();
     ito_lt_request request{};
@@ -91,7 +92,7 @@ inline ito_lt_snapshot inspect(uint64_t current, ito_lt_file& slot, Host* host =
     ito_lt_snapshot snapshot{};
     verify(ito_lt_torrent_inspect(current, &snapshot, &slot, 1) == ITO_LT_OK
            && !snapshot.payload_bytes && !snapshot.transferring && snapshot.file_count == 1
-           && snapshot.piece_length == ITO_LT_BLOCK && slot.bytes == 3 && !slot.padding,
+           && snapshot.piece_length == ITO_LT_BLOCK && slot.bytes == payload && !slot.padding,
            "bad snapshot");
     return snapshot;
 }

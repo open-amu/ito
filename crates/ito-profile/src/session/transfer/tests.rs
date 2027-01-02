@@ -51,3 +51,31 @@ fn a_damaged_picker_must_retire_except_on_removal_which_still_requires_a_stop() 
         assert!(!Transfer::Damaged.retire(Desired::Removed, full));
     }
 }
+
+impl SessionWorker<'_> {
+    pub(in crate::session) fn inject_output_full(
+        &mut self,
+        control_version: ito_domain::ControlVersion,
+        binding: Option<Binding>,
+    ) -> Result<(), ProfileError> {
+        use ito_ports::network::NetworkDriver;
+        let Some(binding) = binding else {
+            return Ok(());
+        };
+        if self
+            .shared
+            .output_full
+            .lock()
+            .expect("output fault")
+            .take_if(|target| *target == self.task_id)
+            .is_some()
+        {
+            self.hold = Hold::Space(control_version, self.hold.local());
+            self.sharing = None;
+            self.transfer = self.transfer.after_output_full(Ok(true))?;
+            self.driver.inhibit_network(binding);
+            self.network.invalidate();
+        }
+        Ok(())
+    }
+}

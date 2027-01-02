@@ -9,7 +9,7 @@ use ito_ports::{
     store::StoreFailure,
 };
 
-use super::{PayloadHandle, Pin, Result, WriteHandle};
+use super::{PayloadHandle, Pin, Place, Result, WriteHandle};
 
 impl WriteHandle {
     fn pending_exchange(&self, cause: StoreFailure) -> bool {
@@ -38,10 +38,7 @@ impl ManagedWrite for WriteHandle {
     }
 
     fn is_lease_pending(&self) -> bool {
-        matches!(
-            self.container.check_lease(),
-            Err(StoreFailure::Unauthorized | StoreFailure::Unavailable | StoreFailure::Busy)
-        )
+        self.container.is_lease_pending()
     }
 
     fn install_payloads(&mut self, payloads: Self::Payload) -> Result<()> {
@@ -54,12 +51,7 @@ impl ManagedWrite for WriteHandle {
     ) -> Result<PayloadExchange<'_, Self::Payload>> {
         // No picker mutation yet. Preserve both groups on a full sync.
         // A lost worker reply or another sync failure still takes priority.
-        let stopped = self.stop_writeback();
-        let synced = self
-            .payloads
-            .as_mut()
-            .map_or(Ok(()), PayloadHandle::sync_pins);
-        match super::finish([stopped, synced], std::convert::identity) {
+        match self.finish_payload_writes(false) {
             Err(StoreFailure::OutputFull) => return Ok(PayloadExchange::WaitingForSpace(payloads)),
             other => other?,
         }
@@ -73,7 +65,7 @@ impl ManagedWrite for WriteHandle {
             },
             Err(error) => Err(error),
             Ok(()) => Ok(PayloadExchange::Ready(Box::new(move || {
-                self.payloads = Some(payloads);
+                self.install(payloads);
             }))),
         }
     }
@@ -82,22 +74,23 @@ impl ManagedWrite for WriteHandle {
         &mut self,
         payloads: Self::Payload,
     ) -> Result<PayloadInstallation<Self::Payload>> {
-        let stopped = self.stop_writeback();
-        let mut previous = self.payloads.take();
-        stopped.and(previous.as_mut().map_or(Ok(()), PayloadHandle::sync_pins))?;
-        let audit = previous
+        self.finish_payload_writes(true)?;
+        let audit = self
+            .payloads
             .as_ref()
             .map_or(Ok(()), PayloadHandle::audit)
             .and_then(|()| payloads.check(&self.container))
             .and_then(|()| self.audit_base());
         match audit {
             Err(cause) if self.pending_exchange(cause) => {
-                self.payloads = previous;
                 Ok(PayloadInstallation::Pending(payloads))
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                self.forget_payloads();
+                Err(error)
+            }
             Ok(()) => {
-                self.payloads = Some(payloads);
+                self.install(payloads);
                 Ok(PayloadInstallation::Installed)
             }
         }
@@ -108,8 +101,10 @@ impl ManagedWrite for WriteHandle {
     }
 
     fn invalidate_payload_audit(&mut self, file_id: FileId) {
-        if let Ok((pin, _)) = Self::selected(&mut self.payloads, file_id) {
-            pin.invalidate_audit();
+        if let Some(group) = self.payloads.as_mut()
+            && let Ok(slot) = group.slot(file_id)
+        {
+            group.files[slot].invalidate_audit();
         }
     }
 
@@ -120,16 +115,18 @@ impl ManagedWrite for WriteHandle {
     }
 
     fn payload_length(&self, file_id: FileId) -> Result<Option<u64>> {
+        self.transfers()?;
         let group = self.payloads.as_ref().ok_or(StoreFailure::Unauthorized)?;
         group.length(file_id).map(Some)
     }
 
     fn boundary_length(&self, index: usize) -> Result<Option<u64>> {
+        self.transfers()?;
         let pin = self.files.get(index).ok_or(StoreFailure::OutOfRange)?;
         if !pin.supports_offsets() {
             return Err(StoreFailure::Unauthorized);
         }
-        pin.length().map(Some)
+        pin.current_length(&self.container).map(Some)
     }
 
     fn read_payload_at(&mut self, file_id: FileId, offset: u64, bytes: &mut [u8]) -> Result<()> {
@@ -159,7 +156,31 @@ impl ManagedWrite for WriteHandle {
     }
 
     fn flush(&mut self) -> Result<()> {
-        self.flush()
+        self.sync_all()?;
+        self.transfers()?;
+        self.container.check()?;
+        // A new hard link breaks exclusive custody even on an idle open
+        // handle. Check its metadata in place. Only changed files require
+        // a path audit or a reopen, including changes evicted before seal.
+        for item in self.window.resident() {
+            if !self.changed.contains(&item) {
+                match item {
+                    Place::Base(i) => self.files[i].length()?,
+                    Place::Payload(i) => Self::selected(&mut self.payloads, i)?.0.length()?,
+                };
+            }
+        }
+        for item in &self.changed {
+            match *item {
+                Place::Base(i) => self.files[i].verify(&self.container)?,
+                Place::Payload(i) => {
+                    let (pin, container) = Self::selected(&mut self.payloads, i)?;
+                    pin.verify(container)?;
+                }
+            }
+        }
+        self.changed.clear();
+        Ok(())
     }
 
     fn try_close_for_retirement(mut self) -> Result<GroupClosure<Self>> {

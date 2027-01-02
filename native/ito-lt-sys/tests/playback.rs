@@ -2,12 +2,11 @@
 //! host control. No reader is allowed to infer bytes from picker state.
 #![cfg(feature = "native")]
 
-use ito_lt_sys::{
-    DiskRequest, MAX_READ_BYTES, MAX_READ_REQUESTS, NativeError, Priorities, TorrentLayout,
-    TorrentSession,
-};
+#[path = "playback/trial.rs"]
+mod trial;
+use ito_lt_sys::{MAX_READ_BYTES, MAX_READ_REQUESTS, NativeError, Priorities};
 use std::time::{Duration, Instant};
-
+use trial::Trial;
 const MAX: usize = 4 << 20;
 const BLOCK: usize = 1 << 14;
 
@@ -16,26 +15,7 @@ const DIGEST: [u8; 20] = [
     73, 57, 57, 110, 126, 114, 26, 69, 220, 13, 21, 40, 206, 51, 100, 131, 163, 119, 78, 161,
 ];
 
-struct Trial {
-    session: TorrentSession,
-    read_bytes: usize,
-    written: usize,
-    tamper: bool,
-}
-
 impl Trial {
-    fn new(meta: &[u8], queue: usize) -> Self {
-        let mut trial = Self {
-            session: TorrentSession::open(queue, meta).expect("test torrent"),
-            read_bytes: 0,
-            written: 0,
-            tamper: false,
-        };
-        trial.settle();
-        assert_eq!(trial.session.request_read(1, 0, 1), Err(NativeError::Busy));
-        trial
-    }
-
     fn selected(width: usize, bytes: usize, queue: usize) -> Self {
         let count = bytes.div_ceil(width);
         let mut meta = format!(
@@ -52,45 +32,6 @@ impl Trial {
             Priorities::Confirmed | Priorities::Surveyed
         ));
         trial
-    }
-
-    fn tick(&mut self) -> Result<TorrentLayout, NativeError> {
-        for _ in 0..64 {
-            let ticket = self.session.service(|op| {
-                match op {
-                    DiskRequest::Write { offset, bytes } => {
-                        assert_eq!(offset as usize, self.written);
-                        assert!(bytes.iter().all(|b| *b == b'x'));
-                        self.written += bytes.len();
-                    }
-                    DiskRequest::UploadRead { .. } => panic!("offline picker attempted to upload"),
-                    DiskRequest::Read { offset, bytes } => {
-                        assert!(offset as usize + bytes.len() <= self.written);
-                        bytes.fill(if self.tamper { b'y' } else { b'x' });
-                        self.read_bytes += bytes.len();
-                    }
-                    DiskRequest::Clear { .. } => panic!("hash rejected"),
-                    DiskRequest::Flush => {}
-                }
-                Ok::<_, ()>(())
-            })?;
-            if ticket.is_none() {
-                break;
-            }
-        }
-        self.session.inspect()
-    }
-
-    fn settle(&mut self) -> TorrentLayout {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            let layout = self.tick().expect("disk and alerts");
-            if layout.idle && layout.checked {
-                return layout;
-            }
-            assert!(Instant::now() < deadline, "native work stalled");
-            std::thread::yield_now();
-        }
     }
 
     fn supply(&mut self, index: u32) {
@@ -111,18 +52,28 @@ fn two_real_four_mib_reads_fill_the_budget_and_one_extra_byte_waits() {
     assert_eq!(t.read_bytes, MAX_READ_BYTES);
     for request in 1..=2 {
         let index = (request - 1) as u32;
-        t.session.request_read(request, index, 10).expect("issue");
+        t.session
+            .request_read(request, index, None, 10)
+            .expect("issue");
         assert_eq!(t.session.poll_read(request), Ok(None));
-        t.session.request_read(request, index, 0).expect("earlier");
+        t.session
+            .request_read(request, index, None, 0)
+            .expect("earlier");
     }
-    assert_eq!(t.session.request_read(3, 2, 0), Err(NativeError::Busy));
+    assert_eq!(
+        t.session.request_read(3, 2, None, 0),
+        Err(NativeError::Busy)
+    );
     t.settle();
-    assert_eq!(t.session.request_read(3, 2, 0), Err(NativeError::Busy));
+    assert_eq!(
+        t.session.request_read(3, 2, None, 0),
+        Err(NativeError::Busy)
+    );
     assert_eq!(t.read_bytes, 2 * MAX_READ_BYTES);
     let data = t.session.poll_read(2).expect("read").expect("collected");
     assert_eq!(data.len(), MAX);
     assert!(data.iter().all(|&byte| byte == b'x'));
-    t.session.request_read(3, 2, 0).expect("free slot");
+    t.session.request_read(3, 2, None, 0).expect("free slot");
     assert_eq!(t.session.poll_read(3), Ok(None));
     let data = t.session.poll_read(1).expect("read").expect("collected");
     assert_eq!(data.len(), MAX);
@@ -160,7 +111,7 @@ fn v2_alerts_must_still_match_the_leaves_given_to_the_picker() {
 fn reject_modified_data(t: &mut Trial) {
     assert!(!t.settle().needs_recheck);
     t.tamper = true;
-    t.session.request_read(1, 0, 0).expect("request");
+    t.session.request_read(1, 0, None, 0).expect("request");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         t.tick()
@@ -181,7 +132,7 @@ fn reject_modified_data(t: &mut Trial) {
         Err(NativeError::PieceRecheckRequired)
     );
     for request in 2..=12 {
-        t.session.request_read(request, 0, 0).expect("new id");
+        t.session.request_read(request, 0, None, 0).expect("new id");
         assert_eq!(
             t.session.poll_read(request),
             Err(NativeError::PieceRecheckRequired)
@@ -212,20 +163,29 @@ fn new_ids_are_monotone_but_live_ids_can_update_at_the_slot_limit() {
     let mut t = Trial::selected(BLOCK, BLOCK * 9, 64);
     for index in 0..8 {
         t.session
-            .request_read(u64::from(index) + 1, index, 9)
+            .request_read(u64::from(index) + 1, index, None, 9)
             .expect("capacity");
     }
-    assert_eq!(t.session.request_read(9, 8, 1), Err(NativeError::Busy));
-    assert_eq!(t.session.request_read(1, 1, 1), Err(NativeError::Invalid));
-    assert_eq!(t.session.request_read(1, 0, i32::MAX as u32), Ok(()));
     assert_eq!(
-        t.session.request_read(1, 0, i32::MAX as u32 + 1),
+        t.session.request_read(9, 8, None, 1),
+        Err(NativeError::Busy)
+    );
+    assert_eq!(
+        t.session.request_read(1, 1, None, 1),
         Err(NativeError::Invalid)
     );
-    assert_eq!(t.session.request_read(1, 0, 0), Ok(()));
+    assert_eq!(t.session.request_read(1, 0, None, i32::MAX as u32), Ok(()));
+    assert_eq!(
+        t.session.request_read(1, 0, None, i32::MAX as u32 + 1),
+        Err(NativeError::Invalid)
+    );
+    assert_eq!(t.session.request_read(1, 0, None, 0), Ok(()));
     assert_eq!(t.session.cancel_read(1), Ok(()));
-    assert_eq!(t.session.request_read(9, 8, 1), Ok(()));
-    assert_eq!(t.session.request_read(1, 0, 1), Err(NativeError::Stale));
+    assert_eq!(t.session.request_read(9, 8, None, 1), Ok(()));
+    assert_eq!(
+        t.session.request_read(1, 0, None, 1),
+        Err(NativeError::Stale)
+    );
     t.session.pause(true).expect("withdraw all");
     for request in 1..=9 {
         assert_eq!(t.session.poll_read(request), Err(NativeError::Stale));
@@ -237,8 +197,11 @@ fn new_ids_are_monotone_but_live_ids_can_update_at_the_slot_limit() {
     t.settle();
     t.session.pause(false).expect("resume");
     t.settle();
-    assert_eq!(t.session.request_read(9, 8, 1), Err(NativeError::Stale));
-    assert_eq!(t.session.request_read(10, 8, 1), Ok(()));
+    assert_eq!(
+        t.session.request_read(9, 8, None, 1),
+        Err(NativeError::Stale)
+    );
+    assert_eq!(t.session.request_read(10, 8, None, 1), Ok(()));
 }
 
 #[test]
@@ -251,15 +214,21 @@ fn changing_selection_retires_deadlines_and_only_intersecting_pieces_are_eligibl
     let mut t = Trial::new(&meta, 64);
     t.session.select(&[true, false]).expect("first slot");
     t.settle();
-    assert_eq!(t.session.request_read(1, 1, 0), Err(NativeError::Invalid));
-    t.session.request_read(1, 0, 0).expect("selected");
+    assert_eq!(
+        t.session.request_read(1, 1, None, 0),
+        Err(NativeError::Invalid)
+    );
+    t.session.request_read(1, 0, None, 0).expect("selected");
     assert_eq!(t.session.select(&[false, false]), Err(NativeError::Invalid));
     assert_eq!(t.session.poll_read(1), Ok(None));
     t.session.select(&[false, true]).expect("second slot");
     assert_eq!(t.session.poll_read(1), Err(NativeError::Stale));
     t.settle();
-    assert_eq!(t.session.request_read(2, 0, 0), Err(NativeError::Invalid));
-    assert_eq!(t.session.request_read(2, 1, 0), Ok(()));
+    assert_eq!(
+        t.session.request_read(2, 0, None, 0),
+        Err(NativeError::Invalid)
+    );
+    assert_eq!(t.session.request_read(2, 1, None, 0), Ok(()));
     assert_eq!(t.written, 0);
     assert_eq!(t.read_bytes, 0);
 }
@@ -268,16 +237,21 @@ fn changing_selection_retires_deadlines_and_only_intersecting_pieces_are_eligibl
 fn an_alert_gap_revokes_every_demand_until_a_fresh_survey_allows_new_ids() {
     let mut t = Trial::selected(BLOCK, BLOCK, 1);
     let before = t.settle().loss_epoch;
-    t.session.request_read(1, 0, 10).expect("first request");
+    t.session
+        .request_read(1, 0, None, 10)
+        .expect("first request");
     for _ in 0..64 {
         t.session.post_stats().expect("overflow");
     }
     let lost = t.tick().expect("loss notice");
     assert!(!lost.checked && lost.loss_epoch > before);
     assert_eq!(t.session.poll_read(1), Err(NativeError::Stale));
-    assert_eq!(t.session.request_read(2, 0, 1), Err(NativeError::Busy));
+    assert_eq!(
+        t.session.request_read(2, 0, None, 1),
+        Err(NativeError::Busy)
+    );
     assert_eq!(t.settle().priorities, Priorities::Surveyed);
-    assert_eq!(t.session.request_read(2, 0, 1), Ok(()));
+    assert_eq!(t.session.request_read(2, 0, None, 1), Ok(()));
     assert_eq!(t.session.cancel_read(1), Ok(()));
     assert_eq!(t.session.poll_read(2), Ok(None));
 }
@@ -286,16 +260,21 @@ fn an_alert_gap_revokes_every_demand_until_a_fresh_survey_allows_new_ids() {
 fn lost_evidence_while_disk_work_is_outstanding_requires_a_fresh_read_after_the_fence() {
     let mut t = Trial::selected(MAX, MAX, 1);
     t.supply(0);
-    t.session.request_read(1, 0, 0).expect("read");
+    t.session.request_read(1, 0, None, 0).expect("read");
     for _ in 0..64 {
         t.session.post_stats().expect("overflow");
     }
     assert!(!t.session.inspect().expect("no disk service").checked);
     assert_eq!(t.session.poll_read(1), Err(NativeError::Stale));
-    assert_eq!(t.session.request_read(2, 0, 0), Err(NativeError::Busy));
+    assert_eq!(
+        t.session.request_read(2, 0, None, 0),
+        Err(NativeError::Busy)
+    );
     t.settle();
     assert_eq!(t.read_bytes, 2 * MAX);
-    t.session.request_read(2, 0, 0).expect("fresh request");
+    t.session
+        .request_read(2, 0, None, 0)
+        .expect("fresh request");
     assert_eq!(t.session.poll_read(2), Ok(None));
     t.settle();
     let data = t.session.poll_read(2).expect("read").expect("collected");

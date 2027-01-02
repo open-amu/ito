@@ -70,17 +70,17 @@ fn release_retires_only_the_owned_ciphertexts_and_keeps_replay_evidence() {
     assert_eq!(
         files
             .sources(&vault)
-            .create(request, &targets(), &sources()),
+            .create(request.clone(), &targets(), &sources()),
         Ok(receipt)
     );
     assert_eq!(
         files
             .sources(&vault)
-            .create(request, &targets(), &trackers(PRIMARY, FALLBACK, 0)),
+            .create(request.clone(), &targets(), &trackers(PRIMARY, FALLBACK, 0)),
         Err(storage(StoreFailure::RequestConflict))
     );
     assert_eq!(
-        files.create(request, &targets()),
+        files.create(request.clone(), &targets()),
         Err(ServiceError::Storage(StoreFailure::RequestConflict))
     );
     assert_eq!(vault.issued(), 6);

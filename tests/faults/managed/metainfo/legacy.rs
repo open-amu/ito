@@ -148,7 +148,7 @@ pub(super) fn verify_choice(host: &Host, root: &Root) {
     };
     let created = receipt(client.create(5, 20, 33).command);
     let (mut request, input) = choice(client, created);
-    let selected = receipt(request.command);
+    let selected = receipt(request.command.clone());
     request.window = selected.window;
     let task = host.snapshot(client.scope, created.task);
     assert_eq!(task.revision(), selected.revision);

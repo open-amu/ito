@@ -4,6 +4,23 @@ use super::{Desired, DomainError, Phase, Task};
 use crate::{ControlVersion, TaskId};
 
 impl Task {
+    /// Order a setting change without modifying a writer, selection or
+    /// run intent. A pending explicit recheck still owns its version.
+    pub fn configure_task(
+        &self,
+        task: TaskId,
+        expected: ControlVersion,
+    ) -> Result<Self, DomainError> {
+        self.check_command(task, expected)?;
+        if self.recheck_requested() {
+            return Err(DomainError::NotReady);
+        }
+        Ok(Self {
+            control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
+            ..self.next_revision()?
+        })
+    }
+
     /// Revoke pending create eligibility while keeping the delivery history.
     pub fn pause(&self, task: TaskId, expected: ControlVersion) -> Result<Self, DomainError> {
         self.change_intent(task, expected, Desired::Paused)
@@ -27,21 +44,21 @@ impl Task {
         {
             return Err(DomainError::NotReady);
         }
-        if self.desired() == desired {
+        if self.desired() == desired && !(desired == Desired::Paused && self.recheck_requested()) {
             return Err(DomainError::UnchangedIntent);
         }
         Ok(Self {
             phase: Phase::Claimed(desired),
+            recheck: super::Recheck::Idle,
             control_version: expected.next().ok_or(DomainError::VersionExhausted)?,
             ..self.next_revision()?
         })
     }
 
-    pub(super) fn check_command(
-        &self,
-        task: TaskId,
-        expected: ControlVersion,
-    ) -> Result<(), DomainError> {
+    /// Reject a command for a different task, an obsolete version or a
+    /// removed task before waiting for a writer. Resolve replay first.
+    /// The transition and the committing store still check the snapshot.
+    pub fn check_command(&self, task: TaskId, expected: ControlVersion) -> Result<(), DomainError> {
         if self.execution().task != task {
             return Err(DomainError::TaskMismatch);
         }

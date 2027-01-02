@@ -9,7 +9,11 @@ impl<K: Copy + Into<Member>> Pin<K> {
         for pin in files {
             match pin.verify(container) {
                 Ok(()) => continue,
-                Err(StoreFailure::Unauthorized) if container.member_missing(&pin.artifact)? => {}
+                Err(StoreFailure::Unauthorized)
+                    if match &pin.saved {
+                        Some(saved) => container.saved_missing(saved)?,
+                        None => container.member_missing(&pin.artifact)?,
+                    } => {}
                 Err(error) => return Err(error),
             }
             missing = true;
@@ -22,7 +26,7 @@ impl<K: Copy + Into<Member>> Pin<K> {
     // pass the ordinary identity and single-link check, even in a moved folder.
     pub(crate) fn verify_displaced(&self) -> Result<()> {
         #[cfg(unix)]
-        if self.file.unlinked()? {
+        if self.current()?.unlinked()? {
             return Ok(());
         }
         self.length().map(drop)

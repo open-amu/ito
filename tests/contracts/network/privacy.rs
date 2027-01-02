@@ -138,7 +138,7 @@ fn verified_private_metadata_can_accept_an_ipv6_handshake_while_only_site_peers_
     // A durable confirmation is not proof that the live listener stayed within policy.
     driver.respond(|action| {
         let mut reply = observed(action);
-        reply.dht_running = true;
+        reply.dht_authorized = true;
         NetworkInspection::Observed(reply)
     });
     assert_eq!(

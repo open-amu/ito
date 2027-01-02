@@ -47,7 +47,7 @@ fn rejection_closes_the_action_even_if_the_intent_was_already_removed() {
             ..attempt
         };
         assert_eq!(
-            plan_dispatch(rejected, retry, Claim::held_by(rejected)),
+            plan_dispatch(rejected, retry, Claim::held_by(rejected), None),
             Err(DomainError::NotReady.into())
         );
         let after = plan_remove(case.remove, Some(rejected)).expect("remove rejected task");
@@ -68,7 +68,7 @@ fn proven_non_execution_retires_the_old_attempt_before_another_dispatch() {
         number: Attempt::new(2).expect("delivery"),
         ..case.binding.attempt
     };
-    let sent = plan_dispatch(&case.ready, attempt, claim).expect("eligible");
+    let sent = plan_dispatch(&case.ready, attempt, claim, None).expect("eligible");
     let evidence = NonExecution {
         attempt,
         proof: NonExecutionProof::CompleteInventory,
@@ -89,7 +89,7 @@ fn proven_non_execution_retires_the_old_attempt_before_another_dispatch() {
     assert!(!sent.matches(Some(ready), claim));
     for stale in [case.binding.attempt, attempt] {
         assert_eq!(
-            plan_dispatch(ready, stale, claim),
+            plan_dispatch(ready, stale, claim, None),
             Err(DomainError::UnexpectedAttempt.into())
         );
     }
@@ -97,7 +97,7 @@ fn proven_non_execution_retires_the_old_attempt_before_another_dispatch() {
         number: Attempt::new(3).expect("new delivery"),
         ..attempt
     };
-    let retry = plan_dispatch(ready, fresh, claim).expect("new number");
+    let retry = plan_dispatch(ready, fresh, claim, None).expect("new number");
     assert_eq!(
         reconcile_create(retry.next(), NotApplied(evidence)),
         Err(DomainError::UnexpectedAttempt.into())

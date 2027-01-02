@@ -20,12 +20,25 @@ impl<S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDriver>
         if let Some(grant) = self.leased(ticket.reader)?
             && self.current(ticket)?.missing().next().is_some()
         {
-            let session = grant.binding.attempt.execution.session;
-            let _permit = self.scheduler.dispatch(session.instance)?;
-            let driver = resolve(self.drivers, session)?;
-            self.issue(driver, ticket, grant)?;
-            self.collect(driver, ticket)?;
+            match self.input {
+                crate::playback::PlaybackInput::Writer(drivers) => {
+                    let session = grant.binding()?.attempt.execution.session;
+                    let _permit = self.scheduler.dispatch(session.instance)?;
+                    let driver = resolve(drivers, session)?;
+                    self.issue(driver, ticket, grant)?;
+                    self.collect(driver, ticket)?;
+                }
+                crate::playback::PlaybackInput::Direct(_) => self.read_direct(ticket, grant)?,
+            }
             self.refresh_pending()?;
+        }
+        // Every physical slice has its own root, lease and path audit.
+        // Audit the full group again before each loan, even on a cache hit
+        // or a second poll of an already assembled window.
+        if let Some(crate::playback::Active::Direct { state, .. }) = &self.active
+            && self.current(ticket)?.ready()
+        {
+            state.check_pins()?;
         }
         self.authorized(ticket.reader).map(drop)
     }

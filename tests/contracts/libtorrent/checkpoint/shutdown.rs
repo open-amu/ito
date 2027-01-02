@@ -90,8 +90,10 @@ fn a_replayable_receipt_requires_the_original_binding_final_flush_and_closed_han
         [true, false]
     );
     let read = PieceRequest {
+        file: choice.files()[0],
         binding,
         selection: choice.key(),
+        range: None,
         read_id: ReadId::new(1).expect("reader"),
         index: 1,
     };

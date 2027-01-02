@@ -122,10 +122,13 @@ pub(super) fn run(host: &Host, client: Client, trimmed: bool, smoke: bool) {
         let visible = stream
             .visible_statuses(scope, &latest)
             .expect("current statuses");
-        assert_eq!(visible, latest);
+        assert!(visible.iter().map(|row| row.key).eq(latest));
         assert_eq!(visible.len(), 64);
         for (status, index) in visible.iter().zip(updates - visible.len()..updates) {
-            assert_eq!(status.task, tasks[index % TASKS]);
+            assert_eq!(status.key.task, tasks[index % TASKS]);
+            assert_eq!(status.record.task, status.key.task);
+            assert_eq!(status.record.revision, status.key.revision);
+            assert_eq!(status.record.control_version, status.key.control_version);
             assert_eq!(counters[index % TASKS], index);
         }
         assert!(

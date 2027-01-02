@@ -1,21 +1,33 @@
 //! The queue belongs either to the idle subscription or to a single
-//! caller. Both acknowledgment and polling compete for that same queue.
+//! caller. Acknowledgment and polling are one exclusive operation.
 
 use super::{Cursor, ProfileError, Stream, Subscription};
 use crate::StoreFailure;
 use std::sync::MutexGuard;
 
 pub(super) enum Access {
-    Idle(Stream),
-    Active(Cursor),
-    Cancelled(Cursor),
+    Idle(Box<Stream>),
+    Active(Option<Cursor>),
+    Cancelled(Option<Cursor>),
 }
 
 impl Access {
-    pub(super) fn cursor(&self) -> Cursor {
+    pub(super) fn cursor(&self) -> Option<Cursor> {
         match self {
-            Self::Idle(stream) => stream.runtime.last_applied(),
+            Self::Idle(stream) => stream.cursor(),
             Self::Active(cursor) | Self::Cancelled(cursor) => *cursor,
+        }
+    }
+}
+
+/// A call can already have queued a change or advanced its private cursor
+/// when it unwinds. Cancel from the last published cursor in that case.
+struct StreamCall<'a>(Option<&'a Subscription>);
+
+impl Drop for StreamCall<'_> {
+    fn drop(&mut self) {
+        if let Some(stream) = self.0 {
+            stream.cancel();
         }
     }
 }
@@ -51,11 +63,13 @@ impl Subscription {
                 }
             }
         };
-        let result = self.shared.ensure_open().and_then(|()| call(&mut stream));
+        let mut guard = StreamCall(Some(self));
+        let result = call(&mut stream);
         let mut access = self.admitted_access()?;
         if matches!(*access, Access::Cancelled(_)) {
             return Err(ProfileError::Cancelled);
         }
+        guard.0 = None;
         *access = Access::Idle(stream);
         result
     }

@@ -1,10 +1,9 @@
 //! Only an open route can report active discovery. A verified closure
 //! may wait for the writer even when the host permits transfer.
 
-use crate::announce::{AnnounceResult, AnnounceStatus};
-use ito_domain::{NetworkContext, NetworkPolicy, NetworkSettings};
+use crate::announce::AnnounceResult;
+use ito_domain::NetworkSettings;
 use ito_ports::network::NetworkHold;
-use ito_runtime::NetworkTarget;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RouteFact {
@@ -28,23 +27,18 @@ impl Review {
         match hold {
             NetworkHold::Selection | NetworkHold::Control => Self::Waiting,
             NetworkHold::Cooldown(_)
+            | NetworkHold::ListenerUnavailable(_)
+            | NetworkHold::MappingUnavailable(_)
             | NetworkHold::ListenerCleanupFailed
             | NetworkHold::Unavailable
             | NetworkHold::Shutdown => Self::Restricted,
         }
     }
 
-    pub(super) fn closed(
-        target: &NetworkTarget,
-        authorised: bool,
-        policy: &NetworkPolicy,
-        context: NetworkContext,
-    ) -> Self {
+    pub(super) fn closed(authorised: bool, requested: NetworkSettings) -> Self {
         // When the writer is paused only the unconstrained policy can
         // tell us whether a different configuration would help.
-        if target.can_open()
-            || (authorised && policy.evaluate(context).settings() == NetworkSettings::CLOSED)
-        {
+        if authorised && requested == NetworkSettings::CLOSED {
             Self::Restricted
         } else {
             Self::Waiting
@@ -58,9 +52,9 @@ impl Review {
         }
     }
 
-    pub(super) fn fact(self, announcements: &AnnounceStatus) -> RouteFact {
+    pub(super) fn fact(self, result: Option<AnnounceResult>) -> RouteFact {
         match self {
-            Self::Open => RouteFact::Active(announcements.result()),
+            Self::Open => RouteFact::Active(result),
             Self::Waiting => RouteFact::Pending,
             Self::Restricted | Self::QuotaExceeded => RouteFact::Restricted,
         }

@@ -60,7 +60,12 @@ impl CheckpointDriver for RunningPicker {
         self.capture(history, binding, choice, false)
     }
 
-    fn restart_cursor(&self, _: History, _: Binding, _: &Selection) -> Result<u32, StoreFailure> {
+    fn restart_cursor(
+        &self,
+        _: History,
+        _: Binding,
+        _: &Selection,
+    ) -> Result<ito_ports::checkpoint::RecheckCursor, StoreFailure> {
         panic!("running writer")
     }
 

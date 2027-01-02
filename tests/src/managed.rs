@@ -3,7 +3,7 @@
 
 use ito_fs::Root;
 use ito_ports::files::{Artifact, FileIdentity, FileKind, Manifest, Target};
-use ito_runtime::{Files, SystemClock};
+use ito_runtime::Files;
 use ito_sqlite::SqliteStore;
 
 use crate::Host;
@@ -45,7 +45,8 @@ pub fn bind(
         attempt,
         id: BindingId::new(9).expect("writer"),
     };
-    let plan = ito_engine::plan_dispatch(&ready, attempt, Claim::held_by(&ready)).expect("ready");
+    let plan =
+        ito_engine::plan_dispatch(&ready, attempt, Claim::held_by(&ready), None).expect("ready");
     let manifest = host
         .store
         .manifest(host.history, receipt.task)
@@ -71,7 +72,6 @@ impl Host {
             root,
             self.session,
             &self.scheduler,
-            &SystemClock,
         )
     }
 }

@@ -42,7 +42,8 @@ fn contradictory_evidence_prevents_an_already_planned_retry_after_reopening() {
         number: Attempt::new(4).expect("next"),
         ..attempt
     };
-    let stale = plan_dispatch(&retired, next, Claim::held_by(&retired)).expect("eligible retry");
+    let stale =
+        plan_dispatch(&retired, next, Claim::held_by(&retired), None).expect("eligible retry");
     let blocked = host.observe(&retired, writer(attempt, 9));
     assert!(matches!(blocked.creation(), Creation::Quarantined { .. }));
     assert!(blocked.is_frozen());

@@ -73,12 +73,15 @@ fn restored_history_does_not_accept_or_replay_old_keys() {
     let host = source.create();
     let owner = host.client(1);
     let request = owner.create(10, 20, 30);
-    let accepted = host.service.submit(request).expect("included in backup");
+    let accepted = host
+        .service
+        .submit(request.clone())
+        .expect("included in backup");
     host.store
         .backup(&backup.path())
         .expect("consistent live backup");
     let missing = owner.create(11, 20, 31);
-    let absent = host.service.submit(missing).expect("after backup");
+    let absent = host.service.submit(missing.clone()).expect("after backup");
     let lost = host.snapshot(owner.scope, absent.task);
     let (_, attempt) = host.dispatch(&lost, 1);
     host.close();
@@ -89,7 +92,10 @@ fn restored_history_does_not_accept_or_replay_old_keys() {
     let renewed = restored.client(1);
     assert_eq!(renewed.scope.epoch, new_epoch);
     assert_eq!(restored.service.submit(request), Err(Storage(WrongEpoch)));
-    assert_eq!(restored.service.submit(missing), Err(Storage(WrongEpoch)));
+    assert_eq!(
+        restored.service.submit(missing.clone()),
+        Err(Storage(WrongEpoch))
+    );
     assert_eq!(
         restored.service.receipt(renewed.scope, accepted.request),
         Err(Storage(WrongEpoch))
@@ -175,7 +181,7 @@ fn a_window_issued_after_backup_cannot_be_replayed_using_new_authorization() {
     let after_snapshot = host.client(1);
     let lost = after_snapshot.create(12, 20, 32);
     host.service
-        .submit(lost)
+        .submit(lost.clone())
         .expect("not present in the backup");
     host.close();
 

@@ -2,7 +2,7 @@
 
 use crate::{
     NativeError,
-    ffi::torrent::{BLOCK, File, MAX_PIECE, Snapshot, flag},
+    ffi::torrent::{File, MAX_PIECE, Snapshot, flag},
 };
 
 /// Evidence for the latest priority assignment, independent of pause state.
@@ -109,7 +109,7 @@ pub(super) fn decode_files(
     files: &[File],
 ) -> Result<Vec<TorrentFile>, NativeError> {
     let length = piece_length as usize;
-    if file_count == 0 || !(BLOCK..=MAX_PIECE).contains(&length) || !length.is_multiple_of(BLOCK) {
+    if file_count == 0 || !(1..=MAX_PIECE).contains(&length) {
         return Err(NativeError::Protocol);
     }
     files

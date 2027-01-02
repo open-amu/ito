@@ -2,9 +2,8 @@
 
 mod admission;
 
-use super::policy::{decode, encode};
-use crate::StoreError;
 use ito_domain::{SharingCondition::*, SharingGoal, SharingPolicy::*};
+use ito_ports::{sharing::SharingIntent, store::StoreFailure};
 
 #[test]
 fn policy_roundtrips_preserve_all_operands_and_never_use_sqlites_signed_integer_range() {
@@ -29,8 +28,11 @@ fn policy_roundtrips_preserve_all_operands_and_never_use_sqlites_signed_integer_
             Seed(goal.clone()),
             Always(goal.clone()),
         ] {
-            let encoded = encode(&policy);
-            assert_eq!(decode(&encoded).expect("policy"), policy);
+            let encoded = SharingIntent::new(&policy).bytes();
+            assert_eq!(
+                SharingIntent::from_bytes(encoded).expect("policy").policy(),
+                policy
+            );
         }
     }
     let policy = DuringDownload(
@@ -40,7 +42,7 @@ fn policy_roundtrips_preserve_all_operands_and_never_use_sqlites_signed_integer_
         }])
         .expect("ratio"),
     );
-    let encoded = encode(&policy);
+    let encoded = SharingIntent::new(&policy).bytes();
     assert_eq!(&encoded[..3], &[1, 3, 0]);
     assert_eq!(&encoded[3..19], &[0; 16]);
     assert_eq!(&encoded[19..27], &3u64.to_be_bytes());
@@ -67,6 +69,9 @@ fn unknown_noncanonical_and_partial_thresholds_are_never_interpreted_as_continuo
         encoded[..3].copy_from_slice(&[phase, rule, completed]);
         encoded[26] = numerator;
         encoded[34] = denominator;
-        assert!(matches!(decode(&encoded), Err(StoreError::Corrupt)));
+        assert!(matches!(
+            SharingIntent::from_bytes(encoded),
+            Err(StoreFailure::Corrupt)
+        ));
     }
 }

@@ -2,6 +2,7 @@
 //! its control version or releasing the claim must discard that demand.
 
 mod reader;
+mod sharing;
 
 use super::*;
 use crate::{coordinator::Signal, playback::Demand};
@@ -48,12 +49,22 @@ fn only_a_confirmed_pause_can_yield_and_a_new_command_cancels_the_request() {
         .pause(task_id, running.control_version())
         .expect("pause");
     let complete = Some(Completion::WantedOnly);
-    signal.publish(&requested, Hold::default().idle(&requested, complete));
+    signal.publish(
+        &requested,
+        Hold::default()
+            .idle(&requested, complete)
+            .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+    );
     assert!(signal.eligible().is_none());
     let paused = requested
         .observed_pause(writer, true)
         .expect("pause observed");
-    signal.publish(&paused, Hold::default().idle(&paused, None));
+    signal.publish(
+        &paused,
+        Hold::default()
+            .idle(&paused, None)
+            .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+    );
     assert!(signal.eligible().is_some());
     assert!(signal.current(&paused) && Hold::default().idle(&paused, None));
     assert!(!(signal.current(&requested) && Hold::default().idle(&requested, None)));
@@ -66,7 +77,12 @@ fn only_a_confirmed_pause_can_yield_and_a_new_command_cancels_the_request() {
         .expect("remove")
         .0;
     assert!(!(signal.current(&removed) && Hold::default().idle(&removed, None)));
-    signal.publish(&paused, Hold::default().idle(&paused, complete));
+    signal.publish(
+        &paused,
+        Hold::default()
+            .idle(&paused, complete)
+            .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+    );
     let demand = Demand::default();
     let now = Instant::now();
     assert!(demand.request_reader(&paused, now));
@@ -123,7 +139,12 @@ fn a_pause_during_recheck_cannot_yield_until_the_new_writer_has_sealed() {
         .pause(next.task, selected.control_version())
         .expect("pause");
     assert!(requested.rechecking());
-    signal.publish(&requested, Hold::default().idle(&requested, None));
+    signal.publish(
+        &requested,
+        Hold::default()
+            .idle(&requested, None)
+            .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+    );
     assert!(signal.eligible().is_none());
     let verified = requested
         .checkpoint(
@@ -133,7 +154,12 @@ fn a_pause_during_recheck_cannot_yield_until_the_new_writer_has_sealed() {
             ito_domain::SelectionProgress::new(Completion::AllVerified, 1, 1).expect("complete"),
         )
         .expect("verified");
-    signal.publish(&verified, Hold::default().idle(&verified, None));
+    signal.publish(
+        &verified,
+        Hold::default()
+            .idle(&verified, None)
+            .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+    );
     assert!(signal.eligible().is_some());
     assert!(!(signal.current(&requested) && Hold::default().idle(&requested, None)));
     assert!(signal.current(&verified) && Hold::default().idle(&verified, None));
@@ -149,11 +175,20 @@ fn a_failed_scan_can_yield_but_cannot_evict_the_next_active_recheck() {
         Hold::Normal(Local::Files),
         Hold::Normal(Local::Announcer),
     ] {
-        signal.publish(&scanned, hold.idle(&scanned, None));
+        signal.publish(
+            &scanned,
+            hold.idle(&scanned, None)
+                .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+        );
         assert!(signal.eligible().is_none());
     }
     let failed = Hold::Normal(Local::Metainfo);
-    signal.publish(&scanned, failed.idle(&scanned, None));
+    signal.publish(
+        &scanned,
+        failed
+            .idle(&scanned, None)
+            .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+    );
     assert!(signal.eligible().is_some());
     assert!(signal.current(&scanned) && failed.idle(&scanned, None));
     let (later, _, _) = scanning(3);
@@ -163,9 +198,19 @@ fn a_failed_scan_can_yield_but_cannot_evict_the_next_active_recheck() {
         .pause(task_id, scanned.control_version())
         .expect("pause");
     assert!(!(signal.current(&paused) && failed.idle(&paused, None)));
-    signal.publish(&paused, failed.idle(&paused, None));
+    signal.publish(
+        &paused,
+        failed
+            .idle(&paused, None)
+            .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+    );
     assert!(signal.current(&paused) && failed.idle(&paused, None));
-    signal.publish(&paused, Hold::default().idle(&paused, None));
+    signal.publish(
+        &paused,
+        Hold::default()
+            .idle(&paused, None)
+            .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+    );
     assert!(signal.eligible().is_none());
 }
 
@@ -191,10 +236,19 @@ fn a_blocked_running_choice_can_yield_only_until_the_files_return_or_the_intent_
         Hold::Normal(Local::Announcer),
         Hold::Space(running.control_version(), Local::Clear),
     ] {
-        signal.publish(&running, hold.idle(&running, Some(Completion::Incomplete)));
+        signal.publish(
+            &running,
+            hold.idle(&running, Some(Completion::Incomplete))
+                .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+        );
         assert!(signal.eligible().is_none());
     }
-    signal.publish(&running, files.idle(&running, None));
+    signal.publish(
+        &running,
+        files
+            .idle(&running, None)
+            .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+    );
     assert!(signal.eligible().is_some());
     assert!(signal.current(&running) && files.idle(&running, None));
     assert!(!(signal.current(&running) && Hold::default().idle(&running, None)));
@@ -209,11 +263,18 @@ fn a_blocked_running_choice_can_yield_only_until_the_files_return_or_the_intent_
             &selection.for_recheck(selection.key()).expect("next"),
         )
         .expect("pending");
-    signal.publish(&requested, files.idle(&requested, None));
+    signal.publish(
+        &requested,
+        files
+            .idle(&requested, None)
+            .then_some(ito_engine::drive::queue::YieldOrder::Idle),
+    );
     assert!(signal.eligible().is_none());
     signal.publish(
         &running,
-        Hold::default().idle(&running, Some(Completion::Incomplete)),
+        Hold::default()
+            .idle(&running, Some(Completion::Incomplete))
+            .then_some(ito_engine::drive::queue::YieldOrder::Idle),
     );
     assert!(signal.eligible().is_none());
 }
@@ -256,7 +317,11 @@ fn capacity_reports_do_not_renew_reader_demand() {
     assert!(demand.reader_pending(&task, start + Duration::from_secs(29)));
     assert!(!demand.reader_pending(&task, start + Duration::from_secs(30)));
     assert!(demand.request_reader(&task, start + Duration::from_secs(31)));
-    demand.reader_opened(task_id, task.control_version());
+    demand.reader_opened(
+        task_id,
+        task.control_version(),
+        ito_domain::FileId::new(1).expect("file"),
+    );
     assert!(!demand.reader_pending(&task, start + Duration::from_secs(32)));
 }
 
@@ -376,4 +441,48 @@ fn a_repaired_writer_earns_fresh_retries_only_after_a_continuous_healthy_minute(
             delay: Duration::from_secs(1),
         })
     );
+}
+
+#[test]
+fn space_retries_belong_only_to_the_reported_writer_and_coalesce_before_consumption() {
+    let reports = Parking::default();
+    let (task, _) = register(&ready());
+    let writer = task.execution();
+    let control_version = task.control_version();
+    let space = |id| {
+        Report::Live(
+            Hold::Space(control_version, Local::Files),
+            RouteFact::Pending,
+            Observation {
+                execution: id,
+                network: None,
+                listening: crate::Listening::Off,
+                families: None,
+                flow: None,
+                checking: None,
+                sharing: false,
+                pending: false,
+            },
+        )
+    };
+    reports.set(
+        &task,
+        space(ExecutionId::new(writer.id.get() + 1).expect("different writer")),
+    );
+    assert!(!reports.retry(&task));
+    reports.set(&task, space(writer.id));
+    assert!(reports.retry(&task));
+    assert!(!reports.retry(&task));
+    reports.set(&task, space(writer.id));
+    assert!(reports.take_retry(&task));
+    assert!(!reports.take_retry(&task));
+    reports.set(&task, space(writer.id));
+    assert!(reports.retry(&task));
+    let paused = task.pause(writer.task, control_version).expect("pause");
+    assert!(!reports.retry(&paused));
+    assert!(!reports.take_retry(&paused));
+    reports.set(&paused, Report::Idle);
+    assert!(!reports.take_retry(&task));
+    reports.lost_worker(writer.task, Some(&task));
+    assert!(!reports.retry(&task));
 }

@@ -4,7 +4,15 @@
 use crate::{Result, StoreError};
 use rusqlite::Connection;
 
-pub(super) fn validate(db: &Connection) -> Result<()> {
+pub(super) fn validate(db: &Connection, host: bool) -> Result<()> {
+    // Earlier formats required an explicit pause. Once the first
+    // pause or resume has been accepted, it supersedes the start.
+    let initial = if host {
+        "(SELECT 'pause' FROM host_tasks WHERE task_id=x.task_id AND paused=1
+            AND operation_id<c.operation_id)"
+    } else {
+        "NULL"
+    };
     for query in [
         // Interruption retires only an uncertain delivery. Even a stop
         // whose grant was never published must leave its own durable key.
@@ -36,7 +44,7 @@ pub(super) fn validate(db: &Connection) -> Result<()> {
                        OR (x.control_id IS NOT r.control_id AND x.state!='unpublished')))",
         // Only a replacement accepted before the first dispatch proves
         // that the previous version never needed a writer observation.
-        "SELECT 1 FROM selections s JOIN receipts c USING(operation_id)
+        &format!("SELECT 1 FROM selections s JOIN receipts c USING(operation_id)
          JOIN executions x USING(execution_id) JOIN selection_heads h USING(execution_id)
          LEFT JOIN attempts a ON a.execution_id=s.execution_id AND a.ordinal=1
          LEFT JOIN selections p ON p.execution_id=s.execution_id AND p.selection_version=s.selection_version-1
@@ -46,12 +54,12 @@ pub(super) fn validate(db: &Connection) -> Result<()> {
              OR old.operation_id>=c.operation_id OR old.control_version>=c.control_version
              OR old.revision>=c.revision OR old.seq>=c.seq OR c.revision>=a.dispatch_revision
              OR h.pending_version=p.selection_version OR h.confirmed_version=p.selection_version
-             OR (SELECT kind FROM operations WHERE task_id=x.task_id AND operation_id<c.operation_id
-                   AND kind IN ('pause','resume') ORDER BY operation_id DESC LIMIT 1) IS NOT 'pause'
+             OR coalesce((SELECT kind FROM operations WHERE task_id=x.task_id AND operation_id<c.operation_id
+                   AND kind IN ('pause','resume') ORDER BY operation_id DESC LIMIT 1), {initial}) IS NOT 'pause'
              OR EXISTS (SELECT 1 FROM selection_rejections r WHERE r.execution_id=p.execution_id
                         AND r.selection_version=p.selection_version)
              OR EXISTS (SELECT 1 FROM control_actions g WHERE g.execution_id=p.execution_id
-                        AND g.kind='select' AND g.selection_version=p.selection_version))",
+                        AND g.kind='select' AND g.selection_version=p.selection_version))"),
         // Keep the old lower bound on confirmations for historical heads.
         // A shortfall can cover only the proven, never dispatched prefix.
         "SELECT 1 FROM selection_heads h

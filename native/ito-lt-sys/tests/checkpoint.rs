@@ -1,4 +1,4 @@
-//! An old bitmap cannot introduce out-of-order or unselected bytes.
+//! An old bitmap cannot introduce duplicate or unselected bytes.
 //! Count actual native writes separately from reported possession.
 
 #![cfg(feature = "native")]
@@ -55,7 +55,7 @@ fn settle(session: &mut TorrentSession, written: &mut Vec<u64>) {
 }
 
 #[test]
-fn checkpoint_replay_is_ordered_selected_and_independent_of_offline_submission() {
+fn a_later_piece_can_play_while_earlier_candidates_wait_but_each_is_submitted_only_once() {
     let mut session = TorrentSession::open(64, &metadata()).expect("open");
     let mut writes = Vec::new();
     settle(&mut session, &mut writes);
@@ -79,6 +79,18 @@ fn checkpoint_replay_is_ordered_selected_and_independent_of_offline_submission()
     assert_eq!(session.restart_piece(1, &PIECE), Ok(()));
     assert_eq!(session.capture(), Err(NativeError::Busy));
     settle(&mut session, &mut writes);
+    assert_eq!(session.request_read(1, 0, None, 0), Err(NativeError::Busy));
+    session
+        .request_read(2, 1, None, 0)
+        .expect("verified during pause");
+    settle(&mut session, &mut writes);
+    assert_eq!(session.poll_read(2), Ok(Some(PIECE.to_vec())));
+    session.request_read(3, 1, Some(79..144), 0).expect("slice");
+    settle(&mut session, &mut writes);
+    assert_eq!(session.poll_read(3), Ok(Some(PIECE[79..144].to_vec())));
+    assert_eq!(session.restart_piece(1, &PIECE), Err(NativeError::Invalid));
+    assert_eq!(session.restart_piece(0, &PIECE), Ok(()));
+    settle(&mut session, &mut writes);
     for index in [0, 1] {
         assert_eq!(
             session.restart_piece(index, &PIECE),
@@ -87,8 +99,23 @@ fn checkpoint_replay_is_ordered_selected_and_independent_of_offline_submission()
     }
     assert_eq!(session.restart_piece(2, &PIECE), Ok(()));
     settle(&mut session, &mut writes);
-    assert_eq!(session.capture(), Ok(vec![false, true, true, false]));
-    assert_eq!(writes, [BLOCK as u64, 2 * BLOCK as u64]);
+    assert_eq!(session.capture(), Ok(vec![true, true, true, false]));
+    assert_eq!(writes, [BLOCK as u64, 0, 2 * BLOCK as u64]);
+    // Hold a complete reply and a sliced reply, then enqueue a third
+    // slice without calling inspect to dispatch its first disk read.
+    session.request_read(4, 0, None, 0).expect("whole");
+    settle(&mut session, &mut writes);
+    session.request_read(5, 1, Some(7..19), 0).expect("stream");
+    settle(&mut session, &mut writes);
+    session.request_read(6, 2, Some(2..11), 0).expect("waiting");
+    assert_eq!(session.poll_read(6), Ok(None));
+    session.reset().expect("retire picker");
+    for request in 4..=6 {
+        assert_eq!(
+            session.poll_read(request).map(|b| b.map(|v| v.len())),
+            Err(NativeError::Stale)
+        );
+    }
     session.close().expect("release");
     assert_eq!(session.restart_ready(2), Err(NativeError::Stale));
     assert_eq!(session.restart_piece(2, &PIECE), Err(NativeError::Stale));

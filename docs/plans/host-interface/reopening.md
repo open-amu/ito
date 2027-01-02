@@ -12,10 +12,13 @@
 2. 正在核对的那一片只登记覆盖范围，计算哈希时再从固定的句柄读取。核对完成或失败、开始传输、继续、改选、更换布局和退役时都要[撤销这项例外](../../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/restart/exits.rs)，否则之后下载的同一片可能丢失。封存前始终刷盘。
 3. 驱动端口用 [`recheck`](../../../crates/ito-ports/src/checkpoint.rs) 一次处理一段。每轮预算约 10 毫秒，等磁盘信号，轮间重读用户意图。单次读盘可能超时。暂停或关闭会丢弃部分结果，保留文件占用。移除仍需确认停写并释放占用。
 
+### 维护者已批准的下一步
+
+- **复检完成之前就能播放。** 先核对要看的文件涉及的全部分片，确认后允许读该文件，其余部分仍然要复检，见[全量核对的决定](../../../.agent/decisions/full-recheck-after-restart.md)。
+
 ### 没有采用的做法
 
 - **只查上次封存的片。** 做过原型，会漏掉封存之后才写入的有效内容，也违反[重启时重新核对全部选中的片](../../../.agent/rules/behaviour.md#restart)。
-- **复检完成之前就能播放。** 需要先改行为规则，见[全量核对的决定](../../../.agent/decisions/full-recheck-after-restart.md)。
 
 每次重新打开仍要读完已下载的内容。冷缓存、机械硬盘和 4 MiB 分片还要另测。
 
@@ -33,6 +36,8 @@
 4. 先同步持有者记录，再允许登记。正常关闭和取消启动都记录已释放。写入中途崩溃可以缩小证明范围，不能扩大。给出证明前还须独立打开锁文件并确认再次加锁会冲突，见[退出证明的决定](../../../.agent/decisions/exit-needs-independent-proof.md)。
 
 ### 验证
+
+在 macOS 和 Linux 上，启动子进程时可能短暂继承文件描述符。完成关停或取消尚未登记过会话的启动之后，Ito 主动交还进程寿命锁。保存目录的注册锁也由取得它的进程主动交还。[强退和交接实测](../../../.agent/evidence/linux-exit-proof.md#concurrent-child-startup)同时核对普通打开、未同步的释放、仍然存活的子进程和文件占用。
 
 [实测范围和提交](../../../.agent/evidence/capabilities.md#process-lifetime-lock)按平台记录。
 

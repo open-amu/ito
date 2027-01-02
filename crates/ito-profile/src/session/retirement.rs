@@ -1,8 +1,8 @@
 //! Keep the original registration until verified closure and an exclusive
 //! drain. A failed transfer can need retirement even without slot pressure.
 
-#[cfg(windows)]
-mod windows;
+#[cfg(test)]
+mod tests;
 
 use super::*;
 
@@ -11,13 +11,13 @@ impl SessionWorker<'_> {
         // A completed picker can still owe the host an upload turn.
         let stopped = self.sharing == Some(ito_ports::sharing::SharingReply::Stopped);
         self.hold.idle(task, task.completion().filter(|_| stopped))
+            && (task.completion().is_some_and(Completion::wanted_complete)
+                || self.shared.playback.idle(self.task_id))
     }
 
-    pub(super) fn yield_slot(&self, task: &Task) -> bool {
-        self.signal.requested()
-            && self.shared.playback.idle(self.task_id)
-            && self.signal.current(task)
-            && self.idle(task)
+    pub(super) fn yield_slot(&self, task: &Task, fresh: bool) -> bool {
+        self.signal.waiting().is_some()
+            && (self.idle(task) || (fresh && self.shared.playback.idle(self.task_id)))
             && !self
                 .shared
                 .demand
@@ -25,10 +25,18 @@ impl SessionWorker<'_> {
             && self.root.identity().is_ok()
     }
 
+    pub(super) fn claim(&self, advanced: bool) -> Result<bool, ProfileError> {
+        let Some(waiter) = self.signal.waiting() else {
+            return Ok(false);
+        };
+        Ok(waiter.current(self.shared)? && self.signal.begin_yield(waiter, advanced))
+    }
+
     // A live partial picker cannot resume. Drain it and keep the full
     // choice queued, but leave edits available while the root is away.
     pub(super) fn retire_paused_scan(&mut self, task: &Task, binding: Option<Binding>) -> bool {
-        if task.desired() != Desired::Paused
+        if task.recheck_requested()
+            || task.desired() != Desired::Paused
             || !task.rechecking()
             || task.confirmed_selection().is_none()
             || self.hold.local() == Local::Metainfo
@@ -40,6 +48,45 @@ impl SessionWorker<'_> {
             return false;
         }
         true
+    }
+
+    // The previous priority request failed before any send. The live
+    // writer still owns the support files. Check names only, then require
+    // normal retirement and a full group audit on the new execution.
+    pub(super) fn files_returned(
+        &self,
+        task: &Task,
+        last: &mut Option<Instant>,
+    ) -> Result<bool, ProfileError> {
+        use ito_ports::files::PayloadRoot;
+        if task.desired() != Desired::Run
+            || task.is_frozen()
+            || task.selection().is_some()
+            || task.latest_selection().is_none()
+            || !self.hold.files()
+            || self.hold.full()
+            || last.is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+        {
+            return Ok(false);
+        }
+        *last = Some(Instant::now());
+        let store = &*self.shared.store;
+        let found = (|| {
+            let (base, members) = store.displaced_files(store.history(), task)?;
+            let paths = self.root.locate(&base, &members)?;
+            Ok(!members.is_empty()
+                && paths.len() == members.len()
+                && paths.iter().all(Option::is_some))
+        })();
+        match found {
+            Err(ProfileError::Storage(
+                StoreFailure::StalePlan
+                | StoreFailure::Unauthorized
+                | StoreFailure::Unavailable
+                | StoreFailure::Busy,
+            )) => Ok(false),
+            result => result,
+        }
     }
 
     pub(super) fn can_retire(&self, task: &Task, work: &[DriveAction], pending: bool) -> bool {
@@ -54,6 +101,12 @@ impl SessionWorker<'_> {
 
     pub(super) fn retire(mut self, task: &Task) -> Result<(), ProfileError> {
         let shared = self.shared;
+        if task.completion().is_some_and(Completion::wanted_complete)
+            && task.desired() == Desired::Run
+            && self.signal.retiring()
+        {
+            shared.playback.handoff(self.task_id);
+        }
         registration::drain(shared, self.task_id)?;
         self.waiter = None;
         let next = ito_runtime::registration_session(
@@ -62,6 +115,8 @@ impl SessionWorker<'_> {
             Some(self.driver.session().epoch),
         )?;
         let mut worker = Retirements::from_checkpoints(self.checkpoints);
+        #[cfg(test)]
+        tests::before_retire(shared, self.task_id);
         let mut delay = Duration::from_millis(10);
         loop {
             if shared.abandoned.load(Ordering::Acquire) {
@@ -79,14 +134,7 @@ impl SessionWorker<'_> {
                 }
                 Err(error) => return Err(error.into()),
             }
-            let pause = delay;
-            #[cfg(windows)]
-            let pause = if shared.closing.load(Ordering::Acquire) {
-                windows::close_delay(self.task_id, delay)
-            } else {
-                pause
-            };
-            std::thread::park_timeout(pause);
+            worker.wait_to_retry(delay)?;
             delay = delay.saturating_mul(2).min(Duration::from_secs(1));
         }
         // Busy and lost replies count only once, after the successor is

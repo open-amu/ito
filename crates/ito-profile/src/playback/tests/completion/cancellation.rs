@@ -8,12 +8,13 @@ use super::*;
 const PROMPT: Duration = Duration::from_secs(2);
 
 fn missing(app: &ProfileClient) -> TaskId {
-    let (info, sources) = crate::Metainfo::extract(SINGLE).expect("one v2 piece");
-    let request = || app.request().expect("key");
-    let row = app.create(request(), &info, &sources).expect("create");
-    let file = FileId::new(1).expect("payload");
-    app.select(request(), row.task, row.control_version, &[file])
-        .expect("select");
+    let row = app
+        .add(
+            crate::fixture::host_id(),
+            &crate::Torrent::parse(SINGLE).expect("one v2 piece"),
+            crate::AddOptions::default(),
+        )
+        .expect("add");
     eventually(|| running(app, row.task));
     row.task
 }
@@ -23,8 +24,12 @@ fn a_busy_reader_can_be_cancelled_while_its_sibling_receives_the_same_piece() {
     let (_sessions, _temp, host, app) = profile();
     let task = missing(&app);
     let file = FileId::new(1).expect("payload");
-    let reader = app.open_reader(task, file).expect("reader");
-    let sibling = app.open_reader(task, file).expect("sibling");
+    let reader = app
+        .open_reader(task, file, Duration::from_secs(10))
+        .expect("reader");
+    let sibling = app
+        .open_reader(task, file, Duration::from_secs(10))
+        .expect("sibling");
     let charged = || app.shared.scheduler.playback_bytes().expect("charges");
     let (done, wait) = sync_channel(1);
     thread::scope(|scope| {
@@ -80,7 +85,7 @@ fn shutdown_interrupts_a_pending_read_with_closed_and_releases_the_window() {
     let (_sessions, _temp, host, app) = profile();
     let task = missing(&app);
     let reader = app
-        .open_reader(task, FileId::new(1).expect("file"))
+        .open_reader(task, FileId::new(1).expect("file"), Duration::from_secs(10))
         .expect("reader");
     let (done, wait) = sync_channel(1);
     thread::scope(|scope| {

@@ -1,6 +1,7 @@
 """Check all three linkage policies without installing a cross compiler or libtorrent."""
 
 from pathlib import Path
+import re
 import struct
 import tempfile
 import unittest
@@ -131,11 +132,11 @@ class LinkageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_linkage(platform, libraries, symbols, managed=True)
             exports = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in (
-                "open", "load", "inspect_metainfo", "close", "inspect", "select", "pause", "piece", "have",
+                "open", "load", "inspect_metainfo", "verify_piece", "scan_piece", "copy_piece", "close", "inspect", "select", "pause", "piece", "have",
                 "poll", "complete", "post_stats", "paused", "reset", "recheck",
                 "request_read", "poll_read", "cancel_read", "collect", "configure_transport",
                 "inspect_transport", "open_trackers", "tracker_route", "inspect_route",
-                "tracker_identity", "connect_peers")]
+                "tracker_identity", "connect_peers", "discard_candidates")]
             image = symbols + "".join(exports)
             check_linkage(platform, libraries, image, managed=True)
             for export in exports:
@@ -145,7 +146,7 @@ class LinkageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_linkage(platform, libraries, image, managed_peer=True)
             ingress = [f"0000000001234567 T {prefix}ito_lt_torrent_{name}\n" for name in
-                       ("open_loopback", "open_swarm", "swarm", "set_upload",
+                       ("open_loopback", "open_swarm", "swarm", "connected_peers", "set_upload",
                         "load_magnet", "start",
                         "capture", "restart_piece", "restart_ready")]
             peer = image + "".join(ingress)
@@ -175,6 +176,7 @@ class LinkageTests(unittest.TestCase):
                                 capacity + "                 U _SecTrustSetPolicies\n",
                                 capacity.replace("_SecTrustEvaluateWithError", "_Other"),
                                 capacity.replace("torrent_capture", ""),
+                                capacity.replace("torrent_discard_candidates", ""),
                                 capacity.replace("torrent_inspect_metainfo", ""),
                                 capacity.replace("torrent_open_swarm", "")):
                     with self.assertRaises(ValueError):
@@ -414,13 +416,35 @@ class WindowsLinkageTests(unittest.TestCase):
         self.check(self.symbols() + tracker)
         with self.assertRaisesRegex(ValueError, "owner"):
             self.check(self.symbols() + tracker.replace(":api.", ":abi."))
-        for operation, owner in (("open", "api"), ("poll_read", "io_api"), ("poll_pex", "pex_api")):
+        for operation, owner in (("open", "api"), ("discard_candidates", "api"),
+                                 ("poll_read", "io_api"), ("poll_pex", "pex_api"),
+                                 ("inspect_metainfo", "metainfo"), ("verify_piece", "metainfo"),
+                                 ("scan_piece", "metainfo"), ("copy_piece", "metainfo")):
             entry = (" 0001:00000008       ito_lt_torrent_" + operation
                      + " 0000000140001008 f   ito_lt:" + owner + ".cpp.obj\n")
             self.check(self.symbols() + entry)
-            for wrong in {"api", "io_api", "pex_api"} - {owner}:
+            for wrong in {"api", "io_api", "pex_api", "metainfo"} - {owner}:
                 with self.subTest(operation=operation, wrong=wrong), self.assertRaisesRegex(ValueError, "owner"):
                     self.check(self.symbols() + entry.replace(":" + owner, ":" + wrong))
+
+    def test_every_declared_bridge_entry_has_one_definition_in_its_audited_object(self):
+        from pe import definition
+        from sources import BRIDGE, ROOT
+
+        # A moved definition must break the audit even on hosts without MSVC.
+        # Keep the expected owners independent of the sources being checked.
+        bridge = ROOT / BRIDGE
+        signature = r"uint32_t (ito_lt_\w+)\("
+        declared = [name for header in (bridge / "include").glob("*.h")
+                    for name in re.findall("^" + signature, header.read_text(encoding="utf-8"), re.M)]
+        actual = [(name, source.stem) for source in (bridge / "cpp").rglob("*.cpp")
+                  for name in re.findall('^extern "C" ' + signature, source.read_text(encoding="utf-8"), re.M)]
+        self.assertTrue(declared)
+        self.assertEqual(len(set(declared)), len(declared))
+        self.assertCountEqual(declared, [name for name, _ in actual])
+        for name, owner in actual:
+            with self.subTest(name=name):
+                self.assertEqual(definition(name), (name, owner, "ito_lt"))
 
     def test_stale_maps_data_imports_and_duplicate_or_missing_functions_do_not_pass(self):
         symbols = self.symbols()

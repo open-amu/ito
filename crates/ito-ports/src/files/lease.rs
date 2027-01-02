@@ -5,6 +5,9 @@ use super::{FileRoot, Manifest};
 use crate::store::{ProfileId, StoreFailure};
 use alloc::sync::Arc;
 
+mod replacement;
+pub use replacement::{ReplaceMissing, ReplacementFiles, ReplacementLease, ReplacementStore};
+
 /// One entire writer group. The caller holds it across the dispatch commit
 /// and transfers ownership to the driver. Dropping it cancels an unused pin.
 ///
@@ -93,5 +96,11 @@ impl<F: FileRoot> DrainLease<F> {
     /// The immutable inputs verified while the group is exclusive.
     pub fn verified(&self) -> (ProfileId, &Arc<Manifest>) {
         (self.profile, &self.manifest)
+    }
+
+    /// Borrow the physical guard for a checked operation without allowing
+    /// the manifest or owner to change until the guard is returned.
+    pub fn guard(&self) -> &F::Drain {
+        &self._drain
     }
 }

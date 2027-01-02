@@ -14,6 +14,7 @@ pub(super) enum SyncPoint {
     AfterGuard,
     BeforeAllocation,
     BeforePin,
+    BeforeDrain,
 }
 
 pub(super) struct Interleaved<'a> {
@@ -45,6 +46,7 @@ impl FileRoot for Interleaved<'_> {
         self.root.reader(manifest, index)
     }
     fn drain(&self, manifest: &Manifest) -> Result<Drain, StoreFailure> {
+        (self.interrupt)(SyncPoint::BeforeDrain)?;
         self.root.drain(manifest)
     }
 }
@@ -52,6 +54,15 @@ impl FileRoot for Interleaved<'_> {
 impl PayloadRoot for Interleaved<'_> {
     type PayloadGuard = PayloadGuard;
     type PayloadHandle = PayloadHandle;
+    type ReadGroup = ito_fs::ReadGroup;
+
+    fn read_group(
+        &self,
+        base: &Manifest,
+        payloads: &[Payload],
+    ) -> Result<Self::ReadGroup, StoreFailure> {
+        self.root.read_group(base, payloads)
+    }
 
     fn guard_payloads(&self, base: &Manifest) -> Result<PayloadGuard, StoreFailure> {
         (self.interrupt)(SyncPoint::BeforeGuard)?;
@@ -64,9 +75,17 @@ impl PayloadRoot for Interleaved<'_> {
         &self,
         base: &Manifest,
         missing: &[FileId],
+        names: Option<&ito_ports::files::PayloadNames>,
     ) -> Result<Vec<Payload>, StoreFailure> {
         (self.interrupt)(SyncPoint::BeforeAllocation)?;
-        self.root.prepare_payloads(base, missing)
+        self.root.prepare_payloads(base, missing, names)
+    }
+    fn locate(
+        &self,
+        base: &Manifest,
+        payloads: &[Payload],
+    ) -> Result<Vec<Option<String>>, StoreFailure> {
+        self.root.locate(base, payloads)
     }
     fn pin_payloads(
         &self,

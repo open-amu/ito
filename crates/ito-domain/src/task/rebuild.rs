@@ -1,7 +1,7 @@
 //! Reconstruct a snapshot from retained facts without replaying unbounded histories.
 //! Rebuilding grants no authority to dispatch, release a claim or contact a driver.
 
-use super::{Desired, DomainError, Download, Phase, Task};
+use super::{Desired, DomainError, Download, Phase, Start, Task};
 use crate::{Binding, ControlVersion, CreateAttempt, Revision};
 
 impl Task {
@@ -29,6 +29,7 @@ impl Task {
     /// revision already includes all user commands through `at_dispatch`.
     /// Supply counts of accepted pauses and resumes since that dispatch.
     /// With no dispatch, count from the initial version.
+    /// Supply the original start only for a first execution admitted with files.
     pub fn rebuild_intent(
         mut self,
         at_dispatch: ControlVersion,
@@ -36,6 +37,7 @@ impl Task {
         desired: Desired,
         pause_requests: u64,
         resume_requests: u64,
+        start: Option<Start>,
     ) -> Result<Self, DomainError> {
         let invalid = DomainError::InvalidIntentHistory;
         // A replacement inherits intent, independently of its physical pause.
@@ -45,6 +47,10 @@ impl Task {
                 && !self.needs_full_recheck()
                 && at_dispatch != ControlVersion::INITIAL)
             || at_dispatch.get() > self.revision.get()
+            || (start.is_some() && self.execution().generation != crate::Generation::FIRST)
+            || (start == Some(Start::Paused)
+                && self.last_attempt().is_some()
+                && at_dispatch == ControlVersion::INITIAL)
         {
             return Err(invalid);
         }
@@ -53,8 +59,12 @@ impl Task {
         if pause_requests.checked_add(resume_requests).ok_or(invalid)? > changes {
             return Err(invalid);
         }
+        let initial = match (self.last_attempt(), start) {
+            (None, Some(start)) => start.desired(),
+            (Some(_), _) | (None, None) => self.desired(),
+        };
         let intent = match pause_requests
-            .checked_add(u64::from(self.desired() == Desired::Paused))
+            .checked_add(u64::from(initial == Desired::Paused))
             .and_then(|n| n.checked_sub(resume_requests))
         {
             Some(0) => Desired::Run,

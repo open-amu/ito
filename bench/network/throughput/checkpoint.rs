@@ -128,7 +128,7 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) {
         let state = trial.driver.swarm(trial.binding).expect("swarm");
         assert_eq!(
             (state.download_limit, state.upload_limit),
-            (layout.download, RATE)
+            (Some(layout.download), Some(RATE))
         );
         assert_eq!((state.accepted_bytes, state.encrypted_peers), (0, 0));
         (state.plaintext_peers == 1).then_some(())

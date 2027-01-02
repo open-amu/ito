@@ -13,6 +13,54 @@ import resources
 from resources import Resources
 
 
+class SavedDownload(unittest.TestCase):
+    def check_saved_file(self, data, verify):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            root = work / "downloads"
+            group = root / ".ito" / ("1" * 32)
+            group.mkdir(parents=True)
+            (root / ".ito-owner").touch()
+            internal = group / ("payload-" + "2" * 32)
+            internal.write_bytes(data)
+            with self.assertRaises(check.ProtocolError, msg="hidden payload without user file"):
+                verify(work)
+            visible = root / "x"
+            internal.rename(visible)
+            verify(work)
+            for misplaced in [root / "x(1)", group / "x", work / "x"]:
+                visible.rename(misplaced)
+                with self.subTest(path=misplaced.name), self.assertRaises(check.ProtocolError):
+                    verify(work)
+                misplaced.rename(visible)
+            internal.write_bytes(data)
+            with self.assertRaises(check.ProtocolError, msg="duplicate full payload"):
+                verify(work)
+
+    def test_a_hidden_copy_cannot_supply_a_managed_download_observation(self):
+        import workload
+        self.check_saved_file(b"\x01" * workload.PIECE, lambda work: workload.verify(work, 1))
+
+    def test_a_hidden_copy_cannot_supply_a_verified_playback_observation(self):
+        import paced
+        with patch.object(paced, "LENGTH", 2 * paced.BLOCK):
+            data = bytes(paced.BLOCK) + b"\x01\x00\x00\x00" * (paced.BLOCK // 4)
+            self.check_saved_file(data, paced.verify)
+
+    def test_the_manual_download_still_checks_the_private_group_payload(self):
+        import workload
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            group = work / "downloads" / ("1" * 32)
+            group.mkdir(parents=True)
+            payload = group / ("payload-" + "2" * 32)
+            payload.write_bytes(b"\x01" * workload.PIECE)
+            workload.verify(work, 1, managed=False)
+            payload.write_bytes(b"\x02" * workload.PIECE)
+            with self.assertRaises(check.ProtocolError):
+                workload.verify(work, 1, managed=False)
+
+
 class ProcessCounters(unittest.TestCase):
     def test_darwin_ignores_headers_regular_files_and_pipes(self):
         output = [

@@ -15,10 +15,10 @@ fn each_picker_pays_for_its_own_flags_up_to_the_persistent_limit() {
 }
 
 #[test]
-fn both_file_limits_and_the_largest_picker_fit_together_at_desktop_defaults() {
+fn large_groups_and_the_largest_picker_fit_together_at_desktop_defaults() {
     let size = GroupSize {
-        target_count: MAX_TARGETS,
-        slot_count: MAX_SLOTS,
+        target_count: 257,
+        slot_count: 100_000,
     };
     let scheduler = Scheduler::default();
     let mut permit = scheduler.ordinary(size_of::<Task>()).expect("message");
@@ -30,11 +30,11 @@ fn both_file_limits_and_the_largest_picker_fit_together_at_desktop_defaults() {
         .expect("all fit");
     for invalid in [
         GroupSize {
-            target_count: MAX_TARGETS + 1,
+            target_count: usize::MAX,
             ..size
         },
         GroupSize {
-            slot_count: MAX_SLOTS + 1,
+            slot_count: usize::MAX,
             ..size
         },
         GroupSize {
@@ -79,4 +79,26 @@ fn one_more_piece_is_permanently_too_large_but_a_second_caller_can_wait() {
     assert!(matches!(scheduler.ordinary(1), Err(StoreFailure::Busy)));
     drop(permit);
     assert_eq!(scheduler.usage(), Ok(Capacity::default()));
+}
+
+#[test]
+fn each_selected_slot_pays_for_its_file_sample_as_well_as_the_physical_groups() {
+    let cost = |slot_count| {
+        layout_bytes(GroupSize {
+            target_count: 1,
+            slot_count,
+        })
+        .expect("layout")
+    };
+    let physical =
+        2 * (size_of::<Payload>() + 2 * PAYLOAD_PATH_BYTES + ito_ports::files::MAX_PATH_BYTES);
+    let sample = 2 * size_of::<ito_domain::FileProgress>();
+    assert_eq!(
+        cost(257) - cost(1),
+        (257 - 1) * (physical + sample + LAYOUT_SLOT_BYTES)
+    );
+    assert_eq!(
+        cost(100_000) - cost(257),
+        (100_000 - 257) * (physical + sample + LAYOUT_SLOT_BYTES)
+    );
 }

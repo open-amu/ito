@@ -1,7 +1,7 @@
 //! Issue in one transaction with the original snapshot. Only an exact
 //! readback may change the phase, and never the inputs of that send.
 
-use super::codec;
+use super::{codec, record::rate};
 use crate::{Result, StoreError};
 use ito_domain::NetworkLimits;
 use ito_ports::network::{NetworkPhase, NetworkRecord, NetworkStage};
@@ -14,9 +14,9 @@ const INSERT: &str = "INSERT INTO network_sessions(
     build_mask,driver_mask,probe_mask,source_mask,user_mask,privacy,output_authorized,
     decision,overlap_mask,overlap_connections,overlap_download,overlap_upload,
     stage,prepared_sequence,session_mask,session_connections,session_download,session_upload,
-    target_mask,explicit_peers,budget_shares)
+    target_mask,explicit_peers,budget_shares,requested_connections)
     VALUES (?1,?2,?3,?4,'pending',?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,
-            ?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36)";
+            ?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37)";
 
 const ADVANCE: &str = "UPDATE network_sessions SET
     sequence=?4,phase='pending',task_revision=?5,control_version=?6,
@@ -26,7 +26,8 @@ const ADVANCE: &str = "UPDATE network_sessions SET
     privacy=?21,output_authorized=?22,decision=?23,
     overlap_mask=?24,overlap_connections=?25,overlap_download=?26,overlap_upload=?27,
     stage=?28,prepared_sequence=?29,session_mask=?30,session_connections=?31,
-    session_download=?32,session_upload=?33,target_mask=?34,explicit_peers=?35,budget_shares=?36
+    session_download=?32,session_upload=?33,target_mask=?34,explicit_peers=?35,budget_shares=?36,
+    requested_connections=?37
     WHERE binding_id=?1 AND slot=?2 AND store_epoch=?3";
 
 fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Result<()> {
@@ -38,7 +39,9 @@ fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Resu
     let overlap = record.overlap.limits();
     let (stage, prepared) = match action.stage {
         NetworkStage::Prepare(_) => ("prepare", None),
-        NetworkStage::HistoricalActivation(..) => return Err(StoreError::Corrupt),
+        NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..) => {
+            return Err(StoreError::Corrupt);
+        }
         NetworkStage::Activate(sequence) => ("activate", Some(sequence.get())),
     };
     let effective = action.effective();
@@ -56,8 +59,8 @@ fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Resu
             action.policy.network_version().get(),
             settings.capabilities().bits(),
             limits.map(NetworkLimits::connections),
-            limits.map(NetworkLimits::download),
-            limits.map(NetworkLimits::upload),
+            rate(limits, NetworkLimits::download),
+            rate(limits, NetworkLimits::upload),
             conditions.metered,
             conditions.low_battery,
             conditions.paused,
@@ -72,17 +75,18 @@ fn issue(db: &Connection, slot: &str, sql: &str, record: &NetworkRecord) -> Resu
             codec::decision(&effective),
             record.overlap.capabilities().bits(),
             overlap.map(NetworkLimits::connections),
-            overlap.map(NetworkLimits::download),
-            overlap.map(NetworkLimits::upload),
+            rate(overlap, NetworkLimits::download),
+            rate(overlap, NetworkLimits::upload),
             stage,
             prepared,
             physical.capabilities().bits(),
             budgets.map(NetworkLimits::connections),
-            budgets.map(NetworkLimits::download),
-            budgets.map(NetworkLimits::upload),
+            rate(budgets, NetworkLimits::download),
+            rate(budgets, NetworkLimits::upload),
             effective.settings().capabilities().bits(),
             effective.explicit_peer_denial().is_none(),
             action.policy.budget_shares().get(),
+            limits.map(NetworkLimits::requested_connections),
         ],
     )?;
     if changed != 1 {

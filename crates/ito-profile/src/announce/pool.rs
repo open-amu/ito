@@ -19,7 +19,7 @@ use std::{
 };
 
 const WORKERS: usize = 4;
-const TASKS: usize = 8;
+const TASKS: usize = crate::SESSIONS.get() as usize;
 
 type Work = Box<dyn FnOnce(&AtomicBool, usize) -> usize + Send>;
 
@@ -48,6 +48,10 @@ struct Worklist {
     cursors: VecDeque<(TaskId, usize)>,
 }
 
+fn active(work: &Worklist, task: TaskId) -> bool {
+    work.pending.iter().any(|x| x.0 == task) || work.running.iter().any(|x| x.0 == task)
+}
+
 impl Announcers {
     pub(crate) fn new() -> Result<Self, ProfileError> {
         let mut pool = Self {
@@ -66,6 +70,17 @@ impl Announcers {
         Ok(pool)
     }
 
+    // The caller holds the same per-task edit as submit. A queued job
+    // retains its place until a worker takes it or stop cancels it.
+    pub(crate) fn idle(&self, task: TaskId) -> Result<(), ProfileError> {
+        let work = self.queue.work.lock().map_err(|_| ProfileError::Thread)?;
+        match (work.closed, active(&work, task)) {
+            (true, _) => Err(ProfileError::Closed),
+            (false, true) => Err(StoreFailure::Busy.into()),
+            (false, false) => Ok(()),
+        }
+    }
+
     pub(super) fn enqueue(
         &self,
         task: TaskId,
@@ -78,7 +93,7 @@ impl Announcers {
         if work.failed.len() == WORKERS || work.failed.contains(&task) {
             return Err(ProfileError::Thread);
         }
-        if work.pending.iter().any(|x| x.0 == task) || work.running.iter().any(|x| x.0 == task) {
+        if active(&work, task) {
             return Ok(());
         }
         if work.pending.len() + work.running.len() >= TASKS {
@@ -107,17 +122,14 @@ impl Announcers {
     }
 
     pub(crate) fn close(&self) {
-        let mut work = self
-            .queue
-            .work
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let queue = &*self.queue;
+        let mut work = queue.work.lock().unwrap_or_else(PoisonError::into_inner);
         work.closed = true;
         for (_, cancel) in &work.running {
             cancel.store(true, Ordering::Release);
         }
         let pending = mem::take(&mut work.pending);
-        self.queue.ready.notify_all();
+        queue.ready.notify_all();
         drop(work);
         drop(pending);
     }

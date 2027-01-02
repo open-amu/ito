@@ -13,7 +13,9 @@
 - **Q1 must** A test name states a behaviour with its condition and result, for example
   `removal_wins_and_invalidates_the_queued_create`. [review]
 - **Q2 must** Assert the snapshot and its side effects. Cover every affected item among
-  revision, events, outbox, driver call count and claim ownership. [review]
+  revision, events, outbox, driver call count and claim ownership. For duplicate payload,
+  match received bytes to actual block replies. A repeated request may be cancelled
+  before it transfers anything. [review]
 - **Q3 must** Arrange races with controlled clocks, pipes and synchronization points.
   Never use `sleep` to create an order. [review]
 - **Q4 must** A bug fix comes with a regression test that is shown to fail before the fix

@@ -45,6 +45,8 @@ fn a_panicking_callback_releases_the_driver_and_cannot_consume_another_worker() 
 
 #[test]
 fn four_busy_workers_leave_only_one_place_per_task_and_close_discards_the_queue() {
+    assert_eq!(TASKS, usize::from(crate::Session::MAX_DOWNLOADS.get()));
+    assert_eq!(crate::SESSIONS, crate::Session::MAX_DOWNLOADS);
     let pool = Announcers::new().expect("start");
     let (ready, started) = mpsc::channel();
     let mut release = Vec::new();
@@ -64,6 +66,8 @@ fn four_busy_workers_leave_only_one_place_per_task_and_close_discards_the_queue(
     for _ in 1..=4 {
         started.recv().expect("all workers busy");
     }
+    assert_eq!(pool.idle(task(1)), Err(StoreFailure::Busy.into()));
+    assert_eq!(pool.idle(task(5)), Ok(()));
     for number in 1..=8 {
         for _ in 0..3 {
             pool.enqueue(task(number), |_, _| panic!("unexpected announce"))
@@ -74,10 +78,13 @@ fn four_busy_workers_leave_only_one_place_per_task_and_close_discards_the_queue(
         pool.enqueue(task(9), |_, _| 0),
         Err(StoreFailure::Busy.into())
     );
+    assert_eq!(pool.idle(task(5)), Err(StoreFailure::Busy.into()));
     pool.stop(task(5)).expect("cancel pending");
+    assert_eq!(pool.idle(task(5)), Ok(()));
     pool.enqueue(task(9), |_, _| panic!("queued after stop"))
         .expect("place available");
     pool.close();
+    assert_eq!(pool.idle(task(5)), Err(ProfileError::Closed));
     assert_eq!(pool.enqueue(task(10), |_, _| 0), Err(ProfileError::Closed));
     for send in release {
         send.send(()).expect("release");

@@ -10,12 +10,14 @@ use crate::backend::Owner;
 
 use ito_ports::{
     checkpoint::{
-        Capture, CheckpointDriver, DriverFormat, RecheckPage, RecheckScan, RecheckStop,
-        SessionRegistration,
+        Capture, CheckpointDriver, DriverFormat, RecheckCursor, RecheckPage, RecheckScan,
+        RecheckStop, SessionRegistration,
     },
     store::{History, StoreFailure},
 };
 pub(super) use restart::Restart;
+#[cfg(test)]
+pub(super) use restart::Submission;
 
 // This version describes whole-piece candidates in manifest order, with
 // boundary bytes and synthetic padding verified together. Library and ABI
@@ -90,7 +92,7 @@ impl<W: ManagedWrite> CheckpointDriver for Libtorrent<W> {
         history: History,
         binding: Binding,
         selection: &Selection,
-    ) -> Result<u32, StoreFailure> {
+    ) -> Result<RecheckCursor, StoreFailure> {
         let choice = selection.clone();
         self.call(move |owner| {
             owner.shutdown.check_capture(false)?;

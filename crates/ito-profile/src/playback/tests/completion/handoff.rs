@@ -18,16 +18,15 @@ fn closing_during_dispatch_keeps_completion_with_or_without_a_new_pause() {
             started.send(()).expect("dispatch");
             gate.recv_timeout(TIMEOUT).expect("close in progress");
         }));
-        request_reader(&app, task, FileId::new(1).expect("file"));
+        crate::fixture::request_writer(&app, task);
         held.recv_timeout(TIMEOUT).expect("dispatched");
         let pending = app.task(task).expect("unconfirmed");
         assert!(matches!(pending.creation(), Creation::Dispatching(_)));
         assert_eq!(pending.confirmed_selection(), None);
         assert_eq!(pending.completion(), Some(AllVerified));
         let intent = if pause {
-            app.pause(app.request().expect("key"), task, pending.control_version())
+            app.pause(task, Some(pending.control_version()))
                 .expect("pause")
-                .control_version
         } else {
             pending.control_version()
         };

@@ -196,7 +196,7 @@ fn a_late_refusal_after_removal_retires_the_action_without_overriding_the_stop()
     let receipt = t
         .host
         .files(&t.root)
-        .select(request, t.input(initial.clone()))
+        .select(request.clone(), t.input(initial.clone()))
         .expect("pending");
     let worker = t.host.controls(&t.driver);
     t.driver.response.replace(Some(Outcome::NotApplied));

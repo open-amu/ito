@@ -27,7 +27,10 @@ The database's Full outcome proves transaction rollback only.
 the registration can strand a healthy set of handles until process exit.
 Restarting on every audit can loop while the disk remains full.
 
-**Open again when** the host can notify the original writer of available
-space without issuing another command. Keep the
+[Managed resume](host-task-id.md) can now signal the original worker once
+without a new run command. Never clear an unanswered action or replay the
+write. The same retirement checks and backoff still apply.
+
+**Open again when** a platform can reliably signal available space. Keep the
 [disk tests](../../drivers/ito-libtorrent/src/backend/transfer/selection/tests/ordinary.rs)
 and [transfer decisions](../../crates/ito-profile/src/session/transfer/tests.rs).

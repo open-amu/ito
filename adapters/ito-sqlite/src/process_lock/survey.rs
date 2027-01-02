@@ -8,12 +8,21 @@ use ito_ports::{
     recovery::{ProfileInventory, RecoverySurvey},
     store::History,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 // At most one entry per previously unsettled managed claim. No history
 // or Ready queue is retained, and new registrations can only shrink it.
 #[derive(Default)]
-pub(super) struct Prior(BTreeMap<(u64, u64), Option<Execution>>);
+pub(super) struct Prior {
+    sessions: BTreeMap<(u64, u64), Option<Execution>>,
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    holder: ito_process_sys::ProcessIdentity,
+    nonce: [u8; 16],
+    confirmed: BTreeSet<u64>,
+}
 
 fn key(session: Session) -> (u64, u64) {
     (session.instance.get(), session.epoch.get())
@@ -41,7 +50,7 @@ impl Prior {
                 let execution = crate::projection::execution(row)?;
                 // A shared session has no independent single-writer coverage.
                 prior
-                    .0
+                    .sessions
                     .entry(key(execution.session))
                     .and_modify(|entry| *entry = None)
                     .or_insert(Some(execution));
@@ -51,7 +60,48 @@ impl Prior {
     }
 
     pub(super) fn exclude(&mut self, session: Session) {
-        self.0.remove(&key(session));
+        self.sessions.remove(&key(session));
+    }
+
+    pub(super) fn pending(
+        store: &crate::SqliteStore,
+        floor: u64,
+        holder: ito_process_sys::ProcessIdentity,
+        nonce: [u8; 16],
+    ) -> crate::Result<Self> {
+        let mut prior = Self::load(store, floor)?;
+        prior.pending = Some(Pending {
+            holder,
+            nonce,
+            confirmed: BTreeSet::new(),
+        });
+        Ok(prior)
+    }
+
+    fn contains(&self, execution: Execution) -> bool {
+        self.sessions.get(&key(execution.session)) == Some(&Some(execution))
+    }
+
+    pub(super) fn question(
+        &self,
+        execution: Execution,
+    ) -> Option<(ito_process_sys::ProcessIdentity, [u8; 16])> {
+        let pending = self.pending.as_ref()?;
+        (self.contains(execution) && !pending.confirmed.contains(&execution.id.get()))
+            .then_some((pending.holder, pending.nonce))
+    }
+
+    pub(super) fn confirm(&mut self, execution: Execution, nonce: [u8; 16]) -> bool {
+        if !self.contains(execution) {
+            return false;
+        }
+        self.pending.as_mut().is_some_and(|pending| {
+            pending.nonce == nonce && pending.confirmed.insert(execution.id.get())
+        })
+    }
+
+    fn eligible(&self, execution: Execution) -> bool {
+        self.contains(execution) && self.question(execution).is_none()
     }
 }
 
@@ -72,9 +122,7 @@ impl RecoverySurvey for ProcessLock {
         // Coverage can only shrink. Reject misses before any I/O and
         // check again in case a registration raced the independent open.
         let eligible = |owner: &Owner| {
-            if !matches!(owner.store, Store::Open)
-                || owner.prior.0.get(&key(execution.session)) != Some(&Some(execution))
-            {
+            if !matches!(owner.store, Store::Open) || !owner.prior.eligible(execution) {
                 return Err(StoreError::Unauthorized);
             }
             Ok(())
@@ -98,5 +146,33 @@ impl RecoverySurvey for ProcessLock {
             })
         })
         .ok()
+    }
+}
+
+impl ProcessLock {
+    /// Return the independent inventory only during the restoring open.
+    /// Check the current pair, record and lock again on every request.
+    /// This alone cannot clear a restore barrier or prove an execution exit.
+    pub fn restore_inventory(
+        &self,
+        history: History,
+    ) -> crate::Result<Option<std::sync::Arc<crate::RestoreInventory>>> {
+        if history != self.history {
+            return Err(StoreError::WrongEpoch);
+        }
+        let file = self.with_owner(|owner| {
+            if !matches!(owner.store, Store::Open) {
+                return Err(StoreError::Closed);
+            }
+            Ok(std::sync::Arc::clone(&owner.file))
+        })?;
+        let Some(inventory) = file.inventory() else {
+            return Ok(None);
+        };
+        file.check()?;
+        if !file.conflicts()? {
+            return Ok(None);
+        }
+        self.with_owner(|owner| Ok(matches!(owner.store, Store::Open).then_some(inventory)))
     }
 }

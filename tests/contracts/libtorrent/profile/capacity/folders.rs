@@ -43,8 +43,14 @@ fn eight_unfinished_tasks_with_missing_folders_let_a_ninth_task_run() {
         assert_eq!(task.desired, Desired::Run);
         tasks.push(task);
     }
+    let paths: Vec<_> = tasks
+        .iter()
+        .enumerate()
+        .map(|(index, task)| selected_path(&app, &root, task.task, index))
+        .collect();
     let mut lost = 0;
-    for group in fs::read_dir(root.path()).expect("groups") {
+    let internals = root.path().join(".ito");
+    for group in fs::read_dir(&internals).expect("groups") {
         let path = group.expect("group").path();
         if path.is_dir() {
             fs::remove_dir_all(path).expect("delete live task folder");
@@ -52,6 +58,13 @@ fn eight_unfinished_tasks_with_missing_folders_let_a_ninth_task_run() {
         }
     }
     assert_eq!(lost, 8);
+    assert_eq!(
+        fs::read_dir(internals).expect("surviving leases").count(),
+        8
+    );
+    for path in paths {
+        fs::remove_dir_all(path.parent().expect("visible folder")).expect("delete user folder");
+    }
     // A periodic checkpoint may be the first call that audits the pins.
     let deadline = Instant::now() + Duration::from_secs(50);
     for task in &tasks {
@@ -105,7 +118,7 @@ fn eight_unfinished_tasks_with_missing_folders_let_a_ninth_task_run() {
     assert_eq!(db.totals().claims, 9);
     let held = &parked[0];
     let task_id = held.task;
-    app.remove(request(&app), task_id, held.control_version)
+    app.remove(task_id, Some(held.control_version))
         .expect("remove parked task");
     eventually(|| app.task_view(task_id).expect("removed").record.released);
     assert_eq!(db.totals().claims, 8);

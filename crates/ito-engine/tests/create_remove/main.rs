@@ -31,7 +31,7 @@ fn removal_wins_and_invalidates_the_queued_create() {
     assert_eq!(removed.creation(), Creation::Superseded);
     assert!(!dispatch.matches(Some(removed), claim));
     assert_eq!(
-        plan_dispatch(removed, case.binding.attempt, claim),
+        plan_dispatch(removed, case.binding.attempt, claim, None),
         Err(DomainError::NotReady.into())
     );
     assert_eq!(

@@ -117,6 +117,11 @@ class CargoArchitectureTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("workspace (2 members, 1 internal declarations)", result.stdout)
 
+    def test_only_the_managed_profile_may_sample_local_interfaces(self):
+        for peer in ("ito-profile", "ito-runtime", "ito-domain", "ito-engine", "ito-sqlite", "ito-libtorrent"):
+            self.check_edge(peer, "ito-network-sys", allowed=peer == "ito-profile")
+            self.check_edge("ito-network-sys", peer, allowed=False)
+
     def test_only_the_lock_and_root_owners_can_observe_the_volume(self):
         for peer in ("ito-fs", "ito-sqlite", "ito-runtime", "ito-domain", "ito-libtorrent"):
             self.check_edge(peer, "ito-volume-sys", allowed=peer in {"ito-fs", "ito-sqlite"})
@@ -156,6 +161,15 @@ class CargoArchitectureTests(unittest.TestCase):
             for target in ("ito-runtime", "ito-credentials", "ito-tracker", "ito-sqlite",
                            "ito-fs", "ito-libtorrent", "ito-aria2", "ito-gopeed"):
                 self.check_edge(host, target, allowed=False)
+
+    def test_only_the_profile_uses_the_binding_adapter_and_ffi_only_reexports_it(self):
+        self.check_edge("ito-profile", "ito-uniffi", allowed=True)
+        self.check_edge("ito-uniffi", "ito-profile", allowed=False)
+        for crate in ("ito-domain", "ito-ports", "ito-engine", "ito-runtime", "ito-ffi"):
+            self.check_edge(crate, "ito-uniffi", allowed=False)
+            self.check_edge("ito-uniffi", crate, allowed=False)
+        for crate in ("ito-domain", "ito-ports", "ito-engine"):
+            self.check_edge("ito-ffi", crate, allowed=False)
 
     def test_the_vault_stays_outside_storage_runtime_and_transfer_drivers(self):
         self.check_edge("ito-credentials", "ito-ports", allowed=True)

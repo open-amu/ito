@@ -3,23 +3,21 @@
 
 use super::*;
 use ito_domain::Completion;
-use ito_profile::Filter;
 use ito_runtime::{Retirements, WorkerError};
 
 const TEST: &str = "profile::faults::steps::inheritance::killing_the_new_writer_before_selection_readback_keeps_the_original_seal";
 
-pub(super) fn dispatch(
+pub(super) fn retire(
     host: &Host,
     root: &Root,
     lock: &ProcessLock,
     creator: Client,
     driver: ito_libtorrent::Libtorrent<ito_fs::WriteHandle>,
     selected: Receipt,
-) -> ! {
+) -> Task {
     let task = selected.task;
     let snapshot = || host.snapshot(creator.scope, task);
     let sealed = snapshot();
-    assert_eq!(sealed.completion(), Some(Completion::AllVerified));
     let next = ito_runtime::registration_session(host.history, &sealed, None).expect("successor");
     let mut retire = Retirements::from_checkpoints(host.checkpoints(&driver));
     crate::wait(|| match retire.retire(task, next, root) {
@@ -33,13 +31,26 @@ pub(super) fn dispatch(
     let ready = snapshot();
     assert_eq!(ready.execution().session, next);
     assert_eq!(ready.progress(), sealed.progress());
+    ready
+}
+
+pub(super) fn dispatch(
+    host: &Host,
+    root: &Root,
+    lock: &ProcessLock,
+    creator: Client,
+    ready: Task,
+    selected: Receipt,
+) -> ! {
+    let task = selected.task;
+    let next = ready.execution().session;
     lock.register(next).expect("register successor");
     let replacement = crate::register(host, &ready, &pieces::metadata(), 64);
     crate::dispatch(host, &replacement, root, creator, task);
-    let pending = snapshot();
+    let pending = host.snapshot(creator.scope, task);
     assert!(pending.rechecking());
     assert_eq!(pending.confirmed_selection(), None);
-    assert_eq!(pending.progress(), sealed.progress());
+    assert_eq!(pending.progress(), ready.progress());
     owner::hold(selected, pending)
 }
 
@@ -62,7 +73,7 @@ fn killing_the_new_writer_before_selection_readback_keeps_the_original_seal() {
     for _ in 0..2 {
         let host = reopen(&db.path(), root.path());
         let app = client(&host);
-        verify_receipt(&app, &barrier);
+        verify_receipt(&db, &app, &barrier);
         eventually(|| {
             let view = app.task_view(task).expect("inherited view");
             assert_eq!(view.record.completion(), Some(Completion::AllVerified));
@@ -74,9 +85,16 @@ fn killing_the_new_writer_before_selection_readback_keeps_the_original_seal() {
             assert_eq!(view.record.progress.map(Into::into), Some(exact));
             view.record.creation == CreationStage::Ready && view.status.activity == Activity::Idle
         });
-        let view = app.snapshot(Filter::Task(task)).expect("snapshot");
-        let row = &view.rows()[0];
+        let view = subscription::single(&app, task);
+        assert_eq!(view.status.activity, Activity::Idle);
+        let row = &view.record;
         assert_eq!(row.completion(), Some(Completion::AllVerified));
+        assert_eq!(view.status.verified, row.progress.map(Into::into));
+        let entries = app.files(task).expect("inherited choice");
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[1].verified_bytes, Some(16_384));
+        assert!(entries[1].selected);
+        assert!(!entries[0].selected && !entries[2].selected);
         assert!(matches!(row.selection, Some(SelectionStatus::Pending(_))));
         assert_eq!(*parked.get_or_insert(row.revision), row.revision);
         assert_eq!(

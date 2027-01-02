@@ -43,6 +43,12 @@ class AndroidArchiveTests(unittest.TestCase):
 
 
 class PlatformArchiveTests(unittest.TestCase):
+    def test_every_target_builds_and_accounts_for_the_local_network_adapter(self):
+        self.assertIn("ito_network_sys", platforms.LIBRARIES)
+        for target in platforms.TARGETS:
+            for command in ["clippy", "build"]:
+                self.assertIn("ito-network-sys", platforms.cargo(command, target))
+
     def test_only_windows_requires_the_trust_bridge_in_the_tracker_build(self):
         with tempfile.TemporaryDirectory() as directory:
             for target in (WINDOWS, "x86_64-unknown-linux-gnu"):
@@ -81,6 +87,18 @@ class PlatformTrustTests(unittest.TestCase):
         self.proxy = "http::proxy::tests::loopback::tls::windows::proxy_uses_cache_only_trust_in_either_builder_order"
         self.cases = platforms.WINDOWS_TRUST_TESTS
         self.receipts = "\n".join(f"test {name} ... ok" for name in reversed(self.cases))
+
+    def test_the_same_simulator_exercises_interface_observation_and_trust(self):
+        target = "aarch64-apple-ios-sim"
+        launch = Mock()
+        with (patch.object(platforms, "exercise_trust") as trust,
+              patch.object(platforms, "exercise_tests") as sample):
+            platforms.exercise_simulator(target, launch)
+        trust.assert_called_once_with(target, launch)
+        sample.assert_called_once_with(
+            target, "ito-network-sys", ("tests::the_simulator_reads_its_own_interface_table_twice",),
+            simulator=launch,
+        )
 
     def test_the_simulator_executes_its_own_artifact(self):
         spawn = Mock(return_value=self.success)

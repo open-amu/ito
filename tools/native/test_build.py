@@ -99,9 +99,14 @@ class BuildBoundaryTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertEqual(calls, [])
 
+    def test_native_build_tracks_both_dht_projections(self):
+        _, _, lines = self.configure(ITO_LT_SANITIZER="")
+        for name in ("dht_source.py", "dht_transactions.py"):
+            self.assertIn(f"cargo::rerun-if-changed=../../tools/native/{name}", lines)
+
     def test_native_build_tracks_both_compiler_selections_even_when_unset(self):
         result, _ = self.invoke(CARGO_FEATURE_NATIVE="1")
-        self.assertNotIn("asio_source.py", result.stdout)
+        self.assertIn("cargo::rerun-if-changed=../../tools/native/asio_source.py", result.stdout.splitlines())
         for name in ("CC", "CXX"):
             self.assertIn(f"cargo::rerun-if-env-changed={name}", result.stdout.splitlines())
 
@@ -122,6 +127,26 @@ class BuildBoundaryTests(unittest.TestCase):
         self.assertIn(f"-DITO_SANITIZER={env['ITO_LT_SANITIZER']}", args)
         return cache, args, result.stdout.splitlines()
 
+    def test_generated_header_set_cannot_reuse_a_different_build_tree(self):
+        # A checkout that needs fewer headers must not encounter files
+        # left by an earlier build, or silently accept unlisted headers.
+        with tempfile.TemporaryDirectory(dir=self.root) as folder:
+            root = Path(folder)
+            bridge = root / "native/ito-lt-sys"
+            shutil.copytree(ROOT / BRIDGE / "build", bridge / "build")
+            shutil.copy(ROOT / BRIDGE / "build.rs", bridge)
+            inputs = root / "tools/native"
+            inputs.mkdir(parents=True)
+            self.build = root / ("overlay-build" + EXE)
+            caches = []
+            for version in ("first", "expanded", "first"):
+                (inputs / "handshake_source.py").write_text(version)
+                subprocess.run(["rustc", "--edition=2024", str(bridge / "build.rs"),
+                                "-o", str(self.build)], check=True)
+                caches.append(self.configure(ITO_LT_SANITIZER="")[0])
+            self.assertNotEqual(caches[0], caches[1])
+            self.assertEqual(caches[0], caches[2])
+
     def test_switching_either_compiler_isolates_the_cache_and_switching_back_reuses_it(self):
         def configure(**compilers):
             cache, _, _ = self.configure(ITO_LT_SANITIZER="address", **compilers)
@@ -134,6 +159,63 @@ class BuildBoundaryTests(unittest.TestCase):
         self.assertEqual(len({default, gcc, new_c, new_cxx}), 4)
         self.assertEqual(configure(CC="gcc", CXX="g++"), gcc)
         self.assertEqual(configure(), default)
+
+    def test_apple_devices_and_simulators_use_separate_caches_and_explicit_sdks(self):
+        caches = set()
+        for target, sdk in (("aarch64-apple-ios", "iphoneos"),
+                            ("aarch64-apple-ios-sim", "iphonesimulator")):
+            cache, args, links = self.configure(HOST="aarch64-apple-darwin", TARGET=target,
+                                              CARGO_CFG_TARGET_OS="ios", ITO_LT_SANITIZER="")
+            self.assertIn("-DCMAKE_SYSTEM_NAME=iOS", args)
+            self.assertIn("-DCMAKE_OSX_SYSROOT=" + sdk, args)
+            self.assertIn("-DCMAKE_OSX_ARCHITECTURES=arm64", args)
+            self.assertIn("-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0", args)
+            self.assertIn("cargo::rustc-link-lib=dylib=c++", links)
+            self.assertNotIn("cargo::rustc-link-lib=dylib=stdc++", links)
+            caches.add(cache)
+        self.assertEqual(len(caches), 2)
+
+    def test_invalid_apple_deployment_values_fail_before_configuration(self):
+        for value in ("", "14.9", "15..0", "15.0;arg", "15.0.1.5"):
+            result, calls = self.invoke(HOST="aarch64-apple-darwin", TARGET="aarch64-apple-ios",
+                                        CARGO_CFG_TARGET_OS="ios", CARGO_FEATURE_NATIVE="1",
+                                        IPHONEOS_DEPLOYMENT_TARGET=value)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(calls, [])
+
+    def test_android_requires_the_selected_ndk_api_and_libcxx(self):
+        ndk = self.root / "selected ndk"
+        toolchain = ndk / "build/cmake/android.toolchain.cmake"
+        toolchain.parent.mkdir(parents=True)
+        toolchain.touch()
+        (ndk / "source.properties").write_text("Pkg.Revision = 27.2.12479018\n")
+        env = dict(TARGET="aarch64-linux-android", CARGO_CFG_TARGET_OS="android",
+                   ITO_LT_SANITIZER="")
+        cache, args, links = self.configure(ANDROID_NDK_HOME=str(ndk), **env)
+        self.assertIn("-DCMAKE_TOOLCHAIN_FILE=" + str(toolchain), args)
+        self.assertIn("-DANDROID_ABI=arm64-v8a", args)
+        self.assertIn("-DANDROID_PLATFORM=android-24", args)
+        self.assertIn("-DANDROID_STL=c++_static", args)
+        libraries = ndk / "toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android"
+        search = "cargo::rustc-link-search=native="
+        self.assertLess(links.index(search + str(libraries / "24")), links.index(search + str(libraries)))
+        self.assertIn("cargo::rustc-link-lib=static=c++_static", links)
+        self.assertNotIn("cargo::rustc-link-lib=dylib=stdc++", links)
+        self.assertNotEqual(cache, self.configure(ITO_LT_SANITIZER="")[0])
+        (ndk / "source.properties").write_text("Pkg.Revision = 20.1\n")
+        for selected in ("", "relative", str(ndk)):
+            result, calls = self.invoke(CARGO_FEATURE_NATIVE="1", ANDROID_NDK_HOME=selected, **env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(calls, [])
+
+    def test_other_cross_targets_still_fail_before_invoking_tools(self):
+        for target, family in (("aarch64-apple-ios", "ios"), ("x86_64-apple-ios", "ios"),
+                               ("aarch64-apple-ios-sim", "android"),
+                               ("armv7-linux-androideabi", "android")):
+            result, calls = self.invoke(CARGO_FEATURE_NATIVE="1", TARGET=target,
+                                        CARGO_CFG_TARGET_OS=family)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(calls, [])
 
     def test_windows_uses_the_selected_python_ninja_and_dynamic_crt_with_and_without_asan(self):
         environment = dict(CARGO_CFG_TARGET_OS="windows", HOST=MSVC, TARGET=MSVC,

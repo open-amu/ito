@@ -4,6 +4,7 @@
 
 #include "../torrent/fixture.hpp"
 #include "endpoint.hpp"
+#include "topics.hpp"
 #include "../../../cpp/torrent/tracker/roster.hpp"
 
 namespace contract::torrent {
@@ -41,12 +42,15 @@ inline void roster_limits()
     Roster roster;
     ito_lt_endpoint entries[maximum]{};
     for (uint32_t i = 0; i < maximum; ++i) entries[i] = wire_v4(0x0b000001, 1024 + i);
-    entries[maximum - 1].port = 1023;
-    verify(roster.append(1, entries, maximum) == ITO_LT_INVALID && roster.empty(),
+    entries[batch_limit - 1].port = 1023;
+    verify(roster.append(1, entries, batch_limit) == ITO_LT_INVALID && roster.empty(),
            "failed validation left a partial grant");
-    entries[maximum - 1].port = UINT16_MAX;
-    verify(roster.append(1, entries, maximum) == ITO_LT_OK
-           && roster.append(2, entries, maximum) == ITO_LT_OK, "roster boundary or duplicate");
+    entries[batch_limit - 1].port = UINT16_MAX;
+    for (uint32_t pos = 0; pos < maximum; pos += batch_limit) {
+        auto const count = std::min(batch_limit, maximum - pos);
+        verify(roster.append(1, entries + pos, count) == ITO_LT_OK
+               && roster.append(2, entries + pos, count) == ITO_LT_OK, "roster boundary or duplicate");
+    }
     entries[0] = wire_v4(0x0c000001, 1024);
     verify(roster.append(2, entries, 1) == ITO_LT_OK, "full roster refused a new inactive replacement");
     roster.clear();
@@ -57,8 +61,23 @@ inline void roster_limits()
         verify(ito_lt_tracker_peer_allowed(wire_v4(0x08080808, port)), "valid peer port");
 }
 
+inline void an_aggregate_roster_never_expands_a_source_page()
+{
+    using namespace ito::native::torrent::tracker;
+    Roster roster;
+    ito_lt_endpoint peers[200]{};
+    for (uint32_t i = 0; i < 200; ++i) peers[i] = wire_v4(0x0b000001, 1024 + i);
+    verify(roster.append(8, peers, 129) == ITO_LT_INVALID && roster.empty(), "oversized discovery page");
+    verify(roster.append(8, peers, 128) == ITO_LT_OK
+           && roster.append(16, peers + 128, 72) == ITO_LT_OK, "full two-page roster");
+    for (uint32_t i = 0; i < 200; ++i)
+        verify(roster.origin({lt::address_v4(0x0b000001), uint16_t(1024 + i)}) == (i < 128 ? 8u : 16u),
+               "a second page displaced a still-authorized candidate");
+}
+
 inline void tracker_contract()
 {
+    topics::approved_topics_match_libtorrent_for_all_formats();
     auto site = metadata();
     site.insert(site.size() - 2, "7:privatei1e");
     uint64_t private_owner = 0;
@@ -87,24 +106,13 @@ inline void tracker_contract()
            && ito_lt_torrent_tracker_route(owner, 4, 128, 256, 1) == ITO_LT_OK
            && ito_lt_torrent_tracker_identity(owner, &id) != ITO_LT_OK,
            "invalid grant or disclosure before selection");
-    ito_lt_file slot{};
-    auto wait = [&] {
-        for (unsigned i = 0; i < 1000; ++i) {
-            auto const state = inspect(owner, slot);
-            if (state.idle) return state.priorities;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        throw std::runtime_error("selection timeout");
-    };
-    uint8_t const selected = 1;
-    wait();
-    verify(ito_lt_torrent_select(owner, &selected, 1) == ITO_LT_OK && wait() == 2
-           && ito_lt_torrent_tracker_identity(owner, &id) == ITO_LT_OK
-           && id.left == 3 && !id.uploaded && !id.downloaded
-           && std::string(reinterpret_cast<char*>(id.peer_id), 8) == "-IT0100-",
-           "wire identity missing");
+    id = topics::select_and_identify(owner, 3);
     // Keep every attempted dial non-routable even if the check regresses.
     ito_lt_endpoint bad[]{wire_v4(0x0a000001, 6881), wire_v4(0x7f000001, 6881)};
+    verify(ito_lt_torrent_discard_candidates(owner, 8) == ITO_LT_INVALID
+           && ito_lt_torrent_discard_candidates(owner, 1) == ITO_LT_OK
+           && ito_lt_torrent_discard_candidates(owner, 1) == ITO_LT_OK,
+           "invalid or repeated withdrawal changed the grant");
     verify(ito_lt_torrent_connect_peers(owner, 1, bad, 2) == ITO_LT_INVALID
            && ito_lt_torrent_connect_peers(owner, 2, bad, 1) == ITO_LT_INVALID
            && ito_lt_torrent_connect_peers(owner, 1, bad, 129) == ITO_LT_INVALID
@@ -122,16 +130,27 @@ inline void tracker_contract()
     // Validate the complete wire-level origin table before resolving a
     // retired token. This reaches no socket or peer even for a valid bit.
     auto const valid = wire_v4(0x0b000001, 8181);
+    ito_lt_endpoint page[129]{};
+    for (auto& row : page) row = valid;
+    for (auto source : {1u, 2u, 4u, 8u, 16u})
+        verify(ito_lt_torrent_connect_peers(owner, source, page, 128) == ITO_LT_STALE
+               && ito_lt_torrent_connect_peers(owner, source, page, 129) == ITO_LT_INVALID,
+               "source page boundary changed");
     for (uint32_t origin : {1u, 2u, 4u, 8u, 16u})
-        verify(ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_STALE,
+        verify(ito_lt_torrent_discard_candidates(owner, origin) == ITO_LT_STALE
+               && ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_STALE,
                "authorized origin dropped at ABI");
     auto const local = wire_v4(0xc0a8fd02u, 4000);
-    verify(ito_lt_torrent_connect_peers(owner, 32, &local, 1) == ITO_LT_STALE,
+    verify(ito_lt_torrent_discard_candidates(owner, 32) == ITO_LT_STALE
+           && ito_lt_torrent_connect_peers(owner, 32, &local, 1) == ITO_LT_STALE,
            "local multicast origin was not recognized");
     verify(ito_lt_torrent_connect_peers(owner, 1, &local, 1) == ITO_LT_INVALID,
            "public candidate escaped its address class");
-    for (uint32_t origin : {0u, 3u, 9u, 17u, 32u, 64u, UINT32_MAX})
+    for (uint32_t origin : {0u, 3u, 9u, 17u, 32u, 64u, 128u, UINT32_MAX})
         verify(ito_lt_torrent_connect_peers(owner, origin, &valid, 1) == ITO_LT_INVALID,
                "invalid origin crossed ABI");
+    for (uint32_t origin : {0u, 3u, 9u, 17u, 64u, 128u, UINT32_MAX})
+        verify(ito_lt_torrent_discard_candidates(owner, origin) == ITO_LT_INVALID,
+               "invalid withdrawal crossed ABI");
 }
 }

@@ -241,3 +241,12 @@ pub(super) fn v15_unsettled(path: &Path) -> Result<Connection> {
     tx.commit()?;
     Ok(db)
 }
+
+pub(super) fn v16_retired(path: &Path) -> Result<Connection> {
+    let db = v15_unsettled(path)?;
+    let tx = db.unchecked_transaction()?;
+    tx.execute_batch(include_str!("../../../migrations/039_process_lock.sql"))?;
+    tx.execute_batch(include_str!("fixtures/v16_retired.sql"))?;
+    tx.commit()?;
+    Ok(db)
+}

@@ -31,6 +31,7 @@ pub struct Capacity {
 pub struct Limits {
     pub(super) total: Capacity,
     pub(super) ordinary: Capacity,
+    pub(super) bulk: Capacity,
     pub(super) per_instance: usize,
 }
 
@@ -41,10 +42,14 @@ impl Limits {
             Lane::Ordinary => self.ordinary.bytes,
             Lane::Urgent => self.total.bytes,
         };
-        if bytes > ceiling {
+        if bytes > ceiling.max(self.bulk.bytes) {
             return Err(StoreFailure::OutOfRange);
         }
         Ok(())
+    }
+
+    pub(super) fn large(self, bytes: usize) -> bool {
+        self.bulk.messages != 0 && bytes > self.ordinary.bytes
     }
 
     // A single emergency reply must fit when all ordinary bytes are held.
@@ -70,7 +75,7 @@ impl Limits {
         };
         if !(1..=desktop.per_instance).contains(&per_instance)
             || total.messages > desktop.total.messages
-            || total.bytes > desktop.total.bytes
+            || total.bytes > desktop.total.bytes + desktop.bulk.bytes
             || reserve.messages == 0
             || reserve.bytes < CONTROL_BYTES.max(REQUEST_BYTES)
             || ordinary.messages == 0
@@ -81,6 +86,7 @@ impl Limits {
         Ok(Self {
             total,
             ordinary,
+            bulk: Capacity::default(),
             per_instance,
         })
     }
@@ -88,14 +94,24 @@ impl Limits {
 
 impl Default for Limits {
     fn default() -> Self {
+        // Keep the original byte ceiling for normal messages. Requests that
+        // exceed it share space for one envelope including every path and
+        // both snapshots. Eight rechecks can coexist with one new operation.
+        let bytes = (5 << 20) + 3 * ito_ports::checkpoint::MAX_PIECES;
+        let envelope = super::control::selection_dispatch_bytes(crate::files::ENVELOPE_TOKENS)
+            .unwrap_or(usize::MAX);
         Self {
+            bulk: Capacity {
+                messages: usize::from(ito_domain::Session::MAX_DOWNLOADS.get()) + 1,
+                bytes: envelope.min(usize::MAX - bytes - 1),
+            },
             total: Capacity {
                 messages: 1024,
-                bytes: 8 * 1024 * 1024,
+                bytes,
             },
             ordinary: Capacity {
                 messages: 1024 - 64,
-                bytes: (8 * 1024 - 512) * 1024,
+                bytes: bytes - 512 * 1024,
             },
             per_instance: 32,
         }

@@ -3,7 +3,7 @@
 
 use alloc::sync::Arc;
 
-use super::{SharingStats, conditions::canonical, measurement::Measurement};
+use super::{SharingStats, SharingTotals, conditions::canonical};
 use crate::{Completion, DomainError};
 
 /// Requested thresholds. A goal validates all operands together before use.
@@ -114,7 +114,16 @@ impl SharingGoal {
         stats: &SharingStats,
         completion: Option<Completion>,
     ) -> SharingDecision {
-        let decide = |term: &SharingCondition| term.evaluate(stats, completion);
+        self.evaluate_totals(stats.totals(), completion)
+    }
+
+    /// Decide from the same counters and completion as a published observation.
+    pub fn evaluate_totals(
+        &self,
+        totals: SharingTotals,
+        completion: Option<Completion>,
+    ) -> SharingDecision {
+        let decide = |term: &SharingCondition| term.evaluate(totals, completion);
         match &self.0 {
             Policy::ManualStop => Stop,
             Policy::Continuous => Continue,
@@ -144,46 +153,35 @@ impl SharingGoal {
     }
 }
 
-impl SharingCondition {
-    fn evaluate(self, stats: &SharingStats, completion: Option<Completion>) -> SharingDecision {
-        let reached = match self {
-            Self::WantedComplete => match completion {
-                Some(state) => state.wanted_complete(),
-                None => return Unknown,
-            },
-            Self::UploadedBytes(bytes) => return threshold(stats.upload, bytes),
-            Self::ActiveMillis(ms) => return threshold(stats.active, ms),
-            Self::Ratio {
-                uploaded,
-                downloaded,
-            } => {
-                let Some((sent, received)) = stats.ratio() else {
-                    // A clock gap alone does not affect the byte counters.
-                    if !stats.upload.is_complete()
-                        || !stats.download.is_complete()
-                        || completion.is_some_and(Completion::wanted_complete)
-                    {
-                        return HoldForRatio;
-                    }
-                    return Unknown;
-                };
-                // Each product of two u64 operands fits in u128 exactly.
-                u128::from(sent) * u128::from(downloaded)
-                    >= u128::from(received) * u128::from(uploaded)
-            }
-        };
-        if reached { Stop } else { Continue }
-    }
+/// A witnessed automatic stop. An upload-to-download ratio can subsequently
+/// fall as an incomplete download continues receiving more payload.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SharingEnd {
+    /// The first sufficient condition in canonical order.
+    Reached(SharingCondition),
+    /// The entire conjunction was satisfied at one sample.
+    AllReached,
 }
 
-fn threshold(counter: Measurement, target: u64) -> SharingDecision {
-    // A gap hides extra traffic or time. It cannot undo proven progress.
-    // Only absolute thresholds have this property, never a ratio.
-    if counter.total() >= target {
-        return Stop;
-    }
-    match counter {
-        Measurement::LowerBound(_) => Unknown,
-        Measurement::Exact(_) => Continue,
+impl SharingGoal {
+    /// Return a reason only for a proven automatic stop. Manual stops
+    /// have no thresholds. Keep the original evidence until the policy changes.
+    pub fn reached(
+        &self,
+        totals: SharingTotals,
+        completion: Option<Completion>,
+    ) -> Option<SharingEnd> {
+        if self.evaluate_totals(totals, completion) != Stop {
+            return None;
+        }
+        match self.rule() {
+            SharingRule::All(_) => Some(SharingEnd::AllReached),
+            SharingRule::Any(terms) => terms
+                .iter()
+                .copied()
+                .find(|term| term.evaluate(totals, completion) == Stop)
+                .map(SharingEnd::Reached),
+            SharingRule::Continuous | SharingRule::ManualStop => None,
+        }
     }
 }

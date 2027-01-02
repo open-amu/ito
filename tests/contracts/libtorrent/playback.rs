@@ -1,6 +1,8 @@
 //! Exercise the whole-piece boundary before the host clips it for a reader.
 //! No deadline, cancellation or poll is a durable control or writer grant.
 
+#[path = "playback/direct.rs"]
+mod direct;
 #[path = "playback/limits.rs"]
 mod limits;
 #[path = "playback/recheck.rs"]
@@ -17,8 +19,10 @@ use ito_ports::{
 
 fn request(t: &Trial, selection: SelectionKey, serial: u64, index: u32) -> PieceRequest {
     PieceRequest {
+        file: file(2),
         binding: t.binding,
         selection,
+        range: None,
         read_id: ReadId::new(serial).expect("one-based request"),
         index,
     }

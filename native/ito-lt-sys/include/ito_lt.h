@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /* Compare the linked bridge with this header before any other entry point. */
-enum { ITO_LT_ABI_VERSION = 21 };
+enum { ITO_LT_ABI_VERSION = 29 };
 uint32_t ito_lt_abi_version(void) ITO_LT_NOEXCEPT;
 
 /* The linked libtorrent version in MMmmtt form, or zero on inconsistency. */
@@ -30,10 +30,12 @@ enum {
 enum { ITO_LT_STATS = 1, ITO_LT_DROPPED = 2 };
 
 enum {
-    ITO_LT_MAX_SESSIONS = 8,
     ITO_LT_MAX_QUEUE = 1024,
     ITO_LT_MAX_REQUESTS = 64,
-    ITO_LT_MAX_PAGE = 64
+    ITO_LT_MAX_PAGE = 64,
+    /* Writer slots. Standalone C consumers use the same limit as Rust. */
+    ITO_LT_MAX_SESSIONS =
+#include "../../../limits/bt_session_slots.inc"
 };
 
 typedef struct ito_lt_alert {
@@ -74,13 +76,22 @@ uint32_t ito_lt_session_poll(uint64_t session, ito_lt_alert* alerts, uint32_t ca
 /* One isolated torrent per session. The optional loopback mode accepts
  * only info hashes. No paths, URLs, plugins or resume data are inherited. */
 enum {
-    ITO_LT_MAX_META = 4194304,
+    ITO_LT_MAX_META =
+#include "../../../limits/bt_metainfo_bytes.inc"
+    ,
     ITO_LT_MAX_MAGNET = 4096,
-    ITO_LT_MAX_FILES = 8192,
+    ITO_LT_MAX_TOKENS =
+#include "../../../limits/bt_bencode_tokens.inc"
+    ,
+    ITO_LT_FILE_PAGE = 256,
     ITO_LT_BLOCK = 16384,
     ITO_LT_MAX_TRANSFER = 1048576,
-    ITO_LT_MAX_PIECE = 4194304,
-    ITO_LT_MAX_PIECES = 1048576,
+    ITO_LT_CACHED_PIECE = 4194304,
+    ITO_LT_MAX_PIECE =
+#include "../../../limits/bt_piece_bytes.inc"
+    , ITO_LT_MAX_PIECES =
+#include "../../../limits/bt_piece_count.inc"
+    ,
     ITO_LT_MAX_READ_REQUESTS = 8,
     ITO_LT_MAX_READ_BYTES = 8388608
 };
@@ -110,14 +121,54 @@ typedef struct ito_lt_metainfo {
     uint32_t file_count;
     uint8_t v1[20];
     uint8_t v2[32];
-    uint32_t has_required_piece_layers; /* 1 if all layers needed for offline loading are present. */
+    uint32_t has_required_piece_layers; /* All required layers match the file roots. */
 } ito_lt_metainfo;
 
+/* Only metainfo inspection returns roots. The active picker keeps the
+ * smaller ito_lt_file slots. V1, empty and padding slots have no root. */
+typedef struct ito_lt_metainfo_file {
+    ito_lt_file file;
+    uint8_t root[32];
+} ito_lt_metainfo_file;
+
 /* Borrow disjoint buffers only for this call. Capacity counts file slots.
- * On success copy file_count entries (all disabled). Errors leave outputs intact. */
+ * NULL,0 queries the immutable file count. A nonempty buffer receives all
+ * file_count entries (disabled). Errors leave outputs intact. */
 uint32_t ito_lt_torrent_inspect_metainfo(uint8_t const* meta, uint32_t length,
-                                         ito_lt_metainfo* result, ito_lt_file* files,
+                                         ito_lt_metainfo* result, ito_lt_metainfo_file* files,
                                          uint32_t capacity) ITO_LT_NOEXCEPT;
+
+/* V1 covers the full logical piece. V2 covers payload bytes only, with a
+ * tree spanning min(file length, nominal piece length). Zero payload and
+ * width mean no v2 expectation. Hybrids must supply both expectations. */
+typedef struct ito_lt_piece_hashes {
+    uint8_t v1[20];
+    uint8_t v2[32];
+    uint32_t has_v1;
+    uint32_t payload;
+    uint32_t width;
+} ito_lt_piece_hashes;
+
+/* Compare one borrowed piece with a trusted expectation. No session or
+ * filesystem access. Only a mismatch returns PIECE_RECHECK_REQUIRED. */
+uint32_t ito_lt_torrent_verify_piece(ito_lt_piece_hashes const* expected,
+                                      uint8_t const* bytes, uint32_t length) ITO_LT_NOEXCEPT;
+
+/* Synchronous reads from the original pins. Fill every requested byte
+ * at a piece-relative offset and return 1, or return 0 to abort. Calls
+ * are serial on the caller's thread. Never retain a buffer or unwind. */
+typedef uint32_t (*ito_lt_piece_read)(void* context, uint32_t offset,
+                                     uint8_t* bytes, uint32_t length);
+/* Disjoint caller buffers stay borrowed for one call. count is exactly
+ * ceil((payload or length) / ITO_LT_BLOCK), each entry is 32 bytes.
+ * Publish nothing on failure. Keep the proof with its original pins only. */
+uint32_t ito_lt_torrent_scan_piece(ito_lt_piece_hashes const* expected, uint32_t length,
+    ito_lt_piece_read read, void* context, uint8_t* leaves, uint32_t count) ITO_LT_NOEXCEPT;
+/* Supply the exact leaves, length and v2 payload from a successful scan.
+ * Discard on read failure or mismatch. Output at most ITO_LT_MAX_READ_BYTES. */
+uint32_t ito_lt_torrent_copy_piece(uint32_t length, uint32_t payload,
+    uint8_t const* leaves, uint32_t count, ito_lt_piece_read read, void* context,
+    uint32_t offset, uint8_t* output, uint32_t size) ITO_LT_NOEXCEPT;
 
 typedef struct ito_lt_snapshot {
     uint64_t loss_epoch;
@@ -138,11 +189,13 @@ typedef struct ito_lt_snapshot {
  * except for the slot counts of inspect and select. */
 uint32_t ito_lt_torrent_open(uint32_t queue_limit, uint64_t* session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_load(uint64_t session, uint8_t const* meta, uint32_t length) ITO_LT_NOEXCEPT;
-/* Loaded, non-loopback owners only. TCP may be enabled with a finite
- * envelope, but this interface never admits an address, port or peer.
- * All zeroes revoke transport. Otherwise use 1..16 connections and
- * 1..1431655764 bytes/s in each direction. Readback checks both the
- * applied limits and the absence of resources. Errors leave actual intact. */
+/* Loaded, non-loopback owners only. This setting never admits an address,
+ * port or peer. All zeroes revoke transport. Otherwise connections must be
+ * 1..ITO_LT_SESSION_CONNECTIONS. Specify 1..ITO_LT_SESSION_RATE bytes/s or
+ * ITO_LT_UNLIMITED_RATE independently per direction. Zero and UINT32_MAX
+ * cannot open a channel. Readback uses the same encoding, checks the
+ * applied limits and leaves actual intact on error. */
+#define ITO_LT_UNLIMITED_RATE UINT32_C(0x80000000)
 typedef struct ito_lt_transport {
     uint32_t connections;
     uint32_t download;
@@ -153,9 +206,12 @@ uint32_t ito_lt_torrent_configure_transport(uint64_t session, uint32_t connectio
 uint32_t ito_lt_torrent_inspect_transport(uint64_t session, ito_lt_transport* actual) ITO_LT_NOEXCEPT;
 
 /* Bound metainfo only. Private metadata requires HTTPS. Opting in admits no endpoints. Protocols is a bit
- * mask (HTTP = 1, UDP = 2, HTTPS = 4, DHT = 8, PEX = 16) for grants, a single bit for a batch. The host
+ * mask (HTTP = 1, UDP = 2, HTTPS = 4, DHT = 8, PEX = 16, multicast = 32) for grants, a single origin
+ * bit for a batch. The listener sets bit 64. Without a listener or proxy, bit 128 permits outbound TCP
+ * to IPv6 peers in addition to IPv4. It is never a peer origin or permission to start. The host
  * supplies family 4 or 6, then 4 or 16 bytes in network order (unused
  * tail zero), and a host-order port. Never retain caller-owned buffers. */
+enum { ITO_LT_OUTBOUND_IPV6 = 128 };
 typedef struct ito_lt_endpoint {
     uint32_t family;
     uint8_t address[16];
@@ -186,7 +242,7 @@ typedef struct ito_lt_identity {
     uint64_t downloaded;
     uint64_t uploaded;
     uint64_t left;
-    uint8_t info_hash[20];
+    uint8_t info_hash[20]; /* Wire topic: v1 when present, otherwise the v2 prefix. */
     uint8_t peer_id[20];
     uint32_t key;
     uint32_t reserved;
@@ -205,6 +261,8 @@ uint32_t ito_lt_torrent_tracker_identity(uint64_t session, ito_lt_identity* actu
  * endpoints if active connections cannot be evicted. */
 uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t origin,
     ito_lt_endpoint const* peers, uint32_t count) ITO_LT_NOEXCEPT;
+/* Withdraw retry rights for one origin without closing live peers. */
+uint32_t ito_lt_torrent_discard_candidates(uint64_t session, uint32_t origin) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_tracker_peer_allowed(ito_lt_endpoint peer) ITO_LT_NOEXCEPT;
 
 /* Only outgoing TCP to 127.0.0.1:port. Magnet queries accept one hex btih,
@@ -228,11 +286,36 @@ typedef struct ito_lt_swarm {
     uint32_t eligible;
     uint32_t upload_pending;
     uint32_t upload_fault;
+    /* Physical ceilings, including ITO_LT_UNLIMITED_RATE on managed routes. */
     uint32_t download_limit;
     uint32_t upload_limit;
     uint32_t plaintext_peers;
     uint64_t accepted_bytes;
+    /* Outgoing peers with an active ticket and negotiated ut_pex. */
+    uint32_t pex_peers;
 } ito_lt_swarm;
+/* One optional snapshot of completed handshakes, never the candidate list.
+ * A client name is untrusted display text, empty when absent or too long.
+ * It occupies client_size bytes, without a trailing NUL. Rates count payload
+ * bytes per second. Progress is parts per million of the peer's piece count. */
+enum {
+    ITO_LT_MAX_CONNECTED_PEERS =
+#include "../../../limits/bt_session_connections.inc"
+};
+typedef struct ito_lt_connected_peer {
+    ito_lt_endpoint address;
+    uint32_t progress_ppm;
+    uint32_t download_bytes_per_second;
+    uint32_t upload_bytes_per_second;
+    uint32_t client_size;
+    uint8_t client[64];
+} ito_lt_connected_peer;
+typedef struct ito_lt_connected_peers {
+    uint32_t count;
+    ito_lt_connected_peer rows[ITO_LT_MAX_CONNECTED_PEERS];
+} ito_lt_connected_peers;
+/* BUSY while the transfer gate is closed. Errors leave the page intact. */
+uint32_t ito_lt_torrent_connected_peers(uint64_t session, ito_lt_connected_peers* page) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_open_swarm(uint32_t queue_limit, uint16_t const* ports, uint32_t count,
     uint32_t download_limit, uint32_t upload_limit, uint32_t plaintext, uint64_t* session) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_swarm(uint64_t session, ito_lt_swarm* observation) ITO_LT_NOEXCEPT;
@@ -252,7 +335,7 @@ uint32_t ito_lt_torrent_recheck(uint64_t session, uint32_t piece,
  * magnet discovery is still running. No transfer rights are granted. */
 uint32_t ito_lt_torrent_restart_ready(uint64_t session, uint32_t piece,
                                       uint32_t* available) ITO_LT_NOEXCEPT;
-/* Rehash pinned checkpoint candidates in strictly increasing order while
+/* Rehash each pinned checkpoint candidate at most once while
  * paused under the first selection, before authorizing transfer. Inspect
  * after each submission. A failed hash or missing v2 proof consumes the
  * candidate with a rejection. Reacquire that piece after resuming. */
@@ -264,10 +347,18 @@ uint32_t ito_lt_torrent_restart_piece(uint64_t session, uint32_t piece,
 uint32_t ito_lt_torrent_capture(uint64_t session, uint8_t* candidates,
                                 uint32_t capacity, uint32_t* count) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_close(uint64_t session) ITO_LT_NOEXCEPT;
+/* NULL,0 queries file_count only. A complete readback uses one observation
+ * for every page and exposes no result before the last page is checked. */
 uint32_t ito_lt_torrent_inspect(uint64_t session, ito_lt_snapshot* snapshot, ito_lt_file* files,
                                 uint32_t capacity) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_select(uint64_t session, uint8_t const* enabled,
                                uint32_t count) ITO_LT_NOEXCEPT;
+/* One 0/1 byte per native file slot. Only selected payloads may be preferred.
+ * The query never mutates the picker. Errors leave matches untouched. */
+uint32_t ito_lt_torrent_prefer_files(uint64_t session, uint8_t const* preferred,
+                                    uint32_t count) ITO_LT_NOEXCEPT;
+uint32_t ito_lt_torrent_inspect_preferences(uint64_t session, uint8_t const* preferred,
+                                           uint32_t count, uint32_t* matches) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_pause(uint64_t session, uint32_t paused) ITO_LT_NOEXCEPT;
 /* A suspect piece reports have=0 but cannot be overwritten in the old
  * picker. PIECE_RECHECK_REQUIRED rejects the submission without writing.
@@ -284,11 +375,13 @@ uint32_t ito_lt_torrent_collect(uint64_t session, uint32_t* current) ITO_LT_NOEX
 /* Each new request must increase from one or higher. Updating a live
  * request changes only its deadline (0..INT32_MAX ms). BUSY consumes no
  * ID. Keep inspecting and servicing disk tickets. A lost batch, pause or
- * change of selection revokes the requests. Cancellation is idempotent. */
+ * change of selection revokes the requests. Cancellation is idempotent.
+ * A zero start and length requests a whole cacheable piece. Otherwise
+ * request one nonempty interval within this piece, at most 8 MiB. */
 uint32_t ito_lt_torrent_request_read(uint64_t session, uint64_t request, uint32_t piece,
-                                     uint32_t deadline_ms) ITO_LT_NOEXCEPT;
+                                     uint32_t start, uint32_t length, uint32_t deadline_ms) ITO_LT_NOEXCEPT;
 uint32_t ito_lt_torrent_cancel_read(uint64_t session, uint64_t request) ITO_LT_NOEXCEPT;
-/* Query with NULL,0 for the exact logical piece length, zero if pending.
+/* Query with NULL,0 for the exact reply length, zero if pending.
  * Copy once with exactly that capacity. A successful copy writes every byte,
  * zeroing any synthetic padding, and consumes the result.
  * A local verification or upload fault can revoke even a probed reply.

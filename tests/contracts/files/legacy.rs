@@ -20,8 +20,8 @@ fn accept_v1(
     let root = root.identity().expect("registered root");
     let store = &host.store;
     let admission = match attached {
-        Some(_) => store.prepare_sourced_files(request, root, targets.to_vec(), None),
-        None => store.prepare_files(request, root, targets.to_vec(), None),
+        Some(_) => store.prepare_sourced_files(request.clone(), root, targets.to_vec(), None),
+        None => store.prepare_files(request.clone(), root, targets.to_vec(), None),
     };
     let Admission::Create {
         task,
@@ -91,9 +91,9 @@ fn a_previously_accepted_device_name_replays_but_cannot_reserve_a_new_identity()
     let mut input = targets();
     input[0].path = "COM0.bin".into();
     let request = client.create(1, 2, 3);
-    let receipt = accept_v1(&host, &root, request, &input, None);
+    let receipt = accept_v1(&host, &root, request.clone(), &input, None);
     let files = host.files(&root);
-    assert_eq!(files.create(request, &input), Ok(receipt));
+    assert_eq!(files.create(request.clone(), &input), Ok(receipt));
     assert_eq!(
         files.create(client.create(2, 4, 5), &input),
         Err(ServiceError::Storage(StoreFailure::Unauthorized))
@@ -105,7 +105,7 @@ fn a_previously_accepted_device_name_replays_but_cannot_reserve_a_new_identity()
     changed[0].kind = ito_ports::files::FileKind::Hidden;
     input.reverse();
     for different in [input, renamed, changed] {
-        assert_eq!(files.create(request, &different), conflict);
+        assert_eq!(files.create(request.clone(), &different), conflict);
     }
     assert_unchanged(&db, dir.path());
 }
@@ -129,17 +129,26 @@ fn a_legacy_case_collision_replays_only_with_the_original_files_and_ordered_sour
     let first = "https://first.example/announce";
     let second = "https://second.example/announce";
     let original = trackers(first, second);
-    let receipt = accept_v1(&host, &root, request, &input, Some((&vault, &original)));
+    let receipt = accept_v1(
+        &host,
+        &root,
+        request.clone(),
+        &input,
+        Some((&vault, &original)),
+    );
     let files = host.files(&root);
     let sourced = files.sources(&vault);
     let conflict = Err(SourceAdmissionError::from(StoreFailure::RequestConflict));
-    assert_eq!(sourced.create(request, &input, &original), Ok(receipt));
     assert_eq!(
-        sourced.create(request, &input, &trackers(second, first)),
+        sourced.create(request.clone(), &input, &original),
+        Ok(receipt)
+    );
+    assert_eq!(
+        sourced.create(request.clone(), &input, &trackers(second, first)),
         conflict
     );
     assert_eq!(
-        files.create(request, &input),
+        files.create(request.clone(), &input),
         Err(ServiceError::Storage(StoreFailure::RequestConflict))
     );
     assert_eq!(

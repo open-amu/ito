@@ -13,6 +13,36 @@ use ito_ports::{
 };
 
 #[test]
+fn an_open_policy_can_leave_one_rate_unbounded_without_losing_the_other() -> Result<()> {
+    let dir = crate::fixture::tempdir()?;
+    let path = dir.path().join("mixed.db");
+    let db = crate::open::writer(&path, create())?;
+    db.execute(
+        "UPDATE network_policy SET network_version=2, capabilities=1,
+            connection_limit=5, requested_connections=5, download_limit=4294967295, upload_limit=2147483647",
+        [],
+    )?;
+    crate::network::validate(&db)?;
+    drop(db);
+    let db = crate::open::writer(&path, existing(original()))?;
+    let maximum = Some(i32::MAX as u32);
+    assert_eq!(
+        crate::network::record::load(&db)?.settings().limits(),
+        NetworkLimits::new(Some(5), None, maximum)
+    );
+    db.execute(
+        "UPDATE network_policy SET network_version=3, download_limit=2147483647, upload_limit=4294967295",
+        [],
+    )?;
+    crate::network::validate(&db)?;
+    assert_eq!(
+        crate::network::record::load(&db)?.settings().limits(),
+        NetworkLimits::new(Some(5), maximum, None)
+    );
+    Ok(())
+}
+
+#[test]
 fn each_fixed_bit_and_both_endpoints_of_every_budget_survive_round_trip() -> Result<()> {
     let dir = crate::fixture::tempdir()?;
     let store = SqliteStore::open(&dir.path().join("profile.db"), create(), FixedClock)?;
@@ -37,7 +67,8 @@ fn each_fixed_bit_and_both_endpoints_of_every_budget_survive_round_trip() -> Res
     assert_eq!(assignments.len(), NetworkCapability::ALL.len());
     for (bit, capability) in assignments {
         for bound in [1, i32::MAX as u32] {
-            let limits = NetworkLimits::new(bound, bound, bound).expect("exact endpoint");
+            let limits =
+                NetworkLimits::new(Some(bound), Some(bound), Some(bound)).expect("exact endpoint");
             let requested = NetworkSettings::new(NetworkCapabilities::from([capability]), limits)
                 .expect("one capability");
             let edit = configure(

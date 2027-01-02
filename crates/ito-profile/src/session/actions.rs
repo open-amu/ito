@@ -5,7 +5,6 @@
 mod tests;
 
 use super::*;
-use ito_domain::SharingPolicy;
 use ito_ports::control::Progress;
 use ito_runtime::{Controls, Delivery, Periodic, RecheckState, Recovery};
 use std::num::NonZeroU16;
@@ -32,6 +31,19 @@ impl SessionWorker<'_> {
                 Ok(DriveOutcome::Done)
             }
             DriveAction::Control => {
+                // Hold the sealed, still-paused picker without blocking reads.
+                #[cfg(test)]
+                if task.desired() == Desired::Run
+                    && task.checkpoint_serial().is_some()
+                    && task.writers().all_paused()
+                    && shared
+                        .hold_recheck
+                        .lock()
+                        .expect("recheck gate")
+                        .is_some_and(|(target, _)| target == self.task_id)
+                {
+                    return Ok(DriveOutcome::Retry);
+                }
                 if task.desired() == Desired::Removed {
                     shared.announcers.stop(self.task_id)?;
                     shared.playback.stop(self.task_id)?;
@@ -65,7 +77,22 @@ impl SessionWorker<'_> {
             }
             DriveAction::Checkpoint => self.capture(task, writer()?),
             DriveAction::Recheck => {
-                if self.checkpoints.recheck(writer()?)? {
+                // Yield after a settled page without blocking the
+                // writer loop. Playback and control must still be serviced.
+                #[cfg(test)]
+                if let Some((target, limit)) = *shared.hold_recheck.lock().expect("recheck gate")
+                    && target == self.task_id
+                    && self
+                        .checkpoints
+                        .recheck_progress()
+                        .is_some_and(|progress| progress.checked_bytes >= limit)
+                {
+                    return Ok(DriveOutcome::Retry);
+                }
+                if self
+                    .checkpoints
+                    .recheck(writer()?, shared.demand.priority(task))?
+                {
                     self.hold.set(Local::Clear);
                     Ok(DriveOutcome::Done)
                 } else {
@@ -78,14 +105,15 @@ impl SessionWorker<'_> {
             }
             DriveAction::Sharing => {
                 let binding = writer()?;
-                self.sharing = Some(
-                    if self.checkpoints.sharing_policy(binding)? == SharingPolicy::Disabled {
-                        ito_ports::sharing::SharingReply::Stopped
-                    } else {
-                        self.checkpoints.drive_sharing(binding)?
-                    },
-                );
-                let sample = self.checkpoints.record_completion(binding)?;
+                #[cfg(all(test, unix))]
+                {
+                    let before = shared.before_upload_sample.lock().expect("sample").take();
+                    if let Some(before) = before {
+                        before();
+                    }
+                }
+                let sampled = Instant::now();
+                let (sample, peers) = self.uploads(task, binding)?;
                 if sample.needs_recheck {
                     self.damaged(task, binding);
                     return Ok(DriveOutcome::Done);
@@ -96,16 +124,11 @@ impl SessionWorker<'_> {
                     self.hold == Hold::default() && sample.progress.completion().wanted_complete(),
                     Instant::now(),
                 );
-                let peers = self
-                    .driver
-                    .swarm(binding)
-                    .ok()
-                    .map(|swarm| swarm.encrypted_peers.saturating_add(swarm.plaintext_peers));
                 self.flow = Some(Arc::new(Flow::next(
                     task,
                     binding,
                     self.flow.as_deref(),
-                    Instant::now(),
+                    sampled,
                     sample,
                     peers,
                 )?));
@@ -169,27 +192,32 @@ impl SessionWorker<'_> {
 
     fn capture(&mut self, task: &Task, binding: Binding) -> Result<DriveOutcome, ProfileError> {
         let saved = if task.desired() == Desired::Paused {
-            Periodic::Captured(self.checkpoints.capture(binding)?)
+            let checkpoint = self.checkpoints.capture(binding)?;
+            #[cfg(test)]
+            {
+                let gate = self.shared.paused_capture.lock().expect("capture").take();
+                if let Some(sender) = gate {
+                    sender.send(checkpoint.serial()).expect("captured");
+                }
+            }
+            Periodic::Captured(checkpoint)
         } else {
+            // Neither a deferred checkpoint nor a running seal limited
+            // to changed files can clear a blocker on an untouched file.
+            if self.hold.files() {
+                self.driver.check_transfer_files(task)?;
+            }
             self.checkpoints.periodic(binding)?
         };
+        self.files_available();
         let delay = match saved {
             Periodic::Captured(checkpoint) => {
-                self.files_available();
                 if checkpoint.needs_recheck() {
                     self.damaged(task, binding);
                 }
                 Duration::from_secs(30)
             }
-            Periodic::Deferred(after) => {
-                // The cooldown says nothing about file identity. Check
-                // only a blocked writer without advancing its checkpoint.
-                if self.hold.files() {
-                    self.driver.check_transfer_files(task)?;
-                    self.files_available();
-                }
-                after
-            }
+            Periodic::Deferred(after) => after,
         };
         Ok(DriveOutcome::After(delay))
     }

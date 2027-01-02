@@ -10,7 +10,7 @@ from typing import Optional
 
 from check import bundle_args, capture, contract_artifacts, executable_name, prepare, run
 from compilation import audit
-from sources import BRIDGE, ROOT
+from sources import BRIDGE, ROOT, require
 
 
 # Keep the process fixture and its native target paired. No user-supplied
@@ -66,6 +66,17 @@ def measure(name: str, source_quota: Optional[str] = None, *, rounds: Optional[i
     run(sys.executable, "-B", str(directory / "check.py"), *quota, *samples)
 
 
+def seed_session(mode: str) -> None:
+    from contention import build_probe
+
+    if mode == "paired":
+        slots = (ROOT / "limits/bt_session_slots.inc").read_text(encoding="ascii").strip()
+        require(slots == "8", "paired seed-session requires exactly eight download slots")
+    run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "bench/network/seed_session")
+    probe = build_probe(Path("seeding/probe_seed_session"))
+    run(sys.executable, "-B", "-m", "bench.network.seed_session.trial", str(probe), mode)
+
+
 def check() -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     probes = parser.add_subparsers(dest="experiment", required=True)
@@ -75,6 +86,9 @@ def check() -> None:
                               help="Measure simultaneous download and upload with a short write window")
     mixed.add_argument("workload", choices=("duplex", "playback"))
     mixed.add_argument("service", choices=("owner", "pump", "wait"))
+    session = probes.add_parser("seed-session", allow_abbrev=False,
+                                help="One read-only session with 100 distinct loopback torrents")
+    session.add_argument("mode", choices=("isolation", "paired"))
     disk = probes.add_parser("contention", allow_abbrev=False)
     experiment = disk.add_mutually_exclusive_group()
     experiment.add_argument("--upload-hits", action="store_true",
@@ -88,8 +102,9 @@ def check() -> None:
     for name in PEERS:
         probe = probes.add_parser(name, allow_abbrev=False)
         if name == "capacity":
-            probe.add_argument("--profile", choices=("idle", "download"),
-                               help="Managed profile lifecycle on macOS or isolated Linux CPU comparison")
+            probe.add_argument("--profile", choices=("idle", "download", "playback", "shares", "connections",
+                                                     "pieces", "pieces-control"),
+                               help="Managed lifecycle on macOS or isolated Linux download, playback and network budgets")
         if name == "playback":
             trial = probe.add_mutually_exclusive_group()
             trial.add_argument("--rounds", type=int, choices=range(1, 101), metavar="1..100")
@@ -140,9 +155,13 @@ def check() -> None:
             parser.error("--pressure and --seeding are unavailable on Windows")
         if args.experiment == "playback" and (args.hot_v1 or args.cancels):
             parser.error("--hot-v1 and --cancels are unavailable on Windows")
-    if args.experiment == "capacity" and args.profile:
-        if sys.platform != {"idle": "darwin", "download": "linux"}[args.profile]:
-            parser.error("profile idle requires macOS and download requires isolated Linux")
+    if args.experiment == "seed-session":
+        if sys.platform not in ("linux", "darwin"):
+            parser.error("seed-session requires macOS or Linux")
+        seed_session(args.mode)
+    elif args.experiment == "capacity" and args.profile:
+        if sys.platform != ("darwin" if args.profile == "idle" else "linux"):
+            parser.error("profile idle requires macOS, other profile measurements require isolated Linux")
         directory = build_benchmark("capacity", PEERS["capacity"])
         run(sys.executable, "-B", str(directory / "lifecycle.py"), args.profile)
     elif args.experiment == "wan":

@@ -1,25 +1,25 @@
 # Managed profile
 
 Use the [example](../../crates/ito-profile/examples/managed_profile.rs) for a complete caller.
-The [host tests](../../crates/ito-profile/tests/host.rs) name settings, file IDs,
-completion and errors and build an independent inventory with live writers
-using the [profile exports](../../crates/ito-profile/src/lib.rs) alone.
-The [profile](../../crates/ito-profile/src/profile.rs) owns one database, root, process lock
-and coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) distinguishes create, open and restore.
+The [host tests](../../crates/ito-profile/tests/host.rs) use [profile exports](../../crates/ito-profile/src/lib.rs) alone.
+[Error actions](../../crates/ito-profile/src/error/action.rs) preserve the original refusal or uncertain outcome.
+[Task quotas](../../crates/ito-profile/src/profile/quota.rs) use [claim limits](../../adapters/ito-sqlite/src/quota.rs) under exclusive metainfo admission.
+The [profile](../../crates/ito-profile/src/profile.rs) owns one database, [registered roots](task-management.md), one process lock
+and one coordinator. [Startup](../../crates/ito-profile/src/profile/startup.rs) distinguishes create, open and restore.
 [Shared state](../../crates/ito-profile/src/shared.rs) supplies the same store and scheduler
 to every runtime entry. No runtime entry depends on this crate.
 
-The application owns `ManagedProfile`, `ProfileClient`, [`Subscription`](watch.md) and
-[`PlaybackReader`](playback.md). Their methods take `&self`. The [compile-time checks](../../crates/ito-profile/tests/host.rs)
-require `Send + Sync + 'static` for all four and for delivered batches. Share a handle
+Inspect a [torrent](../../crates/ito-profile/src/torrent.rs) before admission. The application owns `ManagedProfile`, `ProfileClient`, [`Subscription`](watch.md) and
+[`PlaybackReader`](playback.md), plus [`Export`](export-and-delete.md) for a requested copy. Their methods take `&self`. The [compile-time checks](../../crates/ito-profile/tests/host.rs)
+require `Send + Sync + 'static` for these five handles and for each delivered `ListUpdate`. Share a handle
 through `Arc` or clone a client to keep its grant. Calling `client` again for the same
 principal replaces that grant. Only the profile owns [shutdown](shutdown.md).
 
-Only `ManagedProfile::open` retries `Busy` while acquiring the database lock,
-[process lifetime lock](recovery.md#process-lifetime-lock) or root, including a living previous owner.
-Each failed attempt returns its reservations before waiting. Delays start at 10 ms and double up
-to 50 ms within a 250 ms retry window. An individual operation can take longer. Creation and
-restore can already have published a database when root registration fails, so neither retries.
+[Managed calls](../decisions/managed-waits.md) use [one deadline](../../crates/ito-profile/src/shared/waiting.rs) per admission. Active export streams budget each verified read and store step.
+Release the task edit on every attempt. Only a paused recheck can deny resume until retirement.
+[Opening](../../crates/ito-profile/src/profile/startup.rs) drops every reservation before retrying a database,
+process or root lock. Creation and restore can already have published the database and never retry.
+See [the checks](../evidence/managed-waits.md) for deadlines, shutdown and unknown outcomes.
 
 ## Read one task
 
@@ -30,8 +30,8 @@ projection. A pause can seal and retire the worker during the read. Resolve the 
 against the authorized task after releasing the report lock.
 [Interpret activity and discovery separately](../../crates/ito-profile/src/status/reason.rs).
 An old execution supplies no rates. Both a query and [subscription delivery](../../crates/ito-profile/src/status/recent.rs)
-drop speeds and peers on a file or space blocker, or three seconds after the original traffic sample.
-A pause on a live writer must have settled every grant.
+drop speeds and peer counts on a file or space blocker, or three seconds after the original traffic sample.
+A pause must settle every grant. Observe [uploads and goals](sharing.md) separately. Inspect [peers and trackers](task-management.md) only on demand.
 [Picker samples](../../crates/ito-runtime/src/checkpoint/picker.rs) carry the observed checkpoint
 serial. Show their verified bytes for the same writer and confirmed selection until a new
 seal, even across an intent change before the worker wakes. Fall back to recorded progress
@@ -39,26 +39,27 @@ during recheck or without a live sample. Rates require the same intent too.
 
 ## Follow one task
 
-1. [Request](../../crates/ito-profile/src/client/request.rs) encodes one window. The
-   [client](../../crates/ito-profile/src/client.rs) submits the original command under a
-   current grant. [Selection](../../crates/ito-profile/src/client/selection.rs) compares
-   membership on replay even after handoff or release.
-2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) reads bounded pages.
+1. [Addition](commands.md) commits the first selection under the application key.
+   [Commands](../../crates/ito-profile/src/client/intent.rs) keep their windows internal.
+   [Selection](../../crates/ito-profile/src/client/selection.rs) compares authorized
+   membership before changing versions. Only an explicit recheck can repeat a choice.
+2. The [coordinator](../../crates/ito-profile/src/coordinator.rs) ranks [session requests](scheduler.md) across all bounded pages.
    [Admission](../../crates/ito-profile/src/coordinator/admission.rs) sees the task and
    restore barrier together. A busy task read leaves the other tasks on that page eligible.
    Skip a queued [completed choice](../decisions/recorded-completion.md) before inspecting
-   its files unless a [reader](playback.md) or [sharing goal](../../adapters/ito-sqlite/src/checkpoint/sharing.rs)
-   needs a picker. Settle a proven exit first. Without proof the usual restart checks remain.
+   its files unless a repair or [sharing goal](../../adapters/ito-sqlite/src/checkpoint/sharing.rs)
+   needs a picker. [Direct playback](playback.md) holds shared custody without a session
+   and the coordinator reaps its workers before admitting a repair. Settle a proven exit first. Without proof the usual restart checks remain.
    For a task needing a picker, probe the base of an inherited choice and, after [yielding on a file blocker](scheduler.md),
    its selected payloads before reserving a free session. Dispatch still takes a fresh lease.
    [Slots](../../crates/ito-profile/src/coordinator/slots.rs) own session handles and
    keep panicked registrations out of circulation. [Parking records](../../crates/ito-profile/src/coordinator/parking.rs)
-   expire with the control version except when a panic strands a session.
+   keep damage and space holds across [settings edits](../../crates/ito-profile/src/coordinator/parking/retry.rs). A stranded session survives all edits.
    Recheck the intent of stranded tasks after joining and publish worker loss once per version.
    The worker publishes [eligibility to yield](../../crates/ito-profile/src/coordinator/slots/signal.rs)
    for its own execution and intent. Recheck both and [reader demand](playback.md) before retirement.
 3. [Registration](../../crates/ito-profile/src/session/registration.rs) checks the actual
-   content and session. If [removal wins before the first read](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs)
+   content and session, keeping its slot through a refused metainfo read. If [removal wins before the first read](../../crates/ito-profile/src/coordinator/slots/tests/reading.rs)
    and creation never took effect, return the slot before reserving an
    epoch. The next admission scan can drain and release the group.
    If creation is superseded after registration, return the slot on
@@ -112,8 +113,8 @@ during recheck or without a live sample. Rates require the same intent too.
    verified closure and an exclusive drain for either handoff.
    [Retirement](../../crates/ito-profile/src/session/retirement.rs) can then proceed
    without waiting for slot pressure. A shutdown deadline cannot replace the writer.
-   During shutdown [Windows workers](../../crates/ito-profile/src/session/retirement/windows.rs)
-   stagger retries for the single drain slot within their existing backoff.
+   The [single drain slot](scheduler.md) can wake a retiring writer after a refusal.
+   Keep the same closing evidence and reread the successor after an uncertain commit.
    On [output space exhaustion](../decisions/output-space.md), keep a failed
    [transfer](../../crates/ito-profile/src/session/transfer.rs) until a command
    or shutdown. An issued pause can keep inspecting the same pending sync.
@@ -123,7 +124,7 @@ during recheck or without a live sample. Rates require the same intent too.
    and bars live [retirement](checkpoint-and-restart.md#retire-one-writer).
    A paused successor can [change its choice repeatedly](selection.md) until dispatch.
    A [network review](../../crates/ito-profile/src/session/network.rs) requires fresh host
-   [confirmation](network.md#managed-confirmation). See [announcements](sources-and-trackers.md), [playback](playback.md)
+   [confirmation and budget allocation](network.md#managed-confirmation). For [ports](../decisions/managed-listening.md) see [network](network.md#changing-the-listening-address). See [announcements](sources-and-trackers.md), [playback](playback.md)
    and [subscriptions](watch.md).
 5. The coordinator [certifies shutdown](../../crates/ito-profile/src/coordinator/finish.rs)
    only after sessions and announcement workers have joined. A stale reservation never

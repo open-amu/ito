@@ -40,7 +40,7 @@ pub(super) fn hold(host: &Host, path: &Path, task_id: TaskId, case: &str) -> ! {
             execution: task.execution(),
             number: Attempt::new(1).expect("first attempt"),
         };
-        let plan = plan_dispatch(&task, attempt, claim).expect("dispatch");
+        let plan = plan_dispatch(&task, attempt, claim, None).expect("dispatch");
         let group = store.manifest(history, task_id).expect("manifest");
         let lease = WriteLease::acquire(&root, group).expect("base");
         store

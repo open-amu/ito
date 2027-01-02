@@ -2,6 +2,8 @@
 //! creating a session nor reconstructing one may manufacture a readback.
 
 mod completion;
+mod direct;
+mod files;
 
 use super::*;
 use crate::{checkpoint, selection};
@@ -50,13 +52,21 @@ fn retire(f: &Fixture) -> Result<Task> {
 }
 
 fn dispatch(f: &Fixture, ready: &Task) -> Result<Binding> {
+    dispatch_with_identity(f, ready, None)
+}
+
+fn dispatch_with_identity(
+    f: &Fixture,
+    ready: &Task,
+    content: Option<ito_ports::sources::ContentId>,
+) -> Result<Binding> {
     let attempt = CreateAttempt {
         execution: ready.execution(),
         number: Attempt::new(1).expect("first attempt"),
     };
     let plan = CommitPlan::dispatch(ready, attempt).expect("dispatch");
     let manifest = crate::files::load(&f.db, ready.execution().id)?.expect("managed claim");
-    commit::dispatch_files(&f.db, &plan, &manifest, None)?;
+    commit::dispatch_files(&f.db, &plan, &manifest, content)?;
     assert_eq!(f.task()?, *plan.next());
     Ok(Binding {
         id: BindingId::new(ready.execution().id.get()).expect("new binding"),
@@ -78,6 +88,7 @@ fn an_exit_before_the_first_choice_keeps_the_base_group_without_fabricating_a_la
     )?;
     let ready = retire(&f)?;
     assert_eq!(ready.selection(), None);
+    assert!(checkpoint::file_progress(&f.db, f.history, &ready)?.is_empty());
     assert!(ready.can_select_before_dispatch());
     let binding = dispatch(&f, &ready)?;
     let uncertain = CommitPlan::uncertain(&f.task()?, binding.attempt).expect("lost create");

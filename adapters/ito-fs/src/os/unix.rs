@@ -5,18 +5,23 @@ use std::{ffi::OsStr, fs::File, os::unix::fs::MetadataExt};
 
 use ito_ports::store::StoreFailure;
 use rustix::{
-    fs::{AtFlags, FileType, Mode, OFlags, mkdirat, openat, statat},
+    fs::{AtFlags, FileType, Mode, OFlags, openat, statat},
     io::Errno,
     process::geteuid,
 };
 
 mod attributes;
+mod export;
 mod lineage;
 mod transfer;
-pub(crate) use attributes::{check_stamp_support, create_stamp, read_stamp};
+pub(crate) use self::{
+    create_directory as create_hidden_directory, create_file as create_hidden_file,
+};
+pub(crate) use attributes::{check_stamp_absent, create_stamp, read_stamp};
+pub(crate) use export::clone_or_create;
 pub(crate) use lineage::{
-    Lineage, VolumeId, check_empty, create_lineage, open_lineage, registration, verified_root,
-    volume_id,
+    Lineage, VolumeId, check_empty, create_directory, create_lineage, entries, entry_exists,
+    open_lineage, register_lineage, registration, verified_root, volume_id,
 };
 pub(crate) use transfer::{
     PinnedFile, append, pin_file, pinned_length, read, read_at, read_record, record_length,
@@ -112,11 +117,6 @@ pub(crate) fn directory(parent: &File, name: &OsStr) -> Result<File> {
     .map_err(failure)
 }
 
-pub(crate) fn create_directory(parent: &File, name: impl AsRef<OsStr>) -> Result<()> {
-    mkdirat(parent, name.as_ref(), Mode::RWXU).map_err(failure)?;
-    sync_directory(parent)
-}
-
 pub(crate) fn create_file(parent: &File, name: &str) -> Result<File> {
     let flags = ANCHOR | OFlags::CREATE | OFlags::EXCL | OFlags::RDWR;
     let file = openat(parent, name, flags, Mode::RUSR | Mode::WUSR)
@@ -124,14 +124,6 @@ pub(crate) fn create_file(parent: &File, name: &str) -> Result<File> {
         .map_err(failure)?;
     check_private(&file, identity(parent)?.device())?;
     Ok(file)
-}
-
-pub(crate) fn entry_exists(parent: &File, name: &str) -> Result<bool> {
-    match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(_) => Ok(true),
-        Err(Errno::NOENT) => Ok(false),
-        Err(error) => Err(failure(error)),
-    }
 }
 
 pub(crate) fn open_file(parent: &File, name: &str, mode: OpenMode) -> Result<File> {
@@ -166,11 +158,13 @@ pub(crate) fn open_file(parent: &File, name: &str, mode: OpenMode) -> Result<Fil
 }
 
 pub(crate) fn sync_directory(directory: &File) -> Result<()> {
+    #[cfg(test)]
+    tests::before_sync(directory)?;
     sync_file(directory)
 }
 
 pub(crate) fn sync_file(file: &File) -> Result<()> {
-    file.sync_all().map_err(|_| StoreFailure::Unavailable)
+    file.sync_all().map_err(super::sync_failure)
 }
 
 pub(crate) fn lock_lease(lease: &File, mode: LeaseMode) -> Result<()> {
@@ -183,8 +177,8 @@ pub(crate) fn lock_lease(lease: &File, mode: LeaseMode) -> Result<()> {
 
 // Unix grants writer exclusion on the pinned directory. The group lease
 // independently holds off drain for both readers and writers.
-pub(crate) fn lock_writer(directory: &File, _lease: &File) -> Result<()> {
-    directory.try_lock().map_err(lock_error)
+pub(crate) fn lock_writer(directory: &File, _lease: &File, mode: LeaseMode) -> Result<()> {
+    lock_lease(directory, mode)
 }
 
 pub(crate) fn lock_member(file: &File) -> Result<()> {

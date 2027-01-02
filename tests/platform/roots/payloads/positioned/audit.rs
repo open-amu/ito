@@ -9,7 +9,7 @@ fn a_short_read_discards_partial_data_and_forces_an_audit_before_the_next_transf
     let group = base(&root);
     let selected = file_id(9);
     let files = root
-        .prepare_payloads(&group, &[selected])
+        .prepare_payloads(&group, &[selected], None)
         .expect("one file");
     let mut writer = install(&root, &group, &files);
     writer
@@ -56,7 +56,7 @@ fn retained_reads_require_the_original_paths_even_with_warm_pins() {
     let group = base(&root);
     let selected = file_id(5);
     let files = root
-        .prepare_payloads(&group, &[selected])
+        .prepare_payloads(&group, &[selected], None)
         .expect("one file");
     let mut writer = install(&root, &group, &files);
     writer
@@ -97,7 +97,7 @@ fn a_replaced_path_never_redirects_even_a_warm_transfer_and_close_releases_all_p
     let group = base(&root);
     let selected = file_id(7);
     let files = root
-        .prepare_payloads(&group, &[selected])
+        .prepare_payloads(&group, &[selected], None)
         .expect("one file");
     let mut writer = install(&root, &group, &files);
     writer
@@ -133,7 +133,7 @@ fn a_new_hard_link_blocks_both_directions_before_the_next_path_audit() {
     let group = base(&root);
     let selected = file_id(5);
     let files = root
-        .prepare_payloads(&group, &[selected])
+        .prepare_payloads(&group, &[selected], None)
         .expect("one file");
     let mut writer = install(&root, &group, &files);
     writer
@@ -174,7 +174,7 @@ fn a_full_or_larger_positioned_transfer_forces_an_audit_before_any_append() {
     for count in [WINDOW, WINDOW + 1] {
         let group = base(&root);
         let files = root
-            .prepare_payloads(&group, &[selected])
+            .prepare_payloads(&group, &[selected], None)
             .expect("one file");
         let mut writer = install(&root, &group, &files);
         let mut bytes = vec![0x55; count];

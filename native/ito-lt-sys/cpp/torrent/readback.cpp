@@ -76,6 +76,9 @@ uint32_t Owner::reset()
     auto const result = recheck_.reset(source_.handle(), disk_, network_, selection_, ingest_,
                                        source_.metadata().num_pieces(), observations_.health());
     if (result == ITO_LT_OK) {
+        // Idle excludes running disk work. Completed replies and a slice
+        // waiting for its first inspect still belong to the old picker.
+        observations_.reads().cancel(source_.handle());
         restart_.finish();
         checked_ = false;
     }
@@ -177,7 +180,8 @@ uint32_t Owner::pause(bool paused)
     if (observations_.incomplete() || (source_.known() && !ready())) return ITO_LT_BUSY;
     bool const resume = motion_.paused() && !paused;
     if (resume && (ingest_.pending() || selection_.pending())) return ITO_LT_BUSY;
-    if (paused && network_.tracked_transfer() && transport_.protocols()) {
+    if (paused && network_.tracked_transfer()
+        && (transport_.protocols() || transport_.roster().outbound_ipv6())) {
         auto const result = configure_transport({});
         if (result != ITO_LT_OK) return result;
     }

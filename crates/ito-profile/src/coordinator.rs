@@ -1,10 +1,19 @@
-//! The coordinator owns eight session slots. Only the matching session
-//! thread ever calls its backend, including during drain and recovery.
+//! Only the matching session thread calls its backend, even during drain and recovery.
 
 mod admission;
+mod cleanup;
 mod finish;
 mod parking;
 pub(crate) use parking::{Parked, Parking, Report};
+mod queue;
+use queue::{Scan, SlotPressure};
+
+enum Admission<'a> {
+    Rank(&'a mut Scan),
+    Reserve(SlotPressure),
+    #[cfg(test)]
+    Direct,
+}
 mod slots;
 #[cfg(test)]
 mod tests;
@@ -43,6 +52,7 @@ fn observed<T>(read: Result<T, ProfileError>) -> Result<Option<T>, ProfileError>
 pub(crate) struct Coordinator {
     slots: Slots,
     pruned: Option<Instant>,
+    cleanup: Option<ito_ports::deletion::DeletionId>,
 }
 
 impl Coordinator {
@@ -53,6 +63,7 @@ impl Coordinator {
             shared.fail(error.clone());
         }
         let joined = owner.slots.join(shared);
+        shared.playback.join_direct()?;
         shared.announcers.join()?;
         joined?;
         result?;
@@ -67,13 +78,13 @@ impl Coordinator {
         let history = store.history();
         loop {
             let registered = store.register()?;
-            self.slots.reap(shared)?;
+            let mut scan = self.slots.reap(shared)?;
+            shared.playback.reap_direct()?;
             if shared.closing.load(Ordering::Acquire) {
                 return Ok(());
             }
             shared.verify_lock()?;
             let mut after = None;
-            let mut waiting = 0usize;
             loop {
                 let ids = reread(shared, || Ok(store.recovery_page(history, after, PAGE)?))?;
                 if ids.is_empty() {
@@ -87,19 +98,14 @@ impl Coordinator {
                     if self.slots.active(task_id) {
                         continue;
                     }
-                    let reason = self.admit(shared, shared.delivery_snapshot(task_id))?;
-                    if reason == Some(Parked::Capacity) {
-                        waiting = waiting.saturating_add(1);
-                    }
+                    self.visit(
+                        shared,
+                        shared.delivery_snapshot(task_id),
+                        Admission::Rank(&mut scan),
+                    )?;
                 }
             }
-            self.slots
-                .request_capacity(waiting, |task_id, control_version| {
-                    shared.playback.idle(task_id)
-                        && !shared
-                            .demand
-                            .pending(task_id, control_version, shared.demand.now())
-                });
+            self.allocate(shared, scan)?;
             if self
                 .pruned
                 .is_none_or(|last| last.elapsed() >= Duration::from_secs(60))
@@ -114,19 +120,66 @@ impl Coordinator {
                     Err(error) => return Err(error.into()),
                 }
             }
-            store.wait(registered, Duration::from_secs(1))?;
+            let wait = match shared.redistribute(Instant::now()) {
+                Ok(remaining) => remaining,
+                Err(ProfileError::Storage(
+                    StoreFailure::Busy | StoreFailure::Full | StoreFailure::OutputFull,
+                )) => Duration::from_secs(1),
+                Err(ProfileError::Closed) if shared.closing.load(Ordering::Acquire) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
+            if !self.clean_one(shared)? {
+                store.wait(registered, wait)?;
+            }
         }
     }
 
+    fn allocate(&mut self, shared: &Arc<Shared>, scan: Scan) -> Result<(), ProfileError> {
+        self.slots.withdraw();
+        let mut waiting = scan.waiting();
+        // Each ranked key is a hint. Read again before probing inherited
+        // files or transferring a request to a worker.
+        while !self.slots.full() {
+            let Some(waiter) = waiting.next() else { break };
+            if shared.closing.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            self.visit(
+                shared,
+                shared.delivery_snapshot(waiter.task),
+                Admission::Reserve(waiter),
+            )?;
+        }
+        self.slots
+            .request_capacity(waiting, |task_id, control_version| {
+                !shared
+                    .demand
+                    .pending(task_id, control_version, shared.demand.now())
+            });
+        Ok(())
+    }
+
+    #[cfg(test)]
     fn admit(
         &mut self,
         shared: &Arc<Shared>,
         read: Result<DeliverySnapshot, ProfileError>,
     ) -> Result<Option<Parked>, ProfileError> {
+        self.visit(shared, read, Admission::Direct)
+    }
+
+    fn visit(
+        &mut self,
+        shared: &Arc<Shared>,
+        read: Result<DeliverySnapshot, ProfileError>,
+        pass: Admission<'_>,
+    ) -> Result<Option<Parked>, ProfileError> {
         let Some(snapshot) = observed(read)? else {
             return Ok(None);
         };
-        match admission::assign(&mut self.slots, shared, &snapshot) {
+        match admission::assign(&mut self.slots, shared, &snapshot, pass) {
             Ok(reason) => {
                 if let Some(wait) = &reason {
                     shared

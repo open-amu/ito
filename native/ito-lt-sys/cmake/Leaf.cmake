@@ -9,7 +9,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         BYPRODUCTS "${leaf_archive}"
         VERBATIM)
     foreach(consumer IN ITEMS ito_lt_archive ito_lt_incompatible ito_lt_sessions
-            ito_lt_disk ito_lt_torrent ito_lt_transport probe_contention probe_disk)
+            ito_lt_disk ito_lt_torrent ito_lt_transport probe_contention probe_disk seed_disk)
         add_dependencies(${consumer} ito_leaf_archive)
         target_link_libraries(${consumer} PRIVATE "${leaf_archive}" ${CMAKE_DL_LIBS})
     endforeach()

@@ -1,4 +1,4 @@
-"""Give two Linux startup children the whole descriptor budget, including UBSan's share."""
+"""Give Linux startup children the whole descriptor budget, including UBSan's share."""
 
 import json
 import os
@@ -14,6 +14,7 @@ START_TEST = "ITO_PROFILE_START_TEST"
 START_CASES = (
     "a_granted_start_without_descriptors_recovers_its_selection_and_releases",
     "eight_starts_near_the_descriptor_limit_keep_their_choices_and_release",
+    "a_pause_at_first_completion_survives_startup_descriptor_exhaustion",
 )
 
 

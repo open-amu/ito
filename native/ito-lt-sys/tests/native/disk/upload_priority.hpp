@@ -9,7 +9,7 @@
 namespace contract::disk {
 inline void playback_and_writes_preempt_a_full_queue_of_maximum_piece_uploads()
 {
-    constexpr int size = ITO_LT_MAX_PIECE;
+    constexpr int size = ITO_LT_CACHED_PIECE;
     auto files = sized(size, 2);
     Fixture f(files);
     lt::create_torrent torrent(files, size, lt::create_torrent::v1_only);

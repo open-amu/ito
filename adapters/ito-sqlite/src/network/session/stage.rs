@@ -2,13 +2,14 @@
 //! overlap. Only an activation may follow a published preparation.
 
 use crate::{Result, StoreError, network::record};
-use ito_domain::{NetworkLimits, NetworkSettings};
+use ito_domain::{NetworkCapability, NetworkLimits, NetworkSettings};
 use ito_ports::network::{NetworkAction, NetworkPhase, NetworkSequence, NetworkStage};
 use rusqlite::{Connection, Row};
 
 pub(super) fn decode(
     row: &Row<'_>,
     sequence: NetworkSequence,
+    historical: bool,
 ) -> Result<(NetworkStage, NetworkSettings)> {
     let physical = record::settings(
         row,
@@ -19,16 +20,20 @@ pub(super) fn decode(
             "session_upload",
         ],
     )?;
+    if !historical && exceeds_ceiling(physical) {
+        return Err(StoreError::Corrupt);
+    }
     let stage = match (
         row.get::<_, String>("stage")?.as_str(),
         row.get::<_, Option<u64>>("prepared_sequence")?,
     ) {
+        ("prepare", None) if historical => NetworkStage::HistoricalPreparation(physical),
         ("prepare", None) => NetworkStage::Prepare(physical),
         ("activate", Some(prepared))
             if prepared < sequence.get() && physical != NetworkSettings::CLOSED =>
         {
             let parent = NetworkSequence::new(prepared).ok_or(StoreError::Corrupt)?;
-            if exceeds_ceiling(physical) {
+            if historical {
                 NetworkStage::HistoricalActivation(parent, physical)
             } else {
                 NetworkStage::Activate(parent)
@@ -41,13 +46,15 @@ pub(super) fn decode(
 
 fn exceeds_ceiling(physical: NetworkSettings) -> bool {
     physical.limits().is_some_and(|limits| {
-        limits.download() > NetworkLimits::MAX_SESSION_RATE
-            || limits.upload() > NetworkLimits::MAX_SESSION_RATE
+        [limits.download(), limits.upload()]
+            .into_iter()
+            .flatten()
+            .any(|value| value > NetworkLimits::MAX_SESSION_RATE)
     })
 }
 
-// Only the old rate ceiling differed. Check both directions against
-// the original policy, including the exact activation, before recovery.
+// Some older sends also predate the rate ceiling. Check both directions
+// against the original policy, including the exact activation.
 fn historical_target(action: &NetworkAction, target: NetworkSettings) -> Option<NetworkSettings> {
     if action.policy.budget_shares() != std::num::NonZeroU8::MIN {
         return None;
@@ -57,9 +64,9 @@ fn historical_target(action: &NetworkAction, target: NetworkSettings) -> Option<
     NetworkSettings::new(
         target.capabilities(),
         NetworkLimits::new(
-            target.limits()?.connections(),
-            requested.download().min(old),
-            requested.upload().min(old),
+            Some(target.limits()?.connections()),
+            Some(requested.download()?.min(old)),
+            Some(requested.upload()?.min(old)),
         )?,
     )
 }
@@ -67,33 +74,47 @@ fn historical_target(action: &NetworkAction, target: NetworkSettings) -> Option<
 pub(super) fn valid(
     action: &NetworkAction,
     phase: NetworkPhase,
+    mut target: NetworkSettings,
     physical: NetworkSettings,
     overlap: NetworkSettings,
 ) -> bool {
     if physical.intersect(overlap) != overlap
         || (phase == NetworkPhase::Unverified && overlap != NetworkSettings::CLOSED)
+        || (matches!(
+            action.stage,
+            NetworkStage::HistoricalPreparation(_) | NetworkStage::HistoricalActivation(..)
+        ) && action.policy.settings().limits().is_some_and(|limits| {
+            limits.handle_limit().is_some()
+                || limits.download().is_none()
+                || limits.upload().is_none()
+        }))
     {
         return false;
     }
-    let target = action.effective().settings();
+    if exceeds_ceiling(physical) {
+        let Some(earlier) = historical_target(action, target) else {
+            return false;
+        };
+        if direct(physical) || direct(overlap) {
+            return false;
+        }
+        target = earlier;
+    }
     match action.stage {
-        NetworkStage::Prepare(_) => {
-            let allowed = if exceeds_ceiling(physical) {
-                historical_target(action, target).unwrap_or(NetworkSettings::CLOSED)
-            } else {
-                target
-            };
-            allowed.intersect(physical) == physical
+        NetworkStage::Prepare(_) | NetworkStage::HistoricalPreparation(_) => {
+            target.intersect(physical) == physical
                 && (overlap == physical
                     || (phase != NetworkPhase::Pending && overlap == NetworkSettings::CLOSED))
         }
-        NetworkStage::Activate(_) => target == physical && overlap != physical,
-        NetworkStage::HistoricalActivation(_, saved) => {
-            saved == physical
-                && overlap != physical
-                && historical_target(action, target) == Some(physical)
+        NetworkStage::Activate(_) | NetworkStage::HistoricalActivation(..) => {
+            target == physical && overlap != physical
         }
     }
+}
+
+fn direct(settings: NetworkSettings) -> bool {
+    let caps = settings.capabilities();
+    caps.contains(NetworkCapability::Ipv6) && !caps.contains(NetworkCapability::Listen)
 }
 
 // Intermediate preparations can be superseded. If the serial still exists

@@ -16,7 +16,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         } else {
             !self.has_data() && self.mapping.replaceable()
         };
-        if !eligible || selection.files().len() > MAX_TARGETS || !pins.matches(selection.files()) {
+        if !eligible || !pins.matches(selection.files()) {
             pins.close()?;
             return Err(StoreFailure::Unauthorized);
         }
@@ -39,7 +39,7 @@ impl<W: ManagedWrite> ManagedDisk<W> {
         };
         Ok(PayloadExchange::Ready(Box::new(move || {
             install();
-            *coverage = Default::default();
+            coverage.reset();
             *mapping = next;
         })))
     }

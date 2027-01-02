@@ -14,14 +14,17 @@ use ito_ports::{
     store::{History, StoreFailure},
     watch::{
         Capacity, Filter, PAGE_ROWS, Projection, Pruned, Retention, SNAPSHOT_ROWS, Scan,
-        SnapshotRows, StatusKey, TaskRange, WatchStore,
+        SnapshotRows, StatusKey, TaskRange, VisibleStatus, WatchStore,
     },
 };
 use rusqlite::Connection;
 
 use crate::{SqliteStore, StoreError, authority};
 
-pub(crate) use event::encode_stage;
+pub(crate) use event::{
+    encode_stage,
+    setting::{setting_digest, validate_setting_events},
+};
 pub(crate) use retention::validate_log;
 pub(crate) use signal::Signal;
 
@@ -53,6 +56,11 @@ impl WatchStore for SqliteStore {
         self.watch.capacity()
     }
 
+    fn check_grant(&self, scope: Scope) -> Result<(), StoreFailure> {
+        self.read(|db| authority::check(db, scope))
+            .map_err(Into::into)
+    }
+
     fn current(
         &self,
         scope: Scope,
@@ -81,11 +89,11 @@ impl WatchStore for SqliteStore {
     fn partition(
         &self,
         scope: Scope,
-        start: Option<TaskId>,
+        range: TaskRange,
     ) -> Result<(SnapshotRows, Option<TaskId>), StoreFailure> {
         self.read(|db| {
             authority::check(db, scope)?;
-            let filter = Filter::Range(TaskRange::new(start, None).ok_or(StoreError::OutOfRange)?);
+            let filter = Filter::Range(range);
             read::snapshot(db, scope, filter, time(self.clock.now())?, PAGE_ROWS)
         })
         .map_err(Into::into)
@@ -120,11 +128,11 @@ impl WatchStore for SqliteStore {
         filter: Filter,
         scanned: u64,
         keys: &[StatusKey],
-    ) -> Result<Vec<StatusKey>, StoreFailure> {
+    ) -> Result<Vec<VisibleStatus>, StoreFailure> {
         self.read(|db| {
             authority::check(db, scope)?;
-            read::validate(db, scanned)?;
-            status::visible_statuses(db, scope, filter, keys)
+            let bounds = read::validate(db, scanned)?;
+            status::visible_statuses(db, scope, filter, keys, bounds)
         })
         .map_err(Into::into)
     }

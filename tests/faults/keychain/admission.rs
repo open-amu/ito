@@ -42,7 +42,12 @@ pub(super) fn apply(host: &Host, client: Client, root: &Root, chain: &Keychain, 
     let original = list("https://initial.invalid/fixture-1");
     let (info, batch) = metainfo();
     let receipt = protected
-        .create_with_metainfo(request, &targets(), &original, info.metainfo_bytes())
+        .create_with_metainfo(
+            request.clone(),
+            &targets(),
+            &original,
+            info.metainfo_bytes(),
+        )
         .expect("admit or replay");
     assert_eq!(
         host.service.receipt(scope, request.command.id()),
@@ -50,7 +55,7 @@ pub(super) fn apply(host: &Host, client: Client, root: &Root, chain: &Keychain, 
     );
     assert_eq!(
         protected.create_with_metainfo(
-            request,
+            request.clone(),
             &targets(),
             &list("https://changed.invalid/fixture-2"),
             info.metainfo_bytes()

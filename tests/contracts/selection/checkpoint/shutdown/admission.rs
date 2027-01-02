@@ -11,7 +11,10 @@ fn a_queued_pause_cannot_cross_the_shutdown_seal_or_strand_the_writer() {
     let request = t
         .client
         .pause(3, before.execution().task, before.control_version());
-    let queued = h.service.enqueue(request).expect("reserve before shutdown");
+    let queued = h
+        .service
+        .enqueue(request.clone())
+        .expect("reserve before shutdown");
     let sessions = Sessions::new(&t, None);
     let mut close = h
         .managed_shutdown(&sessions, &t.root, &[t.binding])

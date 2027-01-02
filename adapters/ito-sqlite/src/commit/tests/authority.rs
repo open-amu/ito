@@ -30,7 +30,7 @@ fn crossed_acceptance_delivery_and_release_leave_the_reservation_intact() {
     };
     let dispatch = CommitPlan::dispatch(create.next(), attempt).expect("dispatch");
     assert_eq!(
-        store.commit(request, dispatch.clone()),
+        store.commit(request.clone(), dispatch.clone()),
         Err(StoreFailure::InvalidPlan)
     );
     assert_eq!(
@@ -44,7 +44,9 @@ fn crossed_acceptance_delivery_and_release_leave_the_reservation_intact() {
         );
     }
     assert_acceptance(&reader, 0);
-    let receipt = store.commit(request, create).expect("reservation retained");
+    let receipt = store
+        .commit(request.clone(), create)
+        .expect("reservation retained");
     assert_eq!(receipt.sequence.get(), 1);
     assert_acceptance(&reader, 1);
     store.persist(history, dispatch, None).expect("dispatch");
@@ -133,7 +135,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     let dispatch = CommitPlan::dispatch(create.next(), attempt).expect("dispatch");
     let lost = CommitPlan::uncertain(dispatch.next(), attempt).expect("unknown");
     let current = lost.next();
-    let receipt = store.commit(request, create).expect("accept");
+    let receipt = store.commit(request.clone(), create).expect("accept");
     store
         .persist(history, dispatch.clone(), None)
         .expect("dispatch");
@@ -171,6 +173,32 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         Some(ito_domain::Completion::AllVerified)
     );
     assert_eq!(discard.next().completion(), None);
+    let check = CommitPlan::recheck(
+        retire.next(),
+        ito_ports::acceptance::Recheck {
+            task: retire.next().execution().task,
+            request: RequestId::new(72).expect("request"),
+            expected: retire.next().control_version(),
+        },
+    )
+    .expect("recheck");
+    let checked = CommitPlan::finish_recheck(check.next()).expect("direct");
+    let upload = CommitPlan::configure_task(
+        current,
+        ito_ports::acceptance::ConfigureTask {
+            request: RequestId::new(73).expect("request"),
+            task: receipt.task,
+            expected: current.control_version(),
+            setting: ito_ports::acceptance::TaskSetting::Sharing(
+                ito_ports::sharing::SharingIntent::new(&ito_domain::SharingPolicy::DuringDownload(
+                    ito_domain::SharingGoal::CONTINUOUS,
+                )),
+            ),
+        },
+    )
+    .expect("upload intent");
+    let changed = CommitPlan::replace_missing(check.next()).expect("drained");
+    let damage = CommitPlan::invalidate_completion(retire.next(), 0).expect("complete default");
     let Write::Checkpoint(sample) = checkpoint.write() else {
         panic!("checkpoint fixture")
     };
@@ -186,6 +214,22 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         ..request
     };
     for (plan, allowed, forbidden) in [
+        (&upload, WriteAuthority::Acceptance, WriteAuthority::Sharing),
+        (
+            &check,
+            WriteAuthority::Acceptance,
+            WriteAuthority::DirectRecheck,
+        ),
+        (
+            &checked,
+            WriteAuthority::DirectRecheck,
+            WriteAuthority::Playback,
+        ),
+        (
+            &changed,
+            WriteAuthority::Replacement,
+            WriteAuthority::DirectRecheck,
+        ),
         (
             &configure,
             WriteAuthority::Sharing,
@@ -193,6 +237,11 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         ),
         (&grant, WriteAuthority::Sharing, WriteAuthority::Checkpoint),
         (&retire, WriteAuthority::Retirement, WriteAuthority::Restart),
+        (
+            &damage,
+            WriteAuthority::Playback,
+            WriteAuthority::Checkpoint,
+        ),
         (
             &discard,
             WriteAuthority::Retirement,
@@ -215,16 +264,18 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
             Err(StoreError::InvalidPlan)
         ));
         assert_eq!(
-            store.commit(fresh_request, plan.clone()),
+            store.commit(fresh_request.clone(), plan.clone()),
             Err(StoreFailure::InvalidPlan)
         );
     }
     for wrong in [
+        &upload,
         &checkpoint,
         &dispatch,
         &confirmed,
         &retire,
         &discard,
+        &damage,
         &restart,
     ] {
         assert_eq!(
@@ -233,7 +284,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
         );
     }
     for wrong in [
-        &dispatch, &confirmed, &retire, &discard, &restart, &configure, &grant,
+        &dispatch, &confirmed, &retire, &discard, &damage, &restart, &configure, &grant, &upload,
     ] {
         assert_eq!(
             store.save_checkpoint(history, wrong.clone()),
@@ -242,7 +293,7 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
     }
     for plan in [
         pause, hold, verified, observed, select, confirmed, refused, unpinned, checkpoint, restart,
-        retire, discard, configure, grant,
+        retire, discard, damage, configure, grant, upload,
     ] {
         assert_eq!(
             store.persist(history, plan.clone(), Some(ticket)),
@@ -274,7 +325,9 @@ fn a_live_inventory_ticket_cannot_authorize_commands_backup_actions_or_a_control
                 "SELECT 1 FROM event_cursor WHERE high_water=3
                  AND NOT EXISTS (SELECT 1 FROM selections)
                  AND NOT EXISTS (SELECT 1 FROM checkpoints)
+                 AND NOT EXISTS (SELECT 1 FROM completion_invalidations)
                  AND NOT EXISTS (SELECT 1 FROM sharing_settings)
+                 AND NOT EXISTS (SELECT 1 FROM sharing_intents)
                  AND NOT EXISTS (SELECT 1 FROM restarts)
                  AND NOT EXISTS (SELECT 1 FROM operations WHERE kind='select')",
             )

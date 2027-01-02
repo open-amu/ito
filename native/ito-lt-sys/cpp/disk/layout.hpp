@@ -25,9 +25,9 @@ class Layout {
 public:
     static std::unique_ptr<Layout const> capture(lt::file_storage const& layout)
     {
-        if (!layout.is_valid() || layout.total_size() <= 0 || layout.num_files() > ITO_LT_MAX_FILES
-            || layout.num_pieces() > ITO_LT_MAX_PIECES || layout.piece_length() < ITO_LT_BLOCK
-            || layout.piece_length() > ITO_LT_MAX_PIECE || layout.piece_length() % ITO_LT_BLOCK != 0
+        if (!layout.is_valid() || layout.total_size() <= 0
+            || layout.num_pieces() > ITO_LT_MAX_PIECES || layout.piece_length() <= 0
+            || layout.piece_length() > ITO_LT_MAX_PIECE
             || layout.num_pieces() != 1 + (layout.total_size() - 1) / layout.piece_length())
             return {};
         std::unique_ptr<Layout> result(new Layout(layout));
@@ -35,7 +35,7 @@ public:
         int64_t offset = 0;
         for (auto index : layout.file_range()) {
             auto const bytes = layout.file_size(index);
-            if (layout.file_flags(index) & lt::file_storage::flag_symlink
+            if ((bytes && (layout.file_flags(index) & lt::file_storage::flag_symlink))
                 || layout.file_offset(index) != offset || bytes < 0 || bytes > layout.total_size() - offset)
                 return {};
             offset += bytes;
@@ -61,7 +61,7 @@ public:
     int num_files() const { return static_cast<int>(files_.size()); }
     bool padding(lt::file_index_t file) const { return files_[static_cast<int>(file)].padding; }
 
-    // Validation bounds the product to 2^20 pieces of at most 2^22 bytes.
+    // Validation bounds the product to 2^21 pieces of less than 2^29 bytes.
     uint64_t start(lt::piece_index_t piece) const
     {
         return static_cast<uint64_t>(static_cast<int>(piece)) * piece_length_;

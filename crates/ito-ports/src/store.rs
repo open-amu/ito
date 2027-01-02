@@ -12,7 +12,9 @@ use ito_domain::{
 pub use crate::identity::{History, ProfileId, StoreEpoch};
 pub use claim::Claim;
 pub use failure::StoreFailure;
-pub use plan::{CommitPlan, MetadataGuard, MetainfoGuard, SessionGuard, WriteAuthority};
+pub use plan::{
+    CommitPlan, ExportGuard, MetadataGuard, MetainfoGuard, SessionGuard, WriteAuthority,
+};
 
 /// Proof that a choice could not have changed the effective payload set.
 /// Each case requires a different check inside the storage transaction.
@@ -31,7 +33,10 @@ pub enum SelectionRejection {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Write {
     /// Reserve the output and enqueue one pending create, saving receipt and event.
-    Create(RequestId),
+    Create(
+        RequestId,
+        Option<alloc::boxed::Box<crate::files::InitialSelection>>,
+    ),
     /// Reserve the complete selection, store its fingerprint and queue control.
     Select(RequestId, Selection),
     /// Record a correlated effective priority vector with its selection key.
@@ -78,6 +83,16 @@ pub enum Write {
     Restart(CreateAttempt, ito_domain::CheckpointSerial),
     /// Replace the execution after proven closure, retaining all claims.
     Retire(ito_domain::Execution),
+    /// A direct read contradicted the inherited coverage of this piece.
+    InvalidateCompletion(u32),
+    /// Request a fresh audit under a scoped receipt.
+    Recheck(RequestId),
+    /// Update the requested setting and its receipt, without authorizing a send.
+    ConfigureTask(RequestId, crate::acceptance::TaskSetting),
+    /// Every selected piece passed a direct audit.
+    FinishRecheck,
+    /// A drained group acquired new physical identities for missing files.
+    ReplaceMissing,
     /// Freeze an inherited execution during backup activation only.
     RestoreHold,
     /// A complete profile survey accounted for inherited and lost writers.
@@ -105,6 +120,11 @@ impl Write {
             | Self::Sharing(..)
             | Self::Restart(..)
             | Self::Retire(_)
+            | Self::Recheck(_)
+            | Self::ConfigureTask(..)
+            | Self::FinishRecheck
+            | Self::ReplaceMissing
+            | Self::InvalidateCompletion(_)
             | Self::RestoreHold
             | Self::RestoreVerified
             | Self::Select(..)
@@ -112,7 +132,7 @@ impl Write {
             | Self::SelectionRejected(..)
             | Self::ObservedPause(..)
             | Self::Release
-            | Self::Create(_)
+            | Self::Create(..)
             | Self::Pause(_)
             | Self::Resume(_)
             | Self::Remove(
@@ -143,6 +163,11 @@ impl Write {
             | Self::Sharing(..)
             | Self::Restart(..)
             | Self::Retire(_)
+            | Self::Recheck(_)
+            | Self::ConfigureTask(..)
+            | Self::FinishRecheck
+            | Self::ReplaceMissing
+            | Self::InvalidateCompletion(_)
             | Self::RestoreHold
             | Self::RestoreVerified
             | Self::Select(..)
@@ -150,7 +175,7 @@ impl Write {
             | Self::SelectionRejected(..)
             | Self::ObservedPause(..)
             | Self::Release
-            | Self::Create(_)
+            | Self::Create(..)
             | Self::Pause(_)
             | Self::Resume(_)
             | Self::Remove(

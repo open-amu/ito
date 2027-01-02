@@ -117,13 +117,13 @@ fn an_old_label_on_the_final_capture_keeps_the_fence_until_a_matching_retry() {
     let totals = trial.db.totals();
     let mut worker = host.checkpoints(&picker);
     for index in [1, 2, 6] {
-        assert_eq!(worker.recheck(fresh), Ok(false));
+        assert_eq!(worker.recheck(fresh, None), Ok(false));
         assert_eq!(picker.submitted.borrow().last(), Some(&index));
-        assert_eq!(worker.recheck(fresh), Ok(false));
+        assert_eq!(worker.recheck(fresh, None), Ok(false));
     }
     picker.mislabel_next_capture(saved.format());
     assert_eq!(
-        worker.recheck(fresh),
+        worker.recheck(fresh, None),
         Err(WorkerError::IncompatibleCheckpoint(picker.session()))
     );
     assert_eq!(trial.snapshot(), paused);
@@ -137,7 +137,7 @@ fn an_old_label_on_the_final_capture_keeps_the_fence_until_a_matching_retry() {
         worker.capture(fresh),
         Err(WorkerError::CheckpointRecheckRequired(fresh))
     );
-    assert_eq!(worker.recheck(fresh), Ok(true));
+    assert_eq!(worker.recheck(fresh, None), Ok(true));
     let sealed = host
         .store
         .checkpoint(host.history, &trial.snapshot())

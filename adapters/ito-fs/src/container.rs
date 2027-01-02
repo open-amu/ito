@@ -2,6 +2,7 @@
 //! group guard outlives every pinned file, including across subtree moves.
 
 mod payload;
+mod saved;
 
 use std::{fs::File, sync::Arc};
 
@@ -15,7 +16,10 @@ use crate::{
     guard::Guard,
     manifest::{Parents, resolve},
     object::Object,
-    os::{OpenMode, check_identity, check_private, directory, entry_exists, identity, open_file},
+    os::{
+        LeaseMode, OpenMode, check_identity, check_private, directory, entry_exists, identity,
+        open_file,
+    },
     root::Anchor,
     stamp::Stamp,
 };
@@ -26,10 +30,11 @@ pub(super) struct Container {
     object: Object,
     name: String,
     stamp: Stamp,
-    total: usize,
+    manifest: Manifest,
     guard: Guard,
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Access {
     Read,
     Write,
@@ -64,8 +69,22 @@ impl From<FileId> for Member {
 }
 
 impl Container {
-    pub(super) fn open(anchor: Arc<Anchor>, manifest: &Manifest, access: Access) -> Result<Self> {
+    // An ordinary payload descriptor or pending selection needs only the
+    // drain guard. A read group must also share the writer's exclusion lock.
+    pub(super) fn open(
+        anchor: Arc<Anchor>,
+        manifest: &Manifest,
+        writer_lock: Option<LeaseMode>,
+    ) -> Result<Self> {
         let guard = Guard::share(anchor, manifest)?;
+        Self::held(guard, manifest, writer_lock)
+    }
+
+    pub(super) fn held(
+        guard: Guard,
+        manifest: &Manifest,
+        writer_lock: Option<LeaseMode>,
+    ) -> Result<Self> {
         #[cfg(windows)]
         guard.check_paths(manifest)?;
         let root = guard.check()?;
@@ -74,18 +93,21 @@ impl Container {
         check_private(&directory, identity(root)?.device())?;
         let stamp = Stamp::container(manifest.root, &name);
         stamp.verify(&directory)?;
-        match access {
-            Access::Write => guard.lock_writer(&directory)?,
-            Access::Read => {}
+        if let Some(mode) = writer_lock {
+            guard.lock_writer(&directory, mode)?;
         }
         Ok(Self {
             object: identity(&directory)?,
             directory,
             name,
             stamp,
-            total: manifest.artifacts.len(),
+            manifest: manifest.clone(),
             guard,
         })
+    }
+
+    pub(super) fn registration(&self) -> &Arc<Anchor> {
+        self.guard.anchor()
     }
 
     pub(super) fn check(&self) -> Result<()> {
@@ -104,6 +126,13 @@ impl Container {
     // the group. It must still belong to the registered root and lease.
     pub(super) fn check_lease(&self) -> Result<()> {
         self.guard.check().map(drop)
+    }
+
+    pub(super) fn is_lease_pending(&self) -> bool {
+        matches!(
+            self.check_lease(),
+            Err(StoreFailure::Unauthorized | StoreFailure::Unavailable | StoreFailure::Busy)
+        )
     }
 
     // Only a missing child of the original root can bypass its path audit.
@@ -157,7 +186,9 @@ impl Container {
             result => result?,
         };
         let stamp = match member {
-            Member::Base(index) => Stamp::artifact(&self.name, self.total, index, artifact),
+            Member::Base(index) => {
+                Stamp::artifact(&self.name, self.manifest.artifacts.len(), index, artifact)
+            }
             Member::Payload(file_id) => Stamp::payload(&self.name, file_id, artifact),
         };
         stamp.verify(&file)?;

@@ -126,7 +126,7 @@ fn ordinary_saturation_leaves_room_for_withdrawal_but_never_expansion() {
 
     let settings = NetworkSettings::new(
         NetworkCapabilities::ALL,
-        NetworkLimits::new(8, 4096, 4096).expect("rates"),
+        NetworkLimits::new(Some(8), Some(4096), Some(4096)).expect("rates"),
     )
     .expect("settings");
     let store = store(Fault::After);

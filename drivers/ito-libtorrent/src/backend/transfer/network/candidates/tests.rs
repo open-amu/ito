@@ -28,19 +28,83 @@ fn offered(
 }
 
 #[test]
-fn newest_128_distinct_candidates_survive_and_are_offered_once_per_grant() {
+fn keeping_the_roster_does_not_repeat_accepted_dials_or_consume_pending_peers() {
     let mut list = PublicCandidates::default();
     list.install(PUBLIC, None);
-    let peers: Vec<_> = (1024..1153).map(peer).collect();
-    list.remember(sequence(1), PeerOrigin::Http, &peers[..128]);
-    list.remember(sequence(1), PeerOrigin::Http, &[peers[0], peers[128]]);
+    list.remember(sequence(1), PeerOrigin::Https, &[peer(2301)]);
+    list.remember(sequence(2), PeerOrigin::Https, &[peer(2302)]);
+    list.retain_offers(sequence(2), sequence(4));
+    list.retain_offers(sequence(4), sequence(5));
+    assert_eq!(
+        offered(&mut list, 5, NetworkCapabilities::ALL, PeerFamilies::Ipv4),
+        [peer(2301)]
+    );
+    assert!(offered(&mut list, 5, NetworkCapabilities::ALL, PeerFamilies::Ipv4).is_empty());
+    assert_eq!(
+        offered(&mut list, 6, NetworkCapabilities::ALL, PeerFamilies::Ipv4),
+        [peer(2302), peer(2301)]
+    );
+}
+
+#[test]
+fn one_origin_crosses_pages_without_replaying_a_successful_prefix() {
+    let mut list = PublicCandidates::default();
+    list.install(PUBLIC, None);
+    let peers: Vec<_> = (1024..1224).map(peer).collect();
+    for page in peers.chunks(128) {
+        list.remember(sequence(1), PeerOrigin::Pex, page);
+        list.remember(sequence(1), PeerOrigin::Dht, page);
+    }
+    let mut accepted = Vec::new();
+    let latest: Vec<_> = peers.iter().copied().rev().collect();
+    let result = list.offer(
+        sequence(2),
+        NetworkCapabilities::ALL,
+        PeerFamilies::Ipv4,
+        |source, page| {
+            assert!(matches!(source, PeerOrigin::Pex));
+            if accepted.is_empty() {
+                assert_eq!(page, &latest[..128]);
+                accepted.extend_from_slice(page);
+                Ok(PeerAdmission::Accepted)
+            } else {
+                assert_eq!(page, &latest[128..]);
+                Err(DriverError::Pending)
+            }
+        },
+    );
+    assert_eq!(result, Err(DriverError::Pending));
+    list.retain_offers(sequence(2), sequence(3));
+    list.discard_candidates(PeerOrigin::Dht);
+    accepted.extend(offered(
+        &mut list,
+        3,
+        NetworkCapabilities::ALL,
+        PeerFamilies::Ipv4,
+    ));
+    assert_eq!(accepted, latest);
+    assert!(offered(&mut list, 3, NetworkCapabilities::ALL, PeerFamilies::Ipv4).is_empty());
+    list.discard_candidates(PeerOrigin::Pex);
+    assert!(offered(&mut list, 4, NetworkCapabilities::ALL, PeerFamilies::Ipv4).is_empty());
+}
+
+#[test]
+fn newest_distinct_candidates_survive_and_are_offered_once_per_grant() {
+    let mut list = PublicCandidates::default();
+    list.install(PUBLIC, None);
+    let cap = NetworkLimits::MAX_SESSION_CONNECTIONS as usize;
+    let peers: Vec<_> = (1024..).take(cap + 1).map(peer).collect();
+    for page in peers[..cap].chunks(MAX_TRACKER_PEERS) {
+        list.remember(sequence(1), PeerOrigin::Http, page);
+    }
+    list.remember(sequence(1), PeerOrigin::Http, &[peers[0], peers[cap]]);
     let grant = |list: &mut PublicCandidates, number| {
         offered(list, number, NetworkCapabilities::ALL, PeerFamilies::Ipv4)
     };
     assert!(grant(&mut list, 1).is_empty());
     let actual = grant(&mut list, 2);
-    assert_eq!(actual.len(), 128);
-    assert_eq!(actual[..2], [peers[128], peers[0]]);
+    assert_eq!(actual.len(), cap);
+    assert_eq!(actual[..2], [peers[cap], peers[0]]);
     assert!(!actual.contains(&peers[1]));
     assert!(grant(&mut list, 2).is_empty());
     assert_eq!(grant(&mut list, 3), actual);
@@ -139,4 +203,77 @@ fn busy_retries_only_the_undelivered_batch() {
         offered(&mut list, 2, NetworkCapabilities::ALL, PeerFamilies::Dual),
         [peer(2049)]
     );
+}
+
+#[test]
+fn losing_a_dht_route_preserves_other_sources_for_the_same_address() {
+    use NetworkCapability::*;
+    for first in [true, false] {
+        let mut list = PublicCandidates::default();
+        list.install(PUBLIC, None);
+        for is_dht in [first, !first] {
+            if is_dht {
+                list.remember(sequence(1), PeerOrigin::Dht, &[peer(2048), peer(2050)]);
+            } else {
+                list.remember(sequence(1), PeerOrigin::Https, &[peer(2048)]);
+            }
+        }
+        assert_eq!(
+            offered(&mut list, 2, [HttpsTracker].into(), PeerFamilies::Ipv4),
+            [peer(2048)]
+        );
+        let both = offered(&mut list, 3, [Dht, HttpsTracker].into(), PeerFamilies::Ipv4);
+        assert_eq!(both, [peer(2048), peer(2050)]);
+        assert_eq!(
+            offered(&mut list, 4, [Dht].into(), PeerFamilies::Ipv4).len(),
+            2
+        );
+        list.discard_candidates(PeerOrigin::Dht);
+        assert_eq!(
+            offered(&mut list, 5, NetworkCapabilities::ALL, PeerFamilies::Ipv4),
+            [peer(2048)]
+        );
+        assert!(offered(&mut list, 6, [Dht].into(), PeerFamilies::Ipv4).is_empty());
+    }
+}
+
+#[test]
+fn a_replacement_grant_reoffers_shared_addresses_under_a_surviving_origin() {
+    use NetworkCapability::*;
+    for closed in [false, true] {
+        let mut list = PublicCandidates::default();
+        list.install(PUBLIC, None);
+        list.remember(
+            sequence(1),
+            PeerOrigin::Dht,
+            &[peer(2048), peer(2049), peer(2050)],
+        );
+        list.remember(sequence(1), PeerOrigin::Pex, &[peer(2049)]);
+        list.remember(sequence(1), PeerOrigin::Http, &[peer(2050)]);
+        if closed {
+            list.discard_candidates(PeerOrigin::Dht);
+        }
+        list.install(PUBLIC, None);
+        let mut wire = Vec::new();
+        let caps = [Dht, Pex, HttpTracker].into();
+        list.offer(sequence(2), caps, PeerFamilies::Ipv4, |origin, batch| {
+            wire.extend(batch.iter().map(|peer| (*peer, capability(origin))));
+            Ok(PeerAdmission::Accepted)
+        })
+        .expect("reactivated");
+        assert!(offered(&mut list, 2, caps, PeerFamilies::Ipv4).is_empty());
+        assert_eq!(wire.len(), if closed { 2 } else { 3 });
+        // The native roster sees one offer per address on a new grant.
+        // Losing DHT must never retract an address also known through PEX.
+        list.discard_candidates(PeerOrigin::Dht);
+        wire.retain(|(_, origin)| *origin != Some(Dht));
+        assert_eq!(
+            wire,
+            [(peer(2050), Some(HttpTracker)), (peer(2049), Some(Pex))]
+        );
+        assert_eq!(
+            offered(&mut list, 3, caps, PeerFamilies::Ipv4),
+            [peer(2050), peer(2049)]
+        );
+    }
 }

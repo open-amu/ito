@@ -26,6 +26,12 @@ pub enum WriteAuthority {
     Restart,
     /// Drained group and the old writer's verified shutdown or exit.
     Retirement,
+    /// Revalidated direct grant for a piece of the original selected file.
+    Playback,
+    /// Successful audit under the current owner's grant.
+    DirectRecheck,
+    /// Exclusive drain and a newly pinned set of physical files.
+    Replacement,
     /// The transaction activating a backup under a fresh store epoch.
     BackupActivation,
     /// Independent verification of the entire restored profile.
@@ -41,7 +47,8 @@ impl Write {
         use WriteAuthority as A;
 
         match self {
-            Self::Create(_)
+            Self::Create(..)
+            | Self::ConfigureTask(..)
             | Self::Select(..)
             | Self::Pause(_)
             | Self::Resume(_)
@@ -78,6 +85,10 @@ impl Write {
             Self::Sharing(..) => authority == A::Sharing,
             Self::Restart(..) => authority == A::Restart,
             Self::Retire(_) => authority == A::Retirement,
+            Self::InvalidateCompletion(_) => authority == A::Playback,
+            Self::Recheck(_) => authority == A::Acceptance,
+            Self::FinishRecheck => authority == A::DirectRecheck,
+            Self::ReplaceMissing => authority == A::Replacement,
             Self::RestoreHold => authority == A::BackupActivation,
             Self::RestoreVerified => authority == A::RestoreSurvey,
             Self::Release => authority == A::Release,

@@ -53,7 +53,7 @@ fn a_pending_recheck_leaves_room_for_another_task_on_the_same_scheduler() {
     let fresh = restart::handoff(&trial, &picker);
     let paused = trial.snapshot();
     let mut first = host.checkpoints(&picker);
-    assert_eq!(first.recheck(fresh), Ok(false));
+    assert_eq!(first.recheck(fresh, None), Ok(false));
     let held = host.scheduler.usage().expect("pending permit");
     assert_eq!(held.messages, 1);
     assert!(held.bytes > 0);
@@ -89,7 +89,7 @@ fn a_pending_recheck_leaves_room_for_another_task_on_the_same_scheduler() {
     assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
     let mut resumed = host.checkpoints(&picker);
     for done in [false, false, false, true] {
-        assert_eq!(resumed.recheck(fresh), Ok(done));
+        assert_eq!(resumed.recheck(fresh, None), Ok(done));
     }
     assert_eq!(&*picker.submitted.borrow(), &[2, 6]);
     assert!(!trial.snapshot().rechecking());

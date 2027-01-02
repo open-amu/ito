@@ -6,9 +6,12 @@ members = [
     "crates/ito-runtime",
     "crates/ito-profile",
     "adapters/ito-credentials",
+    "adapters/ito-ffi",
+    "adapters/ito-uniffi",
     "adapters/ito-tracker",
     "adapters/ito-sqlite",
     "adapters/ito-fs",
+    "adapters/ito-network-sys",
     "adapters/ito-process-sys",
     "adapters/ito-volume-sys",
     "adapters/ito-winfs-sys",
@@ -28,6 +31,9 @@ publish = false
 
 [workspace.dependencies]
 ito-credentials = { path = "adapters/ito-credentials" }
+ito-profile = { path = "crates/ito-profile" }
+ito-uniffi = { path = "adapters/ito-uniffi" }
+uniffi = { version = "=0.33.0", default-features = false }
 ito-fs = { path = "adapters/ito-fs" }
 ito-sqlite = { path = "adapters/ito-sqlite" }
 ito-tracker = { path = "adapters/ito-tracker" }
@@ -38,6 +44,7 @@ ito-ports = { path = "crates/ito-ports" }
 ito-engine = { path = "crates/ito-engine" }
 ito-runtime = { path = "crates/ito-runtime" }
 ito-process-sys = { path = "adapters/ito-process-sys" }
+ito-network-sys = { path = "adapters/ito-network-sys" }
 ito-volume-sys = { path = "adapters/ito-volume-sys" }
 ito-winfs-sys = { path = "adapters/ito-winfs-sys" }
 ito-wintrust-sys = { path = "adapters/ito-wintrust-sys" }
@@ -62,6 +69,8 @@ rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
 jni = { version = "0.22.4", default-features = false }
 rustix = { version = "1.1.6", features = ["fs", "process"] }
 unicode-normalization = "0.1"
+encoding_rs = "0.8.44"
+chardetng = "1.0.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

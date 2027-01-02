@@ -7,6 +7,7 @@ mod control;
 mod ledger;
 mod limits;
 mod metainfo;
+pub use metainfo::MetainfoAdmission;
 mod permit;
 mod playback;
 mod shutdown;
@@ -15,6 +16,7 @@ pub use playback::PLAYBACK_BYTES;
 pub(crate) use playback::{Registration, Reservation};
 pub(crate) use shutdown::ShutdownBudget;
 pub(crate) use tracker::Due;
+pub use tracker::TrackerTiming;
 
 #[cfg(test)]
 mod tests;
@@ -36,7 +38,7 @@ pub use crate::service::{Queued, Reply};
 use control::{CONTROL_BYTES, MAX_CONTROL_BYTES};
 use ledger::{Lane, Ledger};
 pub use limits::{Capacity, Limits};
-pub(crate) use permit::Permit;
+pub(crate) use permit::{DrainSlot, ExportSlot, Permit};
 
 const REQUEST_BYTES: usize = size_of::<Request>() + size_of::<Result<Receipt, ServiceError>>();
 /// Shared by every endpoint and worker for one open profile. Acquisition
@@ -51,7 +53,6 @@ struct Shared {
     ledger: Mutex<Ledger>,
     drained: Condvar,
     metainfo: std::sync::atomic::AtomicUsize,
-    file_drain: AtomicBool,
     retiring: AtomicBool,
     media: Mutex<playback::Media>,
     cadence: Mutex<cadence::Cadence>,
@@ -72,7 +73,7 @@ impl Scheduler {
     }
 
     /// Outstanding messages and ordinary/urgent bytes. Metainfo has a
-    /// separate 4 MiB profile budget and never consumes the urgent reserve.
+    /// separate 100 MiB profile budget and never consumes the urgent reserve.
     pub fn usage(&self) -> Result<Capacity, StoreFailure> {
         Ok(self.ledger()?.used())
     }
@@ -99,14 +100,27 @@ impl Scheduler {
         request: &Request,
         extra_bytes: usize,
     ) -> Result<Permit, StoreFailure> {
+        // The queue and its retries share the same Arc. Account for the
+        // operand once, including the canonical prefix on a reset.
+        let operand = match &request.command {
+            Command::ConfigureTask(edit) => match &edit.setting {
+                ito_ports::acceptance::TaskSetting::Files { first, .. } => first.bytes().len(),
+                _ => 0,
+            },
+            _ => 0,
+        };
         let bytes = REQUEST_BYTES
             .checked_add(extra_bytes)
+            .and_then(|n| n.checked_add(operand))
             .ok_or(StoreFailure::OutOfRange)?;
         match request.command {
             Command::Remove(_) => self.urgent(bytes),
-            Command::Create(_) | Command::Pause(_) | Command::Resume(_) | Command::Select(_) => {
-                self.ordinary(bytes)
-            }
+            Command::Create(_)
+            | Command::ConfigureTask(_)
+            | Command::Pause(_)
+            | Command::Recheck(_)
+            | Command::Resume(_)
+            | Command::Select(_) => self.ordinary(bytes),
         }
     }
 
@@ -130,6 +144,29 @@ impl Scheduler {
 
     pub(crate) fn seal(&self) -> Result<(), StoreFailure> {
         self.ledger()?.sealed = true;
+        self.0.drained.notify_all();
+        Ok(())
+    }
+
+    // No permit or admission crosses this wait. The ledger protects both
+    // the first check and arming the wake, even if a return won the race.
+    pub(crate) fn wait_for_file_drain(&self, delay: Duration) -> Result<(), StoreFailure> {
+        self.wait_for_workspace(self.ledger()?, delay)
+    }
+
+    fn wait_for_workspace(
+        &self,
+        ledger: MutexGuard<'_, Ledger>,
+        delay: Duration,
+    ) -> Result<(), StoreFailure> {
+        let (ledger, _) = self
+            .0
+            .drained
+            .wait_timeout_while(ledger, delay, |ledger| ledger.file_drain && !ledger.sealed)
+            .map_err(|_| StoreFailure::Closed)?;
+        if ledger.sealed {
+            return Err(StoreFailure::Closed);
+        }
         Ok(())
     }
 

@@ -2,6 +2,10 @@
 //! Never recreate it on lookup. Deleting a payload cannot conceal an open
 //! descriptor, and draining never requires opening an untrusted replacement.
 
+#[cfg(all(test, unix))]
+pub(crate) mod children;
+mod replacement;
+
 use std::{fs::File, sync::Arc};
 
 use ito_ports::{files::Manifest, store::StoreFailure};
@@ -47,6 +51,16 @@ fn record(file: &File, manifest: &Manifest) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn check_record(lock: &mut File, manifest: &Manifest) -> Result<()> {
+    let expected = record(lock, manifest)?;
+    let mut actual = vec![0; expected.len()];
+    os::read_record(lock, &mut actual)?;
+    if actual != expected || u64::try_from(expected.len()) != Ok(os::record_length(lock)?) {
+        return Err(StoreFailure::Unauthorized);
+    }
+    Ok(())
+}
+
 pub(super) fn create(root: &File, manifest: &Manifest) -> Result<()> {
     let mut file = create_file(root, &name(&manifest.name()))?;
     let bytes = record(&file, manifest)?;
@@ -60,6 +74,8 @@ pub(super) struct Guard {
     object: Object,
     name: String,
     anchor: Arc<Anchor>,
+    #[cfg(all(test, unix))]
+    _pins: children::Pins,
 }
 
 impl Guard {
@@ -75,26 +91,25 @@ impl Guard {
         let name = name(&manifest.name());
         #[cfg(windows)]
         anchor.check_lease(&name)?;
+        #[cfg(all(test, unix))]
+        let pins = children::Pins::enter();
         let mut lock = open_file(lease_root(&anchor)?, &name, OpenMode::Read)?;
         lock_lease(&lock, mode)?;
-        let expected = record(&lock, manifest)?;
-        let mut actual = vec![0; expected.len()];
-        os::read_record(&mut lock, &mut actual)?;
-        if actual != expected || u64::try_from(expected.len()) != Ok(os::record_length(&lock)?) {
-            return Err(StoreFailure::Unauthorized);
-        }
+        check_record(&mut lock, manifest)?;
         let guard = Self {
             object: identity(&lock)?,
             lock,
             name,
             anchor,
+            #[cfg(all(test, unix))]
+            _pins: pins,
         };
         guard.check_lock(lease_root(&guard.anchor)?)?;
         Ok(guard)
     }
 
-    pub(super) fn lock_writer(&self, directory: &File) -> Result<()> {
-        lock_writer(directory, &self.lock)
+    pub(super) fn lock_writer(&self, directory: &File, mode: LeaseMode) -> Result<()> {
+        lock_writer(directory, &self.lock, mode)
     }
 
     // A relocated root can make a target too long to open. Draining
@@ -107,15 +122,20 @@ impl Guard {
         Ok(())
     }
 
+    pub(super) fn anchor(&self) -> &Arc<Anchor> {
+        &self.anchor
+    }
+
     pub(super) fn check(&self) -> Result<&File> {
         let root = self.anchor.verified_root()?;
         self.check_lock(root)?;
         Ok(root)
     }
 
-    fn check_lock(&self, root: &File) -> Result<()> {
+    fn check_lock(&self, root: &File) -> Result<File> {
         let current = open_file(root, &self.name, OpenMode::Read)?;
-        check_identity(&current, self.object)
+        check_identity(&current, self.object)?;
+        Ok(current)
     }
 }
 
@@ -154,14 +174,25 @@ impl PayloadGuard {
 /// Closing or dropping the proof cancels exclusion without touching data.
 #[must_use]
 pub struct Drain {
-    _guard: Guard,
+    guard: Guard,
 }
 
 impl Drain {
     pub(super) fn open(anchor: Arc<Anchor>, manifest: &Manifest) -> Result<Self> {
         Ok(Self {
-            _guard: Guard::acquire(anchor, manifest, LeaseMode::Exclusive)?,
+            guard: Guard::acquire(anchor, manifest, LeaseMode::Exclusive)?,
         })
+    }
+
+    // A live drain from another registration, or the right container with
+    // different membership, cannot confer custody for irreversible work.
+    pub(super) fn check(&self, anchor: &Anchor, base: &Manifest) -> Result<()> {
+        validate(base)?;
+        if !std::ptr::eq(self.guard.anchor().as_ref(), anchor) || anchor.token() != base.root {
+            return Err(StoreFailure::Unauthorized);
+        }
+        let root = lease_root(anchor)?;
+        check_record(&mut self.guard.check_lock(root)?, base)
     }
 
     /// Release the drain lock without deleting any file.

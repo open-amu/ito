@@ -9,7 +9,7 @@ use std::{
 
 // The isolated runner serializes contracts and exposes only loopback.
 // Inspect all active opens, including failed attempts on unknown ports.
-pub(super) fn outbound() -> (u64, u64) {
+pub(in crate::wan) fn outbound() -> (u64, u64) {
     let counters = std::fs::read_to_string("/proc/net/snmp").expect("namespace counters");
     let counter = |protocol: &str, field: &str| {
         let mut rows = counters.lines().filter(|line| line.starts_with(protocol));
@@ -87,14 +87,18 @@ impl Tracker {
     }
 
     pub(super) fn answer(&self, seed: &Peer) -> [u8; 20] {
+        self.answer_port(seed.port())
+    }
+
+    pub(super) fn answer_port(&self, port: u16) -> [u8; 20] {
         let request = poll("managed tracker request", || self.request(true));
-        Self::respond(seed, request, b"d8:intervali30e5:peers6:".to_vec())
+        Self::respond(port, request, b"d8:intervali30e5:peers6:".to_vec())
     }
 
     pub(super) fn start_long(&self, seed: &Peer, minimum: u32) -> [u8; 20] {
         let request = poll("initial tracker request", || self.request(true));
         let timing = format!("d8:intervali1800e12:min intervali{minimum}e5:peers6:");
-        Self::respond(seed, request, timing.into_bytes())
+        Self::respond(seed.port(), request, timing.into_bytes())
     }
 
     pub(super) fn update(&self, seed: &Peer) -> [u8; 20] {
@@ -103,16 +107,16 @@ impl Tracker {
             assert!(begin.elapsed() < WAIT, "missing tracker request");
             self.request(false)
         });
-        Self::respond(seed, request, b"d8:intervali1800e5:peers6:".to_vec())
+        Self::respond(seed.port(), request, b"d8:intervali1800e5:peers6:".to_vec())
     }
 
     fn respond(
-        seed: &Peer,
+        port: u16,
         (mut socket, announced): (TcpStream, [u8; 20]),
         mut body: Vec<u8>,
     ) -> [u8; 20] {
         body.extend([11, 0, 0, 1]);
-        body.extend(seed.port().to_be_bytes());
+        body.extend(port.to_be_bytes());
         body.push(b'e');
         write!(
             socket,

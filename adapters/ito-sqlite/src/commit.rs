@@ -1,6 +1,7 @@
 //! Transactional acceptance and projection changes. User command planning stays outside the writer.
 
 mod acceptance;
+mod add;
 #[cfg(test)]
 pub(crate) use acceptance::bound_task;
 mod admission;
@@ -8,7 +9,10 @@ mod allocation;
 mod checked;
 mod event;
 mod host;
+pub(crate) mod invalidation;
 mod receipt;
+mod recheck;
+pub(crate) use recheck::finish_recheck;
 mod window;
 
 use std::sync::Arc;
@@ -26,7 +30,8 @@ use rusqlite::Connection;
 use crate::{Result, SqliteStore, StoreError, authority, files, sources::SourceMode};
 
 pub(crate) use acceptance::{
-    ManagedFiles, accept_selection, accept_with_files, prepare_create, prepare_selection,
+    ManagedFiles, accept_deletion, accept_selection, accept_trackers, accept_with_files,
+    prepare_create, prepare_selection, prepare_trackers,
 };
 pub(crate) use checked::CheckedWrite;
 pub(crate) use host::{
@@ -36,6 +41,9 @@ pub(crate) use host::{
 
 impl AcceptanceStore for SqliteStore {
     fn prepare(&self, request: Request) -> std::result::Result<Admission, StoreFailure> {
+        if request.command.requires_attachment() {
+            return Err(StoreFailure::InvalidPlan);
+        }
         match request.command {
             Command::Create(_) => {
                 // Only the writer reserves identifiers. No read snapshot or
@@ -53,7 +61,11 @@ impl AcceptanceStore for SqliteStore {
                     )
                 })
             }
-            Command::Pause(_) | Command::Resume(_) | Command::Remove(_) => {
+            Command::Pause(_)
+            | Command::ConfigureTask(_)
+            | Command::Recheck(_)
+            | Command::Resume(_)
+            | Command::Remove(_) => {
                 self.read(|db| admission::prepare(db, self.clock.as_ref(), request))
             }
             Command::Select(_) => return Err(StoreFailure::InvalidPlan),
@@ -67,9 +79,16 @@ impl AcceptanceStore for SqliteStore {
         plan: CommitPlan,
     ) -> std::result::Result<Receipt, StoreFailure> {
         let clock = Arc::clone(&self.clock);
+        if request.command.requires_attachment() {
+            return Err(StoreFailure::InvalidPlan);
+        }
         let urgent = match request.command {
             Command::Remove(_) => true,
-            Command::Create(_) | Command::Pause(_) | Command::Resume(_) => false,
+            Command::Create(_)
+            | Command::Pause(_)
+            | Command::ConfigureTask(_)
+            | Command::Recheck(_)
+            | Command::Resume(_) => false,
             Command::Select(_) => return Err(StoreFailure::InvalidPlan),
         };
         self.writer

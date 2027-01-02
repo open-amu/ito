@@ -21,13 +21,13 @@ fn handoff(format: &str, expected: &[u32]) {
         // Reconstruct the worker both during a pending submission and
         // after completion. The cursor belongs to this writer only.
         for _ in 0..2 {
-            assert_eq!(host.checkpoints(&picker).recheck(fresh), Ok(false));
+            assert_eq!(host.checkpoints(&picker).recheck(fresh, None), Ok(false));
             assert_eq!(trial.snapshot(), paused);
             assert_eq!(host.scheduler.usage(), Ok(Capacity::default()));
         }
         assert_eq!(picker.submitted.borrow().last(), Some(&index));
     }
-    assert_eq!(host.checkpoints(&picker).recheck(fresh), Ok(true));
+    assert_eq!(host.checkpoints(&picker).recheck(fresh, None), Ok(true));
     let complete = trial.snapshot();
     assert!(!complete.rechecking());
     assert_eq!(complete.revision().get(), paused.revision().get() + 1);
@@ -59,7 +59,7 @@ fn handoff(format: &str, expected: &[u32]) {
             true
         ]
     );
-    assert_eq!(host.checkpoints(&picker).recheck(fresh), Ok(true));
+    assert_eq!(host.checkpoints(&picker).recheck(fresh, None), Ok(true));
     assert_eq!(host.checkpoints(&picker).capture(fresh), Ok(sealed));
     assert_eq!(trial.snapshot(), complete);
     assert_eq!(&*picker.submitted.borrow(), expected);

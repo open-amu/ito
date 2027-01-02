@@ -56,7 +56,7 @@ fn a_new_selection_keeps_the_far_tail_and_zero_gap_across_reopen() {
     let directory = temp.path().join(group.name());
     let selected = FileId::new(9).expect("file");
     let files = root
-        .prepare_payloads(&group, &[selected])
+        .prepare_payloads(&group, &[selected], None)
         .expect("selection");
     assert!(sparse(&directory.join(&files[0].artifact.target.path)));
     let mut writer = root.write_handle(&group).expect("base stamps");

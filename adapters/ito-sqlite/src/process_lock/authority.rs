@@ -1,6 +1,9 @@
 //! Registration precedes every managed writer grant. A weak reference lets
 //! the store observe the owner without taking over the process lock.
 
+mod review;
+pub use review::{ExitReview, HolderStart};
+
 use super::{Owner, ProcessLock, Store};
 use crate::{Result, SqliteStore, StoreError};
 use ito_domain::Session;
@@ -29,6 +32,12 @@ impl Authority {
         let gate = self.held.upgrade().ok_or(StoreError::Closed)?;
         let mut held = gate.lock().map_err(|_| StoreError::Closed)?;
         action(held.as_mut().ok_or(StoreError::Closed)?)
+    }
+
+    // Observe the bounded set before reading a seal. This can qualify
+    // historical totals but cannot prove ownership for an external action.
+    pub(crate) fn registrations(&self) -> Result<Vec<Session>> {
+        self.with_owner(|owner| Ok(owner.active.clone()))
     }
 
     pub(crate) fn certified(&self) {

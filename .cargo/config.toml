@@ -1,0 +1,4 @@
+# Both workspaces replay the complete schema on every test volume. Optimize
+# the bundled SQL interpreter while retaining the normal debug checks.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2

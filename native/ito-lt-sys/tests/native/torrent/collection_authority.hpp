@@ -33,6 +33,10 @@ inline void even_rejected_mutations_invalidate_the_previous_readback()
     changed(load(s, metadata()), ITO_LT_INVALID, "load");
     changed(ito_lt_torrent_load_magnet(s, data, 3), ITO_LT_INVALID, "magnet");
     changed(ito_lt_torrent_select(s, &test.enabled, 1), ITO_LT_INVALID, "select");
+    changed(ito_lt_torrent_prefer_files(s, nullptr, 1), ITO_LT_INVALID, "invalid preference");
+    changed(ito_lt_torrent_prefer_files(s, &test.enabled, 1), ITO_LT_OK, "preference");
+    verify(ito_lt_torrent_inspect_preferences(s, &test.enabled, 1, &value) == ITO_LT_OK
+           && value == 1 && test.collect(), "inspection changed playback authority");
     changed(ito_lt_torrent_pause(s, 0), ITO_LT_OK, "resume");
     changed(ito_lt_torrent_pause(s, 2), ITO_LT_INVALID, "invalid motion");
     changed(ito_lt_torrent_select(s, nullptr, 1), ITO_LT_INVALID, "invalid selection");
@@ -50,6 +54,7 @@ inline void even_rejected_mutations_invalidate_the_previous_readback()
     changed(ito_lt_torrent_listen_route(s, 1, 16, 16, 1, listener), ITO_LT_INVALID, "listener");
     ito_lt_endpoint peer{4, {192, 168, 1, 2}, 6881};
     changed(ito_lt_torrent_connect_peers(s, 32, &peer, 1), ITO_LT_INVALID, "peers");
+    changed(ito_lt_torrent_discard_candidates(s, 8), ITO_LT_INVALID, "withdraw candidates");
     ito_pex_page page{};
     changed(ito_lt_torrent_poll_pex(s, &page), ITO_LT_INVALID, "PEX");
     // Exercise the post-readback capacity check with the single-file
@@ -58,6 +63,9 @@ inline void even_rejected_mutations_invalidate_the_previous_readback()
         ito_lt_snapshot snapshot{};
         return owner.inspect(snapshot, &test.slot, 0);
     }), ITO_LT_INVALID, "undersized layout");
+    ito_lt_snapshot count{};
+    changed(ito_lt_torrent_inspect(s, &count, nullptr, 0), ITO_LT_OK, "count kept authority");
+    verify(count.file_count == 1 && !count.checked && !count.priorities, "count disclosed evidence");
     // The count query has no readback. The copy and paused queries do.
     uint8_t candidate = 0;
     verify(ito_lt_torrent_capture(s, nullptr, 0, &value) == ITO_LT_OK && value == 1 && !test.collect()
@@ -76,7 +84,9 @@ inline void neutral_queries_preserve_readback_and_only_a_fence_releases_statisti
     ito_lt_route route{};
     ito_lt_identity identity{};
     ito_lt_swarm swarm{};
+    ito_lt_connected_peers peers{};
     verify(test.have() && ito_lt_torrent_inspect_transport(s, &transport) == ITO_LT_OK
+           && ito_lt_torrent_connected_peers(s, &peers) == ITO_LT_INVALID
            && ito_lt_torrent_inspect_route(s, &route) == ITO_LT_INVALID
            && ito_lt_torrent_tracker_identity(s, &identity) == ITO_LT_INVALID
            && ito_lt_torrent_swarm(s, &swarm) == ITO_LT_INVALID && test.collect(),

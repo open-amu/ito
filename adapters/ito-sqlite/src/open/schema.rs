@@ -1,9 +1,10 @@
 //! Validate a durable format before opening it and publish upgrades atomically.
 
 mod catalog;
+mod definitions;
 mod hooks;
 
-use rusqlite::{Connection, OptionalExtension, Transaction};
+use rusqlite::{Connection, Transaction};
 
 use super::{OpenMode, activate_backup};
 use crate::{Result, StoreError};
@@ -58,29 +59,22 @@ pub(super) fn preflight(db: &Connection, mode: OpenMode) -> Result<i32> {
     Ok(schema_version)
 }
 
-// A version number alone cannot establish that a required index, CHECK or
-// trigger is still present. Compare the persisted objects to the frozen DDL,
-// ignoring additional objects and differences in checkout line endings.
 pub(super) fn check_objects(db: &Connection, schema_version: i32) -> Result<()> {
-    let reference = catalog::reference(schema_version)?;
-    let mut expected = reference.prepare(
-        "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
-    )?;
-    let mut rows = expected.query([])?;
-    let mut current = db.prepare("SELECT sql FROM sqlite_schema WHERE type = ?1 AND name = ?2")?;
-    while let Some(row) = rows.next()? {
-        let kind: String = row.get(0)?;
-        let name: String = row.get(1)?;
-        let definition: String = row.get(2)?;
-        let actual: String = current
-            .query_row([kind, name], |r| r.get(0))
-            .optional()?
-            .ok_or(StoreError::UnsupportedFormat)?;
-        if actual.replace("\r\n", "\n") != definition.replace("\r\n", "\n") {
-            return Err(StoreError::UnsupportedFormat);
-        }
-    }
+    definitions::check(db, schema_version, |_, _| true)?;
     catalog::validate(db, schema_version)
+}
+
+// A veto only needs the tables read by check_claimed_roots. An unrelated
+// missing trigger or application marker must not hide a later claim.
+// This check can never authorize activation or a restore inventory.
+pub(super) fn check_claim_tables(db: &Connection) -> Result<()> {
+    let version: i32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if !(1..=CURRENT).contains(&version) {
+        return Err(StoreError::UnsupportedFormat);
+    }
+    definitions::check(db, version, |kind, name| {
+        kind == "table" && matches!(name, "claims" | "executions" | "tasks" | "file_manifests")
+    })
 }
 
 pub(crate) fn activate(db: &Transaction<'_>, mode: OpenMode, schema_version: i32) -> Result<()> {

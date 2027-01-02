@@ -9,7 +9,7 @@ fn a_refused_choice_cannot_erase_the_layout_across_retirement() {
     let (db, root, first) = kill_legacy(test, true);
     let profile = reopen(&db.path(), root.path());
     let client = client(&profile);
-    let accepted = verify_receipt(&client, &first);
+    let accepted = verify_receipt(&db, &client, &first);
     let task = accepted.task;
     if !crash::temp_exit_proof() {
         eventually(|| {
@@ -30,35 +30,51 @@ fn a_refused_choice_cannot_erase_the_layout_across_retirement() {
     assert_eq!(blocked.creation, CreationStage::Ready);
     assert_ne!(active_execution(&db.path(), task), first.writer);
     assert!(blocked.latest_selection.is_none());
+    assert_eq!(
+        profile.shutdown(Duration::from_secs(20)),
+        Ok(ShutdownState::Clean)
+    );
     let before = db.totals();
     for count in [1, 3] {
         let (wrong, _) =
             Metainfo::extract(&crate::admission::metadata(count)).expect("other layout");
         assert_eq!(
-            client.supply_metainfo(task, &wrong),
+            attach(&db, root.path(), task, &wrong),
             Err(ProfileError::Storage(StoreFailure::StalePlan))
         );
     }
-    assert_eq!(client.task_view(task).expect("unchanged").record, blocked);
+    let profile = reopen(&db.path(), root.path());
+    assert_eq!(
+        super::client(&profile)
+            .task_view(task)
+            .expect("unchanged")
+            .record,
+        blocked
+    );
+    assert_eq!(
+        profile.shutdown(Duration::from_secs(20)),
+        Ok(ShutdownState::Clean)
+    );
     assert_eq!(db.totals(), before);
     let (info, _) = Metainfo::extract(&pieces::metadata()).expect("original layout");
-    client
-        .supply_metainfo(task, &info)
-        .expect("matching layout");
-    assert_eq!(
-        client.layout(task).expect("old layout").manifest_id().get(),
-        71
-    );
+    attach(&db, root.path(), task, &info).expect("matching layout");
+    let profile = reopen(&db.path(), root.path());
+    let client = super::client(&profile);
     let selected = client
-        .select(request(&client), task, accepted.control_version, &[file(2)])
+        .select(task, Some(accepted.control_version), &[file(2)])
         .expect("new choice on the old layout");
+    let choice = client
+        .task_view(task)
+        .expect("chosen")
+        .record
+        .selection
+        .expect("effective");
+    assert_eq!(choice.key().manifest_id.get(), 71);
     eventually(|| {
         client.task_view(task).expect("status").status.activity
             == Activity::Blocked(TaskBlocker::MetainfoUnconfirmed)
     });
-    client
-        .remove(request(&client), task, selected.control_version)
-        .expect("remove");
+    client.remove(task, Some(selected)).expect("remove");
     eventually(|| client.task_view(task).expect("tombstone").record.released);
     assert_eq!(db.totals().claims, 0);
     assert_eq!(

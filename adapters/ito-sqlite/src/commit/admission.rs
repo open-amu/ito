@@ -16,19 +16,42 @@ pub(super) enum Decision {
     Fresh(window::Valid),
 }
 
-pub(super) fn check(db: &Connection, clock: &dyn Clock, request: Request) -> Result<Decision> {
+pub(super) fn check(
+    db: &Connection,
+    clock: &dyn Clock,
+    request: Request,
+    deleting: bool,
+) -> Result<Decision> {
     let scope = request.scope;
     authority::check(db, scope)?;
+    if deleting {
+        let Command::Remove(command) = request.command else {
+            return Err(StoreError::InvalidPlan);
+        };
+        if !authority::owns(db, scope, command.task)? {
+            return Err(StoreError::Unauthorized);
+        }
+    }
     if request.window.history != scope.history() {
         return Err(StoreError::WrongEpoch);
     }
-    if let Some(receipt) = receipt::lookup(db, scope, request.command.id(), Some(request))? {
+    if let Some(receipt) = receipt::lookup(
+        db,
+        scope,
+        request.command.id(),
+        Some((request.clone(), deleting)),
+    )? {
         return Ok(Decision::Replay(receipt));
     }
-    let window = window::check(db, clock, request)?;
+    let window = window::check(db, clock, request.clone())?;
     match request.command {
         Command::Create(_) => quota::check_claim(db, scope.principal)?,
-        Command::Pause(_) | Command::Resume(_) | Command::Remove(_) | Command::Select(_) => {}
+        Command::Pause(_)
+        | Command::ConfigureTask(_)
+        | Command::Recheck(_)
+        | Command::Resume(_)
+        | Command::Remove(_)
+        | Command::Select(_) => {}
     }
     Ok(Decision::Fresh(window))
 }
@@ -41,7 +64,7 @@ pub(super) fn visible(db: &Connection, scope: Scope, task: TaskId) -> Result<Opt
 }
 
 pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Result<Admission> {
-    let window = match check(db, clock, input)? {
+    let window = match check(db, clock, input.clone(), false)? {
         Decision::Replay(receipt) => return Ok(Admission::Replay(receipt)),
         Decision::Fresh(window) => window,
     };
@@ -61,6 +84,8 @@ pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Res
                 claim,
             })
         }
+        Command::ConfigureTask(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
+        Command::Recheck(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Pause(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Resume(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
         Command::Select(c) => Ok(Admission::Intent(visible(db, input.scope, c.task)?)),
@@ -70,12 +95,18 @@ pub(super) fn prepare(db: &Connection, clock: &dyn Clock, input: Request) -> Res
 
 pub(super) fn verify(db: &Connection, input: Request, plan: &CommitPlan) -> Result<()> {
     let next = plan.next();
-    let (target, version, request) = match (input.command, plan.write()) {
-        (Command::Create(c), Write::Create(id))
+    let (target, version, request) = match (input.command.clone(), plan.write()) {
+        (Command::Create(c), Write::Create(id, _))
             if c.request == *id && c.download == next.download() =>
         {
             return allocation::consume(db, input, next);
         }
+        (Command::ConfigureTask(c), Write::ConfigureTask(id, setting))
+            if c.setting == *setting && setting.check(c.task).is_ok() =>
+        {
+            (c.task, c.expected, *id)
+        }
+        (Command::Recheck(c), Write::Recheck(request)) => (c.task, c.expected, *request),
         (Command::Pause(c), Write::Pause(id)) => (c.task, c.expected, *id),
         (Command::Resume(c), Write::Resume(id)) => (c.task, c.expected, *id),
         (Command::Select(c), Write::Select(id, _)) => (c.task, c.expected, *id),

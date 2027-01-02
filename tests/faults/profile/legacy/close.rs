@@ -17,20 +17,17 @@ const UNANSWERED: &str =
 fn old_writers(database: &Path, path: &Path, unanswered: bool) -> ! {
     let (store, lock) = ProcessLock::create(database, SystemClock).expect("create");
     let host = Host::from_store(store);
-    let root = Root::register(path, host.history.profile).expect("root");
-    let files = ito_runtime::Files::per_task(
-        &*host.store,
-        host.history,
-        &root,
-        &host.scheduler,
-        &SystemClock,
-    );
+    let root = Root::register_downloads(path, host.history.profile).expect("root");
+    let files = ito_runtime::Files::per_task(&*host.store, host.history, &root, &host.scheduler);
     for number in 1..=9 {
         let creator = host.client(1);
-        let key = ProfileRequest::from_window(creator.window).expect("request");
         let receipt = files
             .create(
-                creator.create(key.request_id().get(), number, number),
+                creator.create(
+                    creator.window.request_id().expect("request").get(),
+                    number,
+                    number,
+                ),
                 &managed::boundary_targets(),
             )
             .expect("old admission");
@@ -41,7 +38,8 @@ fn old_writers(database: &Path, path: &Path, unanswered: bool) -> ! {
             execution: owner,
             number: Attempt::new(1).expect("first"),
         };
-        let plan = ito_engine::plan_dispatch(&task, attempt, Claim::held_by(&task)).expect("plan");
+        let plan =
+            ito_engine::plan_dispatch(&task, attempt, Claim::held_by(&task), None).expect("plan");
         let manifest = host
             .store
             .manifest(host.history, receipt.task)
@@ -93,7 +91,7 @@ fn close_with_ninth(test: &str, unanswered: bool) {
     assert_eq!(before.claims, 9);
     // Hold every group lock across close admission. The coordinator
     // cannot recycle any of the first eight slots until we allow it.
-    let guards: Vec<_> = fs::read_dir(root.path())
+    let guards: Vec<_> = fs::read_dir(root.path().join(".ito"))
         .expect("groups")
         .map(|entry| entry.expect("entry"))
         .filter(|entry| {
@@ -147,7 +145,7 @@ fn close_with_ninth(test: &str, unanswered: bool) {
     assert_eq!(after.effects, before.effects + 9);
     let next = reopen(&db.path(), root.path());
     let app = client(&next);
-    verify_receipt(&app, &last);
+    verify_receipt(&db, &app, &last);
     let current = app.task_view(last.task).expect("retired").record;
     assert_eq!(current.creation, CreationStage::Ready);
     assert_ne!(active_execution(&db.path(), last.task), last.writer);
@@ -187,7 +185,7 @@ fn immediate_close_after_a_kill_requires_the_original_exit_proof() {
         assert_eq!(result, Ok(ShutdownState::Clean));
         let next = reopen(&db.path(), root.path());
         let app = client(&next);
-        verify_receipt(&app, &last);
+        verify_receipt(&db, &app, &last);
         let task = app.task_view(last.task).expect("still owned").record;
         assert_eq!(task.creation, CreationStage::Ready);
         assert!(task.latest_selection.is_some());

@@ -2,7 +2,7 @@
 //! parked task. A retained byte count grants neither a slot nor a lease.
 
 use super::{Hold, Instant, Local, Observation, ProfileError, RouteFact, Task};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Parked {
@@ -25,13 +25,27 @@ pub(crate) enum Parked {
 pub(crate) enum Report {
     #[default]
     Idle,
-    Retained(ito_runtime::VerifiedBytes),
+    Checking(crate::VerifiedBytes),
+    Retained(Observation),
     Live(Hold, RouteFact, Observation),
     Waiting(Parked),
     LostWorker,
 }
 
 impl Report {
+    // A new seal supersedes both the aggregate and its individual files.
+    // No live bitmap escapes the worker that took the sample.
+    pub(crate) fn sample(&self, task: &Task) -> Option<&ito_runtime::PickerSample> {
+        match self {
+            Self::Live(_, _, observation) | Self::Retained(observation) => observation.sample(task),
+            Self::Idle | Self::Checking(_) | Self::Waiting(_) | Self::LostWorker => None,
+        }
+    }
+
+    pub(crate) fn file_progress(&self, task: &Task) -> Option<Arc<[ito_domain::FileProgress]>> {
+        Some(Arc::clone(&self.sample(task)?.files))
+    }
+
     pub(in crate::coordinator) fn files(&self) -> bool {
         matches!(
             self,

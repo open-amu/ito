@@ -6,9 +6,8 @@ pub(super) mod download;
 
 use super::{LIMIT, input, sample};
 use ito_profile::{
-    Activity, CreationStage, FileId, ManagedProfile, Metainfo, PrincipalId, ProfileClient,
-    ProfileError, ProfileOptions, SelectionStatus, ShutdownState, SourceList, StoreFailure,
-    TaskBlocker, TaskId,
+    Activity, AddOptions, CreationStage, HostTaskId, ManagedProfile, PrincipalId, ProfileClient,
+    ProfileOptions, SelectionStatus, ShutdownState, TaskBlocker, TaskId, Torrent,
 };
 use std::time::{Duration, Instant};
 
@@ -20,28 +19,15 @@ fn client(profile: &ManagedProfile) -> ProfileClient {
         .expect("client")
 }
 
-// Concurrent session starts can exhaust the admission budget. Only retry
-// Busy, keeping the original request outside the submission loop.
-fn admitted<T>(mut submit: impl FnMut() -> Result<T, ProfileError>) -> T {
-    let start = Instant::now();
-    loop {
-        match submit() {
-            Ok(result) => return result,
-            Err(ProfileError::Storage(StoreFailure::Busy)) if start.elapsed() < WAIT => {
-                std::thread::park_timeout(Duration::from_millis(10));
-            }
-            Err(error) => panic!("profile admission failed: {error:?}"),
-        }
-    }
-}
-
-fn select(client: &ProfileClient, info: &Metainfo, sources: &SourceList) -> TaskId {
-    let create = admitted(|| client.request());
-    let first = admitted(|| client.create(create, info, sources));
-    let select = admitted(|| client.request());
-    let file = FileId::new(1).expect("file");
-    admitted(|| client.select(select, first.task, first.control_version, &[file]));
-    first.task
+fn add(client: &ProfileClient, torrent: &Torrent, ordinal: usize) -> TaskId {
+    client
+        .add(
+            HostTaskId::from_bytes((ordinal as u128).to_be_bytes()),
+            torrent,
+            AddOptions::default(),
+        )
+        .expect("add")
+        .task
 }
 
 fn ready(client: &ProfileClient, tasks: &[TaskId]) {
@@ -72,7 +58,7 @@ pub(super) fn idle() {
         b"\x7d\xb6\x7b\xac\xee\xec\xb3\xa4\x20\xbf\x37\xa7\xbe\xca\x4a\x45\x18\x5f\x8f\x3c",
     );
     metadata.extend_from_slice(b"ee");
-    let (info, sources) = Metainfo::extract(&metadata).expect("single piece");
+    let torrent = Torrent::parse(&metadata).expect("single piece");
     sample("baseline", Duration::ZERO);
     for cycle in 0..=10 {
         let started = Instant::now();
@@ -80,7 +66,7 @@ pub(super) fn idle() {
             let profile = ManagedProfile::create(options.clone()).expect("create");
             options = options.expected(profile.profile_id());
             let owner = client(&profile);
-            task_ids.extend((0..count).map(|_| select(&owner, &info, &sources)));
+            task_ids.extend((0..count).map(|i| add(&owner, &torrent, i + 1)));
             profile
         } else {
             ManagedProfile::open(options.clone()).expect("reopen")

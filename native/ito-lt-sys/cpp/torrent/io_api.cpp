@@ -22,11 +22,11 @@ extern "C" uint32_t ito_lt_torrent_collect(uint64_t session, uint32_t* current) 
 }
 
 extern "C" uint32_t ito_lt_torrent_request_read(uint64_t session, uint64_t request, uint32_t piece,
-                                                uint32_t deadline_ms) noexcept
+                                                uint32_t start, uint32_t length, uint32_t deadline_ms) noexcept
 {
     if (!request || deadline_ms > INT32_MAX) return ITO_LT_INVALID;
     return call(session, Entry::request_read, [&](Owner& current) {
-        return current.request_read(request, piece, deadline_ms);
+        return current.request_read(request, piece, start, length, deadline_ms);
     });
 }
 
@@ -41,7 +41,7 @@ extern "C" uint32_t ito_lt_torrent_cancel_read(uint64_t session, uint64_t reques
 extern "C" uint32_t ito_lt_torrent_poll_read(uint64_t session, uint64_t request, uint8_t* bytes,
                                              uint32_t capacity, uint32_t* length) noexcept
 {
-    if (!request || !sized_output(length, bytes, capacity, ITO_LT_MAX_PIECE)) return ITO_LT_INVALID;
+    if (!request || !sized_output(length, bytes, capacity, ITO_LT_MAX_READ_BYTES)) return ITO_LT_INVALID;
     return call(session, Entry::poll_read, [&](Owner& current) {
         return current.poll_read(request, bytes, capacity, *length);
     });

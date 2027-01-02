@@ -89,7 +89,7 @@ impl NetworkContext {
 /// fn check(snapshot: &EffectiveNetwork) { let _ = snapshot.settings(); }
 /// fn forge(snapshot: &mut EffectiveNetwork) { snapshot.denials.fill(None); }
 /// ```
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EffectiveNetwork {
     network_version: NetworkVersion,
     privacy: SourcePrivacy,
@@ -108,6 +108,12 @@ impl NetworkPolicy {
         let restriction = self
             .conditions()
             .restriction()
+            .or_else(|| {
+                self.settings()
+                    .limits()
+                    .is_some_and(|v| v.connections() == 0)
+                    .then_some(NetworkDenial::Handles)
+            })
             .or_else(|| (!context.output_authorized).then_some(Output))
             .or_else(|| {
                 (requested.contains(Proxy) && context.denial(Proxy).is_some())
@@ -120,6 +126,7 @@ impl NetworkPolicy {
             limits: self
                 .settings()
                 .limits()
+                .filter(|limits| limits.connections() != 0)
                 .map(|limits| limits.for_session(self.budget_shares())),
             denials: [Some(NotRequested); NetworkCapability::ALL.len()],
         };
@@ -136,9 +143,36 @@ impl NetworkPolicy {
         }
         decision
     }
+
+    /// Rebuild the previous connection ceiling and listener requirement.
+    /// Keep stronger restrictions such as a missing source or user grant.
+    pub fn evaluate_historical(&self, context: NetworkContext) -> EffectiveNetwork {
+        use NetworkCapability::{Ipv6, Listen};
+        // Durable ceiling through schema 16. Independent of current defaults.
+        const PREVIOUS_READBACK: u32 = 16;
+        let mut decision = self.evaluate(context);
+        decision.limits = decision.limits.and_then(|prior| {
+            NetworkLimits::new(
+                Some(prior.connections().min(PREVIOUS_READBACK)),
+                prior.download(),
+                prior.upload(),
+            )
+        });
+        if decision.denial(Ipv6).is_none() && decision.denial(Listen).is_some() {
+            decision.denials[Ipv6.slot()] = Some(NetworkDenial::RequiresListen);
+        }
+        decision
+    }
 }
 
 impl EffectiveNetwork {
+    /// Intersect task intent with the already divided share. This preserves
+    /// every denial and never opens a closed transport.
+    pub fn limited_by(mut self, limits: super::TaskLimits) -> Self {
+        self.limits = self.limits.map(|share| limits.constrain(share));
+        self
+    }
+
     /// Version of the host policy that supplied these permissions.
     pub const fn network_version(&self) -> NetworkVersion {
         self.network_version

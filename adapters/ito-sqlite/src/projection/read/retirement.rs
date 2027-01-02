@@ -15,6 +15,7 @@ pub(super) struct Edge {
     control_version: ControlVersion,
     intent: Desired,
     manifest: Option<ManifestId>,
+    returned: Option<ManifestId>,
 }
 
 pub(super) fn load(db: &Connection, owner: Execution) -> Result<Option<Edge>> {
@@ -23,7 +24,11 @@ pub(super) fn load(db: &Connection, owner: Execution) -> Result<Option<Edge>> {
         return Ok(None);
     }
     let mut query = db.prepare_cached(
-        "SELECT revision,control_version,intent,manifest_id FROM retirements WHERE execution_id=?1",
+        "SELECT revision,control_version,intent,manifest_id,
+           (SELECT h.manifest_id FROM execution_handoffs h JOIN selections s USING(execution_id)
+             WHERE h.execution_id=?1 AND r.manifest_id IS NULL
+               AND s.selection_version=1 AND s.operation_id IS NULL)
+         FROM retirements r WHERE execution_id=?1",
     )?;
     let mut rows = query.query([owner.id.get()])?;
     let Some(row) = rows.next()? else {
@@ -42,6 +47,10 @@ pub(super) fn load(db: &Connection, owner: Execution) -> Result<Option<Edge>> {
             .get::<_, Option<i64>>(3)?
             .map(|value| decode(value, ManifestId::new))
             .transpose()?,
+        returned: row
+            .get::<_, Option<i64>>(4)?
+            .map(|value| decode(value, ManifestId::new))
+            .transpose()?,
     }))
 }
 
@@ -50,11 +59,28 @@ impl Edge {
         self.control_version
     }
 
-    pub(super) fn ready(self, download: Download, owner: Execution) -> Result<Task> {
+    pub(super) fn ready(
+        self,
+        db: &Connection,
+        download: Download,
+        owner: Execution,
+    ) -> Result<Task> {
+        // After dispatch the attempt already includes this observation.
+        // Earlier schemas can rebuild retirements during migration preflight.
+        let invalidated = db.table_exists(Some("main"), "completion_invalidations")?
+            && db
+                .prepare_cached("SELECT 1 FROM completion_invalidations WHERE execution_id=?1")?
+                .exists([owner.id.get()])?;
+        let revision = self
+            .revision
+            .get()
+            .checked_add(u64::from(invalidated))
+            .and_then(Revision::new)
+            .ok_or(StoreError::Corrupt)?;
         valid(Task::rebuild_retirement(
             download,
             owner,
-            self.revision,
+            revision,
             self.intent,
             self.manifest,
         ))
@@ -80,6 +106,9 @@ impl Edge {
             Desired::Run,
             self.manifest,
         ))?;
-        valid(task.dispatch(attempt))
+        match self.returned {
+            Some(manifest) => valid(task.dispatch_returned(attempt, manifest)),
+            None => valid(task.dispatch(attempt)),
+        }
     }
 }

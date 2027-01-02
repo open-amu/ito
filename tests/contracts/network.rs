@@ -53,7 +53,7 @@ fn tcp(connections: u32) -> NetworkSettings {
 fn requested(features: NetworkCapabilities, connections: u32) -> NetworkSettings {
     NetworkSettings::new(
         features,
-        NetworkLimits::new(connections, 16384, 4096).expect("finite limits"),
+        NetworkLimits::new(Some(connections), Some(16384), Some(4096)).expect("finite limits"),
     )
     .expect("valid settings")
 }

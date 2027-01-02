@@ -82,8 +82,8 @@ extern "C" uint32_t ito_lt_torrent_connect_peers(uint64_t session, uint32_t orig
     ito_lt_endpoint const* peers, uint32_t count) noexcept
 try {
     auto const valid = [&] {
-        if (!ito::native::aligned(peers) || !origin || origin > 32 || (origin & (origin - 1))
-            || !count || count > tracker::maximum) return false;
+        if (!ito::native::aligned(peers) || !tracker::valid_origin(origin)
+            || !count || count > tracker::batch_limit) return false;
         for (uint32_t i = 0; i < count; ++i)
             if (!tracker::eligible_from(origin, peers[i])) return false;
         return true;
@@ -93,4 +93,11 @@ try {
     }, valid());
 } catch (...) {
     return ITO_LT_FAILED;
+}
+
+extern "C" uint32_t ito_lt_torrent_discard_candidates(uint64_t session, uint32_t origin) noexcept
+{
+    return call(session, Entry::discard_candidates, [&](Owner& owner) {
+        return owner.discard_candidates(origin);
+    }, tracker::valid_origin(origin));
 }

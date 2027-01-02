@@ -13,6 +13,7 @@ system-store = [
     "dep:core-foundation",
     "dep:jni",
     "dep:secret-service",
+    "dep:rustix",
     "dep:security-framework",
     "dep:tempfile",
     "dep:windows-dpapi",
@@ -37,11 +38,12 @@ security-framework = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 secret-service = { workspace = true, optional = true }
+rustix = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework.workspace = true
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
 tempfile.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]

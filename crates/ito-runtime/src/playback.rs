@@ -2,6 +2,11 @@
 //! serializes this object with its controls and polls while work is pending.
 
 mod demand;
+mod direct;
+use direct::Direct;
+mod input;
+pub use input::PlaybackInput;
+mod lease;
 mod owned;
 mod reader;
 #[cfg(test)]
@@ -97,8 +102,21 @@ impl ReaderId {
     }
 }
 
+// Registration excludes competing owners even during the final file audit.
+// A direct registration always owns exactly one shared proof and cache.
+enum Active<H> {
+    Writer {
+        _registration: Registration,
+    },
+    Direct {
+        state: Box<Direct<H>>,
+        _registration: Registration,
+    },
+}
+
 /// A single task's playback owner. Construct through [crate::Files::playback].
-/// Each open reader holds its own drain guard and one 30-second lease. Each
+/// Readers of a direct source share one pinned group. Each reader has a 30-second lease.
+/// A successful owned delivery renews that lease for another 30 seconds. Each
 /// has at most one 8 MiB window. At most eight native requests are outstanding
 /// here. The profile scheduler shares one delivery budget across all tasks.
 /// Close readers explicitly. Drop revokes remaining interests synchronously.
@@ -112,12 +130,12 @@ pub struct Playback<
     store: &'a S,
     root: &'a F,
     scheduler: &'a Scheduler,
-    drivers: &'a R,
+    input: PlaybackInput<'a, R>,
+    active: Option<Active<F::ReadGroup>>,
     scope: Scope,
     task: TaskId,
     selection: SelectionKey,
-    registration: Option<Registration>,
-    readers: BTreeMap<ReaderId, Reader<F::PayloadGuard>>,
+    readers: BTreeMap<ReaderId, Reader<Option<F::PayloadGuard>>>,
     flights: Flights,
 }
 
@@ -128,7 +146,7 @@ impl<'a, S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDri
         store: &'a S,
         root: &'a F,
         scheduler: &'a Scheduler,
-        drivers: &'a R,
+        input: PlaybackInput<'a, R>,
         scope: Scope,
         task: TaskId,
         selection: SelectionKey,
@@ -137,11 +155,11 @@ impl<'a, S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDri
             store,
             root,
             scheduler,
-            drivers,
+            input,
+            active: None,
             scope,
             task,
             selection,
-            registration: None,
             readers: BTreeMap::new(),
             flights: Flights::default(),
         }
@@ -157,7 +175,7 @@ impl<'a, S: PlaybackStore, F: PayloadRoot, R: DriverResolver<Driver: PlaybackDri
         self.readers.clear();
         let result = self.refresh();
         if self.flights.is_empty() {
-            self.registration = None;
+            self.release_group()?;
         }
         result
     }

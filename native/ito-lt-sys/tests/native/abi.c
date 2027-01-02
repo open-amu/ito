@@ -2,6 +2,14 @@
 #include "ito_lt.h"
 #include <stddef.h>
 
+_Static_assert(ITO_LT_UNLIMITED_RATE == UINT32_C(0x80000000)
+               && ITO_LT_UNLIMITED_RATE > INT32_MAX, "unlimited rate encoding");
+
+_Static_assert(sizeof(ito_lt_connected_peer) == 104
+               && offsetof(ito_lt_connected_peer, progress_ppm) == 24
+               && offsetof(ito_lt_connected_peer, client) == 40, "connected peer layout");
+_Static_assert(sizeof(ito_lt_connected_peers) == 4 + 104 * ITO_LT_MAX_CONNECTED_PEERS
+               && offsetof(ito_lt_connected_peers, rows) == 4, "connected peers layout");
 _Static_assert(sizeof(ito_lt_disk_stats) == 152
                && offsetof(ito_lt_disk_stats, read_requests) == 88
                && offsetof(ito_lt_disk_stats, playback_drain_ns) == 128
@@ -25,6 +33,12 @@ _Static_assert(offsetof(ito_lt_batch, more) == 12, "more offset");
 _Static_assert(sizeof(ito_lt_snapshot) == 56, "snapshot size");
 _Static_assert(offsetof(ito_lt_snapshot, transferring) == 44, "network gate offset");
 _Static_assert(offsetof(ito_lt_snapshot, needs_recheck) == 48, "read health offset");
+_Static_assert(sizeof(ito_lt_metainfo_file) == 48 && offsetof(ito_lt_metainfo_file, root) == 16,
+               "session-free file layout");
+_Static_assert(sizeof(ito_lt_piece_hashes) == 64 && offsetof(ito_lt_piece_hashes, v2) == 20
+               && offsetof(ito_lt_piece_hashes, has_v1) == 52
+               && offsetof(ito_lt_piece_hashes, payload) == 56
+               && offsetof(ito_lt_piece_hashes, width) == 60, "piece hash layout");
 
 int main(void)
 {

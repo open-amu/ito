@@ -106,7 +106,7 @@ fn main() {
         assert_eq!(status.encrypted_peers, 0);
         assert_eq!(
             (status.download_limit, status.upload_limit),
-            (plan.rate, plan.rate)
+            (Some(plan.rate), Some(plan.rate))
         );
         assert!(!status.upload_enabled && status.accepted_bytes == 0);
         (status.plaintext_peers == 1).then_some(status)

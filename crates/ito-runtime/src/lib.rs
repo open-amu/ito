@@ -22,7 +22,11 @@ pub use checkpoint::{
 };
 mod clock;
 mod control;
+mod deletion;
+pub use deletion::Deletion;
 mod delivery;
+mod export;
+pub use export::Export;
 mod files;
 mod network;
 pub mod playback;
@@ -43,7 +47,9 @@ mod worker_error;
 pub use clock::{ElapsedClock, SystemClock};
 pub use control::Controls;
 pub use delivery::Delivery;
-pub use files::{Files, ReadLease, SourceAdmissionError, Sources};
+pub use files::{
+    AddInput, Files, LocatedFiles, Replacement, SourceAccess, SourceAdmissionError, Sources,
+};
 pub use recovery::{Recovered, Recovery, RecoveryState};
 pub use routing::registration_session;
 pub use service::Service;

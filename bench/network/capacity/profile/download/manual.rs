@@ -1,6 +1,8 @@
 //! Hold the original host on a 25 ms transfer waiter. Read completion and
 //! renew the network observation once per second, as the profile does.
 
+mod connections;
+
 use super::*;
 use ito_contracts::{Database, Host, selection::verify_selection};
 use ito_credentials::Vault;
@@ -103,7 +105,7 @@ fn bind(
     (driver, binding)
 }
 
-pub(super) fn run(work: Workload) {
+pub(super) fn run(work: Workload, grant: Option<(u32, bool)>) {
     let db = Database::temporary();
     let host = db.create();
     let root = Root::register(&work.root, host.history.profile).expect("managed root");
@@ -117,7 +119,9 @@ pub(super) fn run(work: Workload) {
             &network.policy().expect("initial"),
             work.settings,
             Default::default(),
-            NonZeroU8::new(8).expect("eight sessions"),
+            grant.map_or(NonZeroU8::new(8).expect("eight sessions"), |_| {
+                NonZeroU8::MIN
+            }),
         )
         .expect("grant");
     let all = NetworkCapabilities::ALL;
@@ -132,7 +136,17 @@ pub(super) fn run(work: Workload) {
     };
     let renew = || {
         let target = network.prepare(&policy, binding).expect("target");
-        matches!(network.drive(&target, context).expect("publish"), NetworkProgress::Ready(s) if s != NetworkSettings::CLOSED)
+        let NetworkProgress::Ready(actual) = network.drive(&target, context).expect("publish")
+        else {
+            return false;
+        };
+        if actual == NetworkSettings::CLOSED {
+            return false;
+        }
+        if grant.is_some() {
+            assert_eq!(actual, work.settings);
+        }
+        true
     };
     let deadline = Instant::now() + WAIT;
     while !renew() {
@@ -152,8 +166,42 @@ pub(super) fn run(work: Workload) {
     let sent = network
         .announce(&policy, target, &vault.trackers(&client), &clock, false)
         .expect("announce");
-    assert!(matches!(sent, AnnounceProgress::Sent { offered: 1, .. }));
-    let worker = host.checkpoints(&driver);
+    if let Some((limit, playback)) = grant {
+        assert!(
+            matches!(sent, AnnounceProgress::Sent { offered, .. } if offered == limit as usize)
+        );
+        connections::measure(&host, &root, &owner, &driver, binding, playback);
+        assert!(renew());
+    } else {
+        assert!(matches!(sent, AnnounceProgress::Sent { offered: 1, .. }));
+        finish(&host, &driver, binding, deadline, renew);
+    }
+
+    let mut closing = host
+        .managed_shutdown(&driver, &root, &[binding])
+        .expect("shutdown");
+    loop {
+        match closing.close(WAIT).expect("retire") {
+            ShutdownState::Clean => break,
+            ShutdownState::Pending => retry(deadline),
+            ShutdownState::TimedOut => panic!("failed to drain"),
+        }
+    }
+    drop(closing);
+    driver.close().expect("join");
+    if grant.is_some() {
+        sample("closed", Duration::ZERO);
+    }
+}
+
+fn finish(
+    host: &Host,
+    driver: &Driver,
+    binding: Binding,
+    deadline: Instant,
+    renew: impl Fn() -> bool,
+) {
+    let worker = host.checkpoints(driver);
     let mut waiter = driver.transfer_waiter(binding).expect("waiter");
     let mut observe = Instant::now();
     loop {
@@ -175,16 +223,4 @@ pub(super) fn run(work: Workload) {
     }
     sample("verified", Duration::ZERO);
     drop(waiter);
-    let mut closing = host
-        .managed_shutdown(&driver, &root, &[binding])
-        .expect("shutdown");
-    loop {
-        match closing.close(WAIT).expect("retire") {
-            ShutdownState::Clean => break,
-            ShutdownState::Pending => retry(deadline),
-            ShutdownState::TimedOut => panic!("failed to drain"),
-        }
-    }
-    drop(closing);
-    driver.close().expect("join");
 }

@@ -7,16 +7,11 @@ use ito_ports::files::FileIdentity;
 #[test]
 fn each_file_task_binds_its_own_reserved_instance_and_replay_keeps_it() {
     let (db, host, client, _dir, root) = setup();
-    let files = ito_runtime::Files::per_task(
-        host.store.as_ref(),
-        host.history,
-        &root,
-        &host.scheduler,
-        &ito_runtime::SystemClock,
-    );
+    let files =
+        ito_runtime::Files::per_task(host.store.as_ref(), host.history, &root, &host.scheduler);
     for number in 1..=2 {
         let request = client.create(number, number + 10, number + 20);
-        let accepted = files.create(request, &targets()).expect("task");
+        let accepted = files.create(request.clone(), &targets()).expect("task");
         let ready = host.snapshot(client.scope, accepted.task);
         let session = ready.execution().session;
         assert_eq!(session.instance.get(), accepted.task.get());

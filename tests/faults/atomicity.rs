@@ -25,7 +25,7 @@ fn event_failure_leaves_no_acceptance_or_claim_and_the_same_request_can_retry() 
     );
 
     assert_eq!(
-        host.service.submit(request),
+        host.service.submit(request.clone()),
         Err(Storage(StoreFailure::Unavailable))
     );
     assert_eq!(db.totals(), Totals::default());
@@ -60,7 +60,7 @@ fn failed_receipt_write_rolls_back_the_removal_and_supersession() {
     );
 
     assert_eq!(
-        host.service.submit(remove),
+        host.service.submit(remove.clone()),
         Err(Storage(StoreFailure::Unavailable))
     );
     assert_eq!(host.snapshot(client.scope, first.task), initial);
@@ -92,7 +92,7 @@ fn exhausting_replans_preserves_the_stale_plan_error() {
                  BEGIN SELECT RAISE(IGNORE); END;",
     );
     assert_eq!(
-        host.service.submit(remove),
+        host.service.submit(remove.clone()),
         Err(Storage(StoreFailure::StalePlan))
     );
     assert_eq!(db.totals(), Totals::created(1));
@@ -112,7 +112,9 @@ fn lost_reply_is_recoverable_without_another_operation_after_restart() {
     let host = db.create();
     let request = host.client(1).create(10, 20, 30);
     // Discard all server-assigned identities, just as a caller losing the response would.
-    host.service.submit(request).expect("commit succeeded");
+    host.service
+        .submit(request.clone())
+        .expect("commit succeeded");
     host.close();
 
     let host = db.reopen();
@@ -146,7 +148,7 @@ fn aborting_the_second_stop_leaves_neither_stop_and_preserves_the_original_inten
     );
     let remove = client.remove(11, first.task, first.control_version);
     assert_eq!(
-        host.service.submit(remove),
+        host.service.submit(remove.clone()),
         Err(Storage(StoreFailure::Unavailable))
     );
     assert!(db.stops().is_empty());
@@ -179,7 +181,7 @@ fn silently_skipped_required_rows_never_produce_a_receipt() {
             ),
         );
         assert!(
-            host.service.submit(request).is_err(),
+            host.service.submit(request.clone()).is_err(),
             "silently skipped {table}"
         );
         assert_eq!(

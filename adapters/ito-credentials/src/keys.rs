@@ -1,39 +1,10 @@
 //! The replay key is stable across encryption rotations. A failed lookup
 //! never authorizes regeneration or replacement of either kind of key.
 
-use std::num::NonZeroU64;
+pub use ito_ports::sources::KeyVersion;
 
 use ito_ports::{sources::SourceError, store::ProfileId};
 use zeroize::Zeroizing;
-
-/// Host-assigned, nonzero encryption key reference, never recycled.
-///
-/// ```
-/// use ito_credentials::KeyVersion;
-/// let key = KeyVersion::new(1).expect("version");
-/// ```
-/// ```compile_fail
-/// use ito_credentials::KeyVersion;
-/// let key = KeyVersion::new(1).expect("version");
-/// let _ = key.0;
-/// ```
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct KeyVersion(NonZeroU64);
-
-impl KeyVersion {
-    /// Zero is reserved for invalid or missing references.
-    pub const fn new(value: u64) -> Option<Self> {
-        match NonZeroU64::new(value) {
-            Some(v) => Some(Self(v)),
-            None => None,
-        }
-    }
-
-    /// Value embedded in the authenticated envelope header.
-    pub const fn get(self) -> u64 {
-        self.0.get()
-    }
-}
 
 /// Independent system keychain items within one profile.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

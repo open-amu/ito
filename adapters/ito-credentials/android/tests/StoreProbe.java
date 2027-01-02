@@ -2,6 +2,7 @@
 package io.github.openamu.ito;
 
 import android.app.Activity;
+import android.app.Instrumentation;
 import android.os.Bundle;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -13,7 +14,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-public final class StoreProbe extends Activity {
+public final class StoreProbe extends Instrumentation {
     private static final String PROFILE = "com.github.open-amu.ito.sources.v1/profile/17/";
     private static final String REPLAY = PROFILE + "replay";
     private static final String FIRST = PROFILE + "encryption/1";
@@ -47,7 +48,7 @@ public final class StoreProbe extends Activity {
 
     private FutureTask<Boolean> contender(CyclicBarrier start, int value) {
         return new FutureTask<>(() -> {
-            SourceKeyStore store = new SourceKeyStore(getApplicationContext());
+            SourceKeyStore store = new SourceKeyStore(getTargetContext());
             byte[] key = fixture(value);
             start.await(5, TimeUnit.SECONDS);
             boolean inserted = store.insert(CONTESTED, key);
@@ -78,7 +79,7 @@ public final class StoreProbe extends Activity {
         require(Arrays.equals(store.load(FIRST), fixture(2)));
         require(Arrays.equals(store.load(SECOND), fixture(3)));
         concurrentInsert(store);
-        File dir = new File(getNoBackupFilesDir(), "ito-source-keys-v1");
+        File dir = new File(getTargetContext().getNoBackupFilesDir(), "ito-source-keys-v1");
         File empty = new File(dir, PROFILE.replace('/', '_') + "encryption_4.slot");
         require(empty.createNewFile());
         require(!store.insert(PROFILE + "encryption/4", fixture(7)));
@@ -93,25 +94,34 @@ public final class StoreProbe extends Activity {
         require(Arrays.equals(store.load(REPLAY), fixture(1)));
     }
 
+    private String role;
+
     @Override
-    public void onCreate(Bundle state) {
-        super.onCreate(state);
-        SourceKeyStore store = new SourceKeyStore(getApplicationContext());
-        boolean provision = "provision".equals(getIntent().getStringExtra("role"));
-        new Thread(() -> {
-            try {
-                if (provision) provision(store);
-                else verify(store);
-                try (FileOutputStream result = openFileOutput(provision ? "ready" : "verified", MODE_PRIVATE)) {
-                    result.write(1);
-                    result.getFD().sync();
-                }
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new AssertionError("fixture interrupted");
-            } catch (IOException | ExecutionException | TimeoutException failure) {
-                throw new AssertionError("fixture failed");
+    public void onCreate(Bundle arguments) {
+        super.onCreate(arguments);
+        role = arguments.getString("role");
+        start();
+    }
+
+    @Override
+    public void onStart() {
+        SourceKeyStore store = new SourceKeyStore(getTargetContext());
+        boolean provision = "provision".equals(role);
+        try {
+            if (provision) provision(store);
+            else if ("verify".equals(role)) verify(store);
+            else throw new AssertionError("unknown role");
+            String marker = provision ? "ready" : "verified";
+            try (FileOutputStream result = getTargetContext().openFileOutput(marker, 0)) {
+                result.write(1);
+                result.getFD().sync();
             }
-        }).start();
+            finish(Activity.RESULT_OK, new Bundle());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            finish(Activity.RESULT_CANCELED, new Bundle());
+        } catch (IOException | ExecutionException | TimeoutException | AssertionError failure) {
+            finish(Activity.RESULT_CANCELED, new Bundle());
+        }
     }
 }

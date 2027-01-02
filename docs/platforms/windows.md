@@ -1,12 +1,12 @@
 # Windows
 
-Ito 在 Windows 11 x64 上可下载、选择文件、边下边播和做种，仅支持本地 NTFS。**宿主必须禁止同时使用强制代理和 HTTPS 跟踪器**，原因见[跟踪器与凭据](#跟踪器与凭据)。
+Ito 在 Windows 11 x64 上仅支持本地 NTFS，可以下载、选择文件和边下边播。做种需要[自行装配](../design/seeding.md#自行装配)。**宿主必须禁止同时使用强制代理和 HTTPS 跟踪器**，原因见[跟踪器与凭据](#跟踪器与凭据)。
 
 **对应代码**　[ito-fs/windows](../../adapters/ito-fs/src/os/windows.rs)、[ito-winfs-sys](../../adapters/ito-winfs-sys/src/lib.rs)、[ito-credentials/windows](../../adapters/ito-credentials/src/windows.rs)、[ito-tracker](../../adapters/ito-tracker/src/lib.rs)
 
 ## 已经验证
 
-持续集成的 `Core (Windows)` 使用 x64 MSVC，检查默认工作区和不含原生驱动的测试工程。文件管理与 Unix 共用登记、租约、读写、选集和强杀重启测试。
+持续集成用 x64 MSVC 并行检查默认工作区（`Core (Windows, workspace)`）和不含原生驱动的测试工程（`Core (Windows, contracts)`）。两项均需通过。文件管理与 Unix 共用登记、租约、读写、选集和强杀重启测试。
 
 ### 受管文件
 
@@ -77,9 +77,9 @@ Ito 用同一个进程句柄查询创建时间，并以零等待时间调用 `Wa
 
 ## 持续集成
 
-[工作流](../../.github/workflows/ci.yml)每次运行核心检查。跟踪器和凭据由平台任务按变更范围检查。影响原生桥、平台代码或受管文件测试的改动会触发 Windows 发布版作业。推送到 `main` 或手动触发时，同一范围另跑 AddressSanitizer 地址检查。
+[工作流](../../.github/workflows/ci.yml)每次运行核心检查。跟踪器和凭据由平台任务按变更范围检查。影响原生桥、平台代码或受管文件测试的改动会触发两个并行的发布版作业，各自构建和审计。推送到 `main` 或手动触发时，同一范围另跑两个独立的 AddressSanitizer 地址检查作业，各自限时 90 分钟。
 
-发布版分别核对原生桥、本地文件和[管理员专用测试](#文件测试)。门禁要求三步各自成功。托管运行器的管理员权限不能证明普通用户能刷新目录，也不能替代外部存储夹具。
+单独复现[一组原生检查](../plans/windows-port/tests-and-acceptance.md#ci)时，在 `python -X utf8 -B tools/check.py native --release` 后加 `--windows-suite workspace` 或 `--windows-suite contracts`。地址检查先加 `--sanitizer address`，再加对应的分组选项。两种构建省略 `--windows-suite` 都会覆盖各自的两组原生测试。普通发布版的工作区作业还要分步运行[本地和管理员文件测试](#文件测试)。托管运行器的管理员权限不能证明普通用户能刷新目录，也不能替代外部存储夹具。
 
 ## 实测范围与限制
 

@@ -4,10 +4,7 @@
 use super::{Lane, Scheduler, control::selection_dispatch_bytes};
 use ito_domain::{Binding, InstanceId};
 use ito_ports::{files::SelectionAdmission, store::StoreFailure};
-use std::sync::{
-    PoisonError,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::PoisonError;
 
 /// The sole owner of these charges. A driver cannot release its own permit.
 pub(crate) struct Permit {
@@ -39,11 +36,12 @@ impl Permit {
     // workspace holds the pinned manifest until the release transaction
     // finishes, even when ordinary requests occupy their full byte budget.
     pub(crate) fn file_drain(&self) -> Result<DrainSlot<'_>, StoreFailure> {
-        let active = &self.scheduler.0.file_drain;
-        active
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .map_err(|_| StoreFailure::Busy)?;
-        Ok(DrainSlot(active))
+        let mut ledger = self.scheduler.ledger()?;
+        if ledger.file_drain {
+            return Err(StoreFailure::Busy);
+        }
+        ledger.file_drain = true;
+        Ok(DrainSlot(&self.scheduler.0))
     }
 
     // Share, control and checkpoint changes must not overtake each
@@ -80,6 +78,10 @@ impl Permit {
         })
     }
 
+    pub(crate) fn belongs_to(&self, scheduler: &Scheduler) -> bool {
+        std::sync::Arc::ptr_eq(&self.scheduler.0, &scheduler.0)
+    }
+
     pub(crate) fn check_open(&self) -> Result<(), StoreFailure> {
         self.scheduler.check_open()
     }
@@ -89,13 +91,13 @@ impl Permit {
     pub(crate) fn check_selection_budget(
         &self,
         admission: &SelectionAdmission,
+        width: usize,
     ) -> Result<(), StoreFailure> {
         match admission {
-            SelectionAdmission::Fresh { .. } => self
-                .scheduler
-                .0
-                .limits
-                .check_bytes(Lane::Ordinary, self.bytes.max(selection_dispatch_bytes()?)),
+            SelectionAdmission::Fresh { .. } => self.scheduler.0.limits.check_bytes(
+                Lane::Ordinary,
+                self.bytes.max(selection_dispatch_bytes(width)?),
+            ),
             SelectionAdmission::Replay(_) | SelectionAdmission::Missing => Ok(()),
         }
     }
@@ -118,7 +120,7 @@ impl Permit {
         self.scheduler.0.limits.check_bytes(self.lane, total)?;
         self.scheduler
             .ledger()?
-            .include(self.scheduler.0.limits, self.lane, extra)?;
+            .include(self.scheduler.0.limits, self.lane, self.bytes, total)?;
         self.bytes = total;
         Ok(())
     }
@@ -128,7 +130,7 @@ impl Drop for Permit {
     fn drop(&mut self) {
         let shared = &self.scheduler.0;
         let mut ledger = shared.ledger.lock().unwrap_or_else(PoisonError::into_inner);
-        ledger.release(self.lane, self.bytes, self.instance);
+        ledger.release(shared.limits, self.lane, self.bytes, self.instance);
         if ledger.sealed && ledger.used().messages == 0 {
             shared.drained.notify_all();
         }
@@ -185,10 +187,46 @@ impl Drop for DriverTurn<'_> {
     }
 }
 
-pub(crate) struct DrainSlot<'a>(&'a AtomicBool);
+/// The one file workspace belongs to a live request. Dropping it
+/// releases no file lease and wakes all contenders, even on unwind.
+pub(crate) struct DrainSlot<'a>(&'a super::Shared);
 
 impl Drop for DrainSlot<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        let mut ledger = self.0.ledger.lock().unwrap_or_else(PoisonError::into_inner);
+        ledger.file_drain = false;
+        self.0.drained.notify_all();
+    }
+}
+
+/// A profile has one external directory walk and one copy buffer at a time.
+/// The ordinary permit makes shutdown wait through inspection, including
+/// when the source has already been released.
+pub(crate) struct ExportSlot(Permit);
+
+impl Scheduler {
+    pub(crate) fn export_slot(&self) -> Result<ExportSlot, StoreFailure> {
+        // Two 64 KiB blocks plus the directory walk and publication record.
+        // Charge clone admission separately for its brief layout lookup.
+        // A retained layout reservation would starve the direct reader.
+        let permit = self.ordinary(256 * 1024)?;
+        let mut ledger = self.ledger()?;
+        if ledger.exporting {
+            return Err(StoreFailure::Busy);
+        }
+        ledger.exporting = true;
+        Ok(ExportSlot(permit))
+    }
+}
+
+impl Drop for ExportSlot {
+    fn drop(&mut self) {
+        self.0
+            .scheduler
+            .0
+            .ledger
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .exporting = false;
     }
 }

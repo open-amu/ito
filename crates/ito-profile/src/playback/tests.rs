@@ -3,16 +3,18 @@
 
 mod completion;
 mod exit;
-#[cfg(unix)]
+mod queueing;
 mod transfer;
 mod waiting;
 
 use super::{wake::PlaybackWake, *};
-use std::time::Duration;
+use std::{thread, time::Duration};
+
+use crate::fixture::{offline_profile, offline_v2};
 
 // A predecessor's result is still visible during a replacement scan.
 // A reader or an offline piece requires this writer's own seal and resume.
-fn running(app: &ProfileClient, task: TaskId) -> bool {
+pub(crate) fn running(app: &ProfileClient, task: TaskId) -> bool {
     let current = app.task(task).expect("current writer");
     current.checkpoint_serial().is_some()
         && !current.rechecking()
@@ -34,22 +36,24 @@ fn published_picker(app: &ProfileClient, task: TaskId) -> Option<crate::TaskStat
         .since(&mut 0)
         .into_iter()
         .find(|entry| entry.key == key)
-        .map(|entry| entry.at(std::time::Instant::now()).status)
+        .map(|entry| entry.at(std::time::Instant::now()))
         .filter(|status| status.traffic.is_some())
 }
 
-fn driver(app: &ProfileClient, task: TaskId) -> Arc<Driver> {
+pub(crate) fn driver(app: &ProfileClient, task: TaskId) -> Arc<Driver> {
     let readers = app.shared.playback.0.lock().expect("registrations");
     readers
         .get(&task.get())
         .expect("live session")
         .driver
+        .as_ref()
+        .expect("writer registration")
         .clone()
 }
 
 fn request_reader(app: &ProfileClient, task: TaskId, file: FileId) {
     assert!(matches!(
-        app.open_reader(task, file),
+        app.open_reader(task, file, Duration::ZERO),
         Err(ProfileError::Storage(StoreFailure::Busy))
     ));
 }
@@ -85,15 +89,25 @@ fn a_notification_between_collecting_work_and_waiting_is_observed_once() {
 fn a_queued_open_prevents_an_idle_exit_and_the_last_close_prevents_new_admission() {
     let wake = PlaybackWake::default();
     let file = FileId::new(1).expect("file");
-    let waiting = wake.open(file).expect("open");
+    let waiting = wake
+        .open(
+            ReaderFile::Playback(file),
+            std::time::Instant::now() + Duration::from_secs(10),
+            None,
+        )
+        .expect("open");
     let calls = wake.take(true, Duration::ZERO).expect("live");
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].file, file);
+    assert_eq!(calls[0].file.file_id(), file);
     drop(calls);
-    assert!(waiting.recv().is_err());
+    assert!(waiting.result.recv().is_err());
     assert!(wake.take(true, Duration::ZERO).is_none());
     assert!(matches!(
-        wake.open(file),
+        wake.open(
+            ReaderFile::Playback(file),
+            std::time::Instant::now() + Duration::from_secs(10),
+            None
+        ),
         Err(ProfileError::Storage(StoreFailure::Busy))
     ));
 }
@@ -103,15 +117,26 @@ fn a_full_open_queue_refuses_more_and_shutdown_releases_every_waiter() {
     let wake = PlaybackWake::default();
     let file = FileId::new(1).expect("file");
     let waiting = (0..wake::OPEN_LIMIT)
-        .map(|_| wake.open(file).expect("slot"))
+        .map(|_| {
+            wake.open(
+                ReaderFile::Playback(file),
+                std::time::Instant::now() + Duration::from_secs(10),
+                None,
+            )
+            .expect("slot")
+        })
         .collect::<Vec<_>>();
     assert!(matches!(
-        wake.open(file),
+        wake.open(
+            ReaderFile::Playback(file),
+            std::time::Instant::now() + Duration::from_secs(10),
+            None
+        ),
         Err(ProfileError::Storage(StoreFailure::Busy))
     ));
     wake.close();
     assert!(wake.take(false, Duration::ZERO).is_none());
     for pending in waiting {
-        assert!(pending.recv().is_err());
+        assert!(pending.result.recv().is_err());
     }
 }

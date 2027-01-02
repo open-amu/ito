@@ -3,6 +3,7 @@
 
 mod damage;
 mod report;
+mod retry;
 use crate::status::Recent;
 use damage::DamageWindow;
 pub(crate) use report::{Parked, Report};
@@ -23,6 +24,7 @@ enum Entry {
         control_version: ControlVersion,
         revision: ito_domain::Revision,
         report: Report,
+        retry: bool,
         // Allocate recovery history only after a damaged retirement.
         damage: Option<Box<DamageWindow>>,
     },
@@ -61,29 +63,6 @@ impl Parking {
         self.update(task, |_| report);
     }
 
-    pub(crate) fn damaged(&self, task: &Task, now: Instant) {
-        self.update(task, |damage| {
-            damage.get_or_insert_with(Box::default).record(now)
-        });
-    }
-
-    pub(crate) fn sampled(&self, task: &Task, complete: bool, now: Instant) {
-        let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(Entry::Intent {
-            control_version,
-            damage,
-            ..
-        }) = entries.get_mut(&task.execution().task.get())
-            && *control_version == task.control_version()
-            && let Some(window) = damage
-        {
-            window.observe(task.execution().id, complete, now);
-            if **window == DamageWindow::Clear {
-                *damage = None;
-            }
-        }
-    }
-
     fn update(&self, task: &Task, next: impl FnOnce(&mut Option<Box<DamageWindow>>) -> Report) {
         if task.is_released() {
             return self.forget(task.execution().task);
@@ -94,20 +73,33 @@ impl Parking {
         let mut empty = None;
         let previous = entries.get_mut(&key);
         let had_report = previous.is_some();
-        let (prior, same_revision, damage) = match previous {
+        // A scan can have read the sealed revision just before a direct
+        // worker invalidated it. It cannot restore the old idle status.
+        if let Some(Entry::Intent { revision, .. }) = &previous
+            && revision.get() > task.revision().get()
+        {
+            return;
+        }
+        let (prior, same_revision, damage, retry) = match previous {
             Some(Entry::LostWorker) => return,
             Some(Entry::Intent {
                 control_version: previous,
                 revision,
                 report,
                 damage,
+                retry,
             }) if *previous == control_version => {
                 if matches!(report, Report::Waiting(Parked::Damaged)) {
                     return;
                 }
-                (Some(&*report), *revision == task.revision(), damage)
+                (
+                    Some(&*report),
+                    *revision == task.revision(),
+                    damage,
+                    *retry && retry::held(report, task),
+                )
             }
-            Some(Entry::Intent { .. }) | None => (None, false, &mut empty),
+            Some(Entry::Intent { .. }) | None => (None, false, &mut empty, false),
         };
         let report = next(damage);
         // A late heartbeat may describe the retiring writer. Keep the
@@ -142,10 +134,28 @@ impl Parking {
             Entry::Intent {
                 control_version,
                 revision: task.revision(),
+                retry: retry && retry::held(&report, task),
                 report,
                 damage,
             },
         );
+    }
+
+    // A task can wait longer than its report survives in Recent. A full
+    // list may consult its stable queue entry only for this exact row.
+    pub(crate) fn waiting(&self, row: &crate::Projection) -> Option<Parked> {
+        let entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Entry::Intent {
+            control_version,
+            revision,
+            report: Report::Waiting(cause),
+            ..
+        } = entries.get(&row.task.get())?
+        else {
+            return None;
+        };
+        (!row.released && *revision == row.revision && *control_version == row.control_version)
+            .then(|| cause.clone())
     }
 
     pub(crate) fn get(&self, task: &Task) -> Report {
@@ -175,10 +185,9 @@ impl Parking {
             // A command can commit before the worker sees it. Carry only the
             // current writer's verified bytes through that interval.
             if let Report::Live(_, _, observation) = report
-                && let Some(flow) = observation.flow
-                && let Some(verified) = flow.verified(task)
+                && observation.sample(task).is_some()
             {
-                return Report::Retained(verified);
+                return Report::Retained(observation);
             }
             Report::Idle
         }

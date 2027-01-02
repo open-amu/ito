@@ -2,7 +2,7 @@
 //! activation. Only explicit creation may mint a profile.
 
 use super::{OpenMode, file, restore, schema};
-use crate::{ProcessLock, Result, SqliteStore, StoreError, process_lock, writer};
+use crate::{ProcessLock, Registration, Result, SqliteStore, StoreError, process_lock, writer};
 use ito_ports::{
     clock::Clock,
     store::{History, ProfileId, StoreEpoch},
@@ -33,10 +33,11 @@ impl From<OpenMode> for ProfileIdentity {
 }
 
 pub(crate) enum Startup<'a> {
-    Open(ProfileIdentity),
+    Explicit(OpenMode),
+    Open(Registration<'a>),
     Restore {
         backup: &'a Path,
-        expected: Option<ProfileId>,
+        registration: Registration<'a>,
     },
 }
 
@@ -49,31 +50,38 @@ impl Startup<'_> {
             profile,
             epoch: StoreEpoch::new(1).ok_or(StoreError::OutOfRange)?,
         };
-        Ok(Self::Open(mode.into()))
+        Ok(Self::Explicit(mode))
     }
 
     #[cfg(windows)]
     fn allows_missing(&self) -> bool {
         matches!(
             self,
-            Self::Open(ProfileIdentity::Explicit(OpenMode::Create { .. })) | Self::Restore { .. }
+            Self::Explicit(OpenMode::Create { .. }) | Self::Restore { .. }
         )
     }
 
-    fn resolve(self, path: &Path, clock: &dyn Clock) -> Result<OpenMode> {
+    fn resolve(
+        self,
+        path: &Path,
+        clock: &dyn Clock,
+        lock: Option<&mut process_lock::Reservation>,
+    ) -> Result<OpenMode> {
         match self {
-            Self::Open(ProfileIdentity::Explicit(mode)) => Ok(mode),
-            Self::Open(ProfileIdentity::Stored(expected)) => {
+            Self::Explicit(mode) => Ok(mode),
+            Self::Open(registration) => {
                 let db = file::read_only(path)?;
-                let history = identity(&db, expected, false)?;
+                let history = identity(&db, registration.expected(), false)?;
+                registration.check_claimed_roots(&db, history)?;
                 Ok(OpenMode::Existing {
                     profile: history.profile,
                     epoch: history.epoch,
                 })
             }
-            Self::Restore { backup, expected } => {
-                restore::replace(path, backup, expected, clock.now())
-            }
+            Self::Restore {
+                backup,
+                registration,
+            } => restore::replace(path, backup, registration, clock.now(), lock),
         }
     }
 }
@@ -120,7 +128,11 @@ impl SqliteStore {
         identity: impl Into<ProfileIdentity>,
         clock: impl Clock + Send + Sync + 'static,
     ) -> Result<Self> {
-        Self::start(path, Startup::Open(identity.into()), clock, false).map(|(store, _)| store)
+        let startup = match identity.into() {
+            ProfileIdentity::Explicit(mode) => Startup::Explicit(mode),
+            ProfileIdentity::Stored(expected) => Startup::Open(expected.into()),
+        };
+        Self::start(path, startup, clock, false).map(|(store, _)| store)
     }
 
     /// Install a separate backup without consuming it. Preserve the old
@@ -135,8 +147,16 @@ impl SqliteStore {
         expected: Option<ProfileId>,
         clock: impl Clock + Send + Sync + 'static,
     ) -> Result<Self> {
-        Self::start(path, Startup::Restore { backup, expected }, clock, false)
-            .map(|(store, _)| store)
+        Self::start(
+            path,
+            Startup::Restore {
+                backup,
+                registration: expected.into(),
+            },
+            clock,
+            false,
+        )
+        .map(|(store, _)| store)
     }
 
     pub(crate) fn start(
@@ -151,7 +171,7 @@ impl SqliteStore {
         #[cfg(windows)]
         let (path, pins) = file::windows::profile_path(path, startup.allows_missing())?;
         let owner = writer::lock(&path)?;
-        let reservation = process_lock::reserve(&path, managed)?;
+        let mut reservation = process_lock::reserve(&path, managed)?;
         // The lock retains the private directory. Replacement also needs
         // the main handle to relinquish its denial of delete sharing.
         #[cfg(windows)]
@@ -159,7 +179,11 @@ impl SqliteStore {
             drop(pins);
         }
         let replacement = matches!(startup, Startup::Restore { .. });
-        let mode = startup.resolve(&path, &clock)?;
+        let mode = startup.resolve(
+            &path,
+            &clock,
+            if managed { reservation.as_mut() } else { None },
+        )?;
         let history = match mode {
             OpenMode::Create {
                 profile,

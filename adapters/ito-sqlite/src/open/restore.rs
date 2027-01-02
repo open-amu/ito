@@ -3,9 +3,11 @@
 
 mod archive;
 mod displaced;
+mod inventory;
+pub use inventory::RestoreInventory;
 
 use super::{OpenMode, backup, file, profile::identity, schema};
-use crate::{Result, StoreError, writer};
+use crate::{Registration, Result, StoreError, writer};
 use ito_ports::store::{ProfileId, StoreEpoch};
 use std::path::{Path, PathBuf};
 
@@ -16,8 +18,9 @@ pub(super) fn check_pending(path: &Path) -> Result<()> {
 pub(super) fn replace(
     path: &Path,
     source: &Path,
-    expected: Option<ProfileId>,
+    registration: Registration<'_>,
     now: u64,
+    lock: Option<&mut crate::process_lock::Reservation>,
 ) -> Result<OpenMode> {
     let source = file::local_path(source)?;
     if source == path {
@@ -29,22 +32,39 @@ pub(super) fn replace(
     #[cfg(not(windows))]
     archive::check_journals(&source)?;
     let db = file::read_only(&source)?;
-    let saved = identity(&db, expected, true)?;
+    let saved = identity(&db, registration.expected(), true)?;
     schema::check_objects(&db, schema::read_version(&db, true)?)?;
     file::check_integrity(&db)?;
+    registration.check_claimed_roots(&db, saved)?;
     let profile = saved.profile;
     let pending = archive::pending(path);
     let _archive_owner = writer::lock(&pending)?;
-    let current = displaced::inspect(path, profile)?;
+    let current = if let Some(lock) = lock
+        && !archive::present(&pending)?
+    {
+        displaced::inspect_original(path, profile, registration, |original| {
+            // Damaged originals must remain replaceable. Only a complete
+            // handoff can support independent verification afterwards.
+            if let Ok(inventory) = inventory::capture(path, lock, original, &db, saved) {
+                // A released group still participates in the physical
+                // survey. Losing it here would consume the only evidence.
+                registration.check_inventory(&inventory)?;
+                lock.retain_inventory(inventory);
+            }
+            Ok(())
+        })?
+    } else {
+        displaced::inspect(path, profile, registration)?
+    };
     let (previous, unfinished) = match current {
         Some(current) if archive::present(&pending)? => {
-            interrupted(path, profile, current.store_epoch)?
+            interrupted(path, profile, current.store_epoch, registration)?
         }
         Some(current) => (current.store_epoch, None),
         None => {
             // Move all remaining journals before consulting the displaced epoch.
             archive::resume(path)?;
-            let earlier = displaced::inspect(&pending, profile)?;
+            let earlier = displaced::inspect(&pending, profile, registration)?;
             (earlier.and_then(|old| old.store_epoch), None)
         }
     };
@@ -88,13 +108,14 @@ fn interrupted(
     path: &Path,
     profile: ProfileId,
     installed: Option<StoreEpoch>,
+    registration: Registration<'_>,
 ) -> Result<(Option<StoreEpoch>, Option<PathBuf>)> {
     // Publication won but the earlier file was not fully archived.
     if let Some(installed) = installed {
         archive::reunite(path, installed)?;
     }
-    let earlier =
-        displaced::inspect(&archive::pending(path), profile)?.ok_or(StoreError::Missing)?;
+    let earlier = displaced::inspect(&archive::pending(path), profile, registration)?
+        .ok_or(StoreError::Missing)?;
     if let Some(installed) = installed {
         if earlier
             .store_epoch

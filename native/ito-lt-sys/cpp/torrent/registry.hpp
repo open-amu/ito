@@ -3,12 +3,11 @@
 #pragma once
 
 #include "owner.hpp"
-#include "../session/slots.hpp"
+#include "../session/process.hpp"
 
 namespace ito::native::torrent {
 inline auto& torrents()
 {
-    static Slots<Owner, SessionKind::torrent> registry;
-    return registry;
+    return process_slots<Owner, SessionKind::torrent>();
 }
 }

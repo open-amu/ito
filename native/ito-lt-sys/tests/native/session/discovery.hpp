@@ -5,12 +5,15 @@
 #include "../length.hpp"
 #include "ito_discovery.h"
 #include "check.hpp"
+#include "discovery/grants.hpp"
 #include "../../../cpp/discovery/authority.hpp"
 #include <array>
 #include <cstddef>
 
 namespace contract {
 static_assert(sizeof(ito_dht_status) == 40 && offsetof(ito_dht_status, running) == 16);
+static_assert(offsetof(ito_dht_status, mode) == 20);
+static_assert(ITO_DHT_NODE == 0 && ITO_DHT_READ_ONLY == 1 && ITO_DHT_CLIENT == 2);
 static_assert(sizeof(ito_dht_reply) == 3096 && offsetof(ito_dht_reply, peers) == 24);
 
 inline void discovery_nat_contract()
@@ -19,18 +22,24 @@ inline void discovery_nat_contract()
     constexpr ito_lt_endpoint router{4, {12, 0, 0, 1}, 1024};
     uint64_t handle = 777;
     for (auto address : {"10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.254",
-                         "192.168.0.1", "192.168.255.254"}) {
+                         "192.168.0.1", "192.168.255.254",
+                         "100.64.0.0", "100.64.0.1", "100.127.255.255"}) {
         auto const ip = lt::make_address(address);
         auto const local = network::encode(ip, 0);
         auto const remote = network::encode(ip, 1024);
-        verify(discovery::may_bind(ip, true) && !discovery::may_bind(ip, false)
-               && !network::public_endpoint(ip, 1024), "private address granted remote authority");
+        verify(discovery::may_bind(ip, ITO_DHT_READ_ONLY), "read-only DHT rejected a NAT source");
+        verify(!discovery::may_bind(ip, ITO_DHT_NODE) && !discovery::may_bind(ip, ITO_DHT_CLIENT)
+               && !network::public_endpoint(ip, 1024),
+               "NAT address granted announcement or remote authority");
         verify(ito_lt_dht_open(local, &router, 1, 0, &handle) == ITO_LT_INVALID
+               && ito_lt_dht_open(local, &router, 1, ITO_DHT_CLIENT, &handle) == ITO_LT_INVALID
                && ito_lt_dht_open(local, &remote, 1, 1, &handle) == ITO_LT_INVALID
-               && handle == 777, "NAT binding allowed announcement or private router");
+               && handle == 777, "NAT binding allowed announcement or nonpublic router");
     }
-    for (auto address : {"100.64.0.1", "127.0.0.1", "169.254.0.1", "::ffff:192.168.0.1", "fd00::1"})
-        verify(!discovery::may_bind(lt::make_address(address), true), "unexpected read-only source");
+    for (auto address : {"::ffff:100.64.0.1", "127.0.0.1", "169.254.0.1", "::ffff:192.168.0.1", "fd00::1"})
+        verify(!discovery::may_bind(lt::make_address(address), ITO_DHT_READ_ONLY), "unexpected read-only source");
+    for (auto address : {"12.0.0.1", "2001:4860::1"})
+        verify(discovery::may_bind(lt::make_address(address), ITO_DHT_CLIENT), "public client bind denied");
 }
 
 inline void discovery_family_contract()
@@ -64,6 +73,8 @@ inline void discovery_contract(uint64_t offline)
 {
     discovery_family_contract();
     discovery_nat_contract();
+    discovery_grants();
+    discovery_limits();
     constexpr ito_lt_endpoint local{4, {12, 0, 0, 1}, 0};
     alignas(uint64_t) std::array<ito_lt_endpoint, ITO_DHT_BOOTSTRAP> nodes{};
     for (uint32_t i = 0; i < nodes.size(); ++i) {
@@ -77,7 +88,8 @@ inline void discovery_contract(uint64_t offline)
                "unbounded bootstrap");
     verify(ito_lt_dht_open(local, nullptr, 1, 1, &handle) == ITO_LT_INVALID
            && ito_lt_dht_open(local, data, 1, 1, nullptr) == ITO_LT_INVALID
-           && ito_lt_dht_open(local, data, 1, 2, &handle) == ITO_LT_INVALID
+           && ito_lt_dht_open(local, data, 1, 3, &handle) == ITO_LT_INVALID
+           && ito_lt_dht_open(local, data, 1, UINT32_MAX, &handle) == ITO_LT_INVALID
            && ito_lt_dht_open(local, data, 1, 1, reinterpret_cast<uint64_t*>(data)) == ITO_LT_INVALID,
            "invalid discovery arguments");
     for (auto address : std::array<ito_lt_endpoint, 6>{{
@@ -97,17 +109,23 @@ inline void discovery_contract(uint64_t offline)
     }
     verify(handle == 777, "invalid open issued a handle");
 
+    uint64_t grant = 5;
     uint8_t topic[20]{};
-    verify(ito_lt_dht_query(offline, topic, 20, 0) == ITO_LT_INVALID
-           && ito_lt_dht_query(offline, nullptr, 20, 0) == ITO_LT_INVALID,
+    verify(ito_lt_dht_query(offline, topic, 20, 0, &grant) == ITO_LT_INVALID
+           && ito_lt_dht_query(offline, nullptr, 20, 0, &grant) == ITO_LT_INVALID,
            "missing topic");
     topic[0] = 1;
+    verify(ito_lt_dht_query(offline, topic, 20, 0, nullptr) == ITO_LT_INVALID
+           && ito_lt_dht_query(offline, topic, 20, 0, reinterpret_cast<uint64_t*>(topic)) == ITO_LT_INVALID
+           && ito_lt_dht_release(offline, 0) == ITO_LT_INVALID
+           && ito_lt_dht_release(offline, 5) == ITO_LT_STALE, "invalid lookup grant");
     for (auto size : {0u, 19u, 21u, UINT32_MAX})
-        verify(ito_lt_dht_query(offline, topic, size, 0) == ITO_LT_INVALID, "bad topic size");
+        verify(ito_lt_dht_query(offline, topic, size, 0, &grant) == ITO_LT_INVALID, "bad topic size");
     for (auto port : {1023u, 65536u, UINT32_MAX})
-        verify(ito_lt_dht_query(offline, topic, 20, port) == ITO_LT_INVALID, "bad announce port");
+        verify(ito_lt_dht_query(offline, topic, 20, port, &grant) == ITO_LT_INVALID, "bad announce port");
     for (auto port : {0u, 1024u, 65535u})
-        verify(ito_lt_dht_query(offline, topic, 20, port) == ITO_LT_STALE, "wrong discovery slot");
+        verify(ito_lt_dht_query(offline, topic, 20, port, &grant) == ITO_LT_STALE, "wrong discovery slot");
+    verify(grant == 5, "failed query changed the grant");
     ito_dht_reply reply{};
     ito_dht_status status{};
     reply.count = status.running = 77;

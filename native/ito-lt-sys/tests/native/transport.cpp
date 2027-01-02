@@ -1,4 +1,4 @@
-// The transport ABI controls a switch and two finite budgets only. Every
+// The transport ABI controls a switch and two independent budgets. Every
 // route stays blocked before load, during activation and after withdrawal.
 #include "torrent/fixture.hpp"
 #include "transport/drift.hpp"
@@ -11,12 +11,11 @@
 #include "transport/pex_families.hpp"
 #include "transport/proxy.hpp"
 #include "transport/listener.hpp"
+#include "transport/bind_failures.hpp"
 #include "../../cpp/torrent/owner.hpp"
 #include <cstddef>
 #include <iostream>
-#ifdef _WIN32
 #include "transport/inheritance.hpp"
-#endif
 
 namespace contract::torrent {
 static_assert(sizeof(ito_lt_transport) == 12 && offsetof(ito_lt_transport, upload) == 8);
@@ -36,14 +35,17 @@ void invalid_grants(uint64_t owner)
     verify(ito_lt_torrent_inspect_transport(owner, unaligned) == ITO_LT_INVALID
            && ito_lt_torrent_inspect_transport(owner, nullptr) == ITO_LT_INVALID,
            "invalid transport output");
-    for (auto count : {0u, 17u, UINT32_MAX})
+    for (auto count : {0u, ITO_LT_SESSION_CONNECTIONS + 1u, UINT32_MAX})
         verify(ito_lt_torrent_configure_transport(owner, count, 7, 11) == ITO_LT_INVALID,
                "invalid connection count");
-    for (auto rate : {0u, ITO_LT_SESSION_RATE + 1u, uint32_t(INT32_MAX), UINT32_MAX})
+    for (auto rate : {0u, ITO_LT_SESSION_RATE + 1u, uint32_t(INT32_MAX), 0x80000001u, UINT32_MAX})
         verify(ito_lt_torrent_configure_transport(owner, 1, rate, 1) == ITO_LT_INVALID
                && ito_lt_torrent_configure_transport(owner, 1, 1, rate) == ITO_LT_INVALID,
                "invalid rate accepted");
-    verify(ito_lt_torrent_configure_transport(owner, 1, 0, 0) == ITO_LT_INVALID
+    verify(ito_lt_torrent_configure_transport(owner, 0, ITO_LT_UNLIMITED_RATE, ITO_LT_UNLIMITED_RATE) == ITO_LT_INVALID
+           && ito_lt_torrent_configure_transport(owner, 1, 0, ITO_LT_UNLIMITED_RATE) == ITO_LT_INVALID
+           && ito_lt_torrent_configure_transport(owner, 1, ITO_LT_UNLIMITED_RATE, 0) == ITO_LT_INVALID
+           && ito_lt_torrent_configure_transport(owner, 1, 0, 0) == ITO_LT_INVALID
            && ito_lt_torrent_configure_transport(owner, 0, 1, 0) == ITO_LT_INVALID
            && ito_lt_torrent_configure_transport(owner, 0, 0, 1) == ITO_LT_INVALID,
            "invalid closure accepted");
@@ -73,7 +75,14 @@ void exact_transport()
     verify(load(owner, metadata()) == ITO_LT_OK, "transport load failed");
     observed(owner, {});
     constexpr uint32_t max = ITO_LT_SESSION_RATE;
-    for (auto request : {ito_lt_transport{1, 1, 1}, ito_lt_transport{16, max, max},
+    constexpr uint32_t unlimited = ITO_LT_UNLIMITED_RATE;
+    for (auto request : {ito_lt_transport{1, 1, 1},
+                          ito_lt_transport{ITO_LT_SESSION_CONNECTIONS, max, max},
+                          ito_lt_transport{4, unlimited, max},
+                          ito_lt_transport{4, 1, unlimited},
+                          ito_lt_transport{4, unlimited, unlimited},
+                          ito_lt_transport{4, unlimited, unlimited},
+                          ito_lt_transport{},
                           ito_lt_transport{4, 2048, 1024}, ito_lt_transport{}}) {
         verify(ito_lt_torrent_configure_transport(owner, request.connections, request.download,
             request.upload) == ITO_LT_OK, "valid assignment failed");
@@ -83,7 +92,8 @@ void exact_transport()
     verify(ito_lt_torrent_close(owner) == ITO_LT_OK, "transport close failed");
     verify(ito_lt_torrent_inspect_transport(owner, &actual) == ITO_LT_STALE
            && actual.connections == 91 && actual.download == 92 && actual.upload == 93
-           && ito_lt_torrent_configure_transport(owner, 0, 0, 0) == ITO_LT_STALE,
+           && ito_lt_torrent_configure_transport(owner, 0, 0, 0) == ITO_LT_STALE
+           && ito_lt_torrent_configure_transport(owner, 1, ITO_LT_UNLIMITED_RATE, 1) == ITO_LT_STALE,
            "retired transport remained reachable");
 }
 
@@ -116,12 +126,14 @@ try {
     if (argc == 5)
         return contract::listener_test::exclusive::contender(argv[1], argv[2], argv[3], argv[4]);
     if (argc != 1) return 1;
-    contract::inheritance::parent_releases_ports_while_child_lives();
 #endif
+    contract::inheritance::network_sockets_stay_with_the_parent();
     contract::torrent::startup::only_the_swarm_class_gets_one_initial_credit_before_connecting();
     contract::torrent::startup::low_rates_and_uncapped_metadata_keep_the_original_scheduler();
     contract::torrent::startup::reapplying_or_reopening_a_grant_cannot_mint_more_bandwidth();
-    contract::torrent::startup::withdrawal_settles_disconnected_requests_before_reopening();
+    contract::torrent::startup::a_free_direction_preserves_the_other_allowance();
+    for (bool unlimited_upload : {false, true})
+        contract::torrent::startup::withdrawal_settles_disconnected_requests_before_reopening(unlimited_upload);
     contract::torrent::only_swarm_and_tracker_routes_can_support_upload_without_granting_it();
     contract::torrent::exact_transport();
     contract::torrent::failure_preserves_withdrawal();
@@ -130,9 +142,14 @@ try {
     contract::torrent::tracker_identity_rejects_send_limit_drift();
     contract::torrent::reject_physical_drift();
     contract::torrent::tracker_contract();
+    contract::torrent::exchange::outbound_ipv6_follows_the_grant_across_roster_and_pex();
+    for (bool site : {false, true})
+        contract::torrent::an_outbound_family_is_not_a_source_or_a_listener(site);
     contract::torrent::roster_limits();
+    contract::torrent::an_aggregate_roster_never_expands_a_source_page();
     contract::torrent::invalid_encodings_never_reach_a_retired_owner();
     contract::torrent::both_filters_and_roster_follow_listener_families();
+    contract::torrent::rotation::a_new_dht_generation_keeps_only_independent_retry_sources();
     contract::torrent::rotation::only_idle_entries_rotate_and_a_large_offer_retains_a_prefix();
     contract::torrent::rotation::repeated_idle_peers_yield_in_admission_order_when_other_slots_run_out();
     for (bool ipv6 : {false, true})
@@ -145,6 +162,8 @@ try {
     contract::torrent::exchange::abi();
     contract::proxy_test::tcp_only();
     contract::listener_test::run();
+    contract::listener_test::an_old_bind_error_cannot_certify_a_replacement();
+    contract::listener_test::only_one_expected_bind_failure_per_family_survives_rollback();
     return 0;
 } catch (std::exception const& error) {
     std::cerr << error.what() << '\n';

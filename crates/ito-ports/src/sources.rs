@@ -6,15 +6,20 @@ mod endpoint;
 mod list;
 mod metadata;
 mod metainfo;
+mod names;
 pub use metainfo::{
     ContentId, MAX_METAINFO_BYTES, MetainfoBytes, MetainfoLayout, MetainfoPlan, MetainfoStatus,
     MetainfoStore,
 };
+pub use names::{FileListing, FileName, TaskTitle, TorrentNames};
 mod sealed;
+mod trackers;
+pub use trackers::TrackerBatch;
 #[cfg(test)]
 mod tests;
 
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
+use core::num::NonZeroU64;
 use ito_domain::{ManifestId, SourceId, TaskId};
 
 use crate::{
@@ -26,7 +31,36 @@ pub use list::{SourceEntry, SourceList};
 pub use metadata::{MetadataAdmission, MetadataInput, MetadataPlan, MetadataStore, SealedMetadata};
 pub use sealed::{SealedEntry, SealedSources};
 
-/// Applies before deduplication as well as to the durable ordered list.
+/// Profile-scoped, nonzero encryption key reference, never recycled.
+///
+/// ```
+/// use ito_ports::sources::KeyVersion;
+/// let key = KeyVersion::new(1).expect("version");
+/// ```
+/// ```compile_fail
+/// use ito_ports::sources::KeyVersion;
+/// let key = KeyVersion::new(1).expect("version");
+/// let _ = key.0;
+/// ```
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct KeyVersion(NonZeroU64);
+
+impl KeyVersion {
+    /// Zero is reserved for invalid or missing references.
+    pub const fn new(value: u64) -> Option<Self> {
+        match NonZeroU64::new(value) {
+            Some(v) => Some(Self(v)),
+            None => None,
+        }
+    }
+
+    /// Value embedded in the authenticated envelope header.
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
+/// The durable source count. Magnets and manual insertion also cap input fields.
 pub const MAX_SOURCES: usize = 128;
 /// Maximum size of a decoded source in bytes.
 pub const MAX_SOURCE_BYTES: usize = 4096;
@@ -131,7 +165,8 @@ pub trait SourceVault {
     }
 }
 
-/// File-backed creation with an immutable attachment in the same transaction.
+/// File-backed creation and subsequent edits to the effective tracker batch.
+/// The vault authenticates the attachment before it reaches this port.
 pub trait SourceStore: FileStore {
     /// Check ownership, reserve identity, and reject replays missing sources.
     fn prepare_sourced_files(
@@ -149,6 +184,21 @@ pub trait SourceStore: FileStore {
         manifest: Manifest,
         sources: SealedSources,
         metainfo: Option<MetainfoBytes>,
+    ) -> Result<Receipt, StoreFailure>;
+    /// Check the replacement owner, count and tag, even on replay.
+    /// None is an explicit clear that still needs this entry point.
+    fn prepare_trackers(
+        &self,
+        request: Request,
+        batch: Option<Arc<SealedSources>>,
+    ) -> Result<Admission, StoreFailure>;
+    /// Recheck admission, replace the encrypted batch and record its
+    /// command in one transaction. Preserve the original add identity.
+    fn commit_trackers(
+        &self,
+        request: Request,
+        plan: CommitPlan,
+        batch: Option<Arc<SealedSources>>,
     ) -> Result<Receipt, StoreFailure>;
     /// Compare immutable replay evidence under current authority. A released
     /// task retains only this evidence and no longer has any envelopes.

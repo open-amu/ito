@@ -8,7 +8,7 @@ use ito_domain::{NetworkCapabilities, NetworkCapability::*, NetworkLimits, Netwo
 fn settings(capabilities: impl Into<NetworkCapabilities>) -> NetworkSettings {
     NetworkSettings::new(
         capabilities.into(),
-        NetworkLimits::new(4, 1, 1).expect("limits"),
+        NetworkLimits::new(Some(4), Some(1), Some(1)).expect("limits"),
     )
     .expect("nonempty")
 }

@@ -3,7 +3,6 @@
 
 use crate::{Result, StoreError};
 use ito_domain::{FileId, FileManifest, LayoutEntry, ManifestId};
-use ito_ports::files::MAX_SLOTS;
 
 pub(crate) fn encode(manifest: &FileManifest) -> Vec<u8> {
     let mut bytes = manifest.piece_length().to_be_bytes().to_vec();
@@ -27,7 +26,7 @@ fn number(raw: &[u8]) -> Result<u64> {
 // Use the same shape check for a length-only budget query and a full decode.
 pub(crate) fn slot_count(length: usize) -> Result<usize> {
     let body = length.checked_sub(8).ok_or(StoreError::Corrupt)?;
-    if !body.is_multiple_of(16) || !(1..=MAX_SLOTS).contains(&(body / 16)) {
+    if !body.is_multiple_of(16) || body == 0 {
         return Err(StoreError::Corrupt);
     }
     Ok(body / 16)

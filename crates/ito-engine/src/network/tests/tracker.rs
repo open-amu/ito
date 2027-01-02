@@ -21,9 +21,16 @@ fn only_matching_observations_can_reach_a_compatible_tracker() {
         for observed in [PeerFamilies::Ipv6, Dual] {
             assert_eq!(tracker_families(single, protocol, observed), None);
             assert_eq!(tracker_families(proxy, protocol, observed), None);
+            for denied in [
+                NetworkCapabilities::from([Ipv6]),
+                [OutboundTcp, Ipv6, Proxy].into(),
+                [Listen, Ipv6, Proxy].into(),
+            ] {
+                assert_eq!(tracker_families(denied, protocol, observed), None);
+            }
             assert_eq!(
                 tracker_families([OutboundTcp, Ipv6].into(), protocol, observed),
-                None
+                (observed == Dual).then_some(if protocol == Udp { Ipv4 } else { Dual })
             );
             let expected = match protocol {
                 Http | Https => Some(observed),

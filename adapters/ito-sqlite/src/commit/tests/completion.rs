@@ -19,7 +19,7 @@ fn sqlite_full_at_the_completion_boundary_rolls_back_every_table() {
     let mut db = writer::WriteConnection::new(db).expect("rollback observer");
     let error = db
         .transaction(
-            |conn| accept(conn, &FixedClock, request, &plan),
+            |conn| accept(conn, &FixedClock, request.clone(), &plan),
             |tx| {
                 assert_acceptance(&tx, 1);
                 assert_acceptance(&reader, 0);
@@ -61,7 +61,7 @@ fn assert_lost_result(code: i32) {
     // A rollback on the preceding job must never count towards this job.
     db.transaction::<()>(
         |db| {
-            accept(db, &FixedClock, request, &plan)?;
+            accept(db, &FixedClock, request.clone(), &plan)?;
             Err(StoreError::StalePlan)
         },
         Transaction::commit,
@@ -69,7 +69,7 @@ fn assert_lost_result(code: i32) {
     .expect_err("unrelated rollback");
     let error = db
         .transaction(
-            |db| accept(db, &FixedClock, request, &plan),
+            |db| accept(db, &FixedClock, request.clone(), &plan),
             |tx| {
                 tx.commit()?;
                 Err(rusqlite::Error::SqliteFailure(

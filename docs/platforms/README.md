@@ -10,8 +10,8 @@
 | Linux arm64 | 可用，在容器和虚拟机里测 | 已测 | 已测，存在 Secret Service |
 | Linux x86-64 | 可用，在持续集成里测 | 已测 | 已测，存在 Secret Service |
 | Windows 11 x64 | 可用，仅限本地 NTFS | 直连已测，代理仅测过回环 | 真机已测，使用 DPAPI |
-| Android arm64 | 没有验收 | 真机测过拒绝无效证书，没测过成功的公告 | 真机已测，没测整机重启和备份 |
-| iOS | 没有验收 | 只在模拟器测过 | 只在模拟器测过 |
+| Android arm64 | 已编译，模拟器上卷标识查询受阻，未验收 | 真机测过拒绝无效证书，没测过成功的公告 | 真机已测，没测整机重启和备份 |
+| iOS | 已编译，未做真机验收 | 只在模拟器测过 | 只在模拟器测过 |
 
 各平台的情况：[macOS 与 iOS](apple.md)、[Windows](windows.md)、[Android](android.md)。
 
@@ -51,10 +51,24 @@
 
 ## 重新检查一个平台
 
-下面的命令编译跟踪器和凭据两个包，并运行系统密钥和证书测试：
+用下面的命令编译网络接口、跟踪器和凭据三个包。加上 `--exercise` 后还会运行相应平台的测试。
 
 ```sh
-./tools/check.sh platform <目标> --exercise
+./tools/check.sh platform <目标>
 ```
 
-目标可以是 `aarch64-apple-darwin`、`aarch64-apple-ios`、`aarch64-apple-ios-sim`、`x86_64-unknown-linux-gnu`、`x86_64-pc-windows-msvc` 或 `aarch64-linux-android`。去掉 `--exercise` 就只编译。Android 的这项测试只能在持续集成里运行。这项检查不包括下载引擎，引擎用 `./tools/check.sh native` 检查。
+- `aarch64-apple-darwin`、`aarch64-apple-ios-sim`、`x86_64-unknown-linux-gnu` 和 `x86_64-pc-windows-msvc` 可加 `--exercise` 检查系统密钥和证书。[Windows 命令](windows.md#重新检查)使用 Python。
+- `aarch64-apple-ios` 只支持编译。测试请用模拟器目标。
+- `aarch64-linux-android` 可在本地编译。只有在 GitHub 托管的 Linux 运行器上才能加 `--exercise` 检查模拟器密钥库。
+
+这项检查不包括下载引擎，桌面引擎用 `./tools/check.sh native` 检查。
+
+移动引擎使用同一套锁定的[原生依赖](../../native/ito-lt-sys/sources.lock)。先为 Rust 安装相应目标。Android 设置 `ANDROID_NDK_HOME` 指向 NDK r27c，iOS 使用 Xcode。下面的命令只生成本地检查产物。
+
+```sh
+./tools/check.sh mobile aarch64-linux-android
+./tools/check.sh mobile aarch64-apple-ios
+./tools/check.sh mobile aarch64-apple-ios-sim
+```
+
+使用私有目录，应用负责保护父目录以上的路径。进入后台前关停，重新打开后再次确认当前网络。移动端没有进程退出证明。编译成功不代表可以在手机上下载。

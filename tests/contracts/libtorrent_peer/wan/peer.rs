@@ -22,7 +22,7 @@ pub(super) use layout::{HASH, metainfo, payload, private};
 pub(super) use layout::PREFIX_PIECES;
 pub(super) const PIECE_BYTES: usize = layout::SIZE;
 
-const NEAR: IpAddr = IpAddr::V4(Ipv4Addr::new(11, 0, 0, 1));
+pub(super) const NEAR: IpAddr = IpAddr::V4(Ipv4Addr::new(11, 0, 0, 1));
 pub(super) const LOCAL6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 1);
 pub(super) const NEAR6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 1, 0, 0, 0, 0, 2);
 
@@ -37,6 +37,7 @@ struct State {
 
 enum Role {
     Supply(usize),
+    Topic([u8; 20], SyncSender<()>, Receiver<()>),
     Resume(Option<(SyncSender<usize>, Receiver<()>)>),
     Site(usize),
     Receive,
@@ -74,6 +75,15 @@ impl Peer {
 
     pub(super) fn seed() -> Self {
         Self::spawn(NEAR, Role::Supply(layout::COUNT), None)
+    }
+
+    // One topic and one socket. Confirm an actual request before testing
+    // whether the established connection outlives a discovery outage.
+    pub(super) fn topic_seed(topic: [u8; 20]) -> (SyncSender<()>, Receiver<()>, Self) {
+        let (publish, requested) = mpsc::sync_channel(1);
+        let (release, gate) = mpsc::sync_channel(1);
+        let seed = Self::spawn(NEAR, Role::Topic(topic, publish, gate), None);
+        (release, requested, seed)
     }
 
     pub(super) fn site() -> Self {

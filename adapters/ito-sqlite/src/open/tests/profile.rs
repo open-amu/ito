@@ -16,6 +16,30 @@ impl Clock for Time {
 const START: u64 = 1_767_225_600;
 
 #[test]
+fn downloads_can_upgrade_a_pre_manifest_database_only_without_claims() -> Result<()> {
+    use crate::{ProcessLock, Registration};
+    let dir = crate::fixture::tempdir()?;
+    let registration = Registration::Downloads {
+        expected: Some(profile(7)),
+        roots: &[],
+    };
+    let path = dir.path().join("older.db");
+    super::fixtures::v1_request_window(&path)?;
+    let (store, lock) = ProcessLock::open(&path, registration, Time(START))?;
+    assert_eq!(store.history().epoch, epoch(11));
+    store.close()?;
+    lock.cancel_startup()?;
+    let claimed = dir.path().join("claimed.db");
+    super::fixtures::v4_accepted_creation(&claimed)?;
+    assert!(matches!(
+        ProcessLock::open(&claimed, registration, Time(START)),
+        Err(StoreError::InvalidPlan)
+    ));
+    assert!(!dir.path().join("claimed.db.before-v4.bak").exists());
+    Ok(())
+}
+
+#[test]
 fn discovery_never_creates_or_opens_a_different_profile() -> Result<()> {
     let dir = crate::fixture::tempdir()?;
     let path = dir.path().join("active.db");

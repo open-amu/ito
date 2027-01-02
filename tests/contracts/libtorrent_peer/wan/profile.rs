@@ -126,7 +126,7 @@ pub(super) fn attach_registered(
     database: &std::path::Path,
     path: &std::path::Path,
     task_id: ito_domain::TaskId,
-    register: Registration,
+    register: impl FnOnce(&Host, Session, &Task) -> Driver,
     configure: impl FnOnce(Driver) -> Driver,
 ) -> Trial<()> {
     let host = Host::attach(database);
@@ -300,7 +300,10 @@ pub(super) fn replace(
     let mut worker = trial.host.checkpoints(&trial.driver);
     let started = Instant::now();
     poll("recheck prior checkpoint", || {
-        worker.recheck(binding).expect("recheck").then_some(())
+        worker
+            .recheck(binding, None)
+            .expect("recheck")
+            .then_some(())
     });
     let report = worker.recheck_progress().expect("report");
     assert_eq!(report.checked_bytes, report.wanted_bytes);

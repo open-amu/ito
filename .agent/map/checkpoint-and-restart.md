@@ -9,6 +9,21 @@
 - Storage: [checkpoint.rs](../../adapters/ito-sqlite/src/checkpoint.rs), record format in [checkpoint/record/slot.rs](../../adapters/ito-sqlite/src/checkpoint/record/slot.rs), exits in [checkpoint/exit.rs](../../adapters/ito-sqlite/src/checkpoint/exit.rs)
 - Driver: [backend/transfer/checkpoint.rs](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint.rs)
 
+## Requested checks
+
+[The client](../../crates/ito-profile/src/client/selection.rs) coalesces
+an outstanding check under the same edit reservation as selection.
+[The request](../../crates/ito-domain/src/task/recheck.rs) survives
+retirement. An old seal cannot complete a newer request.
+[Dispatch](../../crates/ito-domain/src/task/create.rs) requires a new
+paused picker even on the first execution. No previous generation means
+no historical gap to charge. [Admission](../../crates/ito-profile/src/coordinator/admission.rs)
+routes a retired completion to the [direct worker](playback.md) or
+[inspects missing files](selection.md#missing-selected-members) before a fresh writer.
+If a file disappears on the way to pinning, retire and inspect again.
+[Receipts and outcomes](../../adapters/ito-sqlite/src/open/schema/catalog/recheck.rs)
+must still match after pruning. See [evidence](../evidence/requested-recheck.md).
+
 ## Record selection progress
 
 [Record completion](../../crates/ito-runtime/src/checkpoint/capture.rs) takes a fresh running
@@ -29,6 +44,11 @@ allowance may remain undetected until the scan finishes and the new seal replace
 
 An [interrupted default](../../tests/faults/profile/steps/inheritance.rs) can carry the
 result through another handoff without transferring the previous writer's permissions.
+If a [direct read](playback.md) disproves that result,
+[withdraw the progress](../../crates/ito-domain/src/task/checkpoint.rs) without advancing the serial
+or changing the intent. Keep the earlier meter. The [next recheck](../../crates/ito-runtime/src/checkpoint/recheck.rs)
+scans the entire effective choice, even after another interruption. Its first seal can collect the old
+bitmap while the [invalidation](store.md) survives.
 
 ## Retire one writer
 
@@ -93,7 +113,8 @@ and exclusive custody of the whole file group. For in-process drivers follow the
 - The [worker](../../crates/ito-runtime/src/checkpoint/recheck.rs) supplies one shared candidate
   set and 10 ms per [page](../../crates/ito-ports/src/checkpoint/recheck.rs). Count only its
   selected bytes before `next`, once, including a prefix followed by a refusal. Poll the same
-  pending submission. A new worker gets the driver's position and starts its own count at zero.
+  pending submission. A new worker takes the ordinary cursor and completed priority ranges.
+  [Prioritize a file](playback.md) without losing the unvisited prefix. Only freshly verified pieces can reach a reader.
 - Group consecutive [short pieces](../../drivers/ito-libtorrent/src/backend/transfer/checkpoint/restart/page.rs)
   within a turn. Check all pins once after reading lengths. A failed audit leaves the cursor
   before the whole run. If length is unknown, retry an unavailable read on the same audited pins.
@@ -105,7 +126,7 @@ and exclusive custody of the whole file group. For in-process drivers follow the
 - An exit witness never invents a reply, a stop page, a binding or a rejection. A late reply stays isolated.
 - `periodic` samples at most once per 30 seconds and binding, and defers one second for control or sharing.
 - Two records are kept per execution. A named final serial is never replaced by the older record.
-- Limits: 1,048,576 pieces, 128 KiB per encoded bitmap.
+- Limits: 2,097,152 pieces, 256 KiB per encoded bitmap.
 
 ## Tests
 

@@ -6,6 +6,11 @@
 - Runtime: [recovery.rs](../../crates/ito-runtime/src/recovery.rs) (`verify_restore`, `release`), paging in [recovery/page.rs](../../crates/ito-runtime/src/recovery/page.rs)
 - Planning: [recovery.rs](../../crates/ito-engine/src/recovery.rs)
 - Storage: [recovery.rs](../../adapters/ito-sqlite/src/recovery.rs), [open/backup.rs](../../adapters/ito-sqlite/src/open/backup.rs), [open/activate_backup.rs](../../adapters/ito-sqlite/src/open/activate_backup.rs)
+- Managed [review decisions](../decisions/recovery-reviews.md) and [kill evidence](../evidence/recovery-reviews.md)
+- [Registration](../../adapters/ito-sqlite/src/process_lock/registration.rs) compares sealed
+  root tokens with [outstanding claims](../../adapters/ito-sqlite/src/files/roots.rs).
+  On ordinary open, [register additions](../../crates/ito-profile/src/profile/startup.rs)
+  only after this check. A vacant directory cannot satisfy an existing claim.
 
 ## Owns
 
@@ -44,6 +49,8 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
    [database mark](store.md). A missing or mismatched record starts coverage after the highest existing execution.
    Overwrite a complete record without first truncating it. Sync the new owner record and
    directory before [registration](../../adapters/ito-sqlite/src/process_lock/authority.rs).
+   Count exact instance and epoch pairs against the [download limit](../decisions/session-slots.md).
+   The reserved read-only role has no writer registration or exit proof.
 5. The [exit survey](../../adapters/ito-sqlite/src/process_lock/survey.rs) checks exact prior
    eligibility before file I/O and again after it. Only a previously unsettled managed execution
    with its own covered session can qualify. Check both files and the complete record between
@@ -53,6 +60,27 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
    [shutdown](shutdown.md) and return of all registrations. A failed startup may cancel after closing
    the store only if it never registered a session. On Windows, obtain flush rights on the
    pinned parent before writing release, then flush the file and directory in that order.
+   On Unix the [last reference](../../adapters/ito-sqlite/src/process_lock/file/handoff.rs)
+   hands off the [host lock](../../adapters/ito-volume-sys/src/host_lock.rs) only after
+   successful release or while still unactivated. An acquiring process can unlock
+   despite a child waiting to exec. An inherited guard cannot unlock for its parent.
+
+## Managed confirmations
+
+- [Client](../../crates/ito-profile/src/client.rs) → [exit review](../../adapters/ito-sqlite/src/process_lock/authority/review.rs).
+  Only a once-inconclusive observation with an intact prior binding can be checked again.
+  Keep the new floor even on success. Confirm the exact attempt only after observing exit
+  and committing its [diagnostic](../../adapters/ito-sqlite/migrations/047_exit_reviews.sql).
+  The diagnostic alone cannot restore eligibility. Ordinary settlement checks still apply.
+- [Restore](../../adapters/ito-sqlite/src/open/restore.rs) requires already registered roots.
+  Check claims in the backup. A readable omitted claim in the
+  [displaced store](../../adapters/ito-sqlite/src/open/restore/displaced.rs)
+  also vetoes replacement. To support a managed review, capture an independent
+  [inventory](../../adapters/ito-sqlite/src/open/restore/inventory.rs) before moving
+  either original file. Require the released pair, clean marker and no unsettled writers.
+  The [profile](../../crates/ito-profile/src/profile/restore.rs) checks the new lock,
+  [physical groups](../../adapters/ito-fs/src/root/inventory.rs) across all roots and
+  the watermark on both calls. Only the verification transaction can clear the whole barrier.
 
 ## Must not break
 
@@ -71,6 +99,8 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
 
 ## Tests
 
+- [Unobservable owner and kill boundaries](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/review.rs)
+- [Prior and later tasks](../../tests/contracts/libtorrent/profile/restore.rs), [interrupted confirmation](../../tests/faults/profile/restore.rs)
 - [recovery.rs](../../tests/contracts/recovery.rs), [restore.rs](../../tests/contracts/restore.rs)
 - [Windows backup and restore](../../tests/platform/windows/sqlite/backup.rs), [failure boundaries](../../adapters/ito-sqlite/src/open/backup/windows/tests.rs)
 - Crash: [restart.rs](../../tests/faults/restart.rs), [lost_writer/restore.rs](../../tests/faults/lost_writer/restore.rs), [open/tests/interruption.rs](../../adapters/ito-sqlite/src/open/tests/interruption.rs)
@@ -84,7 +114,12 @@ and [decision and limits on copies](../decisions/exit-needs-independent-proof.md
   [file and volume identities](../../adapters/ito-sqlite/src/process_lock/file/identity/tests.rs)
 - [Copies and lost coverage](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/coverage.rs),
   [kills during open](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/interruptions.rs),
-  [remount probes](tests-and-tools.md#remount-probes)
+  [remount probes](tests-and-tools.md#remount-probes).
+  The Unix same-owner test isolates descriptor loss from concurrent forks. One inherited
+  reference must block a fresh lock until its last close. The live PID still forbids reopen.
+  [Handoff tests](../../adapters/ito-sqlite/src/process_lock/file/tests/reopen/handoff.rs)
+  distinguish descriptor loss from deliberate release across a concurrent fork.
+  See the [reproduction](../evidence/linux-exit-proof.md#concurrent-child-startup).
 - [Linux disk fixtures](../../adapters/ito-volume-sys/src/linux/disk/tests.rs),
   [disk and process decisions](../../adapters/ito-sqlite/src/process_lock/file/record/linux/tests.rs)
 - [Killed successor after clean shutdown](../../tests/faults/managed/process_lock/successor.rs), [legacy and drained exclusions](../../tests/faults/managed/process_lock/handoff.rs)

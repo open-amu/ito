@@ -3,14 +3,68 @@
 
 use ito_ports::{files::FileId, store::StoreFailure};
 
-use super::{Result, WriteHandle};
+use super::{Access, Container, PayloadHandle, Pin, Place, Result, WriteHandle};
 
 impl WriteHandle {
+    pub(super) fn touch(&mut self, place: Place, writing: bool) -> Result<()> {
+        let (container, payloads) = match self.payloads.as_mut() {
+            Some(payloads) => (
+                if matches!(place, Place::Base(_)) {
+                    &self.container
+                } else {
+                    &payloads.container
+                },
+                payloads.files.as_mut_slice(),
+            ),
+            None => (&self.container, &mut [][..]),
+        };
+        let touched = self.window.touch(
+            place,
+            container,
+            Access::Write,
+            writing,
+            &mut self.files,
+            payloads,
+        );
+        self.checked(touched)?;
+        if writing {
+            self.changed.insert(place);
+        }
+        Ok(())
+    }
+
+    pub(super) fn select(
+        &mut self,
+        file_id: FileId,
+        writing: bool,
+        range: Option<(u64, usize)>,
+    ) -> Result<usize> {
+        let slot = self
+            .payloads
+            .as_ref()
+            .ok_or(StoreFailure::Unauthorized)?
+            .slot(file_id)?;
+        if let Some((offset, bytes)) = range {
+            crate::pin::check_range(offset, bytes)?;
+        }
+        self.touch(Place::Payload(slot), writing)?;
+        Ok(slot)
+    }
+
+    pub(super) fn selected(
+        payloads: &mut Option<PayloadHandle>,
+        slot: usize,
+    ) -> Result<(&mut Pin<FileId>, &Container)> {
+        let group = payloads.as_mut().ok_or(StoreFailure::Unauthorized)?;
+        Ok((&mut group.files[slot], &group.container))
+    }
+
     /// Read exactly from a boundary file by its base manifest ordinal.
     /// Failure clears the whole buffer, including any partial read. Check
     /// coverage and identity before retrying a short read (Unavailable).
     pub fn read_boundary_at(&mut self, index: usize, offset: u64, bytes: &mut [u8]) -> Result<()> {
         self.check_writeback()
+            .and_then(|()| self.touch(Place::Base(index), false))
             .and_then(|()| self.files.get_mut(index).ok_or(StoreFailure::OutOfRange))
             .and_then(|file| file.read_at(&self.container, offset, bytes))
             .inspect_err(|_| bytes.fill(0))
@@ -20,6 +74,7 @@ impl WriteHandle {
     /// On OutputFull or OutcomeUnknown invalidate coverage and recheck.
     pub fn write_boundary_at(&mut self, index: usize, offset: u64, bytes: &[u8]) -> Result<()> {
         self.check_writeback()?;
+        self.touch(Place::Base(index), true)?;
         let file = self.files.get_mut(index).ok_or(StoreFailure::OutOfRange)?;
         file.write_at(&self.container, offset, bytes)?;
         #[cfg(windows)]
@@ -37,7 +92,8 @@ impl WriteHandle {
         bytes: &mut [u8],
     ) -> Result<()> {
         self.check_writeback()
-            .and_then(|()| Self::selected(&mut self.payloads, file_id))
+            .and_then(|()| self.select(file_id, false, Some((offset, bytes.len()))))
+            .and_then(|slot| Self::selected(&mut self.payloads, slot))
             .and_then(|(file, container)| file.read_at(container, offset, bytes))
             .inspect_err(|_| bytes.fill(0))
     }
@@ -46,7 +102,8 @@ impl WriteHandle {
     /// offset. On OutputFull or OutcomeUnknown invalidate coverage and recheck.
     pub fn write_payload_at(&mut self, file_id: FileId, offset: u64, bytes: &[u8]) -> Result<()> {
         self.check_writeback()?;
-        let (file, container) = Self::selected(&mut self.payloads, file_id)?;
+        let slot = self.select(file_id, true, Some((offset, bytes.len())))?;
+        let (file, container) = Self::selected(&mut self.payloads, slot)?;
         file.write_at(container, offset, bytes)?;
         #[cfg(windows)]
         self.writeback.written(file, container, bytes.len())?;

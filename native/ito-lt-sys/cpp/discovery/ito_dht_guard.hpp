@@ -16,7 +16,8 @@ inline bool allowed(libtorrent::dht::dht_observer* source,
     auto const local = socket.get_local_endpoint().address();
     auto const read_only = session->settings().get_bool(lt::settings_pack::dht_read_only);
     auto const ip = remote.address();
-    return may_bind(local, read_only) && local.is_v6() == ip.is_v6()
+    // The immutable bind already excluded NAT sources for announcing clients.
+    return may_bind(local, read_only ? ITO_DHT_READ_ONLY : ITO_DHT_NODE) && local.is_v6() == ip.is_v6()
         && network::public_endpoint(ip, remote.port())
         && !session->get_ip_filter().access(ip) && !session->get_port_filter().access(remote.port());
 }

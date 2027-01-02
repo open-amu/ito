@@ -40,7 +40,7 @@ impl CheckpointDriver for Closed {
         _: History,
         _: Binding,
         _: &Selection,
-    ) -> std::result::Result<u32, StoreFailure> {
+    ) -> std::result::Result<ito_ports::checkpoint::RecheckCursor, StoreFailure> {
         unreachable!("closed")
     }
 

@@ -125,6 +125,13 @@ impl<W: ManagedWrite> Live<W> {
             .as_ref()
             .is_ok_and(|s| s.eligible && s.upload_enabled && !s.upload_fault);
         self.sharing.clock.record(Instant::now(), eligible)?;
+        // Even after a denied write, call native to fence the upload
+        // gate and end the eligible interval. Its generic disk failure
+        // must preserve the same cause as the next pump. A one-shot
+        // result still belongs to the operation that will collect it.
+        if matches!(status, Err(ito_lt_sys::NativeError::Failed)) && self.lost_access() {
+            self.report_deferred()?;
+        }
         Ok(status?)
     }
 

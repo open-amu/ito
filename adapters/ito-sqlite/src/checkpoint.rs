@@ -2,14 +2,15 @@
 //! and the exact writer that observed it. Recheck both inside the commit.
 
 mod baseline;
-mod columns;
 mod exit;
+mod files;
+pub(crate) use files::file_progress;
 mod origin;
 mod record;
 mod restart;
 mod retirement;
 mod scope;
-mod sharing;
+pub(crate) mod sharing;
 pub(crate) use sharing::{sharing_due, validate_sharing};
 mod shutdown;
 mod store;

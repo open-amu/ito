@@ -5,8 +5,10 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import asio_build
 from compilation import audit as audit_compilation
 from descriptor_tests import suite_environment
 from missing_driver import driver_free_host
@@ -56,14 +58,16 @@ def executable_name(name: str) -> str:
 def check_contracts(build: Path) -> None:
     """A successful empty or partially registered native suite is not evidence."""
     listing = json.loads(capture("ctest", "--test-dir", str(build), "--show-only=json-v1"))
-    expected = {f"managed_{part}_contract": f"ito_lt_{part}"
+    expected = {f"managed_{part}_contract": f"tests/native/ito_lt_{part}"
                 for part in ("disk", "torrent", "transport")}
     if sys.platform == "win32":
-        expected["windows_ipv6_protection"] = "ito_lt_ipv6_protection"
+        expected["windows_ipv6_protection"] = "tests/native/ito_lt_ipv6_protection"
+    elif sys.platform in ("linux", "darwin"):
+        expected["seed_disk_contract"] = "probe/seeding/probe_seed_disk"
     for name, target in expected.items():
         tests = [test for test in listing["tests"] if test["name"] == name]
         require(len(tests) == 1 and tests[0].get("command") and
-                Path(tests[0]["command"][0]).resolve() == build / "tests/native" / executable_name(target)
+                Path(tests[0]["command"][0]).resolve() == build / executable_name(target)
                 and not any(prop["name"] == "DISABLED" and prop["value"]
                             for prop in tests[0].get("properties", [])),
                 f"missing or disabled {name}")
@@ -106,6 +110,51 @@ def rust_suites(common, mounted_data):
     return (*packages, contracts)
 
 
+def native_arguments(host: str, release: bool) -> list[str]:
+    common = ["--locked", "--offline", "--target", host, "--no-default-features",
+              "--features", "native"]
+    if release:
+        common.append("--release")
+    return common
+
+
+def prepare_replay() -> None:
+    """Build outside the small noexec volumes. Each mount still runs the full audited pass."""
+    host = prepare(False, "")
+    common = native_arguments(host, False)
+    for suite in rust_suites(common, True):
+        run("cargo", "test", *suite, "--no-run")
+
+
+def run_suite(suite: list[str]) -> None:
+    env = suite_environment(suite)
+    run("cargo", "test", *suite, *harness_arguments(suite), env=env)
+    ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list", env=env)
+    require(not any(line.endswith(": test") for line in ignored.splitlines()),
+            "ignored native Rust test")
+
+
+def run_rust_suites(common, mounted_data):
+    suites = rust_suites(common, mounted_data)
+    overlap = mounted_data or os.environ["ITO_LT_SANITIZER"] == "address"
+    if sys.platform != "linux" or not overlap:
+        for suite in suites:
+            run_suite(suite)
+        return
+
+    # Separate binaries own separate native tables and temporary profiles.
+    # Both Linux replay and the ASan run can overlap the two long suites.
+    # The latter still runs doctests. Join both before returning a mount
+    # or removing the driver-free fixture, including on error.
+    bridge, driver, profile, contracts = suites
+    run_suite(bridge)
+    run_suite(driver)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = [pool.submit(run_suite, suite) for suite in (profile, contracts)]
+        for future in pending:
+            future.result()
+
+
 def run_profile_examples(profile):
     """Cargo test builds examples without exercising their main functions."""
     report = capture("cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1")
@@ -126,12 +175,9 @@ def bundle_args(messages: list[dict]) -> list[str]:
     return ["--bridge-bundle", str(bridge_bundle(messages))] if sys.platform == "win32" else []
 
 
-def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
+def check(release: bool, sanitizer: str, *, mounted_data=False, windows_suite=None) -> None:
     host = prepare(release, sanitizer)
-    common = ["--locked", "--offline", "--target", host, "--no-default-features",
-              "--features", "native"]
-    if release:
-        common.append("--release")
+    common = native_arguments(host, release)
     options, driver, profile, contracts = rust_suites(common, False)
     # Keep compilation of the actual probe independent of clippy's artifact tree.
     if not release and not sanitizer:
@@ -147,9 +193,7 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
     audit_compilation(build, sanitizer, messages)
     run("cmake", "--build", str(build), "--target", "ito_lt_checks",
         "--parallel", os.environ["CARGO_BUILD_JOBS"])
-    if sys.platform == "win32":
-        import windows_build
-        windows_build.check_asio(build, probes=True)
+    asio_build.check_dependencies(build, probes=True)
     audit = [sys.executable, "-B", "tools/native/linkage.py"]
     if sanitizer:
         audit.extend(["--sanitizer", sanitizer])
@@ -158,11 +202,17 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
     for executable in ("probe_seed", "probe_client", "probe_address"):
         run(*audit, "--peer", str(build / "probe" / executable_name(executable)))
     run(str(probe))
-    check_contracts(build)
-    # The Windows fixtures reserve paired TCP and UDP ports. A concurrent
-    # test can acquire the companion port before the second bind.
-    run("ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
-        "--parallel", "1" if sys.platform == "win32" else "3")
+    # Each Windows worker needs its own audited probes. Only the workspace
+    # runs CTest, whose fixtures reserve paired TCP and UDP ports serially.
+    if windows_suite != "contracts":
+        check_contracts(build)
+        run("ctest", "--test-dir", str(build), "--output-on-failure", "--no-tests=error",
+            "--parallel", "1" if sys.platform == "win32" else "3")
+    if windows_suite == "workspace":
+        for suite in (options, driver, profile):
+            run_suite(suite)
+        run_profile_examples(profile)
+        return
     with driver_free_host(host, release):
         report = capture("cargo", "test", *contracts, "--no-run",
                          "--message-format=json-render-diagnostics")
@@ -178,23 +228,35 @@ def check(release: bool, sanitizer: str, *, mounted_data=False) -> None:
         for name in ("SEED", "ADDRESS"):
             path = build / "probe" / executable_name("probe_" + name.lower())
             os.environ["ITO_LT_" + name] = str(path.resolve(strict=True))
-        for suite in rust_suites(common, mounted_data):
-            env = suite_environment(suite)
-            run("cargo", "test", *suite, *harness_arguments(suite), env=env)
-            ignored = capture("cargo", "test", *suite, "--", "--ignored", "--list", env=env)
-            require(not any(line.endswith(": test") for line in ignored.splitlines()),
-                    "ignored native Rust test")
+        if windows_suite == "contracts":
+            run_suite(contracts)
+            return
+        run_rust_suites(common, mounted_data)
         run_profile_examples(profile)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", action="store_true")
+    parser.add_argument("--windows-suite", choices=("workspace", "contracts"), action="append",
+                        help="run one independently built Windows release suite")
     parser.add_argument("--sanitizer", choices=["address", "undefined"], default="")
     parser.add_argument("--mounted-data", action="store_true",
                         help="replay compiled suites with a noexec data directory")
+    parser.add_argument("--prepare-replay", action="store_true",
+                        help="precompile debug test targets before mounting a test filesystem")
     args = parser.parse_args()
+    if args.windows_suite and (len(args.windows_suite) != 1 or sys.platform != "win32"
+                               or not args.release or args.sanitizer not in ("", "address")
+                               or args.mounted_data or args.prepare_replay):
+        parser.error("select one Windows suite only for a release build with or without AddressSanitizer")
+    if args.prepare_replay and (args.mounted_data or args.release or args.sanitizer):
+        parser.error("replay preparation is a separate debug build")
     try:
-        check(args.release, args.sanitizer, mounted_data=args.mounted_data)
+        if args.prepare_replay:
+            prepare_replay()
+        else:
+            check(args.release, args.sanitizer, mounted_data=args.mounted_data,
+                  windows_suite=args.windows_suite[0] if args.windows_suite else None)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"FAIL: {error}")

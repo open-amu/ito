@@ -15,3 +15,9 @@ playback during a saturated download.
 
 Numbers: [playback-latency](../evidence/playback-latency.md). Steps:
 [measure-performance](../playbooks/measure-performance.md).
+
+**While downloading.** Keep the [managed workload](../../docs/guides/profile-measurements.md) separate.
+It holds the sender, file and profile fixed and changes only the reads. A download without a player
+can supply the traffic and completion control but has no read latency. Replacing that control with a
+bare player would hide the additional payload. Neither ratio can decide the hot playback target.
+The [paired results](../evidence/managed-playback.md) leave a scheduling change to the maintainer.

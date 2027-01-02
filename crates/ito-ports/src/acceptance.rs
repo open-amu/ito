@@ -1,6 +1,10 @@
 //! Business commands, independent of transport, storage and ID allocation.
 
+mod host;
+pub use host::HostTaskId;
 mod request;
+mod settings;
+pub use settings::{QueueMove, TaskSetting};
 mod store;
 
 pub use crate::identity::{Authorization, OperationId, PrincipalId};
@@ -62,6 +66,30 @@ pub struct Resume {
     pub expected: ControlVersion,
 }
 
+/// Verify the current selected files without changing run intent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Recheck {
+    /// Stable identity retained across retries.
+    pub request: RequestId,
+    /// Owner of the current choice.
+    pub task: TaskId,
+    /// Control version of the files the user saw.
+    pub expected: ControlVersion,
+}
+
+/// Change one task setting independently of its writer and network grant.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfigureTask {
+    /// Stable identity retained across retries.
+    pub request: RequestId,
+    /// Task that owns the setting.
+    pub task: TaskId,
+    /// Control version observed by the caller.
+    pub expected: ControlVersion,
+    /// Canonical operand retained through removal for replay.
+    pub setting: TaskSetting,
+}
+
 /// Request a complete file selection for the current execution. This
 /// header is meaningful only with the matching selection input and file
 /// reservations. Submitting it alone cannot create or replay a receipt.
@@ -82,7 +110,8 @@ pub trait EngineService {
     type Error: core::error::Error;
 
     /// Return the original receipt on replay, or accept atomically.
-    /// A bare [`Command::Select`] is rejected even on replay.
+    /// Reject any command that [requires an attachment](Command::requires_attachment)
+    /// even on replay.
     fn submit(&self, request: Request) -> Result<Receipt, Self::Error>;
 
     /// Look up acceptance under current authorization, including after expiry.

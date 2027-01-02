@@ -8,8 +8,6 @@ use std::time::Duration;
 
 fn traffic(received: u64, sent: u64, peers: Option<u32>) -> Traffic {
     Traffic {
-        downloaded_bytes: 8192,
-        uploaded_bytes: 128,
         download_bytes_per_second: received,
         upload_bytes_per_second: sent,
         peers,
@@ -33,7 +31,7 @@ fn a_missing_file_or_full_disk_hides_even_fresh_rates_and_peer_counts() {
         let direct = status(&task, report.clone(), now);
         recent.publish(&task, report, now);
         let update = recent.since(&mut 0)[0].at(now);
-        assert_eq!(direct, update.status);
+        assert_eq!(direct, update);
         assert_eq!(direct.activity, Activity::Blocked(reason));
         assert_eq!(
             direct.verified,
@@ -43,6 +41,11 @@ fn a_missing_file_or_full_disk_hides_even_fresh_rates_and_peer_counts() {
             })
         );
         assert_eq!(direct.traffic, Some(traffic(0, 0, None)));
+        let totals = direct.sharing.totals.expect("counters");
+        assert_eq!(
+            (totals.downloaded_bytes(), totals.uploaded_bytes()),
+            (8192, 128)
+        );
     }
 }
 
@@ -68,7 +71,7 @@ fn rates_expire_from_the_original_sample_on_both_queries_and_delayed_delivery() 
     ] {
         let now = sampled + Duration::from_millis(elapsed);
         let direct = status(&task, changed.clone(), now);
-        let delayed = latest.at(now).status;
+        let delayed = latest.at(now);
         assert_eq!(direct.traffic, Some(expected));
         assert_eq!(delayed.traffic, Some(expected));
         assert_eq!(
@@ -147,12 +150,12 @@ fn a_pause_keeps_the_newer_sample_until_the_writer_seals_it() {
         assert_eq!(current.traffic, None);
         assert_eq!(current.verified, Some(newer));
         let update = parking.recent().since(&mut 0)[0].at(now);
-        assert_eq!(update.status, current);
+        assert_eq!(update, current);
     }
     parking.set(&sealed, Report::Idle);
     assert_eq!(read(&sealed).verified, Some(newer));
     assert_eq!(
-        parking.recent().since(&mut 0)[0].at(now).status.verified,
+        parking.recent().since(&mut 0)[0].at(now).verified,
         Some(newer)
     );
 }

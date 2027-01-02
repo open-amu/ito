@@ -12,15 +12,17 @@ use std::{sync::mpsc::sync_channel, time::Instant};
 fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confirmed() {
     let (_sessions, temp, host, app) = profile();
     let timeout = Duration::from_secs(10);
-    let (input, sources) = Metainfo::extract(METAINFO).expect("two pieces");
-    let key = || app.request().expect("key");
-    let row = app.create(key(), &input, &sources).expect("create");
-    let task = row.task;
+    let torrent = crate::Torrent::parse(METAINFO).expect("two pieces");
     let first = FileId::new(1).expect("first");
     let second = FileId::new(2).expect("second");
     let original = app
-        .select(key(), task, row.control_version, &[first])
-        .expect("select");
+        .add(
+            crate::fixture::host_id(),
+            &torrent,
+            crate::AddOptions::new(crate::FileChoice::Only(vec![first])),
+        )
+        .expect("add");
+    let task = original.task;
     eventually(|| {
         app.task_view(task)
             .map(|view| view.record.completion())
@@ -28,7 +30,7 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
             .is_some()
     });
     let paused = app
-        .pause(key(), task, original.control_version)
+        .pause(task, Some(original.control_version))
         .expect("pause");
     eventually(|| app.task(task).expect("paused").writers().all_paused());
 
@@ -39,10 +41,8 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
         ready.send(()).expect("scheduled");
         committed.recv_timeout(timeout).expect("grant");
     }));
-    let request = key();
-    let selected = app
-        .select(request, task, paused.control_version, &[second])
-        .expect("second");
+    let request = crate::fixture::next_window(&app);
+    let selected = app.select(task, Some(paused), &[second]).expect("second");
     scheduled.recv_timeout(timeout).expect("selection");
     let before = app.task(task).expect("pending");
     let binding = before.writers().bindings().next().expect("binding");
@@ -54,8 +54,12 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
     let (choice, base, payloads) = store
         .selection_files(history, binding, before.latest_selection().expect("choice"))
         .expect("files");
-    let lease =
-        PayloadLease::acquire(&*app.shared.root().expect("root"), base, payloads).expect("lease");
+    let lease = PayloadLease::acquire(
+        &*app.shared.output(task).expect("root").root,
+        base,
+        payloads,
+    )
+    .expect("lease");
     let action = store
         .begin_selection(history, proposal, &lease)
         .expect("grant");
@@ -94,13 +98,17 @@ fn a_replaced_root_during_selection_reports_files_until_the_same_choice_is_confi
     });
     let after = snapshot();
     assert_eq!(after.task.execution(), before.execution());
-    assert_eq!(after.task.control_version(), selected.control_version);
+    assert_eq!(after.task.control_version(), selected);
     assert_eq!(after.task.writers().binding_paused(binding), Some(true));
     assert_eq!(after.pending, None);
     assert_eq!(after.claim, claim);
-    assert_eq!(app.receipt(request), Ok(Some(selected)));
-    app.remove(key(), task, selected.control_version)
-        .expect("remove");
+    assert_eq!(
+        crate::fixture::receipt(&app, request)
+            .expect("committed")
+            .control_version,
+        selected
+    );
+    app.remove(task, Some(selected)).expect("remove");
     eventually(|| app.task(task).expect("removed").is_released());
     assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
     assert_eq!(reason, Ok(Some(crate::status::Files)));

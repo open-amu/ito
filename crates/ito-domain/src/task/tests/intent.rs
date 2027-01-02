@@ -5,6 +5,50 @@ use crate::{ControlVersion, Desired, DomainError, Revision, Task, TaskId};
 use super::{binding, new_task};
 
 #[test]
+fn a_setting_advances_both_versions_without_overflow_or_an_extra_writer() {
+    let task = new_task();
+    let owner = task.execution().task;
+    let changed = task
+        .configure_task(owner, task.control_version())
+        .expect("setting");
+    assert_eq!(changed.writers(), task.writers());
+    assert_eq!(changed.execution(), task.execution());
+    assert_eq!(changed.revision().get(), task.revision().get() + 1);
+    assert_eq!(
+        changed.control_version().get(),
+        task.control_version().get() + 1
+    );
+    assert_eq!(
+        task.clone().rebuild_intent(
+            ControlVersion::INITIAL,
+            changed.control_version(),
+            Desired::Run,
+            0,
+            0,
+            None,
+        ),
+        Ok(changed)
+    );
+    for exhausted in [
+        Task {
+            revision: Revision::MAX,
+            ..task.clone()
+        },
+        Task {
+            control_version: ControlVersion::new(u64::MAX).expect("last"),
+            ..task
+        },
+    ] {
+        let before = exhausted.clone();
+        assert_eq!(
+            exhausted.configure_task(owner, exhausted.control_version()),
+            Err(DomainError::VersionExhausted)
+        );
+        assert_eq!(exhausted, before);
+    }
+}
+
+#[test]
 fn version_checks_precede_repeated_target_checks() {
     let task = new_task();
     let id = task.execution().task;
@@ -63,7 +107,8 @@ fn rebuilding_intent_rejects_impossible_versions_and_cannot_wrap_revisions() {
         (second, second, Desired::Run),
     ] {
         assert_eq!(
-            task.clone().rebuild_intent(start, current, desired, 0, 0),
+            task.clone()
+                .rebuild_intent(start, current, desired, 0, 0, None),
             invalid
         );
     }
@@ -71,11 +116,11 @@ fn rebuilding_intent_rejects_impossible_versions_and_cannot_wrap_revisions() {
         .expect("last revision");
     assert_eq!(
         sent.clone()
-            .rebuild_intent(second, second, Desired::Run, 1, 1),
+            .rebuild_intent(second, second, Desired::Run, 1, 1, None),
         invalid,
     );
     assert_eq!(
-        sent.rebuild_intent(initial, second, Desired::Paused, 1, 0),
+        sent.rebuild_intent(initial, second, Desired::Paused, 1, 0, None),
         Err(DomainError::VersionExhausted)
     );
 }
@@ -87,7 +132,7 @@ fn version_changes_unrelated_to_pause_do_not_invert_intent() {
     let fourth = ControlVersion::new(4).expect("another change and pause");
     let running = task
         .clone()
-        .rebuild_intent(ControlVersion::INITIAL, second, Desired::Run, 0, 0)
+        .rebuild_intent(ControlVersion::INITIAL, second, Desired::Run, 0, 0, None)
         .expect("a command can leave run intent unchanged");
     let sent = running
         .dispatch(binding(&running).attempt)
@@ -98,12 +143,12 @@ fn version_changes_unrelated_to_pause_do_not_invert_intent() {
     assert_eq!(
         replay
             .clone()
-            .rebuild_intent(second, second, Desired::Run, 0, 0),
+            .rebuild_intent(second, second, Desired::Run, 0, 0, None),
         Ok(sent)
     );
     let paused = replay
         .clone()
-        .rebuild_intent(second, fourth, Desired::Paused, 1, 0)
+        .rebuild_intent(second, fourth, Desired::Paused, 1, 0, None)
         .expect("pause");
     assert_eq!(paused.desired(), Desired::Paused);
     assert_eq!(paused.control_version(), fourth);
@@ -112,7 +157,7 @@ fn version_changes_unrelated_to_pause_do_not_invert_intent() {
         assert_eq!(
             replay
                 .clone()
-                .rebuild_intent(second, fourth, Desired::Paused, pauses, resumes),
+                .rebuild_intent(second, fourth, Desired::Paused, pauses, resumes, None),
             Err(DomainError::InvalidIntentHistory)
         );
     }

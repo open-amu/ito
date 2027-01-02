@@ -1,6 +1,9 @@
 //! The C boundary copies a bounded list of ports during registration and
 //! fills one fixed-width observation per readback. No borrowed storage escapes.
 
+mod connected_peers;
+
+use super::transport::decode_rate;
 use super::{MAX_QUEUE, NativeError, NonZeroU64, Torrent, check_abi, flag, limit, status};
 use crate::SwarmStatus;
 use core::num::NonZeroU16;
@@ -23,6 +26,7 @@ struct Swarm {
     upload_limit: u32,
     plaintext_peers: u32,
     accepted_bytes: u64,
+    pex_peers: u32,
 }
 
 // SAFETY: Signatures and layout match ito_lt.h. No exceptions cross the ABI.
@@ -93,10 +97,9 @@ fn decode(raw: Swarm) -> Result<SwarmStatus, NativeError> {
         .checked_add(raw.plaintext_peers)
         .ok_or(NativeError::Protocol)?;
     if raw.incoming_peers > connected
+        || raw.pex_peers > connected - raw.incoming_peers
         || (raw.encrypted_peers > 0 && raw.plaintext_peers > 0)
         || raw.upload_pending > 32
-        || !(1..=crate::Transport::MAX_RATE).contains(&raw.download_limit)
-        || !(1..=crate::Transport::MAX_RATE).contains(&raw.upload_limit)
         || raw.eligible > raw.upload_enabled
         || (raw.upload_enabled != 0 && raw.upload_fault != 0)
     {
@@ -106,6 +109,7 @@ fn decode(raw: Swarm) -> Result<SwarmStatus, NativeError> {
         listen_port: u16::try_from(raw.listen_port).map_err(|_| NativeError::Protocol)?,
         encrypted_peers: raw.encrypted_peers,
         incoming_peers: raw.incoming_peers,
+        pex_peers: raw.pex_peers,
         plaintext_peers: raw.plaintext_peers,
         accepted_bytes: raw.accepted_bytes,
         upload_enabled: flag(raw.upload_enabled)?,
@@ -114,8 +118,8 @@ fn decode(raw: Swarm) -> Result<SwarmStatus, NativeError> {
         upload_pending: raw.upload_pending,
         upload_rejected: raw.upload_rejected,
         upload_fault: flag(raw.upload_fault)?,
-        download_limit: raw.download_limit,
-        upload_limit: raw.upload_limit,
+        download_limit: decode_rate(raw.download_limit)?,
+        upload_limit: decode_rate(raw.upload_limit)?,
     })
 }
 

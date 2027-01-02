@@ -1,6 +1,8 @@
 //! Compare descriptor I/O on an ordinary file and a managed payload.
-//! The writeback diagnostic also reports the final close separately.
+//! Separate diagnostics isolate writeback and the cost of renewing a path audit.
 
+#[path = "file_io/reopen.rs"]
+mod reopen;
 #[cfg(windows)]
 #[path = "file_io/stall.rs"]
 mod stall;
@@ -42,6 +44,9 @@ fn measure(label: &str, mut operation: impl FnMut()) {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("file-reopen")) {
+        return reopen::run();
+    }
     #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("windows-writeback") {
         return stall::run();

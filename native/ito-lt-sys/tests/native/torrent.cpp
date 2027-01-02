@@ -7,8 +7,11 @@
 #include "torrent/collection_notices.hpp"
 #include "torrent/envelope.hpp"
 #include "torrent/playback.hpp"
+#include "torrent/pages.hpp"
+#include "torrent/preferences.hpp"
 #include "torrent/read_health.hpp"
 #include "torrent/receive.hpp"
+#include "torrent/short_pieces.hpp"
 #include "torrent/loopback.hpp"
 #include "torrent/listener.hpp"
 #include "torrent/upload.hpp"
@@ -55,7 +58,7 @@ void validate_inputs()
     link.insert(link.find("6:length"), "4:attr1:l");
     verify(load(current, link) == ITO_LT_INVALID, "symlink accepted");
     only_clean_envelopes_are_admitted(current);
-    metainfo_requires_a_payload_but_identity_does_not_require_piece_layers(current);
+    inspect_hidden_entries_without_granting_registration(current);
 
     ito_lt_file slot{7, 2, 3};
     ito_lt_snapshot snapshot{};
@@ -65,7 +68,7 @@ void validate_inputs()
            "unloaded readback accepted");
     verify(load(current, metadata()) == ITO_LT_OK && load(current, metadata()) == ITO_LT_INVALID,
            "duplicate admission changed owner");
-    for (auto capacity : {0u, 8193u, UINT32_MAX})
+    for (auto capacity : {0u, ITO_LT_MAX_TOKENS + 1u, UINT32_MAX})
         verify(ito_lt_torrent_inspect(current, &snapshot, &slot, capacity) == ITO_LT_INVALID,
                "invalid layout capacity accepted");
     auto* overlap = reinterpret_cast<ito_lt_file*>(&snapshot);
@@ -80,7 +83,7 @@ void validate_inputs()
     verify(ito_lt_torrent_pause(current, 2) == ITO_LT_INVALID
            && ito_lt_torrent_select(current, nullptr, 1) == ITO_LT_INVALID
            && ito_lt_torrent_select(current, &enabled, 0) == ITO_LT_INVALID
-           && ito_lt_torrent_select(current, &enabled, ITO_LT_MAX_FILES + 1) == ITO_LT_INVALID
+           && ito_lt_torrent_select(current, &enabled, ITO_LT_MAX_TOKENS + 1) == ITO_LT_INVALID
            && ito_lt_torrent_have(current, 0, nullptr) == ITO_LT_INVALID
            && ito_lt_torrent_have(current, UINT32_MAX, &have) == ITO_LT_INVALID && have == 91
            && ito_lt_torrent_piece(current, 0, nullptr, 3) == ITO_LT_INVALID
@@ -225,11 +228,16 @@ try {
         return 0;
     }
     metainfo_requires_bounded_disjoint_storage();
+    offline_comparison_rejects_bad_counts_before_hashing();
     validate_inputs();
+    only_a_complete_mask_can_change_the_picker();
     a_lost_startup_batch_cannot_certify_an_empty_worker();
+    an_overfull_handshake_sample_never_yields_a_prefix();
     controlled_peers_cannot_expand_the_network();
     a_busy_udp_port_cannot_change_the_approved_tcp_listener();
     saturated_receive_returns_the_block_to_the_surviving_peer();
+    one_receive_pauses_between_short_v2_pieces_and_resumes_in_order();
+    pausing_or_cancelling_discards_the_unread_suffix();
     peer_admission_and_observations_are_bounded();
     only_complete_selected_pieces_can_be_shared();
     capture_requires_exact_disjoint_outputs_and_a_live_generation();
@@ -239,6 +247,8 @@ try {
     a_single_outbound_tcp_peer_is_the_only_network_capability();
     outbound_payload_is_blocked();
     downloaded_pieces_do_not_flush_the_group_before_pause();
+    a_lost_preference_reply_requires_the_real_picker();
+    one_preferred_file_finishes_first_on_a_fresh_picker();
     an_unavailable_v2_piece_layer_leaves_no_pending_verification();
     only_exact_topics_can_authorize_metadata();
     loss_requires_survey();

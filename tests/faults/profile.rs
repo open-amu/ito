@@ -1,18 +1,38 @@
 //! Kill a live profile at each accepted intent and on either side of
 //! selection readback. Only the replacement process may prove the exit.
 
+#[path = "profile/add.rs"]
+mod add;
 #[path = "profile/legacy.rs"]
 mod legacy;
+#[path = "profile/network.rs"]
+mod network;
 #[path = "profile/owner.rs"]
 mod owner;
+#[path = "profile/quota.rs"]
+mod quota;
+#[path = "profile/recheck.rs"]
+mod recheck;
+#[path = "profile/restore.rs"]
+mod restore;
+#[path = "profile/saved.rs"]
+mod saved;
+#[path = "profile/sharing.rs"]
+mod sharing;
 #[path = "profile/steps.rs"]
 mod steps;
+#[path = "profile/subscription.rs"]
+mod subscription;
 
 use super::*;
 use ito_contracts::{Database, crash, managed::active_execution};
-use ito_domain::{Creation, Task, TaskId};
-use ito_ports::{acceptance::WindowId, store::StoreFailure};
-use ito_profile::{ProfileError, ProfileRequest, Receipt};
+use ito_domain::{ControlVersion, Creation, RequestId, Revision, Task, TaskId};
+use ito_libtorrent::sources::Metainfo;
+use ito_ports::{
+    acceptance::{OperationId, Receipt, WindowId},
+    store::{History, ProfileId, StoreEpoch, StoreFailure},
+};
+use ito_profile::ProfileError;
 use ito_sqlite::ProcessLock;
 use std::{env, num::NonZeroU64, path::Path};
 
@@ -40,6 +60,7 @@ enum Cut {
 struct Barrier {
     task: TaskId,
     serial: NonZeroU64,
+    request: RequestId,
     control: u64,
     sequence: u64,
     writer: u64,
@@ -73,18 +94,20 @@ fn verify_recovery(db: &Database, root: &ManagedDir, cut: Cut, barrier: &Barrier
     assert_eq!(before.tasks, 1);
     assert_eq!(before.operations, before.receipts);
     assert_eq!(before.receipts, barrier.control);
+    if cut == Cut::Created {
+        let receipt = committed(&db.path(), barrier.task, ControlVersion::INITIAL);
+        owner::replay_unselected(&db.path(), root.path(), receipt);
+    }
     let profile = reopen(&db.path(), root.path());
     let first = client(&profile);
-    let receipt = verify_receipt(&first, barrier);
-    // A replacement can be holding the task's short edit exclusion.
-    // Retain the identical window while it transfers custody.
-    eventually(|| match owner::replay(&first, cut, receipt) {
-        Err(ProfileError::Storage(StoreFailure::Busy)) => false,
-        other => {
-            assert_eq!(other, Ok(receipt));
-            true
-        }
-    });
+    let receipt = verify_receipt(db, &first, barrier);
+    if cut != Cut::Created {
+        assert_eq!(
+            owner::replay(&first, cut, receipt),
+            Ok(receipt.control_version)
+        );
+    }
+    assert_eq!(verify_receipt(db, &first, barrier), receipt);
     assert_eq!(db.totals().operations, before.operations);
     stabilize(db, &first, cut, receipt, barrier);
     let settled = first
@@ -98,7 +121,7 @@ fn verify_recovery(db: &Database, root: &ManagedDir, cut: Cut, barrier: &Barrier
     );
     let profile = reopen(&db.path(), root.path());
     let client = client(&profile);
-    assert_eq!(verify_receipt(&client, barrier), receipt);
+    assert_eq!(verify_receipt(db, &client, barrier), receipt);
     stabilize(db, &client, cut, receipt, barrier);
     let again = client.task_view(receipt.task).expect("same intent").record;
     assert_eq!(again.desired, settled.desired);
@@ -120,24 +143,50 @@ fn verify_recovery(db: &Database, root: &ManagedDir, cut: Cut, barrier: &Barrier
 }
 
 fn reopen(database: &Path, root: &Path) -> ManagedProfile {
-    crash::retry_busy(
-        || ManagedProfile::open(ProfileOptions::new(database, root)),
-        |error| *error == ProfileError::Storage(StoreFailure::Busy),
-    )
-    .expect("exclusive handoff after kill")
+    ManagedProfile::open(ProfileOptions::new(database, root)).expect("exclusive handoff after kill")
 }
 
-fn verify_receipt(client: &ProfileClient, barrier: &Barrier) -> Receipt {
-    let key = ProfileRequest::from_window(WindowId {
-        history: client.scope().history(),
-        serial: barrier.serial,
-    })
-    .expect("saved window");
-    let receipt = client
-        .receipt(key)
-        .expect("renewed grant")
-        .expect("accepted");
-    assert_eq!(receipt.request, key.request_id());
+// The managed client no longer exposes request identities. Observe the
+// exact internal result independently before and after each handoff.
+fn committed(database: &Path, task: TaskId, control_version: ControlVersion) -> Receipt {
+    let db =
+        rusqlite::Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .expect("independent reader");
+    db.query_row(
+        "SELECT profile_id,store_epoch,window_id,request_id,operation_id,revision,seq
+        FROM receipts WHERE task_id=?1 AND control_version=?2 AND principal_id=1",
+        [task.get(), control_version.get()],
+        |row| {
+            let profile = ProfileId::new(row.get(0)?).expect("profile");
+            let epoch = StoreEpoch::new(row.get(1)?).expect("history");
+            Ok(Receipt {
+                task,
+                control_version,
+                epoch,
+                window: WindowId {
+                    history: History { profile, epoch },
+                    serial: row.get(2)?,
+                },
+                request: RequestId::new(row.get(3)?).expect("request"),
+                operation: OperationId::new(row.get(4)?).expect("operation"),
+                revision: Revision::new(row.get(5)?).expect("revision"),
+                sequence: row.get(6)?,
+            })
+        },
+    )
+    .expect("committed receipt")
+}
+
+fn verify_receipt(db: &Database, client: &ProfileClient, barrier: &Barrier) -> Receipt {
+    let receipt = committed(
+        &db.path(),
+        barrier.task,
+        ControlVersion::new(barrier.control).expect("version"),
+    );
+    assert_eq!(receipt.window.history, client.scope().history());
+    assert_eq!(receipt.window.serial, barrier.serial);
+    assert_eq!(receipt.request, barrier.request);
+    assert_eq!(receipt.window.request_id(), Ok(receipt.request));
     assert_eq!(receipt.task, barrier.task);
     assert_eq!(receipt.control_version.get(), barrier.control);
     assert_eq!(receipt.sequence.get(), barrier.sequence);
@@ -186,30 +235,41 @@ fn continue_after_recovery(
     let task_id = receipt.task;
     let next = match cut {
         Cut::Created => client
-            .select(
-                request(client),
-                task_id,
-                receipt.control_version,
-                &[file(2)],
-            )
+            .select(task_id, Some(receipt.control_version), &[file(2)])
             .expect("choose"),
         Cut::Queued | Cut::Pause | Cut::Paused | Cut::Reselected => client
-            .resume(request(client), task_id, receipt.control_version)
+            .resume(task_id, Some(receipt.control_version))
             .expect("resume"),
         Cut::QueuedThenRemove => {
             let removed = client
-                .remove(request(client), task_id, receipt.control_version)
+                .remove(task_id, Some(receipt.control_version))
                 .expect("remove before readback");
-            return stabilize(db, client, Cut::Remove, removed, barrier);
+            return stabilize(
+                db,
+                client,
+                Cut::Remove,
+                committed(&db.path(), task_id, removed),
+                barrier,
+            );
         }
         Cut::Remove | Cut::Selected | Cut::Confirmed | Cut::Sealed | Cut::Resume => return,
     };
-    stabilize(db, client, Cut::Resume, next, barrier);
+    stabilize(
+        db,
+        client,
+        Cut::Resume,
+        committed(&db.path(), task_id, next),
+        barrier,
+    );
     if cut == Cut::Reselected {
         client
-            .open_reader(task_id, file(1))
+            .open_reader(task_id, file(1), Duration::from_secs(10))
             .expect("new selection")
             .cancel();
-        assert!(client.open_reader(task_id, file(2)).is_err());
+        assert!(
+            client
+                .open_reader(task_id, file(2), Duration::from_secs(10))
+                .is_err()
+        );
     }
 }

@@ -142,26 +142,27 @@ fn selecting_an_empty_file_never_grants_a_neighboring_piece_or_padding() {
 
 #[test]
 fn thousands_of_adjacent_unselected_slots_use_one_boundary_transfer_per_block() {
-    let entries = (1..=MAX_SLOTS as u64)
+    const COUNT: usize = 8193;
+    let entries = (1..=COUNT as u64)
         .map(|number| payload(number, 1))
         .collect::<Vec<_>>();
-    let last = MAX_SLOTS as u64;
+    let last = COUNT as u64;
     let mut disk = installed(BLOCK, &entries, &[last, 1]);
-    let bytes: Vec<u8> = (0..MAX_SLOTS).map(|index| index as u8).collect();
+    let bytes: Vec<u8> = (0..COUNT).map(|index| index as u8).collect();
     disk.write(0, &bytes).expect("one short block");
     assert_eq!(disk.writer.writes.len(), 3);
     assert_eq!(
         disk.writer.writes[1],
-        (File::Boundary, 1, bytes[1..MAX_SLOTS - 1].to_vec())
+        (File::Boundary, 1, bytes[1..COUNT - 1].to_vec())
     );
-    let mut read = vec![0; MAX_SLOTS];
+    let mut read = vec![0; COUNT];
     disk.read(0, &mut read).expect("coalesced readback");
     assert_eq!(read, bytes);
     assert_eq!(
         disk.writer.reads,
         [
             (File::Payload(1), 0, 1),
-            (File::Boundary, 1, MAX_SLOTS - 2),
+            (File::Boundary, 1, COUNT - 2),
             (File::Payload(last), 0, 1),
         ]
     );

@@ -1,7 +1,7 @@
 //! A content identity is stable across envelopes. A digest of the whole
 //! envelope can detect damage but cannot decide whether a retry is identical.
 
-use super::SourceError;
+use super::{SourceError, TorrentNames};
 use crate::{
     acceptance::Scope,
     checkpoint::Checkpoint,
@@ -11,7 +11,7 @@ use alloc::sync::Arc;
 use ito_domain::{ByteRange, FileManifest, ManifestId, PieceMap, TaskId};
 
 /// Upper bound for one complete, routing-free envelope, including piece layers.
-pub const MAX_METAINFO_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_METAINFO_BYTES: usize = include!("../../../../limits/bt_metainfo_bytes.inc");
 
 /// Full info-hashes of the original encoded info dictionary. A hybrid
 /// must agree on both hashes. A truncated tracker topic is insufficient.
@@ -46,6 +46,7 @@ pub enum ContentId {
 pub struct MetainfoBytes {
     bytes: Arc<[u8]>,
     content_id: ContentId,
+    names: Option<Arc<TorrentNames>>,
 }
 
 impl MetainfoBytes {
@@ -62,7 +63,20 @@ impl MetainfoBytes {
         Ok(Self {
             bytes: bytes.into(),
             content_id,
+            names: None,
         })
+    }
+
+    /// Carry the trusted extractor's result through the original admission.
+    /// The store loads display names separately from driver registration.
+    pub fn with_names(mut self, names: Arc<TorrentNames>) -> Self {
+        self.names = Some(names);
+        self
+    }
+
+    /// Present only on an admission including display names.
+    pub fn names(&self) -> Option<&TorrentNames> {
+        self.names.as_deref()
     }
 
     /// Original bytes of the envelope, never re-encoded on replay.
@@ -164,8 +178,16 @@ pub trait MetainfoLayout {
 pub type MetainfoPlan = crate::store::CommitPlan<MetainfoBytes, crate::store::MetainfoGuard>;
 
 /// The writer uses a fixed-size identity. Only an authorized caller
-/// retrieving the original input needs to materialize up to 4 MiB.
+/// retrieving the original input needs to materialize up to [MAX_METAINFO_BYTES].
 pub trait MetainfoStore {
+    /// Read the original names and effective selection at one revision.
+    /// Missing or invisible IDs are indistinguishable.
+    fn file_listing(
+        &self,
+        scope: Scope,
+        task: TaskId,
+    ) -> Result<Option<super::FileListing>, StoreFailure>;
+
     /// Verify the envelope digest before returning bytes. No authority,
     /// no remaining payload or a deliberate omission never yields bytes.
     fn load_metainfo(

@@ -1,9 +1,10 @@
-//! Initial and later metadata credentials belong to separate immutable
-//! batches. Both follow the task across writer handoffs and retire together.
+//! Preserve the initial batch for add replay. A tracker edit shadows
+//! that batch alone. Independent metadata credentials stay immutable.
 
 mod metadata;
 pub(crate) mod metainfo;
 mod read;
+mod trackers;
 
 use crate::{Result, SqliteStore, StoreError, authority};
 use ito_domain::{Task, TaskId};
@@ -14,9 +15,11 @@ use ito_ports::{
     store::{CommitPlan, ProfileId, StoreFailure},
 };
 use rusqlite::{Connection, params};
+use std::sync::Arc;
 
 pub(crate) use metadata::check_layout;
 pub(crate) use read::{check_mode, check_replay, validate};
+pub(crate) use trackers::{edit_trackers, tracker_batch, validate_edits};
 
 #[derive(Clone, Copy)]
 enum Batch {
@@ -110,7 +113,8 @@ pub(crate) fn retire(db: &Connection, task: TaskId) -> Result<()> {
         "UPDATE metadata_sources SET ciphertext=NULL WHERE task_id=?1 AND ciphertext IS NOT NULL",
         [task.get()],
     )?;
-    read::verify_retirement(db, task, Batch::Metadata)
+    read::verify_retirement(db, task, Batch::Metadata)?;
+    trackers::retire(db, task)
 }
 
 impl SourceStore for SqliteStore {
@@ -133,6 +137,31 @@ impl SourceStore for SqliteStore {
         metainfo: Option<MetainfoBytes>,
     ) -> std::result::Result<Receipt, StoreFailure> {
         self.commit_managed_create(request, plan, manifest, Some(sources), metainfo)
+    }
+
+    fn prepare_trackers(
+        &self,
+        request: Request,
+        batch: Option<Arc<SealedSources>>,
+    ) -> std::result::Result<Admission, StoreFailure> {
+        self.read(|db| {
+            crate::commit::prepare_trackers(db, self.clock.as_ref(), request, batch.as_deref())
+        })
+        .map_err(Into::into)
+    }
+
+    fn commit_trackers(
+        &self,
+        request: Request,
+        plan: CommitPlan,
+        batch: Option<Arc<SealedSources>>,
+    ) -> std::result::Result<Receipt, StoreFailure> {
+        let clock = Arc::clone(&self.clock);
+        self.writer
+            .transact(move |db| {
+                crate::commit::accept_trackers(db, clock.as_ref(), request, &plan, batch.as_deref())
+            })
+            .map_err(Into::into)
     }
 
     fn verify_source_replay(
@@ -162,7 +191,7 @@ impl SourceStore for SqliteStore {
             if !authority::owns(db, scope, task)? {
                 return Ok(None);
             }
-            read::load(db, task, Batch::Initial)
+            trackers::load(db, task)
         })
         .map_err(Into::into)
     }

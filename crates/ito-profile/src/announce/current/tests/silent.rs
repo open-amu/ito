@@ -108,6 +108,7 @@ fn four_unanswered_announces_cancel_individually_and_close_before_the_wire_deadl
                 transport: &transport,
                 closing: &closing,
                 cancelled,
+                selected: None,
             };
             let reply = route.announce(TrackerSources::Initial(&batch), 1, &request, &|| true);
             assert_eq!(reply.err(), Some(TrackerError::Cancelled));

@@ -1,7 +1,7 @@
 //! All group extensions are additive. Compare existing mappings again after
 //! the plan CAS and seal the new membership before the transaction commits.
 
-use super::{check_owner, layout, read};
+use super::{check_owner, layout, read, saved};
 use crate::{Result, StoreError};
 use ito_ports::{
     acceptance::Receipt,
@@ -25,9 +25,26 @@ pub(crate) fn persist(
     payloads: &[Payload],
     receipt: Receipt,
 ) -> Result<()> {
-    let task = plan.expected().ok_or(StoreError::InvalidPlan)?;
-    check_owner(db, history, task, input)?;
     let choice = input.choice();
+    let task = if let Some(task) = plan.expected() {
+        check_owner(db, history, task, input)?;
+        task
+    } else {
+        // The task was just created in this transaction. No earlier
+        // selection exists to replace, even for an immediate start.
+        let SelectionOrigin::Metainfo(content) = input.origin() else {
+            return Err(StoreError::InvalidPlan);
+        };
+        let next = plan.next();
+        if next.latest_selection() != Some(choice.key())
+            || choice.selection_version() != ito_domain::SelectionVersion::INITIAL
+        {
+            return Err(StoreError::InvalidPlan);
+        }
+        crate::sources::metainfo::check_registration(db, receipt.task, Some(content))?;
+        crate::sources::check_layout(db, receipt.task, choice.manifest())?;
+        next
+    };
     if payloads
         .iter()
         .map(|item| item.file_id)
@@ -61,28 +78,29 @@ pub(crate) fn persist(
         params![execution, choice.manifest_id().get(), version, receipt.operation.get(), payloads.len()],
     )?)?;
     let existing = read::existing(db, owner, choice.files())?;
-    for item in payloads {
-        let raw = item.file_id.get().to_be_bytes();
-        match existing.binary_search_by_key(&item.file_id.get(), |p| p.file_id.get()) {
-            Ok(index) if &existing[index] != item => return Err(StoreError::InvalidPlan),
-            Ok(_) => {}
-            Err(_) => {
-                let token = item.artifact.identity.get().to_be_bytes();
-                inserted(db.execute(
-                    "INSERT INTO payloads(execution_id,file_id,file_token) VALUES(?1,?2,?3)",
-                    params![execution, raw, token],
-                )?)?;
-                inserted(db.execute(
-                    "INSERT INTO payload_claims(execution_id,file_token) VALUES(?1,?2)",
-                    params![execution, token],
-                )?)?;
+    let mut names = saved::names(db, task.execution(), choice, &existing)?;
+    let mut new_payload = db
+        .prepare_cached("INSERT INTO payloads(execution_id,file_id,file_token) VALUES(?1,?2,?3)")?;
+    let mut claim =
+        db.prepare_cached("INSERT INTO payload_claims(execution_id,file_token) VALUES(?1,?2)")?;
+    let mut select = db.prepare_cached(
+        "INSERT INTO selection_members(execution_id,selection_version,file_id) VALUES(?1,?2,?3)",
+    )?;
+    for page in payloads.chunks(crate::member_pages::SIZE) {
+        for item in page {
+            let raw = item.file_id.get().to_be_bytes();
+            match existing.binary_search_by_key(&item.file_id.get(), |p| p.file_id.get()) {
+                Ok(index) if &existing[index] != item => return Err(StoreError::InvalidPlan),
+                Ok(_) => {}
+                Err(_) => {
+                    let token = item.artifact.identity.get().to_be_bytes();
+                    inserted(new_payload.execute(params![execution, raw, token])?)?;
+                    inserted(claim.execute(params![execution, token])?)?;
+                    saved::insert(db, receipt.task, item, names.as_mut())?;
+                }
             }
+            inserted(select.execute(params![execution, version, raw])?)?;
         }
-        inserted(db.execute(
-            "INSERT INTO selection_members(execution_id,selection_version,file_id)
-            VALUES(?1,?2,?3)",
-            params![execution, version, raw],
-        )?)?;
     }
     if initial {
         inserted(db.execute(

@@ -1,6 +1,9 @@
 //! The profile is selected by the host, never inferred from untrusted
 //! storage. Verify every slot and the complete replay tag before success.
 
+mod edit;
+pub use edit::TrackerEdit;
+
 use hmac::{Hmac, Mac};
 use ito_domain::ManifestId;
 use ito_ports::{
@@ -21,7 +24,7 @@ const INVALID: SourceError = SourceError::ProtectionFailed;
 pub struct Vault<'a> {
     store: &'a dyn KeyStore,
     profile: ProfileId,
-    version: KeyVersion,
+    version: Option<KeyVersion>,
 }
 
 impl<'a> Vault<'a> {
@@ -30,14 +33,29 @@ impl<'a> Vault<'a> {
         Self {
             store,
             profile,
-            version,
+            version: Some(version),
         }
+    }
+
+    /// Authenticate older sources or their replay tag without selecting
+    /// a current encryption slot. No key can be inserted or used for writing.
+    pub fn reader(store: &'a dyn KeyStore, profile: ProfileId) -> Self {
+        Self {
+            store,
+            profile,
+            version: None,
+        }
+    }
+
+    fn write_version(&self) -> Result<KeyVersion, SourceError> {
+        self.version.ok_or(SourceError::KeyUnavailable)
     }
 
     /// Initialize a *new* profile explicitly. If the second insertion fails,
     /// keep the replay key and use rotate to finish provisioning a fresh slot.
     /// Never call this to repair a lost key in an existing profile.
     pub fn provision(&self) -> Result<(), SourceError> {
+        self.write_version()?;
         self.store
             .insert(self.profile, KeySlot::Replay, &SecretKey::generate()?)?;
         self.rotate()
@@ -46,10 +64,11 @@ impl<'a> Vault<'a> {
     /// Insert a new encryption key only if the profile replay key is available.
     /// The host publishes the new version after this succeeds.
     pub fn rotate(&self) -> Result<(), SourceError> {
+        let version = self.write_version()?;
         self.store.load(self.profile, KeySlot::Replay)?;
         self.store.insert(
             self.profile,
-            KeySlot::Encryption(self.version),
+            KeySlot::Encryption(version),
             &SecretKey::generate()?,
         )
     }
@@ -61,14 +80,17 @@ impl<'a> Vault<'a> {
         Ok(())
     }
 
-    fn replay(
-        &self,
-        binding: SourceBinding,
-        manifest: Option<ManifestId>,
-    ) -> Result<Hmac<Sha256>, SourceError> {
+    fn replay_key(&self, binding: SourceBinding) -> Result<Hmac<Sha256>, SourceError> {
         self.owner(binding)?;
         let key = self.store.load(self.profile, KeySlot::Replay)?;
-        let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).map_err(|_| INVALID)?;
+        Hmac::<Sha256>::new_from_slice(key.as_bytes()).map_err(|_| INVALID)
+    }
+
+    fn replay(
+        mut mac: Hmac<Sha256>,
+        binding: SourceBinding,
+        manifest: Option<ManifestId>,
+    ) -> Hmac<Sha256> {
         match manifest {
             None => mac.update(b"ito.sources.replay.v1"),
             Some(id) => {
@@ -77,32 +99,51 @@ impl<'a> Vault<'a> {
             }
         }
         binding.authenticate(|part| mac.update(part));
-        Ok(mac)
+        mac
     }
 
     /// Authenticate an authorized attachment in place. No plaintext leaves
     /// the adapter and verification alone grants no network authority.
     pub fn verify(&self, sources: &SealedSources) -> Result<(), SourceError> {
-        self.verify_each(sources, None, |_, _| {})
+        self.verify_each(sources, None, |_, _, _| {})
     }
 
     /// Verify the separate batch obtained from host-validated outer metainfo.
     pub fn verify_metadata(&self, metadata: &SealedMetadata) -> Result<(), SourceError> {
-        self.verify_each(metadata.sources(), Some(metadata.manifest_id()), |_, _| {})
+        self.verify_each(
+            metadata.sources(),
+            Some(metadata.manifest_id()),
+            |_, _, _| {},
+        )
     }
 
-    // A visited slot is authenticated individually. The caller may stage a
-    // single value privately but must not use it until the full batch passes.
+    // A visited slot is authenticated individually. Private staging stays
+    // within the adapter and must not be used until the full batch passes.
     pub(crate) fn verify_each(
         &self,
         sources: &SealedSources,
         manifest: Option<ManifestId>,
-        mut visit: impl FnMut(SourceContext, &str),
+        visit: impl FnMut(SourceContext, &str, &Hmac<Sha256>),
     ) -> Result<(), SourceError> {
+        self.authenticated(sources, manifest, visit).map(drop)
+    }
+
+    // Keep the authenticated write inputs within this call. A changed
+    // batch must use exactly the replay key that authenticated its owner.
+    fn authenticated(
+        &self,
+        sources: &SealedSources,
+        manifest: Option<ManifestId>,
+        mut visit: impl FnMut(SourceContext, &str, &Hmac<Sha256>),
+    ) -> Result<(Hmac<Sha256>, KeyVersion, SecretKey), SourceError> {
         self.owner(sources.binding())?;
         let first = sources.entries().first().ok_or(INVALID)?;
         let version = envelope::version(first.ciphertext())?;
-        let mut mac = self.replay(sources.binding(), manifest)?;
+        let mut address = self.replay_key(sources.binding())?;
+        let replay = Self::replay(address.clone(), sources.binding(), manifest);
+        address.update(b"ito.tracker.address.v1");
+        sources.binding().authenticate(|part| address.update(part));
+        let mut mac = replay.clone();
         let key = self
             .store
             .load(self.profile, KeySlot::Encryption(version))?;
@@ -113,15 +154,16 @@ impl<'a> Vault<'a> {
             context
                 .authenticate_value(value, |part| mac.update(part))
                 .map_err(|_| INVALID)?;
-            visit(context, value);
+            visit(context, value, &address);
         }
-        mac.verify_slice(sources.tag()).map_err(|_| INVALID)
+        mac.verify_slice(sources.tag()).map_err(|_| INVALID)?;
+        Ok((replay, version, key))
     }
 }
 
 impl SourceVault for Vault<'_> {
     fn tag(&self, binding: SourceBinding, sources: &SourceList) -> Result<[u8; 32], SourceError> {
-        let mut mac = self.replay(binding, None)?;
+        let mut mac = Self::replay(self.replay_key(binding)?, binding, None);
         sources.authenticate(|part| mac.update(part));
         Ok(mac.finalize().into_bytes().into())
     }
@@ -132,7 +174,7 @@ impl SourceVault for Vault<'_> {
         manifest: ManifestId,
         sources: &SourceList,
     ) -> Result<[u8; 32], SourceError> {
-        let mut mac = self.replay(binding, Some(manifest))?;
+        let mut mac = Self::replay(self.replay_key(binding)?, binding, Some(manifest));
         sources.authenticate(|part| mac.update(part));
         Ok(mac.finalize().into_bytes().into())
     }
@@ -140,10 +182,11 @@ impl SourceVault for Vault<'_> {
     fn seal(&self, context: SourceContext, value: &str) -> Result<Vec<u8>, SourceError> {
         self.owner(context.binding)?;
         context.authenticate_value(value, |_| {})?;
+        let version = self.write_version()?;
         let key = self
             .store
-            .load(self.profile, KeySlot::Encryption(self.version))?;
-        envelope::seal(context, value, self.version, &key)
+            .load(self.profile, KeySlot::Encryption(version))?;
+        envelope::seal(context, value, version, &key)
     }
 
     fn seal_sources(
@@ -153,11 +196,12 @@ impl SourceVault for Vault<'_> {
         tag: [u8; 32],
     ) -> Result<SealedSources, SourceError> {
         self.owner(binding)?;
+        let version = self.write_version()?;
         let key = self
             .store
-            .load(self.profile, KeySlot::Encryption(self.version))?;
+            .load(self.profile, KeySlot::Encryption(version))?;
         list.seal_with(binding, tag, |context, value| {
-            envelope::seal(context, value, self.version, &key)
+            envelope::seal(context, value, version, &key)
         })
     }
 }

@@ -2,7 +2,7 @@
 //! lost. Never infer successful deletion from an expired local timer.
 
 use super::{
-    exchange::Exchange,
+    exchange::{Exchange, Turn},
     lifetime::{GatewayClock, Leg},
     packet::{Reply, Request},
 };
@@ -19,10 +19,10 @@ pub(super) enum Priority {
 
 pub(super) enum Port {
     New(Request),
-    Assigning(Exchange),
+    Assigning(Request, Exchange),
     Active(Request, Leg),
-    Renewing(Exchange, Leg),
-    Removing(Exchange),
+    Renewing(Request, Exchange, Leg),
+    Removing(Request, Exchange),
     Released,
     Unconfirmed,
 }
@@ -30,10 +30,10 @@ pub(super) enum Port {
 impl Port {
     pub(super) fn active(&self) -> Option<Leg> {
         match self {
-            Self::Active(_, leg) | Self::Renewing(_, leg) => Some(*leg),
+            Self::Active(_, leg) | Self::Renewing(_, _, leg) => Some(*leg),
             Self::New(_)
-            | Self::Assigning(_)
-            | Self::Removing(_)
+            | Self::Assigning(..)
+            | Self::Removing(..)
             | Self::Released
             | Self::Unconfirmed => None,
         }
@@ -41,10 +41,10 @@ impl Port {
 
     pub(super) fn priority(&self, now: Instant) -> Option<Priority> {
         match self {
-            Self::Assigning(_) | Self::Renewing(_, _) => Some(Priority::Outstanding),
+            Self::Assigning(..) | Self::Renewing(..) => Some(Priority::Outstanding),
             Self::New(_) => Some(Priority::Start),
             Self::Active(_, leg) => (now >= leg.renew).then_some(Priority::Renew(leg.renew)),
-            Self::Removing(_) | Self::Released | Self::Unconfirmed => None,
+            Self::Removing(..) | Self::Released | Self::Unconfirmed => None,
         }
     }
 
@@ -52,22 +52,23 @@ impl Port {
         &mut self,
         socket: &UdpSocket,
         gateway_clock: &mut GatewayClock,
-        now: Instant,
+        turn: &mut Turn,
     ) -> Result<(), ()> {
         match self {
-            Self::New(request) => *self = Self::Assigning(Exchange::new(*request)),
+            Self::New(request) => *self = Self::Assigning(*request, Exchange::new()),
             Self::Active(request, leg) => {
-                *self = Self::Renewing(Exchange::new(request.renew(leg.port)), *leg);
+                *self = Self::Renewing(request.renew(leg.port), Exchange::new(), *leg);
             }
-            Self::Assigning(_) | Self::Renewing(_, _) => {}
-            Self::Removing(_) | Self::Released | Self::Unconfirmed => return Err(()),
+            Self::Assigning(..) | Self::Renewing(..) => {}
+            Self::Removing(..) | Self::Released | Self::Unconfirmed => return Err(()),
         }
-        let (Self::Assigning(operation) | Self::Renewing(operation, _)) = self else {
+        let (Self::Assigning(request, operation) | Self::Renewing(request, operation, _)) = self
+        else {
             return Err(());
         };
-        if let Some((first, reply)) = operation.poll(socket, now)? {
-            let leg = gateway_clock.confirm(reply, first, now).ok_or(())?;
-            *self = Self::Active(operation.request, leg);
+        if let Some((first, reply)) = operation.mapping(socket, turn, *request)? {
+            let leg = gateway_clock.confirm(reply, first, turn.now).ok_or(())?;
+            *self = Self::Active(*request, leg);
         }
         Ok(())
     }
@@ -75,23 +76,23 @@ impl Port {
     pub(super) fn deletion(&self) -> Option<Request> {
         match self {
             Self::New(_) | Self::Released | Self::Unconfirmed => None,
-            Self::Assigning(exchange) if !exchange.sent() => None,
-            Self::Assigning(exchange) | Self::Renewing(exchange, _) | Self::Removing(exchange) => {
-                Some(exchange.request.delete())
-            }
-            Self::Active(request, _) => Some(request.delete()),
+            Self::Assigning(_, exchange) if !exchange.sent() => None,
+            Self::Assigning(request, _)
+            | Self::Renewing(request, _, _)
+            | Self::Removing(request, _)
+            | Self::Active(request, _) => Some(request.delete()),
         }
     }
 
-    pub(super) fn release(&mut self, socket: &UdpSocket, now: Instant) -> bool {
-        if !matches!(self, Self::Removing(_)) {
+    pub(super) fn release(&mut self, socket: &UdpSocket, turn: &mut Turn) -> bool {
+        if !matches!(self, Self::Removing(..)) {
             let Some(request) = self.deletion() else {
                 return true;
             };
-            *self = Self::Removing(Exchange::new(request));
+            *self = Self::Removing(request, Exchange::new());
         }
-        if let Self::Removing(operation) = self {
-            match operation.poll(socket, now) {
+        if let Self::Removing(request, operation) = self {
+            match operation.mapping(socket, turn, *request) {
                 Ok(None) => return false,
                 Ok(Some((_, Reply::Deleted))) => *self = Self::Released,
                 Ok(Some(_)) | Err(()) => *self = Self::Unconfirmed,

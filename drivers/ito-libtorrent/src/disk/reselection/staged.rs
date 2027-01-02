@@ -11,7 +11,7 @@ use crate::disk::{
     routing::{Destination, Routes},
 };
 
-/// One ephemeral bitmap per switch (at most 128 KiB). Dropping the mapping
+/// One ephemeral bitmap per switch (at most 256 KiB). Dropping the mapping
 /// invalidates all staged bytes, including bytes left in the boundary file.
 pub(in crate::disk) struct Staged {
     previous: Routes,
@@ -25,6 +25,8 @@ const BITS: u64 = u64::BITS as u64;
 // With the owner's 10 ms exponential backoff, seven retries span
 // just over a second. A missing file must not cost this per piece.
 const PATH_RETRIES: u8 = 7;
+// Keep the original small-piece transfer size for a retiring extent.
+const COPY_BYTES: usize = 4 << 20;
 
 impl Staged {
     pub(super) fn new(previous: Routes, selection: &Selection) -> Self {
@@ -93,14 +95,22 @@ impl Staged {
             if let Destination::Payload(file) = slice.destination
                 && self.removed(file)
             {
-                let mut bytes = vec![0; slice.buffer.len()];
-                let read = read_pinned(writer, |writer| {
-                    writer.read_payload_at(file, slice.offset, &mut bytes)
-                })?;
-                if read.is_pending() {
-                    return Ok(Poll::Pending);
+                let length = slice.buffer.len();
+                let mut buffer = vec![0; length.min(COPY_BYTES)];
+                for offset in (0..length).step_by(COPY_BYTES) {
+                    let bytes = &mut buffer[..(length - offset).min(COPY_BYTES)];
+                    let read = read_pinned(writer, |writer| {
+                        writer.read_payload_at(file, slice.offset + offset as u64, bytes)
+                    })?;
+                    if read.is_pending() {
+                        return Ok(Poll::Pending);
+                    }
+                    writer.write_boundary_at(
+                        boundary,
+                        slice.absolute.start + offset as u64,
+                        bytes,
+                    )?;
                 }
-                writer.write_boundary_at(boundary, slice.absolute.start, &bytes)?;
             }
         }
         // A failed copy can leave partial bytes but never a candidate.
@@ -135,7 +145,7 @@ impl Staged {
         }
         self.pieces[(index / BITS) as usize] &= !(1 << (index % BITS));
         // No insertions are possible after installation. Advance past
-        // empty words once even for a million consecutive candidates.
+        // empty words once even for millions of consecutive candidates.
         while self.pieces.get(self.cursor) == Some(&0) {
             self.cursor += 1;
         }
@@ -144,7 +154,7 @@ impl Staged {
 
     fn load(&self, piece: u32, writer: &mut impl ManagedWrite, boundary: usize) -> Result<Vec<u8>> {
         let transfer = self.previous.piece(piece)?;
-        let mut bytes = vec![0; transfer.len()];
+        let mut bytes = vec![0; transfer.byte_count()];
         // A cached path check could expire on a native disk ticket
         // after submission. Detect drift while the read can still wait.
         for slice in transfer.slices() {

@@ -3,6 +3,7 @@
 
 mod v14;
 mod v15;
+mod v16;
 
 use super::{epoch, existing_mode, fixtures, profile, restore_mode};
 use crate::{
@@ -20,7 +21,7 @@ use std::{
     time::Duration,
 };
 
-const TARGET: &str = "ITO_SQLITE_INTERRUPTED_ACTIVATION";
+pub(crate) const TARGET: &str = "ITO_SQLITE_INTERRUPTED_ACTIVATION";
 #[cfg(windows)]
 const NORMAL_EXIT: &str = "ITO_FIXTURE_NORMAL_EXIT";
 
@@ -49,7 +50,7 @@ fn activate_until_commit(path: &Path, mode: OpenMode) -> Result<()> {
     wait_for_kill()
 }
 
-fn wait_for_kill() -> Result<()> {
+pub(crate) fn wait_for_kill() -> Result<()> {
     println!("\nACTIVATED");
     io::stdout().flush()?;
     let resumed = io::stdin().read_exact(&mut [0]);
@@ -174,12 +175,12 @@ fn damage_after_publication_retains_both_databases_and_their_journals() -> Resul
 }
 
 fn interrupt(path: &Path, test: &str) -> Result<()> {
+    interrupt_test(path, &format!("open::tests::interruption::{test}"))
+}
+
+pub(crate) fn interrupt_test(path: &Path, test: &str) -> Result<()> {
     let mut child = Command::new(env::current_exe()?)
-        .args([
-            "--exact",
-            &format!("open::tests::interruption::{test}"),
-            "--nocapture",
-        ])
+        .args(["--exact", test, "--nocapture"])
         .env(TARGET, path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

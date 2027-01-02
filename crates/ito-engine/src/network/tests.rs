@@ -35,7 +35,7 @@ fn context() -> NetworkContext {
 fn policy() -> NetworkPolicy {
     let request = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(1, 1000, 2000).expect("limits"),
+        NetworkLimits::new(Some(1), Some(1000), Some(2000)).expect("limits"),
     )
     .expect("settings");
     let initial = NetworkPolicy::initial();
@@ -62,6 +62,8 @@ fn facts(task: Task) -> DeliverySnapshot {
         next: None,
         recovery_required: false,
         sharing_due: false,
+        transfer: Default::default(),
+        displaced: None,
     }
 }
 
@@ -155,5 +157,85 @@ fn either_pause_intent_or_a_paused_writer_blocks_the_assessment() {
     assert_eq!(
         decision.effective().denial(NetworkCapability::OutboundTcp),
         Some(NetworkDenial::Output)
+    );
+}
+
+#[test]
+fn budget_shares_count_only_routes_with_peers_and_stop_at_the_smallest_limit() {
+    use NetworkCapability::*;
+    let supported = NetworkCapabilities::from([OutboundTcp, HttpTracker]);
+    let bare = NetworkCapabilities::from([OutboundTcp]);
+    let site = NetworkCapabilities::from([OutboundTcp, HttpsTracker]);
+    let listener = NetworkCapabilities::from([Listen]);
+    let count = |caps, limits, inputs: &[NetworkCapabilities]| {
+        let [peers, down, up] = limits;
+        let settings = NetworkSettings::new(
+            caps,
+            NetworkLimits::new(Some(peers), Some(down), Some(up)).expect("limits"),
+        )
+        .expect("host");
+        budget_shares(settings, inputs.iter().copied()).get()
+    };
+    assert_eq!(
+        budget_shares(NetworkSettings::CLOSED, [supported; 8]).get(),
+        1
+    );
+    for (download, upload, expected) in [(None, None, 8), (None, Some(3), 3), (Some(2), None, 2)] {
+        let limits = NetworkLimits::new(Some(9), download, upload).expect("connection budget");
+        let open = NetworkSettings::new(supported, limits).expect("policy");
+        assert_eq!(budget_shares(open, [supported; 8]).get(), expected);
+    }
+    assert_eq!(count(supported, [8; 3], &[]), 1);
+    assert_eq!(count(bare, [8; 3], &[bare, site, listener]), 2);
+    assert!(!bare.supports_route(supported));
+    assert!(bare.supports_route(bare));
+    assert_eq!(
+        count(supported, [8; 3], &[supported, bare, site, supported]),
+        2
+    );
+    assert_eq!(count(listener, [8; 3], &[listener; 8]), 8);
+    for limits in [[2, 8, 8], [8, 2, 8], [8, 8, 2]] {
+        assert_eq!(count(supported, limits, &[supported; 8]), 2);
+    }
+    assert_eq!(count(supported, [999; 3], &[supported; 256]), u8::MAX);
+}
+
+#[test]
+fn descriptor_pressure_leaves_space_for_all_writers_and_cannot_increase_the_request() {
+    let host = 32;
+    let writers = 8;
+    let minimum = host + writers * (16 + 3);
+    for free in 0..=8192 {
+        let budget = connection_capacity(free, 0);
+        assert!(budget <= free.saturating_sub(minimum));
+        if free > 0 {
+            assert!(budget >= connection_capacity(free - 1, 0));
+        }
+    }
+    for free in minimum..=8192 {
+        let extra = file_headroom(Some(free));
+        assert!(extra as u32 + minimum + connection_capacity(free, 0) <= free);
+    }
+    assert_eq!(file_headroom(Some(minimum)), 0);
+    assert_eq!(file_headroom(Some(256)), 48);
+    assert_eq!(connection_capacity(minimum, 0), 0);
+    assert!(connection_capacity(230, 0) >= writers);
+    assert!(connection_capacity(8192, 0) >= writers * NetworkLimits::MAX_SESSION_CONNECTIONS);
+    assert_eq!(
+        connection_capacity(u32::MAX, 0),
+        u32::MAX - host - writers * (16 + 3 * ito_ports::files::OPEN_FILES as u32)
+    );
+}
+
+#[test]
+fn selection_headroom_tracks_all_pins_without_charging_an_empty_group_twice() {
+    assert_eq!(connection_capacity(500, 0), 105);
+    assert_eq!(connection_capacity(500, 8), 105);
+    assert_eq!(connection_capacity(500, 210), 38);
+    assert_eq!(connection_capacity(500, 419), 0);
+    assert_eq!(connection_capacity(500, u32::MAX), 0);
+    assert_eq!(
+        connection_capacity(8192, 3 * 8 * ito_ports::files::OPEN_FILES as u32),
+        connection_capacity(8192, 0)
     );
 }

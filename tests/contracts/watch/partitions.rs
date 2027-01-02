@@ -3,7 +3,7 @@
 
 use ito_contracts::Offline;
 use ito_domain::TaskId;
-use ito_ports::watch::{PAGE_ROWS, Projection, SNAPSHOT_ROWS, TaskRange, WatchStore};
+use ito_ports::watch::{PAGE_ROWS, Projection, SNAPSHOT_ROWS, SNAPSHOTS, TaskRange, WatchStore};
 
 use super::*;
 
@@ -43,6 +43,7 @@ fn a_history_over_budget_can_be_discovered_without_guessing_ids_or_dropping_tomb
         watch.snapshot(scope, Filter::All).err(),
         Some(Storage(StoreFailure::QuotaExceeded))
     );
+    verify_combined_list(&host, client, complete.rows(), last);
     let mut start = None;
     let mut expected = visible.as_slice();
     loop {
@@ -83,6 +84,55 @@ fn a_history_over_budget_can_be_discovered_without_guessing_ids_or_dropping_tomb
         start = end;
         expected = remaining;
     }
+}
+
+fn verify_combined_list(host: &Host, client: Client, prefix: &[Projection], last: Receipt) {
+    let scope = client.scope;
+    let capacity = host.store.watch_capacity();
+    let _others = (0..15)
+        .map(|_| capacity.subscription().expect("other subscriber"))
+        .collect::<Vec<_>>();
+    let mut list =
+        Watch::reserve_shared(host.store.clone(), Default::default(), scope, Filter::All)
+            .expect("last subscription");
+    let rent = || {
+        let slots = (0..SNAPSHOTS)
+            .map(|_| capacity.snapshot().expect("snapshot credit"))
+            .collect::<Vec<_>>();
+        assert_eq!(capacity.snapshot().err(), Some(StoreFailure::Busy));
+        slots
+    };
+    let mut slots = rent();
+    // Refuse before the first page, then after reaching the second credit.
+    for _ in 0..2 {
+        assert_eq!(
+            list.snapshot(scope, |row| row, |row| row).err(),
+            Some(Storage(StoreFailure::Busy))
+        );
+        assert_eq!(capacity.subscription().err(), Some(StoreFailure::Busy));
+        drop(slots.pop().expect("release a credit"));
+    }
+    drop(slots);
+    drop(rent());
+    let (rows, mut stream) = list
+        .snapshot(scope, |row| row, |row| row)
+        .expect("all pages");
+    let rows = rows.finish(scope, &mut stream).expect("deliver");
+    assert_eq!(rows.len(), usize::from(SNAPSHOT_ROWS) + 1);
+    assert_eq!(&rows[..prefix.len()], prefix);
+    assert!(rows[0].released);
+    assert_eq!(
+        rows[prefix.len()],
+        Projection::from_task(&host.snapshot(scope, last.task), last.sequence)
+    );
+    assert_eq!(stream.last_applied().scanned(), last.sequence.get());
+    assert_eq!(stream.last_applied().filter(), Filter::All);
+    let _returned = rent();
+    assert!(stream.next_batch(scope, NOW).expect("caught up").is_none());
+    assert_eq!(capacity.subscription().err(), Some(StoreFailure::Busy));
+    drop(stream);
+    let _returned = capacity.subscription().expect("stream released");
+    assert_eq!(capacity.subscription().err(), Some(StoreFailure::Busy));
 }
 
 #[test]
@@ -174,4 +224,83 @@ fn revocation_cuts_off_partition_discovery_and_replay() {
     assert_eq!(snapshot.next_page(scope, ONE), Err(denied));
     assert_eq!(watch.subscribe(scope, cursor, ONE).err(), Some(denied));
     assert_eq!(watch.partition(scope, Some(last.task)).err(), Some(denied));
+}
+
+#[test]
+fn a_list_rebuild_keeps_its_slot_through_expiration_until_cancelled() {
+    use ito_ports::watch::Retention;
+    let (_db, host, client) = setup();
+    let scope = client.scope;
+    let capacity = host.store.watch_capacity();
+    let _busy = (0..15)
+        .map(|_| capacity.subscription().expect("reserved"))
+        .collect::<Vec<_>>();
+    let mut list =
+        Watch::reserve_shared(host.store.clone(), Default::default(), scope, Filter::All)
+            .expect("last slot");
+    assert_eq!(capacity.subscription().err(), Some(StoreFailure::Busy));
+    let cancellation = list.cancellation();
+    let (rows, mut stream) = list
+        .snapshot(scope, |entry| entry, |row| row)
+        .expect("start");
+    let rows = rows.finish(scope, &mut stream).expect("deliver");
+    assert!(rows.is_empty());
+    let first = create(&host, client, 1);
+    let watch = Watch::new(&*host.store);
+    watch
+        .prune(
+            host.history,
+            Retention {
+                seconds: 0,
+                bytes: 0,
+            },
+        )
+        .expect("prune");
+    assert_eq!(
+        stream.poll_batch(scope, NOW),
+        Err(Storage(StoreFailure::CursorExpired))
+    );
+    let mut list = stream.rebuild().expect("rebuild");
+    assert_eq!(capacity.subscription().err(), Some(StoreFailure::Busy));
+    let (rows, mut stream) = list
+        .snapshot(scope, |entry| entry, |row| row)
+        .expect("fresh");
+    let rows = rows.finish(scope, &mut stream).expect("deliver");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].sequence, first.sequence);
+    assert_eq!(stream.last_applied().scanned(), first.sequence.get());
+    cancellation.cancel();
+    assert_eq!(
+        stream.poll_batch(scope, NOW),
+        Err(Storage(StoreFailure::Closed))
+    );
+    assert!(capacity.subscription().is_ok());
+}
+
+#[test]
+fn a_rebuild_respects_the_original_scan_limit_and_reserves_the_list_until_delivery() {
+    let (_db, host, client) = setup();
+    let scope = client.scope;
+    let watch = Watch::new(&*host.store);
+    let initial = view(&watch, client);
+    let mut stream = watch
+        .subscribe(scope, initial.cursor(), ONE)
+        .expect("stream");
+    let capacity = host.store.watch_capacity();
+    let mut start = stream.rebuild().expect("reserve");
+    let _other = (1..SNAPSHOTS)
+        .map(|_| capacity.snapshot().expect("credit"))
+        .collect::<Vec<_>>();
+    let (rows, mut stream) = start.snapshot(scope, |row| row, |row| row).expect("list");
+    let retained = capacity.snapshot().err();
+    drop(rows);
+    assert!(capacity.snapshot().is_ok());
+    let first = create(&host, client, 1);
+    create(&host, client, 2);
+    let batch = stream.next_batch(scope, NOW).expect("scan").expect("row");
+    assert_eq!(
+        (retained, batch.changes().len()),
+        (Some(StoreFailure::Busy), 1)
+    );
+    assert_eq!(batch.changes()[0].sequence, first.sequence);
 }

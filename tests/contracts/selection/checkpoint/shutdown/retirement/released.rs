@@ -131,7 +131,9 @@ fn an_explicit_replacement_replays_after_a_rejected_dispatch_and_release() {
     let request = t.request(4);
     let input =
         SelectionInput::before_dispatch(&Layout, manifest, &[file(u64::MAX)]).expect("changed");
-    let receipt = files.select(request, input.clone()).expect("replace");
+    let receipt = files
+        .select(request.clone(), input.clone())
+        .expect("replace");
     assert_eq!(t.counts().2, 2);
     reject_and_release(&t, Some(CONTENT));
     let released = t.snapshot();

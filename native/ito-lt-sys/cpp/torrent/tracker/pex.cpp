@@ -44,10 +44,10 @@ bool decode(lt::span<char const> frame, lt::string_view& added, lt::string_view&
 }
 }
 
-void Pex::configure(bool enabled, ito_lt_listener listener)
+void Pex::configure(PeerFamilies families)
 {
     std::lock_guard lock(mutex_);
-    families_ = enabled ? PeerFamilies::granted(listener) : PeerFamilies{};
+    families_ = families;
     sources_.clear();
     cooldown_.clear();
     pending_ = {};
@@ -55,13 +55,13 @@ void Pex::configure(bool enabled, ito_lt_listener listener)
 
 void Pex::revoke() noexcept
 {
-    configure(false);
+    configure({});
 }
 
-bool Pex::enabled() const
+PeerFamilies Pex::families() const
 {
     std::lock_guard lock(mutex_);
-    return families_.enabled();
+    return families_;
 }
 
 void Pex::replace(lt::span<Endpoint const> peers)
@@ -101,7 +101,8 @@ bool Pex::receive(Ticket const& grant, Endpoint const& from, lt::span<char const
         if (now >= it->second) it = cooldown_.erase(it);
         else ++it;
     }
-    if (cooldown_.size() == maximum
+    // More authorized connections do not grant more publishers per minute.
+    if (cooldown_.size() == ITO_PEX_PEERS
         || !cooldown_.emplace(from, now + std::chrono::minutes(1)).second) return false;
     lt::string_view added, added6;
     if (!decode(frame, added, added6)) return false;

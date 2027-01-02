@@ -10,14 +10,28 @@ use sha2::{Digest, Sha256};
 pub(crate) struct Record {
     metainfo: MetainfoBytes,
     digest: [u8; 32],
+    names: Option<super::names::Digests>,
 }
 
 impl Record {
     pub(crate) fn new(metainfo: MetainfoBytes) -> Self {
         Self {
-            digest: Sha256::digest(metainfo.bytes()).into(),
+            digest: Self::digest_of(&metainfo),
+            names: metainfo.names().map(super::names::Digests::new),
             metainfo,
         }
+    }
+
+    pub(crate) fn digest_of(input: &MetainfoBytes) -> [u8; 32] {
+        Sha256::digest(input.bytes()).into()
+    }
+
+    pub(crate) fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+
+    pub(crate) fn matches(&self, proposed: &MetainfoBytes) -> bool {
+        self.metainfo == *proposed
     }
 
     pub(crate) fn content_id(&self) -> ContentId {
@@ -59,12 +73,21 @@ impl Record {
 
 pub(crate) fn insert(db: &Connection, task: TaskId, record: Option<&Record>) -> Result<()> {
     if let Some(record) = record {
-        return record.write(
+        record.write(
             db,
             task,
             "INSERT INTO task_metainfo(task_id,origin,v1,v2,digest,envelope)
              VALUES(?1,'admitted',?2,?3,?4,?5)",
-        );
+        )?;
+        if let Some(names) = record.metainfo.names() {
+            super::names::insert(
+                db,
+                task,
+                names,
+                record.names.as_ref().ok_or(StoreError::Corrupt)?,
+            )?;
+        }
+        return Ok(());
     }
     if db.execute(
         "INSERT INTO task_metainfo(task_id,origin) VALUES(?1,'absent')",
@@ -128,6 +151,7 @@ pub(super) fn load(db: &Connection, task: TaskId) -> Result<Option<Record>> {
         .as_blob()
         .map_err(|_| StoreError::Corrupt)?;
     Ok(Some(Record {
+        names: None,
         digest: digest(row, "digest")?.ok_or(StoreError::Corrupt)?,
         metainfo: MetainfoBytes::new(bytes, content_id).map_err(|_| StoreError::Corrupt)?,
     }))

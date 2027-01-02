@@ -39,8 +39,10 @@ fn a_live_sample_services_disk_work_without_pausing_or_consuming_a_reader() {
     assert_eq!(first.downloaded_bytes, 0);
     assert!(!first.needs_recheck);
     let read = PieceRequest {
+        file: choice.files()[0],
         binding,
         selection: choice.key(),
+        range: None,
         read_id: ReadId::new(1).expect("first request"),
         index: 0,
     };

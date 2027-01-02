@@ -1,7 +1,7 @@
 //! A slow repair or an idle handoff cannot prove that a writer is healthy.
 //! Only consecutive, complete picker observations can restore its retries.
 
-use super::{Parked, Report};
+use super::{Entry, Parked, Parking, PoisonError, Report, Task};
 use ito_domain::ExecutionId;
 use std::time::{Duration, Instant};
 
@@ -64,6 +64,31 @@ impl DamageWindow {
                 since,
                 last: now,
             });
+        }
+    }
+}
+
+impl Parking {
+    pub(crate) fn damaged(&self, task: &Task, now: Instant) {
+        self.update(task, |damage| {
+            damage.get_or_insert_with(Box::default).record(now)
+        });
+    }
+
+    pub(crate) fn sampled(&self, task: &Task, complete: bool, now: Instant) {
+        let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(Entry::Intent {
+            control_version,
+            damage,
+            ..
+        }) = entries.get_mut(&task.execution().task.get())
+            && *control_version == task.control_version()
+            && let Some(window) = damage
+        {
+            window.observe(task.execution().id, complete, now);
+            if **window == DamageWindow::Clear {
+                *damage = None;
+            }
         }
     }
 }

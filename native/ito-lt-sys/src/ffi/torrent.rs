@@ -4,6 +4,7 @@ mod checkpoint;
 mod metainfo;
 mod pex;
 mod playback;
+mod preferences;
 mod statistics;
 mod swarm;
 mod tracker;
@@ -13,11 +14,12 @@ mod wait;
 
 use super::{MAX_QUEUE, NativeError, NonZeroU64, check_abi, limit, status};
 
-pub(crate) const MAX_FILES: usize = 8192;
-pub(crate) const BLOCK: usize = 16384;
+// Every file requires at least one token, including implicit v2 padding.
+use crate::bencode::TOKENS as MAX_TOKENS;
 /// One host request spans at most this many contiguous bytes of a piece.
 pub(crate) const MAX_TRANSFER: usize = 1 << 20;
-pub(crate) const MAX_PIECE: usize = 4 << 20;
+pub(crate) const MAX_PIECE: usize = include!("../../../../limits/bt_piece_bytes.inc");
+pub(crate) const MAX_META: usize = include!("../../../../limits/bt_metainfo_bytes.inc");
 
 #[repr(C)]
 #[derive(Default)]
@@ -85,7 +87,8 @@ unsafe extern "C" {
 }
 
 pub(crate) struct Torrent(NonZeroU64);
-pub(crate) use metainfo::inspect_metainfo;
+pub use metainfo::BlockProof;
+pub(crate) use metainfo::{MetainfoFile, inspect_metainfo, verify_piece};
 pub(crate) use wait::DiskWait;
 
 impl Torrent {
@@ -101,7 +104,7 @@ impl Torrent {
     }
 
     pub(crate) fn load(&mut self, meta: &[u8]) -> Result<(), NativeError> {
-        let length = limit(meta.len(), 4 << 20)?;
+        let length = limit(meta.len(), MAX_META)?;
         if !crate::validate_metainfo(meta) {
             return Err(NativeError::Invalid);
         }
@@ -115,15 +118,20 @@ impl Torrent {
     }
 
     pub(crate) fn inspect(&mut self, files: &mut [File]) -> Result<Snapshot, NativeError> {
-        let n = limit(files.len(), MAX_FILES)?;
+        let (buffer, count) = if files.is_empty() {
+            (core::ptr::null_mut(), 0)
+        } else {
+            (files.as_mut_ptr(), limit(files.len(), MAX_TOKENS)?)
+        };
         let mut raw = Snapshot::default();
-        // SAFETY: Disjoint writable outputs, capacity in whole File records.
-        status(unsafe { ito_lt_torrent_inspect(self.0.get(), &mut raw, files.as_mut_ptr(), n) })?;
+        // SAFETY: Query the count with NULL,0 or use a disjoint writable
+        // output containing count whole File records for this call.
+        status(unsafe { ito_lt_torrent_inspect(self.0.get(), &mut raw, buffer, count) })?;
         Ok(raw)
     }
 
     pub(crate) fn select(&mut self, enabled: &[bool]) -> Result<(), NativeError> {
-        let n = limit(enabled.len(), MAX_FILES)?;
+        let n = limit(enabled.len(), MAX_TOKENS)?;
         let flags: Vec<_> = enabled.iter().copied().map(u8::from).collect();
         // SAFETY: Each flag is encoded as one byte, alive through the copy.
         status(unsafe { ito_lt_torrent_select(self.0.get(), flags.as_ptr(), n) })
@@ -178,7 +186,7 @@ impl Torrent {
     }
 }
 
-// Only offline submission and read polling report suspect data. Other
+// Only submission, read polling and direct verification report suspect data. Other
 // operations must reject this code as a protocol error.
 fn piece_status(code: u32) -> Result<(), NativeError> {
     match code {

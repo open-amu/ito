@@ -14,7 +14,7 @@ use ito_ports::{
     session::DriverSession,
     sources::ContentId,
 };
-use ito_runtime::{Controls, Files, SystemClock};
+use ito_runtime::{Controls, Files};
 use std::{cell::Cell, num::NonZeroU64};
 
 struct Driver {
@@ -132,7 +132,7 @@ fn one_stalled_pause_allows_another_session_to_pause_stop_and_release_its_files(
     let scheduler = scheduler(8, 64 * 1024, 1);
     let store = host.store.as_ref();
     let history = host.history;
-    let files = Files::per_task(store, history, &root, &scheduler, &SystemClock);
+    let files = Files::per_task(store, history, &root, &scheduler);
     let tasks = Service::per_task(host.store.clone(), &scheduler);
     let snapshot = |task| tasks.task(client.scope, task).expect("read").expect("task");
     let dispatch = |request| {

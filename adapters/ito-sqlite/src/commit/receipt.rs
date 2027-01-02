@@ -3,7 +3,9 @@
 use std::num::NonZeroU64;
 
 use ito_domain::{ControlVersion, RequestId, Revision, Task, TaskId};
-use ito_ports::acceptance::{Command, OperationId, Receipt, Request, Scope, WindowId};
+use ito_ports::acceptance::{
+    Command, ConfigureTask, OperationId, Receipt, Request, Scope, TaskSetting, WindowId,
+};
 use rusqlite::{Connection, params};
 
 use crate::{Result, StoreError};
@@ -12,10 +14,20 @@ const CANONICAL_VERSION: i64 = 1;
 
 // This covers the command header only. Managed files and selections also
 // compare their immutable inputs before returning any replay.
-fn canonical(command: Command) -> [u8; 17] {
+fn canonical(command: Command, deleting: bool) -> [u8; 17] {
     let (tag, first, second) = match command {
         Command::Create(c) => (1, c.download.source.get(), c.download.output.get()),
-        Command::Remove(c) => (2, c.task.get(), c.expected.get()),
+        Command::Remove(c) => (if deleting { 8 } else { 2 }, c.task.get(), c.expected.get()),
+        Command::ConfigureTask(c) => (
+            if matches!(c.setting, TaskSetting::Sharing(_)) {
+                7
+            } else {
+                9
+            },
+            c.task.get(),
+            c.expected.get(),
+        ),
+        Command::Recheck(c) => (6, c.task.get(), c.expected.get()),
         Command::Pause(c) => (3, c.task.get(), c.expected.get()),
         Command::Resume(c) => (4, c.task.get(), c.expected.get()),
         Command::Select(c) => (5, c.task.get(), c.expected.get()),
@@ -30,7 +42,7 @@ pub(super) fn lookup(
     db: &Connection,
     scope: Scope,
     request: RequestId,
-    replay: Option<Request>,
+    replay: Option<(Request, bool)>,
 ) -> Result<Option<Receipt>> {
     let mut query = db.prepare_cached(
         "SELECT window_id, store_epoch, canonical_version, fingerprint, operation_id,
@@ -55,13 +67,13 @@ pub(super) fn lookup(
     if row.get::<_, i64>("canonical_version")? != CANONICAL_VERSION {
         return Err(StoreError::UnsupportedFormat);
     }
-    if let Some(input) = replay
+    if let Some((input, deleting)) = replay.clone()
         && (window != input.window
-            || row.get::<_, [u8; 17]>("fingerprint")? != canonical(input.command))
+            || row.get::<_, [u8; 17]>("fingerprint")? != canonical(input.command, deleting))
     {
         return Err(StoreError::RequestConflict);
     }
-    Ok(Some(Receipt {
+    let receipt = Receipt {
         request,
         window,
         epoch: scope.epoch,
@@ -71,7 +83,22 @@ pub(super) fn lookup(
             .ok_or(StoreError::Corrupt)?,
         revision: Revision::new(row.get("revision")?).ok_or(StoreError::Corrupt)?,
         sequence: row.get("seq")?,
-    }))
+    };
+    if let Some(Command::ConfigureTask(command)) = replay.map(|(request, _)| request.command) {
+        let original = match command.setting {
+            TaskSetting::Sharing(_) => {
+                TaskSetting::Sharing(crate::checkpoint::sharing::original(db, receipt)?)
+            }
+            TaskSetting::Queue(_)
+            | TaskSetting::Files { .. }
+            | TaskSetting::Limits(_)
+            | TaskSetting::Trackers(_) => crate::projection::settings::original(db, receipt)?,
+        };
+        if command.setting != original {
+            return Err(StoreError::RequestConflict);
+        }
+    }
+    Ok(Some(receipt))
 }
 
 pub(super) fn save(
@@ -80,12 +107,19 @@ pub(super) fn save(
     next: &Task,
     sequence: i64,
     expires: i64,
+    deleting: bool,
 ) -> Result<Receipt> {
     let scope = input.scope;
     let task = next.execution().task;
     let kind = match input.command {
         Command::Create(_) => "create",
         Command::Remove(_) => "remove",
+        Command::ConfigureTask(ConfigureTask {
+            setting: TaskSetting::Sharing(_),
+            ..
+        }) => "configure_sharing",
+        Command::ConfigureTask(_) => "configure_task",
+        Command::Recheck(_) => "recheck",
         Command::Pause(_) => "pause",
         Command::Resume(_) => "resume",
         Command::Select(_) => "select",
@@ -118,7 +152,7 @@ pub(super) fn save(
             scope.epoch.get(),
             expires,
             CANONICAL_VERSION,
-            canonical(input.command),
+            canonical(input.command, deleting),
             operation,
             task.get(),
             receipt.control_version.get(),
@@ -151,24 +185,27 @@ impl crate::SqliteStore {
             else {
                 return Ok(None);
             };
-            let mut query = db.prepare_cached(
-                "SELECT m.file_id,s.member_count FROM selections s JOIN selection_members m
-                   USING(execution_id,selection_version)
-                 WHERE s.operation_id=?1 ORDER BY m.file_id",
-            )?;
-            let mut rows = query.query([receipt.operation.get()])?;
-            if members.is_empty() || members.len() > ito_ports::files::MAX_TARGETS {
+            if members.is_empty() {
                 return Err(StoreError::RequestConflict);
             }
-            for member in members {
-                let row = rows.next()?.ok_or(StoreError::RequestConflict)?;
-                if row.get::<_, [u8; 8]>(0)? != member.get().to_be_bytes()
-                    || row.get::<_, usize>(1)? != members.len()
-                {
-                    return Err(StoreError::RequestConflict);
-                }
-            }
-            if rows.next()?.is_some() {
+            let mut requested = members.iter();
+            crate::member_pages::scan(
+                db,
+                "SELECT m.file_id,s.member_count FROM selections s JOIN selection_members m
+                   USING(execution_id,selection_version)
+                 WHERE s.operation_id=?1 AND m.file_id>?2 ORDER BY m.file_id LIMIT ?3",
+                &[receipt.operation.get()],
+                |row| {
+                    let id = row.get::<_, [u8; 8]>(0)?;
+                    if requested.next().map(|file| file.get().to_be_bytes()) != Some(id)
+                        || row.get::<_, usize>(1)? != members.len()
+                    {
+                        return Err(StoreError::RequestConflict);
+                    }
+                    Ok(id)
+                },
+            )?;
+            if requested.next().is_some() {
                 return Err(StoreError::RequestConflict);
             }
             Ok(Some(receipt))

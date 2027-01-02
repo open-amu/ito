@@ -145,6 +145,49 @@ inline void reapplying_or_reopening_a_grant_cannot_mint_more_bandwidth()
     f.global_balance(0, 0);
 }
 
+inline void a_free_direction_preserves_the_other_allowance()
+{
+    constexpr uint32_t unlimited = ITO_LT_UNLIMITED_RATE;
+    {
+        Fixture f(PeerTransport::tracked());
+        verify(f.add() == ITO_LT_OK, "unlimited setup failed");
+        f.configure({4, unlimited, unlimited});
+        f.global_balance(INT32_MAX, INT32_MAX);
+        f.configure({4, 32768, 32768});
+        f.global_balance(0, 0);
+    }
+    for (bool free_upload : {false, true}) {
+        Fixture f(PeerTransport::tracked());
+        verify(f.add() == ITO_LT_OK, "asymmetric setup failed");
+        ito_lt_transport const grant{4, free_upload ? 32768u : unlimited, free_upload ? unlimited : 32768u};
+        f.configure(grant);
+        f.global_balance(free_upload ? 49152 : INT32_MAX, free_upload ? INT32_MAX : 49152);
+        f.inspect([=](auto& session, auto& global, auto&) {
+            auto& limited = global.channel[free_upload ? down : up];
+            auto& bypass = global.channel[free_upload ? up : down];
+            lt::peer_class_set peer;
+            peer.add_class(session.peer_classes(), lt::session::global_peer_class_id);
+            lt::aux::bandwidth_channel* channel = nullptr;
+            auto const skip = session.copy_pertinent_channels(peer, free_upload ? up : down, &channel, 1);
+            auto const count = session.copy_pertinent_channels(peer, free_upload ? down : up, &channel, 1);
+            peer.remove_class(session.peer_classes(), lt::session::global_peer_class_id);
+            verify(!bypass.throttle() && !skip && count == 1 && channel == &limited && limited.throttle() == 32768
+                   && !limited.need_queueing(16384), "incorrect asymmetric throttle");
+        });
+        f.configure(grant);
+        f.global_balance(free_upload ? 32768 : INT32_MAX, free_upload ? INT32_MAX : 32768);
+        f.configure({4, unlimited, unlimited});
+        f.global_balance(INT32_MAX, INT32_MAX);
+        f.configure({4, 65536, 65536});
+        f.global_balance(0, 0);
+        f.configure({4, unlimited, unlimited});
+        f.configure({});
+        f.global_balance(0, 0);
+        f.configure({4, 65536, 65536});
+        f.global_balance(0, 0);
+    }
+}
+
 struct Disconnecting final : lt::aux::bandwidth_socket {
     bool closed = false;
     bool cancelled = false;
@@ -157,12 +200,12 @@ struct Disconnecting final : lt::aux::bandwidth_socket {
     }
 };
 
-inline void withdrawal_settles_disconnected_requests_before_reopening()
+inline void withdrawal_settles_disconnected_requests_before_reopening(bool unlimited_upload)
 {
     Fixture f(PeerTransport::tracked());
     verify(f.add() == ITO_LT_OK, "refund setup failed");
-    f.configure({1, 16384, maximum});
-    f.global_balance(0, INT32_MAX - 1);
+    f.configure({1, 16384, unlimited_upload ? ITO_LT_UNLIMITED_RATE : uint32_t(maximum)});
+    f.global_balance(0, unlimited_upload ? INT32_MAX : INT32_MAX - 1);
     auto const peer = std::make_shared<Disconnecting>();
     f.inspect([peer](auto& session, auto& global, auto&) {
         auto* channel = &global.channel[down];

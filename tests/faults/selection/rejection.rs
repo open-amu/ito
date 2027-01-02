@@ -73,7 +73,7 @@ fn killing_the_host_after_refusal_preserves_the_prior_group_and_consumes_the_rej
         let input = SelectionInput::new(binding, selection.clone()).expect("incoming choice");
         let receipt = host
             .files(&root)
-            .select(original, input.clone())
+            .select(original.clone(), input.clone())
             .expect("accepted");
         let mut totals = db.totals();
         root.close();

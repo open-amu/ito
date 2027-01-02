@@ -84,11 +84,11 @@ public:
 
     JobBudget const& budget() const { return budget_; }
 
-    bool begin(Work kind)
+    bool begin(Work kind, unsigned offline_blocks = 0)
     {
         // Uploads already own a buffer permit. Count the worker job
         // separately so handing the buffer to a peer cannot block reuse.
-        if (kind != Work::upload && !budget_.take(kind)) return false;
+        if (kind != Work::upload && !budget_.take(kind, offline_blocks)) return false;
         ++pending_;
         return true;
     }

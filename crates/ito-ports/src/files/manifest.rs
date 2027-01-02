@@ -6,8 +6,6 @@ use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use super::FileIdentity;
 use crate::store::StoreFailure;
 
-/// Maximum targets per immutable base group or independently pinned selection.
-pub const MAX_TARGETS: usize = 256;
 /// Maximum directory traversal including the final file.
 pub const MAX_DEPTH: usize = 32;
 /// UTF-8 byte budget for an original relative path.
@@ -77,6 +75,21 @@ impl Target {
     }
 }
 
+pub(crate) fn portable(path: &str) -> bool {
+    path.len() <= MAX_PATH_BYTES
+        && !path.split('/').any(|part| part.starts_with('.'))
+        && !path.contains(['\u{061c}', '\u{200e}', '\u{200f}'])
+        && !path
+            .chars()
+            .any(|c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        && Target {
+            path: path.into(),
+            kind: FileKind::Payload,
+        }
+        .check()
+        .is_ok()
+}
+
 fn check_path(path: &str) -> Result<(), StoreFailure> {
     if path.len() > MAX_KEY_BYTES || path.split('/').count() > MAX_DEPTH {
         return Err(StoreFailure::OutOfRange);
@@ -94,7 +107,8 @@ fn check_path(path: &str) -> Result<(), StoreFailure> {
     Ok(())
 }
 
-fn device_name(component: &str) -> bool {
+/// Whether the stem names a reserved Windows device, even with an extension.
+pub fn device_name(component: &str) -> bool {
     let stem = component
         .split('.')
         .next()
@@ -124,7 +138,7 @@ impl Manifest {
     /// Validate both exact and comparison paths. An ancestor is a conflict
     /// only at a component boundary. Repeated tokens cannot be admitted.
     pub fn check(&self) -> Result<(), StoreFailure> {
-        if self.artifacts.is_empty() || self.artifacts.len() > MAX_TARGETS {
+        if self.artifacts.is_empty() {
             return Err(StoreFailure::OutOfRange);
         }
         let mut objects = BTreeSet::from([self.root, self.container]);
@@ -153,7 +167,7 @@ pub fn check_keys(keys: &[String]) -> Result<(), StoreFailure> {
 }
 
 fn check_keys_by<'a>(keys: impl ExactSizeIterator<Item = &'a str>) -> Result<(), StoreFailure> {
-    if keys.len() == 0 || keys.len() > MAX_TARGETS {
+    if keys.len() == 0 {
         return Err(StoreFailure::OutOfRange);
     }
     let mut paths = BTreeSet::new();

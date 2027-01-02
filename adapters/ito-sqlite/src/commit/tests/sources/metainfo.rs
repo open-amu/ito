@@ -1,6 +1,8 @@
 //! The first accepted envelope belongs to the task. Competing creates,
 //! failures and later releases must preserve the original replay identity.
 
+mod names;
+
 use super::*;
 use ito_ports::{
     acceptance::Remove,
@@ -33,25 +35,25 @@ fn competing_preparations_cannot_replace_the_winning_envelope_at_commit() -> Res
         let (directory, mode, request, plan) = example();
         let path = directory.path().join("profile.db");
         let store = SqliteStore::open(&path, mode, FixedClock)?;
-        let binding = owner(request, &plan);
+        let binding = owner(request.clone(), &plan);
         let prepare = |content_id| {
             if sourced {
-                store.prepare_sourced_files(request, root(), vec![target()], content_id)
+                store.prepare_sourced_files(request.clone(), root(), vec![target()], content_id)
             } else {
-                store.prepare_files(request, root(), vec![target()], content_id)
+                store.prepare_files(request.clone(), root(), vec![target()], content_id)
             }
         };
         let submit = |input| {
             if sourced {
                 store.commit_sourced_files(
-                    request,
+                    request.clone(),
                     plan.clone(),
                     manifest(),
                     sources(binding, 1, 2),
                     input,
                 )
             } else {
-                store.commit_files(request, plan.clone(), manifest(), input)
+                store.commit_files(request.clone(), plan.clone(), manifest(), input)
             }
         };
         let other = ContentId::Hybrid {
@@ -98,7 +100,7 @@ fn equal_length_damage_is_detected_only_when_the_owner_loads_the_bytes() -> Resu
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let receipt = store
-        .commit_files(request, plan, manifest(), Some(envelope(ORIGINAL)))
+        .commit_files(request.clone(), plan, manifest(), Some(envelope(ORIGINAL)))
         .expect("accepted");
     store.close()?;
     damage(
@@ -146,7 +148,7 @@ fn missing_records_and_incomplete_live_envelopes_never_count_as_omitted_input() 
         let path = directory.path().join("profile.db");
         let store = SqliteStore::open(&path, mode, FixedClock)?;
         let receipt = store
-            .commit_files(request, plan, manifest(), Some(envelope(ORIGINAL)))
+            .commit_files(request.clone(), plan, manifest(), Some(envelope(ORIGINAL)))
             .expect("accepted");
         damage(&Connection::open(&path)?, trigger, sql)?;
         assert_eq!(
@@ -177,7 +179,7 @@ fn neither_replacement_nor_early_retirement_can_rewrite_admission() -> Result<()
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let receipt = store
-        .commit_files(request, plan, manifest(), Some(envelope(ORIGINAL)))
+        .commit_files(request.clone(), plan, manifest(), Some(envelope(ORIGINAL)))
         .expect("accepted");
     let db = Connection::open(&path)?;
     db.execute_batch("PRAGMA recursive_triggers=OFF")?;
@@ -211,7 +213,12 @@ fn a_missing_live_envelope_cannot_be_hidden_by_releasing_its_claim() -> Result<(
     let path = directory.path().join("profile.db");
     let store = SqliteStore::open(&path, mode, FixedClock)?;
     let receipt = store
-        .commit_files(request, plan.clone(), manifest(), Some(envelope(ORIGINAL)))
+        .commit_files(
+            request.clone(),
+            plan.clone(),
+            manifest(),
+            Some(envelope(ORIGINAL)),
+        )
         .expect("accepted");
     let command = Remove {
         request: RequestId::new(5).expect("remove"),

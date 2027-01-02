@@ -1,14 +1,23 @@
 //! Choose one file backend at compile time. Callers specify intent, never OS flags.
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) mod publish;
+
+#[cfg(unix)]
 mod unix;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(unix)]
 use unix as backend;
 #[cfg(windows)]
 use windows as backend;
+
+#[cfg(unix)]
+pub(crate) type Registration = ito_volume_sys::HostLock;
+#[cfg(unix)]
+pub(crate) use unix::clone_or_create;
+#[cfg(windows)]
+pub(crate) type Registration = std::fs::File;
 
 #[cfg(windows)]
 pub(crate) use windows::failure as read_failure;
@@ -36,13 +45,24 @@ pub(crate) fn write_failure(error: std::io::Error) -> ito_ports::store::StoreFai
     }
 }
 
+// Preparatory syncs may also run on the first write. A space error
+// cannot prove that the output directory remained unchanged.
+fn sync_failure(error: std::io::Error) -> ito_ports::store::StoreFailure {
+    use ito_ports::store::StoreFailure;
+    match write_failure(error) {
+        StoreFailure::OutputFull => StoreFailure::OutputFull,
+        _ => StoreFailure::Unavailable,
+    }
+}
+
 pub(crate) use backend::{
     GROUP_FORMAT, INODE_BYTES, Lineage, PinnedFile, ROOT_FORMAT, VolumeId, append, append_inode,
-    check_empty, check_identity, check_private, check_stamp_support, create_directory, create_file,
-    create_lineage, create_stamp, directory, entry_exists, identity, lock_lease, lock_member,
-    lock_writer, open_file, open_lineage, pin_file, pinned_length, read, read_at, read_record,
-    read_stamp, record_length, registration, reopen_directory, sync_directory, sync_file,
-    sync_writer, verified_root, volume_id, write_at, write_record, written,
+    check_empty, check_identity, check_private, check_stamp_absent, create_directory, create_file,
+    create_hidden_directory, create_hidden_file, create_lineage, create_stamp, directory, entries,
+    entry_exists, identity, lock_lease, lock_member, lock_writer, open_file, open_lineage,
+    pin_file, pinned_length, read, read_at, read_record, read_stamp, record_length,
+    register_lineage, registration, reopen_directory, sync_directory, sync_file, sync_writer,
+    verified_root, volume_id, write_at, write_record, written,
 };
 
 #[cfg(unix)]
@@ -55,7 +75,7 @@ pub(crate) fn create_artifact(
 }
 
 #[cfg(windows)]
-pub(crate) use windows::create_artifact;
+pub(crate) use windows::{create_artifact, stored_name};
 
 pub(crate) enum OpenMode {
     Read,

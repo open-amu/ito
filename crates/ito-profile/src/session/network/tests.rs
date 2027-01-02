@@ -1,9 +1,23 @@
 //! A late announcement retains the old observation. Neither a fresh
 //! policy nor a new intent can inherit its success or failure.
 
+mod membership;
+mod sharing;
 mod start;
 
 use super::*;
+
+fn context() -> NetworkContext {
+    NetworkContext {
+        build: crate::info::supported_network(),
+        driver: Driver::tracker_capabilities(),
+        source: NetworkCapabilities::ALL,
+        probe: NetworkCapabilities::ALL,
+        user: NetworkCapabilities::ALL,
+        output_authorized: true,
+        privacy: SourcePrivacy::Public,
+    }
+}
 
 #[test]
 fn only_selection_and_control_holds_wait_for_the_writer() {
@@ -17,15 +31,29 @@ fn only_selection_and_control_holds_wait_for_the_writer() {
             NetworkHold::Cooldown(Duration::from_secs(1)),
             RouteFact::Restricted,
         ),
+        (
+            NetworkHold::ListenerUnavailable(Duration::from_secs(1)),
+            RouteFact::Restricted,
+        ),
         (NetworkHold::ListenerCleanupFailed, RouteFact::Restricted),
         (NetworkHold::Unavailable, RouteFact::Restricted),
         (NetworkHold::Shutdown, RouteFact::Restricted),
     ] {
         let route = Route {
-            review: Some((current, Review::deferred(hold))),
+            review: Some((current, Review::deferred(hold), context())),
             ..Route::default()
         };
-        assert_eq!(route.observed(current), expected);
+        assert_eq!(
+            route.observed(current, NetworkCapabilities::ALL).0,
+            expected
+        );
+        assert_eq!(
+            route
+                .observed(current, NetworkCapabilities::ALL)
+                .1
+                .is_some(),
+            expected != RouteFact::Pending
+        );
         assert!(route.settled(current));
     }
 }
@@ -37,29 +65,35 @@ fn only_an_unchanged_route_shares_its_observation_with_an_earlier_worker() {
     let new_intent = (first.0, ControlVersion::new(2).expect("new intent"));
     for next in [first, new_policy, new_intent] {
         let mut route = Route {
-            review: Some((first, Review::Restricted)),
+            review: Some((first, Review::Restricted, context())),
             ..Route::default()
         };
         let pending = route.announcements.clone();
         route.prepare_announcements(next);
         assert_eq!(Arc::ptr_eq(&pending, &route.announcements), first == next);
         assert_eq!(
-            crate::status::network(route.observed(next)),
+            crate::status::network(route.observed(next, NetworkCapabilities::ALL).0),
             (first == next).then_some(crate::status::NetworkConditions)
         );
-        route.review = Some((next, Review::QuotaExceeded));
+        route.review = Some((next, Review::QuotaExceeded, context()));
         assert!(!route.settled(next));
         assert_eq!(
-            crate::status::network(route.observed(next)),
+            crate::status::network(route.observed(next, NetworkCapabilities::ALL).0),
             Some(crate::status::NetworkConditions)
         );
         assert_eq!(
-            crate::status::network(route.observed(first)),
+            crate::status::network(route.observed(first, NetworkCapabilities::ALL).0),
             (first == next).then_some(crate::status::NetworkConditions)
         );
         route.invalidate();
-        assert_eq!(crate::status::network(route.observed(first)), None);
-        assert_eq!(crate::status::network(route.observed(next)), None);
+        assert_eq!(
+            crate::status::network(route.observed(first, NetworkCapabilities::ALL).0),
+            None
+        );
+        assert_eq!(
+            crate::status::network(route.observed(next, NetworkCapabilities::ALL).0),
+            None
+        );
         route.prepare_announcements(first);
         assert!(!Arc::ptr_eq(&pending, &route.announcements));
     }
@@ -92,7 +126,7 @@ fn a_refused_activation_reports_the_current_limit_until_both_writers_fit() {
                 NetworkCapability::HttpTracker,
             ]
             .into(),
-            NetworkLimits::new(connections, 65_536, 8_192).expect("budget"),
+            NetworkLimits::new(Some(connections), Some(65_536), Some(8_192)).expect("budget"),
         )
         .expect("transport");
         let policy = host
@@ -155,7 +189,7 @@ fn check_reopened_network(move_root: bool) {
     let timeout = Duration::from_secs(15);
     let settings = NetworkSettings::new(
         [NetworkCapability::OutboundTcp].into(),
-        NetworkLimits::new(16, 65_536, 8_192).expect("budget"),
+        NetworkLimits::new(Some(16), Some(65_536), Some(8_192)).expect("budget"),
     )
     .expect("transport");
     for switching in [true, false] {
@@ -168,9 +202,7 @@ fn check_reopened_network(move_root: bool) {
                 .expect("ready")
                 .is_some()
         });
-        let paused = app
-            .pause(app.request().expect("pause"), task, row.control_version)
-            .expect("paused");
+        let paused = app.pause(task, Some(row.control_version)).expect("paused");
         eventually(|| app.task(task).expect("paused").writers().all_paused());
         assert_eq!(host.shutdown(timeout), Ok(ShutdownState::Clean));
 
@@ -206,8 +238,7 @@ fn check_reopened_network(move_root: bool) {
         if move_root {
             fs::rename(&root, &away).expect("move root");
         }
-        app.resume(app.request().expect("resume"), task, paused.control_version)
-            .expect("resume");
+        app.resume(task, Some(paused)).expect("resume");
         if move_root {
             eventually(|| {
                 app.task_view(task).map(crate::status::obstacle) == Ok(Some(crate::status::Files))

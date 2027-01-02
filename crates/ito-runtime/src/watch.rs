@@ -21,7 +21,7 @@ use crate::ServiceError;
 pub use replay::{Batch, Cursor, View};
 pub use snapshot::Snapshot;
 use subscription::Handle;
-pub use subscription::{Cancellation, Subscription};
+pub use subscription::{Cancellation, ListRows, Reservation, Subscription};
 
 /// Share one instance across all sessions for this open profile. It owns no
 /// worker or notification queue. Callers close each snapshot or subscription
@@ -72,7 +72,10 @@ impl<'a, S: WatchStore> Watch<'a, S> {
         start: Option<TaskId>,
     ) -> Result<Snapshot<'_, S>, ServiceError> {
         let slot = self.store.watch_capacity().snapshot()?;
-        let (rows, end) = self.store.partition(scope, start)?;
+        let (rows, end) = self.store.partition(
+            scope,
+            TaskRange::new(start, None).ok_or(StoreFailure::OutOfRange)?,
+        )?;
         let range = TaskRange::new(start, end).ok_or(StoreFailure::Corrupt)?;
         if rows.rows.len() > usize::from(PAGE_ROWS) {
             return Err(StoreFailure::QuotaExceeded.into());
@@ -110,6 +113,18 @@ impl<'a, S: WatchStore> Watch<'a, S> {
             cursor,
             limit,
         )
+    }
+
+    /// Reserve a shared subscription before its first complete list. The
+    /// caller can cancel or drop the reservation without starting a poll.
+    /// A busy reservation can be retried with the same grant.
+    pub fn reserve_shared(
+        store: Arc<S>,
+        closing: Arc<AtomicBool>,
+        scope: Scope,
+        filter: Filter,
+    ) -> Result<Reservation<'static, S>, ServiceError> {
+        Reservation::new(store, closing, scope, filter)
     }
 
     /// Run one host maintenance pass. Repeat on a later turn while more

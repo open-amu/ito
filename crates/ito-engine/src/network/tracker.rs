@@ -37,11 +37,7 @@ pub fn tracker_selection(
 ) -> Option<SelectionKey> {
     let task = &snapshot.facts.task;
     let caps = action.settings().capabilities();
-    let tracker = match protocol {
-        TrackerProtocol::Http => Feature::HttpTracker,
-        TrackerProtocol::Https => Feature::HttpsTracker,
-        TrackerProtocol::Udp => Feature::UdpTracker,
-    };
+    let tracker = protocol.capability();
     let source_allowed = match action.context.privacy {
         SourcePrivacy::Public => true,
         SourcePrivacy::Private => protocol == TrackerProtocol::Https,
@@ -74,7 +70,10 @@ pub fn tracker_families(
     let ipv6 = caps.contains(Feature::Ipv6);
     let proxy = caps.contains(Feature::Proxy);
     if (observed != PeerFamilies::Ipv4) != ipv6
-        || (ipv6 && (!caps.contains(Feature::Listen) || proxy))
+        || (ipv6 && proxy)
+        || (ipv6
+            && !caps.contains(Feature::Listen)
+            && (!caps.contains(Feature::OutboundTcp) || observed != PeerFamilies::Dual))
         || (proxy && protocol == TrackerProtocol::Udp)
     {
         return None;

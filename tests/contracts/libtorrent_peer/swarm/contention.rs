@@ -22,7 +22,7 @@ use ito_ports::{
     files::{FileStore, SelectionInput},
     sharing::SharingReply,
 };
-use ito_runtime::{Files, SystemClock, playback::RangeStatus, scheduler::Capacity};
+use ito_runtime::{Files, playback::RangeStatus, scheduler::Capacity};
 use std::time::{Duration, Instant};
 
 struct Sibling {
@@ -46,7 +46,6 @@ impl Sibling {
             &trial.root,
             session,
             &host.scheduler,
-            &SystemClock,
         );
         let receipt = files
             .create(trial.client.create(10, 2, 4), &targets())
@@ -202,7 +201,10 @@ fn removing_a_sender_during_playback_keeps_its_claim_while_another_task_finishes
         [first_status(), other_status()]
             .iter()
             .all(|now| {
-                assert_eq!((now.download_limit, now.upload_limit), (LIMIT, LIMIT));
+                assert_eq!(
+                    (now.download_limit, now.upload_limit),
+                    (Some(LIMIT), Some(LIMIT))
+                );
                 assert!(!now.upload_fault);
                 now.incoming_peers > 0 && now.uploaded_bytes == 2 * PIECE as u64
             })

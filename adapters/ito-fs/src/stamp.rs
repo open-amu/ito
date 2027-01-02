@@ -11,6 +11,7 @@ use ito_ports::{
     files::{Artifact, FileId, FileIdentity, FileKind},
     store::StoreFailure,
 };
+use sha2::{Digest, Sha256};
 
 pub(super) fn issue() -> Result<FileIdentity> {
     let mut bytes = [0; 16];
@@ -31,6 +32,28 @@ pub(super) fn root_token(root: &File) -> Result<FileIdentity> {
 pub(super) struct Stamp(String);
 
 impl Stamp {
+    #[cfg(windows)]
+    pub(super) fn discard(token: FileIdentity) -> Self {
+        Self(format!("discard/{:032x}", token.get()))
+    }
+
+    // The destination and parent are opaque digests. A copied attribute
+    // still has to match the physical file number in the ordinary binding.
+    pub(super) fn export(
+        destination: [u8; 32],
+        parent: [u8; 32],
+        proof: &ito_ports::export::ExportProof,
+    ) -> Self {
+        let digest = Sha256::new()
+            .chain_update(destination)
+            .chain_update(parent)
+            .chain_update(proof.token.get().to_be_bytes())
+            .chain_update(proof.length.to_be_bytes())
+            .chain_update(proof.digest)
+            .finalize();
+        Self(format!("export/{digest:x}"))
+    }
+
     pub(super) fn container(root: FileIdentity, name: &str) -> Self {
         Self(format!("container/{:032x}/{name}", root.get()))
     }
@@ -59,6 +82,68 @@ impl Stamp {
             file_id.get(),
             artifact.identity.get(),
             artifact.target.path
+        ))
+    }
+
+    pub(super) fn folder(root: FileIdentity, token: &str, parent: u128) -> Self {
+        Self(format!("folder/{:032x}/{token}/{parent:032x}", root.get()))
+    }
+
+    // A logical directory may have acquired a suffix or a shorter name.
+    // Never persist the spelling itself in the filesystem marker.
+    pub(super) fn install_folder(&self, file: &File, component: &str) -> Result<()> {
+        let mut bytes = self.bound(file)?;
+        bytes.extend(Sha256::digest(component.as_bytes()));
+        let token = issue()?;
+        bytes.extend(token.get().to_be_bytes());
+        create_stamp(file, StampKind::Artifact, &bytes)?;
+        if self.verify_folder(file, Some(component))? != token {
+            return Err(StoreFailure::Unauthorized);
+        }
+        Ok(())
+    }
+
+    // Opening a held member checks its own parent-bound stamp as well.
+    // Allocation must also prove which subtree this directory represents.
+    pub(super) fn verify_folder(
+        &self,
+        file: &File,
+        component: Option<&str>,
+    ) -> Result<FileIdentity> {
+        let prefix = self.bound(file)?;
+        let mut bytes = vec![
+            0;
+            prefix
+                .len()
+                .checked_add(32 + 16)
+                .ok_or(StoreFailure::OutOfRange)?
+        ];
+        read_stamp(file, StampKind::Artifact, &mut bytes)?;
+        let (observed, tail) = bytes.split_at(prefix.len());
+        let (digest, token) = tail.split_at(32);
+        if observed != prefix
+            || component.is_some_and(|name| digest != &Sha256::digest(name.as_bytes())[..])
+        {
+            return Err(StoreFailure::Unauthorized);
+        }
+        let raw = token.try_into().map_err(|_| StoreFailure::Unauthorized)?;
+        FileIdentity::new(u128::from_be_bytes(raw)).ok_or(StoreFailure::Unauthorized)
+    }
+
+    pub(super) fn saved(
+        root: FileIdentity,
+        token: &str,
+        parent: u128,
+        file_id: FileId,
+        claim: FileIdentity,
+        object: FileIdentity,
+    ) -> Self {
+        Self(format!(
+            "saved/{:032x}/{token}/{parent:032x}/{}/{:032x}/{:032x}",
+            root.get(),
+            file_id.get(),
+            claim.get(),
+            object.get()
         ))
     }
 

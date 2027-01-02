@@ -82,11 +82,21 @@ inline void downloaded_pieces_do_not_flush_the_group_before_pause()
     uint8_t const enabled = 1;
     verify(ito_lt_torrent_select(session, &enabled, 1) == ITO_LT_OK, "selection refused");
     wait([](auto const& view) { return view.priorities == 2; });
+    ito_lt_connected_peers page{};
+    verify(ito_lt_torrent_connected_peers(session, &page) == ITO_LT_BUSY,
+           "a selected torrent exposed peers before transfer");
     auto const initial = flushes;
     verify(ito_lt_torrent_start(session) == ITO_LT_OK, "download refused");
     wait([&](auto const& view) {
         return read_back[0] && read_back[1] && view.payload_bytes == 2 * ITO_LT_BLOCK;
     });
+    verify(ito_lt_torrent_connected_peers(session, &page) == ITO_LT_OK && page.count == 1,
+           "expected one completed handshake");
+    auto const& row = page.rows[0];
+    verify(row.address.family == 4 && row.address.address[0] == 127
+           && row.address.address[3] == 1 && row.address.port == peer.listen_port()
+           && row.progress_ppm == 666666 && row.client_size > 0 && !row.upload_bytes_per_second,
+           "connection and transfer facts disagreed");
     for (uint32_t i : {0u, 1u, 2u}) {
         uint32_t held = 0;
         verify(ito_lt_torrent_have(session, i, &held) == ITO_LT_OK && held == (i < 2 ? 1u : 0u),
@@ -95,6 +105,9 @@ inline void downloaded_pieces_do_not_flush_the_group_before_pause()
     verify(flushes == initial, "piece verification flushed the group before pause");
     verify(ito_lt_torrent_pause(session, 1) == ITO_LT_OK, "pause refused");
     wait([](auto const& view) { return view.paused; });
+    page.count = UINT32_MAX;
+    verify(ito_lt_torrent_connected_peers(session, &page) == ITO_LT_BUSY
+           && page.count == UINT32_MAX, "pause exposed a retired connection");
     verify(flushes > initial, "pause completed without flushing the group");
     verify(ito_lt_torrent_close(session) == ITO_LT_OK, "partial download close failed");
 }

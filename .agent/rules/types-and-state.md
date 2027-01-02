@@ -3,7 +3,8 @@
 ## Types
 
 - **T1 must** Each identity has its own newtype around `NonZeroU64`. Constructors
-  reject zero and out-of-range values. [test]
+  reject zero and out-of-range values. An external `HostTaskId` keeps the
+  application's 16 UUID bytes in full. It is never an engine identity. [test]
 - **T2 must** Types with invariants have private fields and come only from a
   verified constructor or transition. Prove it with a `compile_fail` doctest plus
   one that compiles, because stable rustdoc does not check error codes. [test]

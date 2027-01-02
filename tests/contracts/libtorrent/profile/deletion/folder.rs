@@ -7,6 +7,8 @@ use super::*;
 enum Loss {
     Delete,
     Move,
+    DeleteVisible,
+    MoveVisible,
     Contents,
     Base,
     Edge,
@@ -18,20 +20,29 @@ fn running(loss: Loss, removing: bool) {
     let db = ManagedDir::new().expect("db");
     let root = ManagedDir::new().expect("root");
     let options = ProfileOptions::new(db.path().join("tasks.db"), root.path());
+    let inspect = options.clone();
     let profile = ManagedProfile::create(options.clone()).expect("create");
     let (task, path) = selected(&profile, &root);
     let first = checkpoint(&db, task.task).0;
     let folder = path.parent().expect("visible group");
+    let base = internal(&db, &root, first);
     let moved = root.path().join("trash");
-    let edge = folder.join("edge");
-    let control = folder.join("checkpoint");
+    let edge = base.join("edge");
+    let control = base.join("checkpoint");
     let missing: &[&PathBuf] = match loss {
-        Loss::Delete => {
+        Loss::Delete | Loss::DeleteVisible => {
             fs::remove_dir_all(folder).expect("delete open group");
+            if matches!(loss, Loss::Delete) {
+                fs::remove_dir_all(&base).expect("delete internal group");
+            }
             &[]
         }
-        Loss::Move => {
-            fs::rename(folder, &moved).expect("move open group");
+        Loss::Move | Loss::MoveVisible => {
+            fs::create_dir(&moved).expect("new parent");
+            fs::rename(folder, moved.join("test")).expect("move open group");
+            if matches!(loss, Loss::Move) {
+                fs::rename(&base, moved.join("internal")).expect("move internal group");
+            }
             &[]
         }
         Loss::Contents => &[&edge, &control, &path],
@@ -46,8 +57,22 @@ fn running(loss: Loss, removing: bool) {
             fs::remove_file(member).expect("remove open file");
         }
     }
+    // A release receipt can race the next cleanup turn. External readers
+    // protect both surviving support files until we have checked the exact
+    // effects of retirement and removal, even across a clean shutdown.
+    let pins = [&edge, &control].map(|member| {
+        if matches!(loss, Loss::Move | Loss::Delete) || missing.contains(&member) {
+            return None;
+        }
+        let file = fs::File::open(member).expect("remaining support");
+        file.try_lock_shared().expect("external reader");
+        Some(file)
+    });
     if removing {
         remove(&profile, &task);
+    } else if matches!(loss, Loss::DeleteVisible | Loss::MoveVisible) {
+        close(&profile);
+        reopen(&db, options, &task, first);
     } else {
         close(&profile);
         let next = ManagedProfile::open(options).expect("reopen");
@@ -65,20 +90,59 @@ fn running(loss: Loss, removing: bool) {
         remove(&next, &retained);
     }
     assert_eq!(folder.is_dir(), !missing.is_empty());
-    if folder.is_dir() {
-        for member in [&edge, &control, &path] {
-            assert_eq!(member.is_file(), !missing.contains(&member));
+    assert_eq!(base.is_dir(), !matches!(loss, Loss::Move | Loss::Delete));
+    for member in [&edge, &control, &path] {
+        let parent = member.parent().expect("member folder");
+        assert_eq!(
+            member.is_file(),
+            parent.is_dir() && !missing.contains(&member)
+        );
+    }
+    // Reopen without the readers and require evidence for *both* files.
+    // Neither a release nor an absent file proves a successful erase.
+    let expected = pins.map(|pin| {
+        if pin.is_some() {
+            ito_profile::DeletionPhase::Removed
+        } else {
+            ito_profile::DeletionPhase::Skipped
         }
+    });
+    let reopened = ManagedProfile::open(inspect).expect("released");
+    let app = client(&reopened);
+    eventually(|| {
+        let status = app.deletion_status(task.task).expect("status");
+        status.len() == 2
+            && expected.iter().enumerate().all(|(index, phase)| {
+                status.contains(&(ito_profile::DeletionKey::Internal(index), *phase))
+            })
+    });
+    close(&reopened);
+    assert!(!edge.exists());
+    assert!(!control.exists());
+    assert_eq!(base.is_dir(), !matches!(loss, Loss::Move | Loss::Delete));
+    assert_eq!(folder.is_dir(), !missing.is_empty());
+    assert_eq!(path.is_file(), folder.is_dir() && !missing.contains(&&path));
+    if base.is_dir() {
+        let mut entries = fs::read_dir(&base).expect("preserved base");
+        assert!(entries.next().is_none(), "unreported isolated member");
+    }
+    if matches!(loss, Loss::Move | Loss::MoveVisible) {
+        assert!(moved.join("test/b").is_file());
     }
     if let Loss::Move = loss {
-        assert!(
-            moved
-                .join(path.file_name().expect("payload name"))
-                .is_file()
-        );
+        assert!(moved.join("internal/edge").is_file());
+        assert!(moved.join("internal/checkpoint").is_file());
     }
     if let Loss::MoveEdge = loss {
         assert!(moved.is_file());
+    }
+}
+
+#[test]
+fn losing_only_the_visible_folder_blocks_reuse_and_leaves_the_base_intact() {
+    for loss in [Loss::DeleteVisible, Loss::MoveVisible] {
+        running(loss, true);
+        running(loss, false);
     }
 }
 

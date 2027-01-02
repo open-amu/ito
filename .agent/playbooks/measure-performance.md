@@ -14,11 +14,15 @@
 |---|---|
 | Hot playback of v1 pieces, judged | `./tools/check.sh network playback --hot-v1 {prepare,preflight,run}` |
 | [Duplicate payload during playback](../evidence/playback-cancels.md) | `./tools/check.sh network playback --cancels` on macOS or Linux, 4,608 MiB of logical payload writes |
+| Managed first read and seek | `./tools/check.sh network capacity --profile playback` on [isolated Linux](../../docs/guides/profile-measurements.md), 1,728 MiB per matrix |
+| Single-session peer grants | `./tools/check.sh network capacity --profile connections` with [16 and 100 connections on the same Linux build](../../docs/guides/profile-measurements.md#一个下载任务的连接数), 2 GiB logical writes per comparison |
 | Playback, quick diagnosis | `./tools/check.sh network playback --rounds N` |
 | Download and backpressure | `./tools/check.sh network throughput --pressure owner --reuse-slots` |
 | Seeding, paired or by receivers | `./tools/check.sh network throughput --seeding {paired,receivers}` |
 | Download plus upload or playback | `./tools/check.sh network mixed {duplex,playback} {owner,pump,wait}` |
+| Read-only seeding with 100 receivers | `./tools/check.sh network seed-session isolation` then `paired` on macOS. [Trial design](../../docs/guides/profile-measurements.md#只读做种实验) |
 | Foreground reads against uploads | `./tools/check.sh network contention` |
+| [Renewing identity on small files](../evidence/file-reopen.md) | `./tools/check.sh file-reopen --run` on macOS or Linux, `python -X utf8 -B tools/check.py file-reopen --run` on local Windows NTFS. Charge 1,410 MiB per series |
 | Windows buffered file I/O, diagnostic | `python -X utf8 -B tools/check.py windows-io` |
 | Windows running checkpoint and playback waits | `python -X utf8 -B tools/check.py network throughput --checkpoints` |
 | Windows early flush strategies outside the engine | [Two 70 s rounds per condition](../../docs/guides/performance-testing.md#windows-提前刷盘对照), up to 84,000 MiB, `python -X utf8 -B tools/check.py windows-writeback --run` |
