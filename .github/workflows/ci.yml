@@ -1,7 +1,7 @@
 name: CI
 
 # One workflow and one required check, `CI result`. Linux runs the full
-# native matrix. Ready pull requests use one Mac for every Apple target.
+# native matrix. Apple core, native Debug and platform checks run independently.
 # Full runs verify the Release build independently of Debug and the simulator.
 on:
   push:
@@ -297,8 +297,8 @@ jobs:
         if: runner.os == 'Windows'
         run: python -X utf8 -B tools/check.py platform "${{ matrix.target }}" --exercise
 
-  windows_release:
-    name: Native (Windows, release)
+  windows_workspace:
+    name: Native (Windows, release, workspace)
     needs: plan
     if: needs.plan.outputs.windows == 'true'
     runs-on: windows-2025
@@ -318,12 +318,12 @@ jobs:
       - uses: ./.github/actions/prepare-windows-native
         with:
           mode: release
-      - name: Verify the MSVC release build, contracts and PE imports
+      - name: Verify the MSVC workspace, CTest and examples
         id: native
         shell: pwsh
         run: |
           . ./tools/windows/msvc.ps1
-          python -X utf8 -B tools/check.py native --release
+          python -X utf8 -B tools/check.py native --release --windows-suite workspace
       - name: Check managed files on the local volume
         id: local
         shell: pwsh
@@ -336,6 +336,35 @@ jobs:
         run: |
           . ./tools/windows/msvc.ps1
           python -X utf8 -B tools/check.py windows-files admin
+      - name: Report MSVC object reuse
+        shell: pwsh
+        run: python -X utf8 -B tools/windows/native_cache.py report
+
+  windows_contracts:
+    name: Native (Windows, release, contracts)
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      # Pinned patches match exact LF bytes, including in submodule checkouts.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      RUST_TEST_THREADS: '1'
+    outputs:
+      native: ${{ steps.native.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-windows-native
+        with:
+          mode: release
+      - name: Verify both MSVC contract binaries and their PE imports
+        id: native
+        shell: pwsh
+        run: |
+          . ./tools/windows/msvc.ps1
+          python -X utf8 -B tools/check.py native --release --windows-suite contracts
       - name: Report MSVC object reuse
         shell: pwsh
         run: python -X utf8 -B tools/windows/native_cache.py report
@@ -369,13 +398,50 @@ jobs:
         shell: pwsh
         run: python -X utf8 -B tools/windows/native_cache.py report
 
-  # Hosted macOS capacity is scarce, so this is the only Apple allocation.
-  # Every section runs even after an earlier failure, and each outcome is
-  # exported so the gate can tell a skipped section from a passing one.
-  macos:
-    name: macOS and iOS
+  macos_core:
+    name: Core (macOS)
     needs: plan
     if: needs.plan.outputs.macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    outputs:
+      core: ${{ steps.core.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core checks
+        id: core
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/check-core
+
+  macos_debug:
+    name: Native (macOS, debug)
+    needs: plan
+    if: needs.plan.outputs.macos == 'true' && needs.plan.outputs.native == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    outputs:
+      debug: ${{ steps.debug.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-native
+        if: ${{ !cancelled() }}
+      - uses: ./.github/actions/native-cache
+        if: ${{ !cancelled() }}
+        with:
+          family: plain
+          lane: debug
+      - name: Verify native Debug
+        id: debug
+        if: ${{ !cancelled() }}
+        run: ./tools/check.sh native
+      - name: Report native object reuse
+        if: ${{ !cancelled() }}
+        run: ccache --show-stats
+
+  macos_ios:
+    name: iOS and Apple platforms
+    needs: plan
+    if: needs.plan.outputs.macos == 'true' && (needs.plan.outputs.platform == 'true' || needs.plan.outputs.native == 'true')
     runs-on: macos-latest
     timeout-minutes: 90
     outputs:
@@ -384,8 +450,6 @@ jobs:
       simulator: ${{ steps.simulator.outcome }}
       device_engine: ${{ steps.device_engine.outcome }}
       sim_engine: ${{ steps.sim_engine.outcome }}
-      core: ${{ steps.core.outcome }}
-      debug: ${{ steps.debug.outcome }}
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned Rust tools and Apple standard libraries
@@ -404,21 +468,13 @@ jobs:
         id: simulator
         if: ${{ !cancelled() && needs.plan.outputs.platform == 'true' }}
         run: ./tools/check.sh platform aarch64-apple-ios-sim --exercise
-      - name: Core checks
-        id: core
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/check-core
       - uses: ./.github/actions/prepare-native
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
       - uses: ./.github/actions/native-cache
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
         with:
           family: plain
-          lane: debug
-      - name: Verify native Debug
-        id: debug
-        if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
-        run: ./tools/check.sh native
+          lane: ios
       - name: Link and inspect the iOS engine
         id: device_engine
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
@@ -431,8 +487,6 @@ jobs:
         if: ${{ !cancelled() && needs.plan.outputs.native == 'true' }}
         run: ccache --show-stats
 
-  # The combined Debug, core and iOS checks alone used 81 of 90 minutes.
-  # Release has its own target tree. Run it even when a sibling fails.
   macos_release:
     name: Native (macOS, release)
     needs: plan
@@ -457,7 +511,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [plan, core, core_replay, windows_core, native, native_replay, network, platforms, android, windows_release, windows_address, macos, macos_release]
+    needs: [plan, core, core_replay, windows_core, native, native_replay, network, platforms, android, windows_workspace, windows_contracts, windows_address, macos_core, macos_debug, macos_ios, macos_release]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -467,5 +521,6 @@ jobs:
           sparse-checkout: tools/native
       - name: Require every planned job and section
         env:
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -B tools/native/gate.py

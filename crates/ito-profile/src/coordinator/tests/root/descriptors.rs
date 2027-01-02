@@ -14,7 +14,7 @@ enum Child {
 
 fn test_binary(child: Child) -> PathBuf {
     // Linux UBSan needs a free descriptor to validate a virtual call during
-    // startup. Only these children start native sessions after exhaustion.
+    // startup. The first completion can also overlap that startup work.
     if cfg!(target_os = "linux")
         && option_env!("ITO_LT_SANITIZER") == Some("undefined")
         && matches!(child, Child::NativeStart)
@@ -78,47 +78,58 @@ fn a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses()
     isolated(
         "a_pause_waiting_for_a_descriptor_reports_files_until_the_same_writer_pauses",
         Child::Current,
-        || {
-            let (_sessions, _temp, host, app) = profile();
-            let row = add(&app, 2);
-            let task = row.task;
-            eventually(|| {
-                app.task_view(task)
-                    .map(|view| view.record.completion())
-                    .expect("sample")
-                    .is_some()
-            });
-            let before = app.task(task).expect("running");
-            let key = crate::fixture::next_window(&app);
-            let held = exhaust();
-            let paused = app.pause(task, Some(row.control_version)).expect("pause");
-            wait_for_file_blocker(&app, task);
-            let blocker = app.task_view(task).map(crate::status::obstacle);
-            let waiting = app.task(task).expect("waiting");
-            let completion = app.task_view(task).map(|view| view.record.completion());
-            drop(held);
-            assert_eq!(blocker, Ok(Some(crate::status::Files)));
-            assert!(!waiting.writers().all_paused());
-            assert_eq!(completion, Ok(before.completion()));
-            eventually(|| {
-                app.task(task).expect("paused").writers().all_paused()
-                    && app.task_view(task).map(crate::status::obstacle) == Ok(None)
-            });
-            let after = app.task(task).expect("same writer");
-            assert_eq!(after.execution(), before.execution());
-            assert_eq!(after.control_version(), paused);
-            assert_eq!(
-                crate::fixture::receipt(&app, key)
-                    .expect("original")
-                    .control_version,
-                paused
-            );
-            assert_eq!(app.pause(task, None), Ok(paused));
-            assert_eq!(
-                host.shutdown(Duration::from_secs(10)),
-                Ok(ShutdownState::Clean)
-            );
-        },
+        || pause_under_pressure(true),
+    );
+}
+
+// The first seal can precede the end of native startup. Keep this earlier
+// point as well as the live sample above, with identical pressure and checks.
+#[test]
+fn a_pause_at_first_completion_survives_startup_descriptor_exhaustion() {
+    isolated(
+        "a_pause_at_first_completion_survives_startup_descriptor_exhaustion",
+        Child::NativeStart,
+        || pause_under_pressure(false),
+    );
+}
+
+fn pause_under_pressure(sampled: bool) {
+    let (_sessions, _temp, host, app) = profile();
+    let row = add(&app, 2);
+    let task = row.task;
+    eventually(|| {
+        let view = app.task_view(task).expect("sample");
+        view.record.completion().is_some() && (!sampled || view.status.traffic.is_some())
+    });
+    let before = app.task(task).expect("running");
+    let key = crate::fixture::next_window(&app);
+    let held = exhaust();
+    let paused = app.pause(task, Some(row.control_version)).expect("pause");
+    wait_for_file_blocker(&app, task);
+    let blocker = app.task_view(task).map(crate::status::obstacle);
+    let waiting = app.task(task).expect("waiting");
+    let completion = app.task_view(task).map(|view| view.record.completion());
+    drop(held);
+    assert_eq!(blocker, Ok(Some(crate::status::Files)));
+    assert!(!waiting.writers().all_paused());
+    assert_eq!(completion, Ok(before.completion()));
+    eventually(|| {
+        app.task(task).expect("paused").writers().all_paused()
+            && app.task_view(task).map(crate::status::obstacle) == Ok(None)
+    });
+    let after = app.task(task).expect("same writer");
+    assert_eq!(after.execution(), before.execution());
+    assert_eq!(after.control_version(), paused);
+    assert_eq!(
+        crate::fixture::receipt(&app, key)
+            .expect("original")
+            .control_version,
+        paused
+    );
+    assert_eq!(app.pause(task, None), Ok(paused));
+    assert_eq!(
+        host.shutdown(Duration::from_secs(10)),
+        Ok(ShutdownState::Clean)
     );
 }
 

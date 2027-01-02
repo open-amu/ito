@@ -2,6 +2,7 @@
 
 The [workflow](../../.github/workflows/ci.yml) was checked locally on 2026-12-25
 through `197830e` and on GitHub Actions on 2026-12-26 at `f2b5f1e`.
+For the separate Release suites and their cache keys, see [parallel CI](parallel-ci.md).
 
 ## Windows core allocation
 
@@ -24,8 +25,8 @@ checks passed locally. The whole default stays available without arguments.
 On 2026-12-26 the [draft PR](https://github.com/open-amu/ito/actions/runs/51883687532)
 passed all 13 planned jobs. It skipped the Apple job and Windows AddressSanitizer
 (ASan). The [manual run](https://github.com/open-amu/ito/actions/runs/51883730307)
-on the same commit passed all 15 jobs including the final gate. Both Windows
-Release jobs produced the [local and administrator receipts](windows-contracts.md#hosted-file-receipts).
+on the same commit passed all 15 jobs including the final gate. Each run had
+one Windows Release job producing the [local and administrator receipts](windows-contracts.md#hosted-file-receipts).
 
 | Manual job | Duration (min:sec) | Coverage |
 |---|---:|---|

@@ -77,9 +77,9 @@ Ito 用同一个进程句柄查询创建时间，并以零等待时间调用 `Wa
 
 ## 持续集成
 
-[工作流](../../.github/workflows/ci.yml)每次运行核心检查。跟踪器和凭据由平台任务按变更范围检查。影响原生桥、平台代码或受管文件测试的改动会触发 Windows 发布版作业。推送到 `main` 或手动触发时，同一范围另跑 AddressSanitizer 地址检查。
+[工作流](../../.github/workflows/ci.yml)每次运行核心检查。跟踪器和凭据由平台任务按变更范围检查。影响原生桥、平台代码或受管文件测试的改动会触发两个并行的发布版作业，各自构建和审计。推送到 `main` 或手动触发时，同一范围另跑完整的 AddressSanitizer 地址检查。
 
-发布版分别核对原生桥、本地文件和[管理员专用测试](#文件测试)。门禁要求三步各自成功。托管运行器的管理员权限不能证明普通用户能刷新目录，也不能替代外部存储夹具。
+单独复现[一组原生检查](../plans/windows-port/tests-and-acceptance.md#ci)时，在 `python -X utf8 -B tools/check.py native --release` 后加 `--windows-suite workspace` 或 `--windows-suite contracts`。不加 `--windows-suite` 会覆盖两组原生测试。工作区作业还要分步运行[本地和管理员文件测试](#文件测试)。托管运行器的管理员权限不能证明普通用户能刷新目录，也不能替代外部存储夹具。
 
 ## 实测范围与限制
 

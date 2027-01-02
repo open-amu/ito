@@ -102,10 +102,12 @@ at `2034f30d` took 81:24 of 90 minutes. Core took 30:43, native Debug
 26:23, the device link 5:14 and simulator recovery 10:24. This pull request
 did not run native Release. Appending it would leave 8:36.
 
-Keep one allocation for a ready pull request. On manual runs and pushes
-to main, run native Release independently if native inputs changed or
-the plan requires all checks. Both jobs retain the 90-minute ceiling.
-Release has its own target tree and cache lane. The [gate](../../tools/native/gate.py)
-requires both the job and the actual step, including on dispatch to a branch.
+The first change kept one Mac for a ready pull request. Manual runs and
+pushes to main with native checks gained a separate Release job, build
+tree and object cache. Both jobs retained the 90-minute ceiling.
 The first [tests](../../tools/native/test_gate.py) failed on the missing
-independent result. All 37 gate and workflow cases passed locally.
+independent Release result. All 37 gate and workflow cases passed locally.
+
+For the separate core, Debug and iOS jobs, see [parallel CI](parallel-ci.md).
+The [gate](../../tools/native/gate.py) still checks each iOS engine step
+independently of the platform archives and simulator keychain check.

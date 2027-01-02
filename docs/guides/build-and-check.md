@@ -76,9 +76,17 @@ Linux 持续集成用 [remount.sh](../../tools/ci/remount.sh) 在 XFS、ext4 和
 
 ## 持续集成
 
-GitHub 上必须通过的结果只有 `CI result`。计划内的检查必须成功，范围外的作业必须明确跳过。草稿 PR 跳过 macOS，仍按改动范围运行 [Windows 原生检查](../platforms/windows.md#持续集成)。
+GitHub 上必须通过的结果只有 `CI result`。[工作流](../../.github/workflows/ci.yml)按改动范围分配检查。计划内的作业和必需步骤都要成功，缺少结果、取消或意外跳过都会失败。范围外的作业必须明确跳过。
 
-可审核的 PR 用一个 macOS 作业检查 Apple 目标。手动运行和推送到 `main` 时，如果需要检查原生代码，另一个 macOS 作业并行验证 Release。汇总时要同时核对作业结果和 Release 步骤的结果。
+草稿 PR 跳过全部 Apple 作业，仍按范围运行 [Windows 原生检查](../platforms/windows.md#持续集成)。PR 转为可审核后，以下 Apple 作业可并行运行。
+
+| 作业 | 检查范围 |
+|---|---|
+| `Core (macOS)` | 每次检查两个工作区 |
+| `Native (macOS, debug)` | 涉及原生代码时运行 `./tools/check.sh native` |
+| `iOS and Apple platforms` | 涉及平台代码时构建 iOS 设备版平台库，并在 macOS 和模拟器上检查证书与钥匙串。涉及原生代码时链接 iOS 设备版引擎，并在模拟器上检查恢复 |
+
+手动运行或推送到 `main` 时也按上述范围检查。需要原生检查时，另由 `Native (macOS, release)` 独立运行 `./tools/check.sh native --release`。
 
 ## 常见问题
 

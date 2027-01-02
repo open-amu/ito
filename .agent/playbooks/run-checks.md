@@ -35,11 +35,11 @@ Keep the local and elevated CI groups separate. Run each external check only aga
 dedicated fixture of the requested kind. Require one named receipt per test.
 Compilation and an empty filtered run cannot establish coverage.
 
-For Windows native CI changes, run `python3 -B tools/windows/test_native_cache.py`
-and the full native tooling suite on Unix. Check the [two Windows jobs](../../.github/workflows/ci.yml)
-and the [gate](../../tools/native/gate.py) together. The Bash planner fixture needs
-its temporary Git first on PATH. Record [hosted results](../evidence/windows-ci.md)
-separately from local checks.
+For [CI changes](../../.github/workflows/ci.yml), run `python3 -B -m unittest discover -s tools/native`
+on Unix. The Bash planner fixture needs its temporary Git first on PATH.
+Check each job and step against the [gate](../../tools/native/gate.py), including drafts,
+manual runs and pushes to main. For MSVC also run `python3 -B tools/windows/test_native_cache.py`.
+Record [hosted results](../evidence/parallel-ci.md) separately from local checks.
 
 ## Native prerequisites
 
@@ -71,6 +71,11 @@ repeat with `--sanitizer address`. Keep loopback tests serial on Windows because
 the peers need matching TCP and UDP ports. Keep the map beside each executable.
 If a seed reports 10013, compare both protocols' excluded ranges with its
 reported port. Leave system reservations intact.
+
+To reproduce one Windows Release job, append `--windows-suite workspace` or
+`--windows-suite contracts` to `native --release`. Each builds and audits its own
+inputs. The workspace job also invokes [both file groups](../../docs/platforms/windows.md#文件测试)
+as separate commands. Keep the complete native command for local verification and ASan.
 
 ## Common traps
 
