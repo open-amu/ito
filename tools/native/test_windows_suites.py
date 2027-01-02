@@ -159,40 +159,51 @@ class WindowsSuites(unittest.TestCase):
         return shared, workspace, fixture, packages, tests, examples
 
     def test_runners_reproduce_the_complete_release_without_sharing_artifacts(self):
-        shared, ctest, fixture, packages, tests, examples = self.commands()
-        workspace = self.invoke("--release", "--windows-suite", "workspace")
+        self.assert_split("")
+
+    def test_address_keeps_every_test_and_audits_the_instrumented_products(self):
+        self.assert_split("address")
+
+    def assert_split(self, sanitizer):
+        flags = ("--sanitizer", sanitizer) if sanitizer else ()
+        shared, ctest, fixture, packages, tests, examples = self.commands(sanitizer)
+        workspace = self.invoke("--release", *flags, "--windows-suite", "workspace")
         self.assertEqual(workspace, shared + ctest + packages + examples)
-        contracts = self.invoke("--release", "--windows-suite", "contracts")
+        contracts = self.invoke("--release", *flags, "--windows-suite", "contracts")
         self.assertEqual(contracts, shared + fixture + tests)
-        complete = self.invoke("--release")
+        complete = self.invoke("--release", *flags)
         self.assertEqual(complete, shared + ctest + fixture + packages + tests + examples)
         self.assertCountEqual(workspace + contracts, complete + shared)
 
-    def test_address_keeps_every_test_and_audits_the_instrumented_products(self):
-        shared, ctest, fixture, packages, tests, examples = self.commands("address")
-        self.assertEqual(self.invoke("--release", "--sanitizer", "address"),
-                         shared + ctest + fixture + packages + tests + examples)
-
     def test_either_worker_fails_on_any_ignored_case_or_command_failure(self):
-        shared, ctest, fixture, packages, tests, examples = self.commands()
+        for sanitizer in ("", "address"):
+            with self.subTest(sanitizer=sanitizer):
+                self.check_refusals(sanitizer)
+
+    def check_refusals(self, sanitizer):
+        flags = ("--sanitizer", sanitizer) if sanitizer else ()
+        shared, ctest, fixture, packages, tests, examples = self.commands(sanitizer)
         for suite, targets, commands in (
             ("workspace", PACKAGES, ctest + packages + examples),
             ("contracts", ("libtorrent", "libtorrent_peer"), fixture + tests),
         ):
             for target in targets:
                 with self.subTest(target=target), self.assertRaisesRegex(SystemExit, "ignored native"):
-                    self.invoke("--release", "--windows-suite", suite, ignored=target)
+                    self.invoke("--release", *flags, "--windows-suite", suite, ignored=target)
             for command in shared + commands:
                 if command[0] in ("pins", "configure", "audit", "includes"):
                     continue
                 with self.subTest(suite=suite, failure=command), self.assertRaisesRegex(SystemExit, "FAIL"):
-                    self.invoke("--release", "--windows-suite", suite, fail=command)
+                    self.invoke("--release", *flags, "--windows-suite", suite, fail=command)
 
-    def test_partial_runs_require_exactly_one_plain_windows_release_suite(self):
+    def test_partial_runs_require_exactly_one_supported_windows_release_suite(self):
         for platform, flags in (("linux", ["--release"]), ("darwin", ["--release"]), ("win32", []),
                                 ("win32", ["--release", "--prepare-replay"]),
                                 ("win32", ["--release", "--mounted-data"]),
-                                ("win32", ["--release", "--sanitizer", "address"]),
+                                ("win32", ["--sanitizer", "address"]),
+                                ("darwin", ["--release", "--sanitizer", "address"]),
+                                ("win32", ["--release", "--sanitizer", "address", "--mounted-data"]),
+                                ("win32", ["--release", "--sanitizer", "address", "--prepare-replay"]),
                                 ("win32", ["--release", "--sanitizer", "undefined"]),
                                 ("win32", ["--release", "--windows-suite", "contracts"])):
             with self.subTest(platform=platform, flags=flags), contextlib.redirect_stderr(io.StringIO()), \

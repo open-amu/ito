@@ -369,8 +369,8 @@ jobs:
         shell: pwsh
         run: python -X utf8 -B tools/windows/native_cache.py report
 
-  windows_address:
-    name: Native (Windows, address)
+  windows_address_workspace:
+    name: Native (Windows, address, workspace)
     needs: plan
     if: needs.plan.outputs.windows == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: windows-2025
@@ -388,12 +388,41 @@ jobs:
       - uses: ./.github/actions/prepare-windows-native
         with:
           mode: address
-      - name: Verify the MSVC AddressSanitizer build, contracts and PE imports
+      - name: Verify the MSVC AddressSanitizer workspace and examples
         id: native
         shell: pwsh
         run: |
           . ./tools/windows/msvc.ps1
-          python -X utf8 -B tools/check.py native --release --sanitizer address
+          python -X utf8 -B tools/check.py native --release --sanitizer address --windows-suite workspace
+      - name: Report MSVC object reuse
+        shell: pwsh
+        run: python -X utf8 -B tools/windows/native_cache.py report
+
+  windows_address_contracts:
+    name: Native (Windows, address, contracts)
+    needs: plan
+    if: needs.plan.outputs.windows == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      # Pinned patches match exact LF bytes, including in submodule checkouts.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      RUST_TEST_THREADS: '1'
+    outputs:
+      native: ${{ steps.native.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-windows-native
+        with:
+          mode: address
+      - name: Verify the MSVC AddressSanitizer contracts and managed PE imports
+        id: native
+        shell: pwsh
+        run: |
+          . ./tools/windows/msvc.ps1
+          python -X utf8 -B tools/check.py native --release --sanitizer address --windows-suite contracts
       - name: Report MSVC object reuse
         shell: pwsh
         run: python -X utf8 -B tools/windows/native_cache.py report
@@ -511,7 +540,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [plan, core, core_replay, windows_core, native, native_replay, network, platforms, android, windows_workspace, windows_contracts, windows_address, macos_core, macos_debug, macos_ios, macos_release]
+    needs: [plan, core, core_replay, windows_core, native, native_replay, network, platforms, android, windows_workspace, windows_contracts, windows_address_workspace, windows_address_contracts, macos_core, macos_debug, macos_ios, macos_release]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

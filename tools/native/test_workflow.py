@@ -257,19 +257,19 @@ class LayoutTests(unittest.TestCase):
         windows = "needs.plan.outputs.windows == 'true'"
         address = ("(github.event_name == 'workflow_dispatch' || "
                    "(github.event_name == 'push' && github.ref == 'refs/heads/main'))")
-        for suite in ("workspace", "contracts", "address"):
-            job = f"windows_{suite}"
-            mode = "address" if suite == "address" else "release"
+        for mode, suite in (("release", "workspace"), ("release", "contracts"),
+                            ("address", "workspace"), ("address", "contracts")):
+            job = f"windows_{suite}" if mode == "release" else f"windows_address_{suite}"
             guard = windows if mode == "release" else f"{windows} && {address}"
-            label = mode if mode == "address" else f"release, {suite}"
+            label = f"{mode}, {suite}"
             with self.subTest(job=job):
                 header = section(job).split("\n    steps:\n", 1)[0]
                 self.assertIn(f"    name: Native (Windows, {label})", header.splitlines())
                 self.assertIn("    runs-on: windows-2025", header.splitlines())
                 self.assertEqual(re.findall(r"(?m)^    needs: (.+)$", header), ["plan"])
-                if mode == "release":
-                    self.assertIn("    timeout-minutes: 60", header.splitlines())
-                    self.assertIn("      RUST_TEST_THREADS: '1'", header.splitlines())
+                limit = 60 if mode == "release" else 90
+                self.assertIn(f"    timeout-minutes: {limit}", header.splitlines())
+                self.assertIn("      RUST_TEST_THREADS: '1'", header.splitlines())
                 self.assertEqual(re.findall(r"(?m)^    if: (.+)$", header), [guard])
                 env = re.split(r"\n    \S", header.split("\n    env:\n", 1)[1], maxsplit=1)[0]
                 for setting in ("GIT_CONFIG_COUNT: '1'", "GIT_CONFIG_KEY_0: core.autocrlf",
@@ -288,7 +288,8 @@ class LayoutTests(unittest.TestCase):
                 outputs = re.split(r"\n    \S", header.split("\n    outputs:\n", 1)[1], maxsplit=1)[0]
                 self.assertCountEqual(outputs.splitlines(),
                                       [f"      {name}: ${{{{ steps.{name}.outcome }}}}" for name in names])
-                flags = {"windows_address": " --sanitizer address",
+                flags = {"windows_address_workspace": " --sanitizer address --windows-suite workspace",
+                         "windows_address_contracts": " --sanitizer address --windows-suite contracts",
                          "windows_workspace": " --windows-suite workspace",
                          "windows_contracts": " --windows-suite contracts"}[job]
                 commands = {"native": "native --release" + flags, "local": "windows-files local",

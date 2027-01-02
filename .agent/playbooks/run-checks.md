@@ -72,10 +72,11 @@ the peers need matching TCP and UDP ports. Keep the map beside each executable.
 If a seed reports 10013, compare both protocols' excluded ranges with its
 reported port. Leave system reservations intact.
 
-To reproduce one Windows Release job, append `--windows-suite workspace` or
-`--windows-suite contracts` to `native --release`. Each builds and audits its own
-inputs. The workspace job also invokes [both file groups](../../docs/platforms/windows.md#文件测试)
-as separate commands. Keep the complete native command for local verification and ASan.
+To reproduce one Windows job, append `--windows-suite workspace` or
+`--windows-suite contracts` to `native --release` or `native --release --sanitizer address`.
+Each builds and audits its own inputs. Only the plain Release workspace job also invokes
+[both file groups](../../docs/platforms/windows.md#文件测试) separately. Omit the selector
+to check [both suites](../evidence/parallel-ci.md#windows-workloads) locally in either mode.
 
 ## Common traps
 

@@ -31,7 +31,7 @@ runs:
       run: |
         . ./tools/windows/msvc.ps1
         python -X utf8 -B tools/windows/native_cache.py $env:MODE
-    # The two Release jobs can use exactly the same toolset and SDK.
+    # Both suites in each mode can use exactly the same toolset and SDK.
     - name: Restore matching MSVC objects
       uses: actions/cache@v4
       with:

@@ -42,9 +42,9 @@
   | `Core (Windows, workspace)` 和 `Core (Windows, contracts)` | 默认工作区和测试工程（不含原生驱动）的格式、Clippy、测试及忽略项检查，另查默认工作区文档 |
   | `Native (Windows, release, workspace)` | CTest、`ito-lt-sys`、`ito-libtorrent`、`ito-profile` 和示例，另分两步运行[本地和管理员文件测试](../../platforms/windows.md#文件测试) |
   | `Native (Windows, release, contracts)` | 重启夹具、`libtorrent` 和 `libtorrent_peer` 契约测试，分别审计两个可执行文件（PE） |
-  | `Native (Windows, address)` | 对同一原生范围做发布版地址检查，仅限推送到 `main` 和手动触发 |
+  | `Native (Windows, address, workspace)` 和 `Native (Windows, address, contracts)` | 按上面两组分配[地址检查](../../../.agent/evidence/parallel-ci.md#windows-addresssanitizer)，分别构建和审计。仅限推送到 `main` 和手动触发，文件测试仍由普通发布版负责 |
 
-  跟踪器与凭据由平台任务检查。两个发布版作业并行，各自在 MSVC 上构建并审计原生桥和测试对端。每台机器上的回环契约仍串行运行。
+  跟踪器与凭据由平台任务检查。普通发布版和地址检查各分两个并行作业，各自在 MSVC 上构建并审计原生桥和测试对端。每台机器上的回环契约仍串行运行。
 - **入口**　Windows 使用 [tools/check.py](../../../tools/check.py)，Unix 上的 `check.sh` 调用同一入口。
 - **工具链**
   - 用 `vswhere` 定位运行器上已安装的 VS，加载开发者环境，不引入第三方 Action；
